@@ -12,7 +12,11 @@ The file must be a regular file (exit_tick.open_regular: lstat, O_NONBLOCK|O_NOF
 Dry is the default: nothing is written; a ticket the step says to stop gets a `would write` line. --apply alone is REFUSED (exit 2): no writer is named.
 --apply --db LEDGER --switch FILE (row NEW-N3b) writes BUILD_STOPPED for each stage 2 ticket whose step is "stop", through bifrost.red_marker.send_back (red and its BOARD_SET order at hour 5 only),
 with ts = the entry's `since` (the window start, a whole number: never the wall clock), so a second run is a duplicate and writes nothing. It is REFUSED unless the switch is a regular file a person made
-(exit_tick.open_regular: never blocks, no symlink). The writer targets the sqlite ledger file: its effect on the live KV is NOT CHECKED. The cron line never carries --apply.
+(exit_tick.open_regular: never blocks, no symlink). The cron line never carries --apply.
+Row 2136b: with --bundle-dir DIR a stop then (1) re-reads the KV row: engine stage must be exactly 2, else NOT CHECKED, nothing runs; (2) runs gate_fail_orders.plan_bundle's `git bundle create DIR/build-stop-<t>-<since>.bundle <branch>`
+(the entry's `branch`; absent or junk = NOT CHECKED); (3) only when that exited 0, back_move.run_kv(kvl, t, "1", apply=True) moves the row 2 -> 1 (guarded path, no direct KV write). The once-key <t>:BUILD_STOPPED:<since> is the file
+DIR/build-stop-<t>-<since>.done, made after (2) and (3) both succeeded: a rerun is "already written", a failed bundle or move may be retried. The sqlite event and the KV move are two writes: a failed second one is a
+NOT CHECKED line, exit 2, the event stays. Dry prints `would bundle:` and `would move:` lines. Not checked: that run_kv is the Dum-E identity, the live KV, a real bundle on a live branch.
 An entry that stops needs `since` (a whole number of seconds, 0 to 4102444800); without it the ticket is NOT CHECKED and stops nothing.
 Output, one result line per ticket (a stop adds its would write / written / already written line), then one summary line:
     ticket <t> movement count <n> last <m>          the count rose
@@ -30,6 +34,7 @@ LIMIT: not run against the live KV, GitHub, Dum-E or the tower crontab (NOT CHEC
 import argparse
 import os
 import sqlite3
+import subprocess
 import sys
 import time
 
@@ -38,7 +43,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 import exit_tick  # noqa: E402  (the one copy of open_regular, safe_line and _load)
 from exit_tick import safe_line  # noqa: E402
-from bifrost import db, kv_ledger, red_marker, sweep_readers  # noqa: E402
+from bifrost import back_move, db, gate_fail_orders, kv_ledger, red_marker, sweep_readers  # noqa: E402
 
 WRITER = None          # no writer is named: --apply writes nothing
 STAGE = 2
@@ -49,6 +54,59 @@ WRITER_NAME = "ledger-event"
 MAX_SINCE = 4102444800      # year 2100: a larger time is not a time
 MAX_HOUR = 100000           # a stop at a larger hour is not a build hour
 SUMMARY = "build-progress tickets=%s not_checked=%s"
+BUNDLE_TIMEOUT = 120
+CHECKOUT = os.path.abspath(os.path.join(HERE, ".."))
+
+
+def run_bundle(argv, repo=None):
+    """I/O. runs the `git bundle create` argv in the checkout -> its exit code; a missing git, a timeout or any OS error is 1 (never raises)."""
+    try:
+        return subprocess.run(argv, cwd=repo or CHECKOUT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=BUNDLE_TIMEOUT).returncode
+    except (OSError, subprocess.SubprocessError):
+        return 1
+
+
+def once_path(bundle_dir, t, since):
+    """PURE. the once-record of the stop <t>:BUILD_STOPPED:<since>: a file next to the bundle, made only after the bundle AND the KV move both went through."""
+    return os.path.join(bundle_dir, "build-stop-%s-%s.done" % (t, since))
+
+
+def plan_stop(t, ent, since, bundle_dir):
+    """PURE. -> the gate_fail_orders.plan_bundle plan {path, argv} of one stop. Raises ValueError (the caller says NOT CHECKED) for an absent or unreadable branch or no bundle dir."""
+    if not bundle_dir:
+        raise ValueError("a stop needs --bundle-dir, the folder of the bundle")
+    branch = ent.get("branch")
+    if not isinstance(branch, str) or not branch:
+        raise ValueError("a stop needs `branch`, the row branch to bundle")
+    try:
+        return gate_fail_orders.plan_bundle({"type": "BUILD_STOPPED", "ticket": t}, bundle_dir, branch, since)
+    except ValueError:
+        raise ValueError("the branch %r cannot be bundled (not a branch name)" % branch[:60])
+
+
+def move_row(t, plan, kv, runner, bundle_dir, since, out, repo=None):
+    """I/O, apply only. The KV row must be at engine stage 2 exactly (checked BEFORE anything runs); then the bundle runs; ONLY when it exited 0 the row moves 2 -> 1 through back_move.run_kv (the guarded path, never a direct write).
+    -> True when the row moved. Raises ValueError (the caller says NOT CHECKED) for anything else; nothing is recorded then, so a rerun retries."""
+    got = kv.get(t)
+    stage = kv_ledger.row_engine_stage(got[0] if got else None, t)[0]
+    if stage != STAGE:
+        raise ValueError("the KV row is at engine stage %r, not %d: nothing bundled, nothing moved" % (stage, STAGE))
+    try:
+        os.makedirs(bundle_dir, exist_ok=True)
+    except OSError as e:
+        raise ValueError("the bundle folder cannot be made (%s)" % type(e).__name__)
+    rc = runner(plan["argv"]) if runner else run_bundle(plan["argv"], repo)
+    if rc != 0:
+        raise ValueError("the bundle failed (exit %s): the row is not moved" % rc)
+    out("bundled: ticket %s %s" % (t, plan["path"]))
+    code, lines = back_move.run_kv(kv, t, "1", apply=True)
+    if code != 0:
+        raise ValueError("the KV move did not happen, the bundle is at %s: %s" % (plan["path"], " | ".join(str(x) for x in lines)))
+    for ln in lines:
+        out(ln)
+    with open(once_path(bundle_dir, t, since), "w") as f:
+        f.write("%s:BUILD_STOPPED:%s\n" % (t, since))
+    return True
 
 
 def live_reader():
@@ -108,22 +166,24 @@ def switch_ok(path):
         return False
 
 
-def main(argv=None, reader=None, out=print, clock=time.time):
+def main(argv=None, reader=None, out=print, clock=time.time, runner=None, kv_open=None):
     """a crash that is not one of the named cases is NOT CHECKED, exit 2: never a traceback; every printed line is escaped"""
     raw, out = out, (lambda x: raw(safe_line(x)))
     try:
-        return _main(argv, reader, out, clock)
+        return _main(argv, reader, out, clock, runner, kv_open)
     except Exception as e:      # noqa: BLE001
         out("NOT CHECKED: build_progress_tick crashed (%s), nothing more done" % type(e).__name__)
         out(SUMMARY % ("-", "-"))
         return 2
 
 
-def _main(argv, reader, out, clock):
+def _main(argv, reader, out, clock, runner=None, kv_open=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--results", required=True)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--db", help="the ledger file the BUILD_STOPPED is written to (with --apply and --switch)")
+    ap.add_argument("--bundle-dir", help="the folder of the git bundle of a stopped row (build-stop-<t>-<since>.bundle); a stop is NOT CHECKED without it")
+    ap.add_argument("--repo", default=None, help="the checkout the bundle is made in (default: this checkout)")
     ap.add_argument("--switch", help="the stop switch: a regular file a person makes; --apply is REFUSED without it")
     try:
         a = ap.parse_args(argv)
@@ -159,7 +219,7 @@ def _main(argv, reader, out, clock):
             raise ValueError("the results file must hold a json object")
     except (OSError, ValueError, RecursionError) as e:
         why = "results file not read (%s: %s)" % (type(e).__name__, e)
-    bad, con = 0, None
+    bad, con, kv = 0, None, None
     try:
         if a.apply and a.db and tickets:
             try:
@@ -184,14 +244,29 @@ def _main(argv, reader, out, clock):
                 tag = "ticket %s BUILD_STOPPED hour %s" % (t, ent["hour"])
                 if con is None:
                     out("would write: " + tag)
+                    try:
+                        plan = plan_stop(t, ent, since, a.bundle_dir)
+                    except ValueError as e:
+                        bad += 1
+                        out("ticket %s NOT CHECKED: %s" % (t, e))
+                        continue
+                    out("would bundle: ticket %s %s" % (t, plan["path"]))
+                    out("would move: ticket %s KV stage 2 -> 1 (back_move.run_kv, guarded)" % t)
                     continue
                 res = red_marker.send_back(con, t, ent["hour"], got, since, int(clock()))
                 if res["status"] == "rejected":
                     bad += 1
                     out("NOT CHECKED: ticket %s: the ledger refused BUILD_STOPPED (%s)" % (t, res.get("reason")))
-                else:
-                    out(("already written: " if res["status"] == "duplicate" else "written: ") + tag)
-            except (ValueError, TypeError) as e:
+                    continue
+                if a.bundle_dir and os.path.exists(once_path(a.bundle_dir, t, since)):
+                    out("already written: " + tag)      # the once-key <t>:BUILD_STOPPED:<since> is recorded: no second bundle, no second move
+                    continue
+                out(("already written: " if res["status"] == "duplicate" else "written: ") + tag)
+                plan = plan_stop(t, ent, since, a.bundle_dir)
+                if kv is None:
+                    kv = (kv_open or (lambda: kv_ledger.open_live(by=KV_USER)))()
+                move_row(t, plan, kv, runner, a.bundle_dir, since, out, a.repo)
+            except (ValueError, TypeError, kv_ledger.NotChecked) as e:
                 bad += 1
                 out("ticket %s NOT CHECKED: %s" % (t, e))
             except sqlite3.Error as e:
@@ -200,6 +275,11 @@ def _main(argv, reader, out, clock):
     finally:
         if con is not None:
             con.close()
+        if kv is not None:
+            try:
+                kv.close()
+            except Exception:      # noqa: BLE001
+                pass
     out(SUMMARY % (len(tickets), bad))
     return 2 if bad or rc else 0
 

@@ -1,0 +1,270 @@
+"""Row 2136b (G11): tools/build_progress_tick.py --apply, after red_marker.send_back answers accepted or duplicate for a stop, runs the bundle (gate_fail_orders.plan_bundle argv)
+and ONLY when it succeeded moves the KV row 2 -> 1 through back_move.run_kv (never a direct KV write). Fakes for the runner, the bundle command and the KV; a temp sqlite ledger; no network.
+Interface these tests pin: main(..., runner=fn(argv)->int, kv_open=fn()->kvl); the results entry carries `branch`; --bundle-dir DIR names the state folder;
+the tool calls back_move.run_kv(kvl, ticket, "1", apply=<bool>) as a module attribute. The once-key is <t>:BUILD_STOPPED:<since>. No test is skipped."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "engine"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import build_progress_tick  # noqa: E402
+from bifrost import back_move, db, ledger  # noqa: E402
+
+NAMED = ["tests/t.py::A", "tests/t.py::B", "tests/t.py::C", "tests/t.py::D"]
+ROWS = {"10": {"stage": 2, "stage_numbering": 2}}
+SINCE = 1_700_000_000
+NOW = 1_700_050_000
+
+
+def entry(hour=5, branch="team-x-10", since=SINCE):
+    e = {"named": NAMED, "results": {t: "pass" for t in NAMED[:3]}, "hour": hour, "history": [3], "since": since}
+    if branch is not None:
+        e["branch"] = branch
+    return e
+
+
+class Boom(Exception):
+    pass
+
+
+class FakeGuard:
+    def __getattr__(self, name):
+        def refuse(*a, **k):
+            raise Boom("guard write " + name)
+        return refuse
+
+
+class FakeKV:
+    """get/move are the only doors; put and every guard write raise."""
+    def __init__(self):
+        self.moves, self.closed = [], 0
+        self.guard = FakeGuard()
+        self.row = {"stage": 2, "stage_numbering": 2}
+
+    def get(self, t):
+        return (dict(self.row), 1) if self.row is not None else None
+
+    def move(self, *a, **k):
+        self.moves.append((a, k))
+
+    def put(self, *a, **k):
+        raise Boom("direct put")
+
+    def update(self, *a, **k):
+        raise Boom("direct update")
+
+    def close(self):
+        self.closed += 1
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = d.name
+        self.lines, self.ran, self.opened = [], [], []
+        self.dbpath = os.path.join(self.dir, "ledger.sqlite")
+        self.switch = os.path.join(self.dir, "stop.switch")
+        with open(self.switch, "w") as f:
+            f.write("on\n")
+        self.kv = FakeKV()
+        self.bundle_rc = 0
+        self.seed("10")
+
+    def seed(self, t):
+        con = db.migrate(db.connect(self.dbpath))
+        for i, (typ, ts, extra) in enumerate((("TICKET_CREATED", 1000, {}), ("READY_CHECK_PASSED", 1100, {"body_hash": "h0"}), ("BUILD_ENTRY_CHECKED", 1200, {"result": "pass"}))):
+            e = {"ticket": t, "source": "gh", "source_id": "%s-%d" % (t, i), "event": dict(type=typ, **extra), "actor": "builder-login", "role": "Builder", "ts": ts}
+            self.assertEqual(ledger.submit(con, e, writer="Builder")["status"], "accepted")
+        con.close()
+
+    def runner(self, argv):
+        self.ran.append(list(argv))
+        return self.bundle_rc
+
+    def kv_open(self):
+        self.opened.append(1)
+        return self.kv
+
+    def results(self, obj):
+        p = os.path.join(self.dir, "results.json")
+        with open(p, "w") as f:
+            json.dump(obj, f)
+        return p
+
+    def run_main(self, ent, extra=("--apply",), dbargs=True, runner=True, kv=True):
+        argv = ["--results", self.results({"10": ent}), "--bundle-dir", os.path.join(self.dir, "state")]
+        argv += list(extra)
+        if dbargs and "--apply" in extra:
+            argv += ["--db", self.dbpath, "--switch", self.switch]
+        kw = {}
+        if runner:
+            kw["runner"] = self.runner
+        if kv:
+            kw["kv_open"] = self.kv_open
+        return build_progress_tick.main(argv, reader=lambda: (ROWS, []), out=self.lines.append, clock=lambda: NOW, **kw)
+
+    def spy(self, code=0, lines=("applied 10: KV stage 2 -> 1",)):
+        return mock.patch.object(back_move, "run_kv", create=True, return_value=(code, list(lines)))
+
+    def text(self):
+        return "\n".join(self.lines)
+
+
+class BuildStoppedKvMove(Base):
+    def test_dry_prints_would_lines_and_writes_nothing(self):
+        with self.spy() as rk:
+            rc = self.run_main(entry(), extra=())
+        self.assertEqual(rc, 0, self.lines)
+        self.assertIn("would write: ticket 10 BUILD_STOPPED hour 5", self.lines)
+        self.assertTrue(any(l.startswith("would") and "bundle" in l for l in self.lines), self.lines)
+        self.assertTrue(any(l.startswith("would") and "KV" in l and "2" in l and "1" in l for l in self.lines), self.lines)
+        self.assertEqual((self.ran, self.kv.moves, rk.call_count, self.opened), ([], [], 0, []))
+        con = db.connect(self.dbpath)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM event_log WHERE kind = 'BUILD_STOPPED'").fetchone()[0], 0)
+        con.close()
+
+    def test_bundle_ok_then_run_kv_called_once(self):
+        with self.spy() as rk:
+            rc = self.run_main(entry())
+        self.assertEqual(rc, 0, self.lines)
+        self.assertEqual(len(self.ran), 1)
+        self.assertEqual(self.ran[0][:3], ["git", "bundle", "create"])
+        self.assertEqual(self.ran[0][-1], "team-x-10")
+        self.assertIn("build-stop-10-%d.bundle" % SINCE, self.ran[0][3])
+        self.assertEqual(rk.call_count, 1)
+        a, k = rk.call_args
+        self.assertIs(a[0], self.kv)
+        self.assertEqual(tuple(a[1:3]), ("10", "1"))
+        self.assertTrue(k.get("apply") is True or (len(a) > 3 and a[3] is True), rk.call_args)
+        self.assertIn("applied 10: KV stage 2 -> 1", self.text())
+
+    def test_bundle_fails_then_no_move_not_checked_rc2(self):
+        self.bundle_rc = 1
+        with self.spy() as rk:
+            rc = self.run_main(entry())
+        self.assertEqual(rc, 2, self.lines)
+        self.assertEqual(len(self.ran), 1)
+        self.assertEqual(rk.call_count, 0)
+        self.assertEqual(self.kv.moves, [])
+        self.assertTrue(any("NOT CHECKED" in l and "10" in l and "bundle" in l for l in self.lines), self.lines)
+
+    def test_branch_absent_or_unreadable_is_not_checked_no_move(self):
+        for ent_branch in (None, "", "bad..branch", "x.lock", 7, "has space"):
+            with self.subTest(branch=ent_branch):
+                self.lines.clear(), self.ran.clear()
+                with self.spy() as rk:
+                    rc = self.run_main(entry(branch=ent_branch), extra=("--apply",))
+                self.assertEqual(rc, 2, self.lines)
+                self.assertEqual((self.ran, rk.call_count, self.kv.moves), ([], 0, []))
+                self.assertTrue(any("NOT CHECKED" in l and "branch" in l for l in self.lines), self.lines)
+
+    def test_rerun_is_duplicate_no_second_move(self):
+        with self.spy() as rk:
+            self.assertEqual(self.run_main(entry()), 0, self.lines)
+            self.lines.clear()
+            rc = self.run_main(entry())
+        self.assertEqual(rc, 0, self.lines)
+        self.assertEqual((len(self.ran), rk.call_count), (1, 1))
+        self.assertTrue(any(l.startswith("already written: ticket 10 BUILD_STOPPED") for l in self.lines), self.lines)
+
+    def test_run_kv_refusal_is_not_checked(self):
+        for code, msg in ((1, "10: REFUSED by the guard: x (nothing written)"), (2, "10: NOT CHECKED: the write failed: Boom: y (nothing written)")):
+            with self.subTest(code=code):
+                self.lines.clear(), self.ran.clear()
+                os.remove(self.dbpath)
+                self.seed("10")
+                with self.spy(code, [msg]) as rk:
+                    rc = self.run_main(entry())
+                self.assertEqual(rc, 2, self.lines)
+                self.assertEqual(rk.call_count, 1)
+                self.assertTrue(any("NOT CHECKED" in l and "10" in l for l in self.lines), self.lines)
+                self.assertNotIn("applied", self.text())
+
+    def test_no_direct_kv_write(self):
+        # the real run_kv goes through kvl.move; a put or a guard write raises and would show as a crash line
+        rc = self.run_main(entry())
+        self.assertEqual(rc, 0, self.lines)
+        self.assertEqual(len(self.kv.moves), 1)
+        self.assertEqual(self.kv.moves[0][0][:2], ("10", "1"))
+        self.assertNotIn("crashed", self.text())
+        self.assertNotIn("Boom", self.text())
+
+    def test_engine_stage_must_be_exactly_2(self):
+        # the live row is read again at apply time: stage 3 (qa), 4 (ready_to_merge, rework), numbering 1, no row and a junk stage are NOT CHECKED, no bundle, no move
+        rows = {"stage 3 qa": {"stage": 3, "stage_numbering": 2, "sub_state": "qa"}, "stage 3 provisional": {"stage": 3, "stage_numbering": 2},
+                "stage 4 rtm": {"stage": 4, "stage_numbering": 2, "sub_state": "ready_to_merge"}, "stage 4R": {"stage": 4, "stage_numbering": 2, "sub_state": "rework"},
+                "stage 1": {"stage": 1, "stage_numbering": 2}, "numbering 1": {"stage": 2, "stage_numbering": 1}, "no numbering": {"stage": 2},
+                "junk stage": {"stage": "x", "stage_numbering": 2}, "no row": None}
+        for name, row in rows.items():
+            with self.subTest(row=name):
+                self.lines.clear(), self.ran.clear()
+                self.kv.row = row
+                os.remove(self.dbpath)
+                self.seed("10")
+                with self.spy() as rk:
+                    rc = self.run_main(entry())
+                self.assertEqual(rc, 2, self.lines)
+                self.assertEqual((self.ran, rk.call_count, self.kv.moves), ([], 0, []))
+                self.assertTrue(any("NOT CHECKED" in l and "10" in l for l in self.lines), self.lines)
+                self.assertNotIn("applied", self.text())
+
+    def test_failed_bundle_may_be_retried_a_done_stop_may_not(self):
+        self.bundle_rc = 1
+        with self.spy() as rk:
+            self.assertEqual(self.run_main(entry()), 2, self.lines)
+            self.bundle_rc = 0
+            self.lines.clear()
+            self.assertEqual(self.run_main(entry()), 0, self.lines)      # nothing was recorded by the failed run: the retry bundles and moves
+            self.assertEqual((len(self.ran), rk.call_count), (2, 1))
+            self.assertTrue(os.path.exists(os.path.join(self.dir, "state", "build-stop-10-%d.done" % SINCE)))
+
+    def test_no_bundle_dir_is_not_checked_no_move(self):
+        argv = ["--results", self.results({"10": entry()}), "--apply", "--db", self.dbpath, "--switch", self.switch]
+        with self.spy() as rk:
+            rc = build_progress_tick.main(argv, reader=lambda: (ROWS, []), out=self.lines.append, clock=lambda: NOW, runner=self.runner, kv_open=self.kv_open)
+        self.assertEqual(rc, 2, self.lines)
+        self.assertEqual((self.ran, rk.call_count), ([], 0))
+        self.assertTrue(any("NOT CHECKED" in l and "bundle-dir" in l for l in self.lines), self.lines)
+
+    def test_kv_not_reachable_is_not_checked_no_bundle(self):
+        from bifrost import kv_ledger
+
+        def down():
+            raise kv_ledger.NotChecked("NOT CHECKED: live KV not reachable: x")
+        with self.spy() as rk:
+            argv = ["--results", self.results({"10": entry()}), "--bundle-dir", os.path.join(self.dir, "state"), "--apply", "--db", self.dbpath, "--switch", self.switch]
+            rc = build_progress_tick.main(argv, reader=lambda: (ROWS, []), out=self.lines.append, clock=lambda: NOW, runner=self.runner, kv_open=down)
+        self.assertEqual((rc, self.ran, rk.call_count), (2, [], 0), self.lines)
+
+    def test_kill_switch_missing_nothing_runs(self):
+        os.remove(self.switch)
+        with self.spy() as rk:
+            rc = self.run_main(entry())
+        self.assertEqual((rc, self.ran, rk.call_count, self.opened), (2, [], 0, []), self.lines)
+
+    def test_without_apply_nothing_runs(self):
+        with self.spy() as rk:
+            self.run_main(entry(), extra=())
+        self.assertEqual((self.ran, rk.call_count, self.kv.moves, self.opened), ([], 0, [], []))
+
+    def test_hour_5_stop_only(self):
+        for hour in (0, 1, 4):
+            with self.subTest(hour=hour):
+                self.lines.clear()
+                with self.spy() as rk:
+                    self.run_main(entry(hour=hour))
+                self.assertEqual((self.ran, rk.call_count, self.kv.moves), ([], 0, []))
+        with self.spy() as rk:
+            self.run_main(entry(hour=5))
+        self.assertEqual((len(self.ran), rk.call_count), (1, 1))
+
+
+if __name__ == "__main__":
+    unittest.main()
