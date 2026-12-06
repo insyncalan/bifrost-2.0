@@ -32,7 +32,7 @@ SLASHPATH = r"(?<![\w./:\-])(\./)?((?:[\w.\-*?]+/)+[\w.\-*?]+\.\w+)(?::\d+(?:-\d
 PATHREF = re.compile(SLASHPATH)
 ROOTREF = re.compile(r"(?<![\w./:\-])()([\w\-]+\.(?:" + ROOT_EXT + r"))(?::\d+(?:-\d+)?)?(?![\w/])")      # a root file (CLAUDE.md) counts only inside backticks: bare names in prose are not paths (row 1415 pins that)
 TICKS = re.compile(r"`([^`\n]*)`")
-FILES_LINE = re.compile(r"(?i)^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?files(?: touched)?:?(?:\*\*)?:?[ \t]*(.*)$")
+FILES_HEAD = re.compile(r"(?i)^[ \t]*(?:[#>]+|[-*+]|[0-9]+[.)])?[ \t]*(?:\*\*|__|_)?(files(?:[ \t]+(?:changed|to[ \t]+edit|touched|edited))?|touches|touched[ \t]+files)(?:\*\*|__|_)?[ \t]*:(?:\*\*|__)?[ \t]*(.*)$")      # a Files-like header: the word, then a colon (no nested quantifier)
 NONE_WORDS = re.compile(r"(?i)^\W*(none|nothing|no|n/a|na|nobody|no one)\b")
 
 
@@ -50,14 +50,23 @@ def path_refs(line):
 
 
 def files_status(body):
-    """-> (paths, why). paths = touched_files(body) widened to the real forms (path_refs; the old FILE paths still count); why = None, or "not checked: ..." when a `Files:` line is there and no path can be read from it (never [] for that)."""
+    """-> (paths, why). paths = touched_files(body) widened to the real forms (path_refs; the old FILE paths still count); why = None, or "not checked: ..." when a Files-like header (`Files:`, `Files changed:`, `Files to edit:`, `Touches:` ...)
+    has no readable path on its line or in the lines under it up to the next blank line (never [] for that). A header with the path on the next line, such as `Files:` then `- `engine/x.py``, is read and is NOT a reason (Hawkeye, #1012).
+    LIMIT: `Files: a b/c.py` reads only b/c.py (a bare name without a slash or a known extension in backticks is no path)."""
     lines = body.split("\n")
     out = {m for ln in lines for m in FILE.findall(ln)} | {m for ln in lines for m in path_refs(ln)}
     drop = {m for ln in lines if NOT_EDITED.search(ln) for m in FILE.findall(ln) + path_refs(ln)}
     why = None
-    for ln in lines:
-        m = FILES_LINE.match(ln)
-        if m and ln.lstrip(" \t-*+").lower().startswith(("files", "**files")) and not path_refs(ln) and not FILE.findall(ln) and not NONE_WORDS.match(m.group(1).strip(" *:")):
+    for i, ln in enumerate(lines):
+        m = FILES_HEAD.match(ln)
+        if not m:
+            continue
+        block = [ln]
+        for nxt in lines[i + 1:i + 41]:
+            if not nxt.strip():
+                break
+            block.append(nxt)
+        if not any(path_refs(x) or FILE.findall(x) for x in block) and not NONE_WORDS.match(m.group(2).strip(" *:_")):
             why = NC + "a Files line is there but no path can be read from it (%r)" % ln.strip()[:60]
     return sorted(out - drop), why
 
@@ -74,7 +83,7 @@ def touched_files(body):
 TESTNAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)\s*$", re.I)
 NEW_TEST = re.compile(r"\(NEW\)\s*\|\s*test\s*:\s*([\w.\-]+(?:/[\w.\-]+)+\.\w+)", re.I)
 DEPS = re.compile(r"(?i)[ \t]*depends on:?[ \t]*(.+)")                    # matched on ONE line: the number is on the same line as the words
-DEPS_REAL = re.compile(r"(?i)[ \t]*(?:[-*+>][ \t]+)?(?:\*\*|__)?depends on:?(?:\*\*|__)?[ \t]*(.+)")      # row 2161: the real forms, used by depends_status only (depends_lines and DEPS are pinned by row 2090)
+DEPS_ANY = re.compile(r"(?i)depends[ \t_*-]*on")      # row 2161: ANY line that has the words (any prefix, any case, `Depends-on`, `_Depends on_`), used by depends_status only (depends_lines and DEPS are pinned by row 2090)
 
 
 def depends_lines(body):
@@ -83,15 +92,39 @@ def depends_lines(body):
 
 
 def depends_status(body):
-    """-> (numbers, why): the dependency numbers (as text, sorted) of every `Depends on` line in its real forms (a leading dash or star, bold, any case); why = None, or "not checked: ..." when such a line has no number and does not say none (the number on the next line is NOT read: row 2090 AP2 stays). [] only when the body has no such line or says none."""
+    """-> (numbers, why): the dependency numbers (as text, sorted) after `depends on` on every line that has the words (any prefix, any case: `- Depends on 9`, `**Depends on:** 9`, `1. depends on #9`, `Depends-on 9`); why = None, or "not checked: ..." when
+    such a line has no number after the words and does not say none: it FAILS CLOSED, never []. The number on the NEXT line is not read (row 2090 AP2 stays). [] only when no line has the words or it says none."""
     nums, why = set(), None
-    for m in [x.group(1) for ln in body.split("\n") for x in [DEPS_REAL.match(ln)] if x]:
-        found = re.findall(r"[0-9]+", m)
+    for ln in body.split("\n"):
+        w = DEPS_ANY.search(ln)
+        if not w:
+            continue
+        m = ln[w.end():]
+        found = re.findall(r"[0-9]+", m) if w.start() <= 24 else []      # numbers are read only when the words open the line (a prefix such as `- **`, `1.`, `Note:` is fine); prose that has the words later in a line gives no number, so it is NOT CHECKED, never junk numbers
         if found:
             nums.update(found)
-        elif not NONE_WORDS.match(m.strip(" *:_")):
-            why = NC + "a Depends on line is there but names no ticket number (%r)" % m.strip()[:60]
+        elif not NONE_WORDS.match(m.strip(" *:_)-")):
+            why = NC + "a Depends on line is there but names no ticket number (%r)" % ln.strip()[:60]
     return sorted(nums), why
+
+
+def busy_facts(pairs, bodies, t):
+    """PURE. pairs = [(ticket, stage)] of the tickets in stages 2-4; bodies = {ticket: text}. -> [{ticket, stage, files}] or "not checked: ..." (a body missing, or a Files-like header with no readable path: the clash check cannot be done, never a vacuous []; row 2161)."""
+    busy, miss, unread = [], [], []
+    for (o, st) in pairs:
+        if o == t:
+            continue
+        if isinstance(bodies.get(o), str):
+            paths, why = files_status(bodies[o])
+            if why:
+                unread.append("%s (%s)" % (o, why.replace(NC, "", 1)))
+            else:
+                busy.append({"ticket": o, "stage": st, "files": paths})
+        else:
+            miss.append(o)
+    if miss or unread:
+        return NC + "; ".join(([("no body for ticket(s) in stages 2-4: " + ", ".join(miss))] if miss else []) + (["files not readable for " + ", ".join(unread)] if unread else []))
+    return busy
 
 
 def isnc(v):
@@ -241,15 +274,7 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamp
     elif not isinstance(bodies, dict):
         f["busy"] = NC + why_bodies
     else:
-        busy, miss = [], []
-        for (o, st) in (kv_busy(kv, t) if kv is not None else con.execute("SELECT ticket, stage FROM ticket_state WHERE stage BETWEEN 2 AND 4 ORDER BY ticket").fetchall()):
-            if o == t:
-                continue
-            if isinstance(bodies.get(o), str):
-                busy.append({"ticket": o, "stage": st, "files": touched_files(bodies[o])})
-            else:
-                miss.append(o)
-        f["busy"] = NC + "no body for ticket(s) in stages 2-4: " + ", ".join(miss) if miss else busy
+        f["busy"] = busy_facts(kv_busy(kv, t) if kv is not None else con.execute("SELECT ticket, stage FROM ticket_state WHERE stage BETWEEN 2 AND 4 ORDER BY ticket").fetchall(), bodies, t)
     # board
     tk = board.get("tickets") if isinstance(board, dict) and isinstance(board.get("tickets"), dict) else None
     if board is None or tk is None:

@@ -240,7 +240,7 @@ def build(queue, cmap, src, checkouts):
             continue
         body = d["body"]
         bodies[t] = body
-        deps_ok = body_facts(t, body, deps, files, notes, rows, want_deps=t in queue)
+        body_facts(t, body, deps, files, notes, rows, want_deps=t in queue)
         if t not in queue:
             continue
         stamps[t] = stamp_of(body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)])

@@ -69,6 +69,42 @@ class Files(unittest.TestCase):
         self.assertEqual(files("Files: `a/b.py`")[0], ["a/b.py"])
 
 
+class ReadHardening(unittest.TestCase):      # Hawkeye's CHANGES on #1012: fail closed, no regression
+    def test_a_busy_ticket_with_an_unreadable_files_line_is_not_checked_not_empty(self):
+        for body in ("Files: Makefile", "Files: engine/", "Touches: the parser"):
+            got = ef.busy_facts([("7", 3)], {"7": body}, "1")
+            self.assertTrue(isinstance(got, str) and got.startswith("not checked: ") and "7" in got, (body, got))
+        self.assertEqual(ef.busy_facts([("7", 3)], {"7": "Files: `a/b.py`"}, "1"), [{"ticket": "7", "stage": 3, "files": ["a/b.py"]}])
+        self.assertEqual(ef.busy_facts([("1", 3), ("7", 3)], {"7": "x"}, "1"), [{"ticket": "7", "stage": 3, "files": []}])
+        self.assertTrue(ef.busy_facts([("7", 3)], {}, "1").startswith("not checked: no body"))
+
+    def test_a_files_header_with_the_path_on_the_next_line_is_read_and_no_reason(self):      # the regression against main
+        self.assertEqual(files("Files:\n- `engine/x.py`\n"), (["engine/x.py"], None))
+        self.assertEqual(files("## Files changed:\n* `CLAUDE.md`\n* a/b.py\n\ntext"), (["CLAUDE.md", "a/b.py"], None))
+        self.assertIsNotNone(files("Files:\n\n(text only)")[1])
+
+    def test_any_depends_on_line_without_a_number_is_not_checked(self):      # fails closed
+        for line in ("1. Depends on soon", "## Depends on", "Note: depends on the parser", "_Depends on_", "Depends-on", "  Depends   on  ", "- **Depends on:**", "Depends on: TBD"):
+            nums, why = deps(line)
+            self.assertTrue(why and why.startswith("not checked: "), line)
+        for line, want in (("1. depends on #9", ["9"]), ("Depends-on 9", ["9"]), ("_Depends on_ 4, 5", ["4", "5"]), ("Depends on: none", []), ("## Depends on: nothing", [])):
+            self.assertEqual(deps(line), (want, None), line)
+
+    def test_prose_with_the_words_later_in_a_line_is_not_checked_not_junk_numbers(self):
+        nums, why = deps("Hawkeye found that the whole pickup reads Depends on 9 and 2090 as [] when the line starts with a dash, see row 12")
+        self.assertEqual(nums, [])
+        self.assertTrue(why and why.startswith("not checked: "), why)
+
+    def test_files_like_headers_without_a_path_are_not_checked(self):
+        for line in ("Touches:", "Files changed:", "Files to edit: tbd", "- **Files:**", "### Touches: the parser"):
+            self.assertTrue(files(line)[1], line)
+        for line in ("Files changed: `a/b.py`", "Touches: `CLAUDE.md`", "Files: none", "The filesystem is fine", "Files are listed below"):
+            self.assertIsNone(files(line)[1], line)
+
+    def test_a_bare_name_next_to_a_path_is_a_limit_not_a_path(self):      # LIMIT stated in the PR body
+        self.assertEqual(files("Files: a b/c.py"), (["b/c.py"], None))
+
+
 class Consumers(unittest.TestCase):
     def test_a_not_checked_section_gives_the_row_no_entry_in_pickup_inputs(self):
         sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
