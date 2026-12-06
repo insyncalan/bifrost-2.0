@@ -62,6 +62,12 @@ class RunKvT10(unittest.TestCase):
         r = k.bucket.row("1")
         self.assertEqual((r["stage"], r["pr"], r["owner"]), (1, 7, "o"))
 
+    def test_the_guard_accepts_the_back_move_key_field(self):      # the guard is tower-ref/ledger_guard.py (the reference copy of the live tower, plus the two stage_numbering patches), not the live file
+        k = fk.kvl({"1": krow(2)})
+        self.assertIn("tower_ref_n2_", k.guard.__file__)
+        self.assertEqual(bm.run_kv(k, "1", "1", apply=True, event_id="e1")[0], 0)
+        self.assertEqual((k.bucket.updates, k.bucket.row("1")["back_move_key"]), (["1"], "1:2>1:e1"))
+
 
 if __name__ == "__main__":
     unittest.main()

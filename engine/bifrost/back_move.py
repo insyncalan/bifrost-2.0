@@ -12,7 +12,7 @@ takes body_hash = whole_body_hash(body), the sha256 hexdigest of the WHOLE store
 Each step is one ledger.submit: source "back-move" (backward rows) or "forward-move" (MERGED), source_id <ticket>:<STEP>:<ts>, so a repeat is a duplicate. A back step given --done-check TEXT writes it in its evidence too ({back_move, done_check}); without it the evidence is {back_move} as before.
 Default: a dry run on a COPY. --apply first replays the plan on a copy and writes only if the copy ends at the target.
   python3 -m bifrost.back_move --db ledger.sqlite --ts SECONDS --ticket ID --to 0|1|2|3|4|4R|5|6 [--done-check TEXT] [--bodies FILE [--skip-ready-lint]] [--apply]      (from engine/)
---kv: the stage move runs against a kv_ledger.KVLedger (run_kv(kvl, ticket, to, apply, done_check)); the CLI opens the live bucket (kv_ledger.open_live) and prints NOT CHECKED, exit 2, when it cannot be reached. Engine 3, 4, 4R: NOT CHECKED, nothing written.
+--kv: the stage move runs against a kv_ledger.KVLedger (run_kv(kvl, ticket, to, apply, done_check)); the CLI opens the live bucket (kv_ledger.open_live) and prints NOT CHECKED, exit 2, when it cannot be reached. To 1 only engine stage 2 moves: engine 0, 3, 4, 4R, 5, 6 are refused (exit 1), nothing written; the write carries the key back_move_key and if_rev.
 Exit: 0 done or nothing to do, 1 refused (no legal path, a step not accepted, or the copy does not end at the target), 2 bad input or not checked (no ticket, no db, no --done-check for a forward target, engine failure). Standard library only."""
 import argparse
 import hashlib
