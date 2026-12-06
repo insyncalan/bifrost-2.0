@@ -48,6 +48,8 @@ Run `mkdir -p LOGS` once by hand, then print the line with `python3 tools/build_
 
 The printed line does not carry `--write`; a person adds it when the first dry run reads right. The job is watched by the heartbeat key `build_results` (every 5 minutes).
 
+An entry of a branch-only row (no PR) also carries `"branch": "row-<ticket>"` (build_progress_tick --apply of #1002 reads it to bundle the branch); an entry of a row with a PR has no `branch` field. The readers (`build_progress_of`, `build_results_of`) ignore it.
+
 ## Exit codes
 
 0 = every entry made (or no ticket at stage 2). 2 = anything `NOT CHECKED`, a bad argument, an unreadable events, bodies, history or KV, or `REFUSED: <path> exists and is not a regular file` (an `--out` or `--history` that is a folder, FIFO or symlink, dry or not). Never a traceback: a crash is `NOT CHECKED: build_results crashed (<Class>), nothing more done`.

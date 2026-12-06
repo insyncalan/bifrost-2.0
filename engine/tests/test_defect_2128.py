@@ -31,6 +31,21 @@ class Defect2128(n3a.Base):
         self.assertTrue(lines[-1].startswith("build_results tickets=1 entries=1 not_checked=0 "), lines)
         self.assertEqual(list(self.made()), ["10"])
 
+    def test_a_branch_only_entry_carries_the_branch_field(self):
+        rc, lines = self.go(self.write_args())
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(self.made()["10"]["branch"], "row-10")
+        # the other consumers still judge the entry with the extra key
+        gather = sweep_tick.default_gather({"10": branch_row()}, [], build_results=self.made())
+        self.assertIsNotNone(gather("build_progress", "10"))
+
+    def test_a_pr_row_entry_has_no_branch_key(self):
+        row = {"stage": 2, "stage_numbering": 2, "pr": n3a.PR, "gh_state": {"head_sha": HEAD}}
+        self.junit(n3a.junit_text(GOOD))
+        rc, lines = self.go(self.write_args(), rows={"10": row})
+        self.assertEqual(rc, 0, lines)
+        self.assertNotIn("branch", self.made()["10"])
+
     def test_build_results_file_is_written(self):
         facts = os.path.join(self.dir, "not-yet", "facts")
         argv = self.write_args() + ["--runs", facts]

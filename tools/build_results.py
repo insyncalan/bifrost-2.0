@@ -170,8 +170,8 @@ def one_ticket(t, row, sweep, events, bodies, runs, now, head_reader=None):
         except Cannot as e:
             if not str(e).startswith("no junit.xml in the QA run folder"):
                 raise
-            return {"named": named, "results": {i: "missing" for i in named}, "hour": hour, "since": since}
-        return {"named": named, "results": results_of(root, named), "hour": hour, "since": since}
+            return {"named": named, "results": {i: "missing" for i in named}, "hour": hour, "since": since, "branch": ref}
+        return {"named": named, "results": results_of(root, named), "hour": hour, "since": since, "branch": ref}
     return {"named": named, "results": results_of(read_junit(runs, pr, head), named), "hour": hour, "since": since}
 
 def load_history(path):
