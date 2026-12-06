@@ -88,6 +88,47 @@ class GateResults(unittest.TestCase):
         self.assertEqual(k.r["gate_results"]["lint"], old["lint"])
         self.assertEqual(k.r["gate_results"]["branch_exists"]["result"], "pass")
 
+    def _run_skip(self, drow, rowkw, gw_stale=False):
+        k = Kvl(row(stage=1, **rowkw), stale=gw_stale)
+        real = pickup_path.kv_decide
+        pickup_path.kv_decide = lambda rows, tickets, head, pickup, data, *a, **kw: [drow]
+        try:
+            gw = lambda t, r: gr.write_gate_results(k, t, r, "pickup-path", "pickup-path", "why", apply=True, now=NOW)      # noqa: E731
+            out = pickup_path.kv_run({"5": k.r}, [], ["5"], HEAD, "q", {}, apply=True, client=lambda *a, **kw: self.fail("no order"), mover=None, gate_writer=gw)
+        finally:
+            pickup_path.kv_decide = real
+        return k, out
+
+    def test_a_failed_entry_check_leaves_its_reason_on_the_row(self):
+        chk = {"result": "fail", "failing": [{"check": "file_clash", "why": "same files as: 9"}]}
+        k, out = self._run_skip({"ticket": "5", "stage": 1, "action": "skip", "skipped": "entry check failed", "check": chk}, {})
+        got = k.r["gate_results"]
+        self.assertEqual((got["no_file_clash"]["result"], got["no_file_clash"]["basis"]), ("fail", "entry check: same files as: 9"))
+        self.assertEqual((got["lint"]["result"], got["review_stamp"]["result"]), ("pass", "pass"))
+        self.assertNotIn("branch_exists", got)
+        self.assertEqual(k.r["stage"], 1)
+
+    def test_a_passed_row_skipped_for_the_limit_is_not_written(self):
+        k, _ = self._run_skip({"ticket": "5", "stage": 1, "action": "skip", "skipped": "no free slot", "check": {"result": "pass", "failing": []}}, {})
+        self.assertEqual(k.calls, [])
+
+    def test_an_unread_check_stays_not_checked_never_pass(self):
+        chk = {"result": "fail", "failing": [{"check": "lint", "why": "not checked: no lint file"}]}
+        k, _ = self._run_skip({"ticket": "5", "stage": 1, "action": "skip", "skipped": "x", "check": chk}, {})
+        self.assertEqual(k.r["gate_results"]["lint"]["result"], "not_checked")
+
+    def test_stage_0_or_checkless_rows_are_never_written(self):
+        k, _ = self._run_skip({"ticket": "5", "stage": 0, "action": "skip", "skipped": "blocked"}, {})
+        self.assertEqual(k.calls, [])
+        k, _ = self._run_skip({"ticket": "5", "stage": 1, "action": "skip", "skipped": "held: x"}, {})
+        self.assertEqual(k.calls, [])
+
+    def test_a_stale_revision_writes_nothing_and_the_tick_goes_on(self):
+        chk = {"result": "fail", "failing": [{"check": "lint", "why": "bad"}]}
+        k, out = self._run_skip({"ticket": "5", "stage": 1, "action": "skip", "skipped": "x", "check": chk}, {}, gw_stale=True)
+        self.assertNotIn("gate_results", k.r)
+        self.assertIn("REFUSED", out["rows"][0]["gate_results_note"])
+
     def test_pr_cites_row_matches_the_whole_row_number(self):
         def cites(row_no, title):
             return gr.tick_results(row(row=row_no), facts(pr_title=title), NOW)["pr_cites_row"]["result"]

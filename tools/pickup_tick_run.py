@@ -5,17 +5,17 @@
     python3 tools/pickup_tick_run.py --print-cron --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--logs-dir DIR] [--plan FILE --digest-deadline TEXT [--sender MODULE:FUNC --outbox FILE]] [input files]
 
 One run: (1) lock DIR/pickup-tick.lock (a held lock = one line, exit 0, nothing started, no log line); (2) the stop file DIR/pickup-tick.stop: present = one line, a json line with mode "stopped", exit 0, nothing started, for a dry and a live run;
-(3) with --apply: a blank or missing --quote is "REFUSED: --apply needs --quote", and a log without 3 clean dry runs in a row is "REFUSED: --apply needs 3 clean dry runs in a row", both exit 2, nothing started, nothing logged;
+(3) with --apply: a blank or missing --quote is "REFUSED: --apply needs --quote", exit 2, nothing started, nothing logged. There is no dry-run count any more (row 2132, Alan 06-12 22:07 via Wanda: "No dry count of 3 any more"): a live run may be the first run. A row that passes is moved and a row that fails or is skipped is pushed back on its own with its reason; one failure never holds up the others (pickup_path does that per row);
 (4) the tickets are the json list of the --queue file (an unreadable or empty queue is NOT CHECKED, exit 2, nothing started); (5) ONE command, timeout 600 s:
     PYTHON CHECKOUT/tools/pickup_path.py TICKETS --kv --quote WORDS --repo CHECKOUT [--queue F] [--claims F] [--deps F] [--files F] [--bodies F] [--ready-hash F] [--stamps F] [--adds F] [--on-main F] [--open-prs F] [--apply]
 --apply is added only by the explicit --apply flag of this tool; the input files are only passed on (who builds them is another row). Every line pickup_path prints is printed unchanged; a call that raises, an exit code other than 0, 1, 2, or no output is "NOT CHECKED: pickup_path did not run (<reason>)", exit 2.
 (6) one run line:
     pickup-tick-run <ts Dubai> mode=<dry|live> tickets=<n> picked=<n> skipped=<n> exit=<code>
 tickets = len(rows) of the one json document pickup_path prints, picked = rows with action pick, skipped = rows with action skip; a count that cannot be read prints "-". (7) one json line in DIR/pickup-tick-runs.jsonl: {ts, mode dry|apply|stopped, rc, clean, tickets, picked, skipped}.
-clean = a dry run with exit 0 and no NOT CHECKED or REFUSED line. The log is what the 3-clean-dry-runs rule reads (the last 3 dry or apply lines must be clean dry lines; stopped lines are skipped).
+clean = a dry run with exit 0 and no NOT CHECKED or REFUSED line (no gate reads it; shadow_report reads the .out run lines, not this log).
 Exit = pickup_path's exit (0 all passed, 1 a ticket failed or was skipped, 2 not checked); 2 for anything else.
 --print-cron only PRINTS two lines (a comment with the one-time mkdir and the every-5-minutes crontab line); it installs and writes nothing, and the line never carries --apply (a live run is typed into the crontab by a person).
-Files: lock, log, queue and the stop file are lstat-checked and opened with O_NONBLOCK|O_NOFOLLOW plus S_ISREG on the fd (a link, FIFO or folder is refused: NOT CHECKED, exit 2, with a run line); a run log that cannot be written is "NOT CHECKED: run log <path> not written", exit 2; the gate reads the last LOG_READ_MAX bytes of the log; the cron line starts with "timeout -k 10 600".
+Files: lock, log, queue and the stop file are lstat-checked and opened with O_NONBLOCK|O_NOFOLLOW plus S_ISREG on the fd (a link, FIFO or folder is refused: NOT CHECKED, exit 2, with a run line); a run log that cannot be written is "NOT CHECKED: run log <path> not written", exit 2; the cron line starts with "timeout -k 10 600".
 (8) with --plan FILE (a json {entries, shortfall} pickup plan, made by another row): after the run line, ONE digest_send.send_digest call with that plan and --digest-deadline; dry unless --apply (0 sends, the messages are printed); with --apply a sender and con are handed in by the caller or by --sender MODULE:FUNC and --outbox FILE (read only with --apply and --plan; the module is imported only then; none: NOT CHECKED; the repo ships no sender). A plan that cannot be read, or a call that fails: "NOT CHECKED: digest not sent (<reason>)", nothing sent; the exit and the log line are the pickup run's. No --plan: no digest, no new line.
 (9) row 2123, the builder signal (needs the --claims input; without it nothing is done or printed): after the run line, ONE order to the claim owner of each row that the run moved to Build (a row with action pick and a `moved` that has applied true and to 2, written and read back; a noop or a failed move sends nothing). The owner is the one lead in the --claims file; no owner, or more than one, sends nothing and prints "NOT SENT: row N has no claim owner ...". The text is the one Jarvis approved on clark-plan #2123 (tools/builder_order.py order_text): "Jarvis (pickup): row <N> '<title>' is yours at stage 2 Build. Branch <branch> in <repo> exists at <sha8>. Ticket: <ticket link>. Build now: commit on the branch, open the PR 'Row <N>: ...' citing the row and Built by: <owner>, run ci_scan first, then tell Jarvis the PR number." Dry (no --apply): nothing is sent and one line "WOULD SEND to <owner>: <text>" is printed per row with action pick. With --apply the sender is handed in by the caller, else builder_order:tower_sender (or --order-sender MODULE:FUNC). A failed send is one "NOT CHECKED: builder order not sent for row N (<reason>)" line, nothing else changes (exit, run line and the next row are not touched). --titles FILE is an optional json {ticket: title} (not passed to pickup_path); a row without a title there reads "(no title in the inputs)".
 LIMIT: not run against the live KV (NOT CHECKED here); the tower python, crontab and timezone are NOT CHECKED; the tower send call of the builder order (tools/builder_order.py) is NOT CHECKED against the live tower."""
@@ -35,9 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CHECKOUT = os.path.dirname(HERE)
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 TIMEOUT = 600
-CLEAN_NEEDED = 3
 DEFAULT_ORDER_SENDER = "builder_order:tower_sender"      # tools/builder_order.py, the send call of the builder order (row 2123)
-LOG_READ_MAX = 1048576      # the clean-run gate reads at most this many bytes from the END of the log
 QUEUE_READ_MAX = 1048576
 CRON_TIMEOUT = "timeout -k 10 600"      # the cron line kills a stuck run: TERM at 600 s, KILL 10 s later
 SENDER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*")      # one module path, one name (used with fullmatch)
@@ -129,33 +127,6 @@ def cron_lines(a):
             "*/5 * * * * flock -n %s %s %s >> %s 2>&1" % (shlex.quote(lock), CRON_TIMEOUT, " ".join(shlex.quote(x) for x in cmd), shlex.quote(os.path.join(logs_dir(a), "pickup-tick.out")))]
 
 
-def read_log(path):
-    """-> the json lines of the log that are objects (from the last LOG_READ_MAX bytes); [] when it is not there.
-    Raises OSError (not a plain file, unreadable) or ValueError (not UTF-8): the caller says NOT CHECKED."""
-    try:
-        data, cut = read_tail(path, LOG_READ_MAX)
-    except FileNotFoundError:
-        return []
-    if cut:
-        data = data.partition(b"\n")[2]      # the first line is cut; drop it
-    out = []
-    for ln in data.decode("utf-8").splitlines():
-        try:
-            v = json.loads(ln)
-        except (ValueError, RecursionError):
-            continue
-        if isinstance(v, dict):
-            out.append(v)
-    return out
-
-
-def three_clean(path):
-    """-> True when the last 3 dry or apply lines are clean dry lines. Raises as read_log."""
-    runs = read_log(path)
-    last = [r for r in runs if r.get("mode") in ("dry", "apply")][-CLEAN_NEEDED:]
-    return len(last) == CLEAN_NEEDED and all(r.get("mode") == "dry" and r.get("rc") == 0 and r.get("clean") is True for r in last)
-
-
 def counts(text):
     """-> (tickets, picked, skipped) as text from the one json document of pickup_path; '-' where it cannot be read."""
     dec = json.JSONDecoder()
@@ -196,7 +167,7 @@ def main(argv=None, run=None, now=None, out=print, digest=None, sender=None, con
     ap.add_argument("--checkout", default=CHECKOUT, help="the checkout whose origin/main is the head and whose tools/ holds pickup_path.py")
     ap.add_argument("--python", default="python3")
     ap.add_argument("--quote", help="the pickup words and time as relayed")
-    ap.add_argument("--apply", action="store_true", help="the live run: --kv --apply (refused without a quote and 3 clean dry runs)")
+    ap.add_argument("--apply", action="store_true", help="the live run: --kv --apply (refused without a quote)")
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--logs-dir")
     ap.add_argument("--plan", help="a json file with the pickup plan {entries, shortfall}: the digest lines of it go to digest_send.send_digest once per run (dry unless --apply)")
@@ -440,13 +411,6 @@ def _run(a, run, now, out, hooks=(None, None, None, None)):
     if a.apply:
         if not (a.quote or "").strip():
             out("REFUSED: --apply needs --quote")
-            return 2
-        try:
-            enough = three_clean(os.path.join(sd, "pickup-tick-runs.jsonl"))
-        except (OSError, ValueError) as e:
-            return finish(a, now, 2, "NOT CHECKED: pickup_path did not run (run log not readable: %s)" % type(e).__name__, ("-", "-", "-"), out)
-        if not enough:
-            out("REFUSED: --apply needs 3 clean dry runs in a row")
             return 2
     text, c = "", ("-", "-", "-")
     try:

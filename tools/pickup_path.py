@@ -291,6 +291,22 @@ def leave_results(gate_writer, row, status, branch, repo):
         log.warning("gate results for %s: %s", row["ticket"], row["gate_results_note"])
 
 
+def leave_fail_results(gate_writer, row):
+    """A row that FAILED its entry check stays at stage 1: its reason goes on the KV row through the same gate_results writer (the three entry check gates only; no branch_exists, no move)."""
+    check = row.get("check")
+    if gate_writer is None or row.get("stage") != 1 or not isinstance(check, dict) or check.get("result") != "fail":
+        return
+    try:
+        results = gate_results.pickup_results(check)
+        results.pop("branch_exists", None)
+        res = gate_writer(row["ticket"], results)
+        if res and res.get("refused"):
+            row["gate_results_note"] = "; ".join(res.get("notes") or [])[:300]
+    except Exception as e:
+        row["gate_results_note"] = "NOT CHECKED: gate results not written: %s: %s" % (type(e).__name__, str(e)[:200])
+        log.warning("gate results for %s: %s", row["ticket"], row["gate_results_note"])
+
+
 def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, failed=(), controls=None, gate_writer=None):
     """The --kv path. mover(ticket, engine step, cmd, reason) does the one guarded move (default: KVLedger.move with apply=True); tests pass a recording one. rows = {ticket: row} as read; the decision is kv_decide (pure). apply False (default): nothing is written. apply True: for a ticket that passes the entry check, ONE guarded stage move 1 -> 2 (KVLedger.move, the one thing the
     sqlite mode records as events: PICKUP_REQUESTED + BUILD_ENTRY_CHECKED), then the branch order through `client` (as in the sqlite mode; None = NOT DONE). A ticket at stage 2 with an entry_head in its row
@@ -310,6 +326,8 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
     if apply:
         for row in out_rows:
             t, branch = row["ticket"], "row-%s" % row["ticket"]
+            if row["action"] == "skip":
+                leave_fail_results(gate_writer, row)
             if row["action"] not in ("pick", "resume"):
                 continue
             try:
