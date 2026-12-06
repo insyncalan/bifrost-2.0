@@ -45,7 +45,7 @@ class RepoAndSha(unittest.TestCase):
     def test_a_bifrost_row_orders_its_branch_in_bifrost_at_its_main_sha(self):
         f = Fake()
         out = run(["1"], f, kvdata=DATA)
-        self.assertEqual(f.log[0], ("order", "git.ref.create", "insyncalan/bifrost-2.0", "refs/heads/row-1", BIFROST_MAIN, "pickup:insyncalan/bifrost-2.0:row-1:" + "b" * 12))
+        self.assertEqual(f.log[0], ("order", "git.ref.create", "insyncalan/bifrost-2.0", "refs/heads/row-1", BIFROST_MAIN, pickup_path.request_key("insyncalan/bifrost-2.0", "row-1", BIFROST_MAIN)))
         self.assertEqual(out["rows"][0]["branch"], "row-1")
 
     def test_a_clark_row_orders_its_branch_at_clark_main(self):

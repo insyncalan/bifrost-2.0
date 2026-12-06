@@ -18,6 +18,7 @@ A stage-1 ticket that is NOT stopped is picked only when its claim lead (the one
 Exit: 0 every ticket passed, 1 a ticket failed or was skipped, 2 not checked: an input or the ledger could not be read, or the engine failed."""
 import argparse
 import datetime
+import hashlib
 import json
 import logging
 import os
@@ -370,6 +371,23 @@ def branch_target(ticket, row, head, data):
     return repo, sha
 
 
+KEY_BAD = re.compile(r"[^A-Za-z0-9\-_.:]")
+KEY_MAX = 120      # Dum-E: a request key is letters, digits and - _ . : only, at most 120 characters (dume_queue.validate)
+
+
+def request_key(repo, branch, sha):
+    """the Dum-E request key of one branch order: pickup:<repo>:<branch>:<sha12>. Every character outside letters, digits and - _ . : becomes _ (the repo
+    insyncalan/bifrost-2.0 holds a slash; clark-plan #2119); the clark repo `code` gives the old string unchanged. The same inputs give the same key; two repos
+    that differ only in a character that becomes _ stay apart through a short hash of the repo name; over 120 characters the repo part is cut and the hash kept."""
+    r = KEY_BAD.sub("_", repo)
+    tail = ":%s:%s" % (KEY_BAD.sub("_", branch), sha[:12])
+    if r != repo or len("pickup:" + r + tail) > KEY_MAX:
+        h = hashlib.sha256(repo.encode()).hexdigest()[:8]
+        room = KEY_MAX - len("pickup:") - len(tail) - len(h) - 1
+        r = r[:max(room, 0)] + "-" + h
+    return ("pickup:" + r + tail)[:KEY_MAX]
+
+
 def order_ref(client, branch, sha, repo):
     """the one git.ref.create order (None client = not wired). repo None = the client's default repo (the old path)."""
     if client is None:
@@ -377,7 +395,7 @@ def order_ref(client, branch, sha, repo):
     payload, key = {"ref": "refs/heads/" + branch, "sha": sha}, "pickup:%s:%s" % (branch, sha[:12])
     if repo is None:
         return client("git.ref.create", payload, key)
-    return client("git.ref.create", payload, "pickup:%s:%s:%s" % (repo, branch, sha[:12]), repo=repo)
+    return client("git.ref.create", payload, request_key(repo, branch, sha), repo=repo)
 
 
 def not_done(client, branch, res, repo, sha, resume):

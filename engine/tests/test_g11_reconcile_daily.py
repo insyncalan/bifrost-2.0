@@ -105,6 +105,13 @@ class ReadOnly(Base):
 
 
 class Mismatches(Base):
+    def test_an_empty_ledger_owner_is_no_owner_so_no_owner_mismatch(self):
+        rows = {"10": row(2, owner=""), "11": row(2, owner="Cap")}
+        facts = {"10": gh("open", None, None, "Stark"), "11": gh("open", None, None, "")}
+        brd = board(**{"10": "2 Build", "11": "2 Build"})
+        self.assertEqual(self.go(rows, brd, facts), 0)      # clark-plan #2115: '' on either side is not an owner drift
+        self.assertFalse([l for l in self.out if "owner" in l and "MISMATCH" in l])
+
     def test_each_mismatch_lists_row_field_ledger_and_github_value(self):
         rows = {"10": row(5, pr=7, owner="Cap"), "11": row(2, pr=8, owner="Cap"), "12": row(1, owner="Cap")}
         facts = {"10": gh("open", 7, "merged", "Cap"), "11": gh("open", 9, "open", "Cap"), "12": gh("open", None, None, "Stark")}
