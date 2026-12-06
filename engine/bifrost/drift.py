@@ -4,6 +4,7 @@ alerted, never lost; the ledger is never overwritten. A read that failed (None) 
 and reads no clock (the caller gives the day and the time). It sends no message: for each GitHub event it takes in it returns an alert target (ALERT_TO, the roles to tell) and Dum-E sends it.
 The board's Status and Release fields are compared. The ledger's release of a ticket is the tag in its last RELEASE_CHECK_PASSED / RELEASE_PUBLISHED event (key `evidence`, else `release`, else `tag`; NOT CHECKED which key the release check writes); a ticket not yet Released has none (None). A leading 'v' is dropped on both sides before the compare ('v1' = '1'). A release that cannot be read is listed under not_checked, never clean. Bad data never raises: a board entry or event that cannot be read, or a ticket in a stage the list does not know, is listed under "not_checked" and the run goes on (nothing is written for it)."""
 import json
+import re
 from pathlib import Path
 
 from . import ledger, regfile
@@ -38,6 +39,8 @@ def norm_release(x):
         return UNREAD
     x = x.strip()
     x = x[1:] if len(x) > 1 and x[0] in "vV" and x[1].isascii() and x[1].isdigit() else x
+    m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)*) Bifrost 2\.0", x)  # Alan 06-12: board option 'v1.6 Bifrost 2.0' is the ledger release '1.6'
+    x = m.group(1) if m else x
     return x or None
 
 

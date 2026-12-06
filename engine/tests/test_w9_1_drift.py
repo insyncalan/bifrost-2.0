@@ -77,6 +77,7 @@ class Drift(unittest.TestCase):
         out = drift.run_daily(self.con, {"T1": {"status": "6 Released", "release": "v1.2"}}, [], "2026-11-28", 5000)
         self.assertEqual((out["diffs"], self.orders()), ([], 0))
         self.assertEqual([drift.norm_release(x) for x in ("v1", "V2.0", "1", "version", " v3 ", "", None)], ["1", "2.0", "1", "version", "3", None, None])
+        self.assertEqual([drift.norm_release(x) for x in ("v1.6 Bifrost 2.0", "1.6 Bifrost 2.0", "v1.6 Bifrost 2.0 x", "Bifrost 2.0")], ["1.6", "1.6", "1.6 Bifrost 2.0 x", "Bifrost 2.0"])
 
     def test_release_that_cannot_be_read_is_not_checked_never_clean_and_never_raises(self):
         self.release("   ")      # a Released ticket whose release event carries no tag
