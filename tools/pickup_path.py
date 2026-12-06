@@ -47,7 +47,62 @@ def _load(inputs, key):
     if not p:
         return None
     with open(p, encoding="utf-8") as fh:
-        return json.load(fh)
+        try:
+            return json.load(fh)
+        except (RecursionError, MemoryError) as e:      # row 2164: a nested or huge file is NOT CHECKED (the callers print it, exit 2), never a traceback for every ticket
+            raise ValueError("not checked: input file %s (%s) is too deeply nested or too large (%s)" % (key, p, type(e).__name__))
+
+
+def _strs(v):
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def _deps_ok(v):
+    return isinstance(v, list) and all(isinstance(x, dict) and isinstance(x.get("ticket"), (str, int)) and not isinstance(x.get("ticket"), bool) for x in v)
+
+
+def _open_ok(v):
+    return isinstance(v, dict) and _strs(v.get("files")) and not isinstance(v.get("pr"), (list, dict, bool))
+
+
+# per-ticket inputs: key -> (the type test of one entry, the words for the NOT CHECKED line)
+SHAPES = {"claims": (_strs, "a list of owner names"), "deps": (_deps_ok, "a list of {ticket, merged}"), "files": (_strs, "a list of paths"), "bodies": (lambda v: isinstance(v, str), "text"),
+          "ready_hash": (lambda v: isinstance(v, str), "text"), "stamps": (lambda v: isinstance(v, str), "text"), "adds": (_strs, "a list of paths"), "repos": (lambda v: isinstance(v, str), "text")}
+
+
+def shape(data):
+    """Row 2164. PURE. -> (clean data, lines, open_unread). A whole input of the wrong type (queue, on_main, a map that is not a map) is None (unread); a wrong-type ENTRY of a per-ticket input is dropped, so the fact it feeds is
+    unread (None, 'not checked' in the entry check) for that ticket only. lines = one `NOT CHECKED: input X, ticket T: ...` per dropped entry or file. open_unread: the open-prs fact is present but not wholly readable (--apply moves nothing then)."""
+    clean, lines, open_unread = dict(data), [], False
+    for k, (ok, what) in SHAPES.items():
+        v = data.get(k)
+        if v is None:
+            continue
+        if not isinstance(v, dict):
+            clean[k] = None
+            lines.append("NOT CHECKED: input %s is not a map of ticket to %s: not read" % (k.replace("_", "-"), what))
+            continue
+        clean[k] = {t: e for t, e in v.items() if ok(e)}
+        lines += ["NOT CHECKED: input %s, ticket %s: not %s: not read" % (k.replace("_", "-"), t, what) for t, e in v.items() if not ok(e)]
+    q = data.get("queue")
+    if q is not None and not (isinstance(q, list) and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in q)):
+        clean["queue"] = None
+        lines.append("NOT CHECKED: input queue is not a list of tickets: not read")
+    om = data.get("on_main")
+    if om is not None and not _strs(om):
+        clean["on_main"] = None
+        lines.append("NOT CHECKED: input on-main is not a list of paths: not read")
+    op = data.get("open_prs")
+    if op is not None:
+        if not isinstance(op, dict):
+            clean["open_prs"], open_unread = None, True
+            lines.append("NOT CHECKED: input open-prs is not a map of row to {pr, files}: not read")
+        else:
+            clean["open_prs"] = {t: e for t, e in op.items() if _open_ok(e)}
+            bad = [t for t, e in op.items() if not _open_ok(e)]
+            open_unread = bool(bad)
+            lines += ["NOT CHECKED: input open-prs, row %s: not {pr, files} with a list of paths: not read" % t for t in bad]
+    return clean, lines, open_unread
 
 
 def _get(m, t):
@@ -235,6 +290,7 @@ def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stoppe
     """PURE (plain dicts in, plain dicts out; no store, no write): rows = {ticket: KV row dict}, data = the loaded input files. -> one result row per ticket in queue order
     (stage, facts, check, action pick/resume/skip, skipped, resumed, head, and the dry-run note when apply is False). A failed, skipped or not checked ticket never blocks the next; a not checked one stays in the queue walk of the tickets behind it (see _settled)."""
     out_rows, passed, npick = [], [], 0
+    data, shape_lines, open_unread = shape(data)      # row 2164: a wrong-type input is unread for its ticket, never an abort of the whole run
     for t in kv_plan.order(tickets, data.get("queue"), stopped):
         if held and t in held:      # a held row (controls live): skipped, no move, no order; it leaves the queue walk so the row behind it is not blocked
             out_rows.append({"ticket": t, "stage": kv_plan.row_stage(rows.get(t))[0], "action": "skip", "skipped": "held: " + held[t]})
@@ -243,6 +299,10 @@ def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stoppe
         row = one_kv(rows, t, head, pickup, data, tuple(passed), frozenset(str(x) for x in failed))
         if _settled(row):
             passed.append(t)
+        if shape_lines:
+            row["not_checked"] = list(row.get("not_checked") or []) + shape_lines
+        if open_unread and apply and row["action"] == "pick":      # row 2164 AP3: no move while the open-prs fact is unread
+            row["action"], row["skipped"] = "skip", "NOT CHECKED: the open-prs input is not wholly readable: the row is not moved"
         if row["action"] == "pick" and kv_plan.over_limit(npick, limit):
             row["action"], row["skipped"] = "skip", "not picked: no free slot (limit %s)" % limit
         elif row["action"] == "pick":
