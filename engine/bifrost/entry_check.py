@@ -62,7 +62,7 @@ def collect_queue_rows(queue, ticket, own, build, skip=lambda t: False):
 
 def entry_check(f, _queue_gate=True):
     """f: ticket, head (the main sha the branch is cut from), pickup {by: "Alan"|"Jarvis", quote, actor, time, pr?}, queue_top, depends_on [{ticket, merged}], files [paths],
-    busy [{ticket, stage, files}], open_pr_files (optional) {other row: {pr, files}}, claim {owners: [..]}, five_hash {now, ready}, lint {pass, codes}, stamp current|stale|none, tests [names], already_on_main [paths], work_on_main (optional) {prs: [{pr, state merged|open|closed|not checked, date}], done_check, split}.
+    busy [{ticket, stage, files}], open_pr_files (optional) {other row: {pr, files}}, claim {owners: [..]}, five_hash {now, ready}, lint {pass, codes}, stamp current|stale|none, tests [names], already_on_main [paths], work_on_main (optional) {open_branch_pr (a PR number or null), prs: [{pr, state merged|open|closed|not checked, date}], done_check, split}.
     -> {"result": "pass"|"fail", "reason": None|"blocked"|"clash", "failing": [{"check", "why"}], "skipped": [{"ticket", "failing"}], "head", "pr", "actor", "time"}: the last four echo the pickup, the same fields the exit
     check echoes; one that was not given is "not checked: ...", never invented. `pr` is "none yet" when the pickup says there is no PR (key present, value None)."""
     head, bad, skipped = f.get("head"), [], []
@@ -159,6 +159,8 @@ def entry_check(f, _queue_gate=True):
     if "work_on_main" in f:
         w = f["work_on_main"]
         prs = w.get("prs") if isinstance(w, dict) and isinstance(w.get("prs"), list) else None
+        if isinstance(w, dict) and isinstance(w.get("open_branch_pr"), int) and not isinstance(w.get("open_branch_pr"), bool):
+            no("work_on_main", "branch row-%s holds an open PR / the work is already a PR (#%s)" % (f.get("ticket"), w["open_branch_pr"]))
         if prs is None or not all(isinstance(x, dict) for x in prs):
             no("work_on_main", NC + "PR state of the cited PRs not read")
         elif [x for x in prs if x.get("state") == "not checked"]:

@@ -26,8 +26,8 @@ def facts(**more):
 
 
 class Src:
-    def __init__(self, docs, states):
-        self.docs, self.states, self.calls = docs, states, []
+    def __init__(self, docs, states, prs=(), complete=True):
+        self.docs, self.states, self.calls, self.prs, self.complete = docs, states, [], list(prs), complete
 
     def rows(self):
         return {t: {"stage": 1, "stage_numbering": 2} for t in self.docs}
@@ -42,7 +42,7 @@ class Src:
         return "absent", None
 
     def pr_list(self, repo):
-        return {"complete": True, "prs": []}
+        return {"complete": self.complete, "prs": list(self.prs)}
 
     def pr_diff(self, repo, n):
         return None
@@ -52,8 +52,8 @@ class Src:
         return self.states.get((repo, n))
 
 
-def entry(body, comments, states, title="Row 1456 thing"):
-    src = Src({"1456": {"title": title, "body": body, "comments": [{"body": c} for c in comments]}}, states)
+def entry(body, comments, states, title="Row 1456 thing", prs=(), complete=True):
+    src = Src({"1456": {"title": title, "body": body, "comments": [{"body": c} for c in comments]}}, states, prs, complete)
     out, notes = pi.build(["1456"], {}, src, {"bifrost": "/x", "clark": "/x"})
     return out["merged-prs"]["1456"], notes, src
 
@@ -66,7 +66,7 @@ class AlreadyMerged(unittest.TestCase):
     def test_a_row_with_a_merged_pr_is_skipped_with_the_reason(self):
         ent, notes, src = entry("Done in %s2655 and %s2656 (see #99 and PR #5).\n" % (U, U) + FIVE % "none", [],
                                 {("code", 2655): {"state": "merged", "merged_at": "2026-11-30T08:22:00Z", "head": "row-1456", "title": "x"}, ("code", 2656): {"state": "merged", "merged_at": "2026-11-30T11:12:00Z", "head": "b", "title": "Row 1456: it"}})
-        self.assertEqual(ent, {"prs": [{"pr": 2655, "repo": "code", "state": "merged", "date": "2026-11-30"}, {"pr": 2656, "repo": "code", "state": "merged", "date": "2026-11-30"}], "done_check": False, "split": False})
+        self.assertEqual(ent, {"prs": [{"pr": 2655, "repo": "code", "state": "merged", "date": "2026-11-30"}, {"pr": 2656, "repo": "code", "state": "merged", "date": "2026-11-30"}], "done_check": False, "split": False, "open_branch_pr": None})
         self.assertEqual(src.calls, [("code", 2655), ("code", 2656)])      # a bare #N or `PR N` is not a PR
         got = e.entry_check(facts(work_on_main=ent))
         self.assertEqual((got["result"], got["reason"]), ("fail", "blocked"))
@@ -130,6 +130,25 @@ class AlreadyMerged(unittest.TestCase):
             self.assertFalse(ent["done_check"], line)
         ent, _n, _s = entry("None.\n" + FIVE % "none", ["APPROVE-DONECHECK 1456 by Romanoff"], {})
         self.assertTrue(ent["done_check"])
+
+    def test_an_open_pr_with_head_row_n_skips_the_row_instead_of_a_ref_conflict(self):      # Jarvis 21:12: seen live for row 2121 (branch row-2121 holds Cap's open PR)
+        pr = {"number": 987, "title": "Row 1456: it", "head": {"ref": "row-1456"}, "files": ["a.py"]}
+        ent, _n, _s = entry("None.\n" + FIVE % "none", [], {}, prs=[pr])
+        self.assertEqual(ent["open_branch_pr"], 987)
+        got = e.entry_check(facts(work_on_main=ent))
+        self.assertEqual((got["result"], got["reason"]), ("fail", "blocked"))
+        self.assertEqual(reason(got), ["branch row-1456 holds an open PR / the work is already a PR (#987)"])
+        ent, _n, _s = entry("None.\n" + FIVE % "3 parts", [], {}, prs=[pr])      # a split row too: the branch would conflict anyway
+        self.assertEqual(reason(e.entry_check(facts(work_on_main=ent))), ["branch row-1456 holds an open PR / the work is already a PR (#987)"])
+
+    def test_no_open_pr_on_branch_row_n_is_unchanged(self):
+        for prs in ([], [{"number": 5, "title": "Row 1456: it", "head": {"ref": "fix-x"}, "files": []}], [{"number": 6, "title": "x", "head": {"ref": "row-1457"}, "files": []}]):
+            ent, _n, _s = entry("None.\n" + FIVE % "none", [], {}, prs=prs)
+            self.assertIsNone(ent["open_branch_pr"], prs)
+            self.assertEqual(e.entry_check(facts(work_on_main=ent))["result"], "pass")
+        ent, _n, _s = entry("None.\n" + FIVE % "none", [], {}, prs=[{"number": 7, "head": {"ref": "row-1456"}, "files": []}], complete=False)
+        self.assertNotIn("open_branch_pr", ent)      # the open PR list was not read whole: no key, the check is not run (NOT CHECKED stays in the notes)
+        self.assertEqual(e.entry_check(facts(work_on_main=ent))["result"], "pass")
 
 
 if __name__ == "__main__":

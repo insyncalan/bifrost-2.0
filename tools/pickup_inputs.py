@@ -14,7 +14,7 @@ Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.
   repos     {ticket: Dum-E repo name} for each queued ticket ("insyncalan/bifrost-2.0" for a Bifrost title, "code" = clark otherwise; clark-plan #2117)
   heads     {repo: full 40-hex sha of origin/main in that repo's checkout} (the base of the branch order); a repo whose sha is not read is NOT CHECKED and has no entry
   merged-prs {ticket: {"prs": [{"pr", "repo", "state": merged|open|closed|not checked, "date"}], "done_check", "split"}} for each queued ticket (clark-plan #2125): the PRs the issue (body and comments) cites, read with Dum-E pr.get;
-            cited = a pull URL https://github.com/<owner>/<repo>/pull/N only (insyncalan/clark = "code", insyncalan/bifrost-2.0; other repos ignored; no bare `PR N` / `#N` text: the repo would be a guess); counted = only a cited PR whose head branch is row-<ticket> or whose title says `Row <ticket>` / `clark-plan #<ticket>` (pr.get), else it is only mentioned.
+            cited = a pull URL https://github.com/<owner>/<repo>/pull/N only (insyncalan/clark = "code", insyncalan/bifrost-2.0; other repos ignored; no bare `PR N` / `#N` text: the repo would be a guess); counted = only a cited PR whose head branch is row-<ticket> or whose title says `Row <ticket>` / `clark-plan #<ticket>` (pr.get), else it is only mentioned. open_branch_pr = the number of an open PR whose head branch is row-<ticket> (from pr.list; key only when the whole open PR list was read), else null.
             done_check = a comment line `APPROVE-DONECHECK ...` that names the ticket id, or `DONE-CHECK <ticket> ... COMPLETE`; split = the Five items `Split:` line names parts (not `none`). A PR state not read: state "not checked" and one NOT CHECKED line.
   open-prs  {row: {"pr": N, "files": [paths]}}   open pull requests whose title says `row N` or `clark-plan #N` (or whose branch is row-N), with the files of each (Dum-E pr.list, then pr.diff per PR)
 No call to gh. Reads: the KV (rows), the Dum-E store (bodies), Dum-E pr.list / pr.diff (open PRs), `git` on origin/main in the checkout of the ticket's repo (bifrost-2.0 for a title that says
@@ -187,8 +187,9 @@ def pr_row_of(p):
     return m.group(1) if m else None
 
 
-def open_prs(src, notes):
-    """-> {row: {"pr", "files"}} for the open PRs of both repos, or None (one NOT CHECKED line in notes) when any read is partial."""
+def open_prs(src, notes, branch_prs=None):
+    """-> {row: {"pr", "files"}} for the open PRs of both repos, or None (one NOT CHECKED line in notes) when any read is partial.
+    branch_prs (a dict, clark-plan #2125): filled with {row: PR number} for each open PR whose head branch is exactly row-<row> (the highest PR number when two)."""
     out = {}
     for repo in (CLARK_REPO, BIFROST_REPO):
         pl = src.pr_list(repo)
@@ -196,6 +197,12 @@ def open_prs(src, notes):
             notes.append("NOT CHECKED: open PRs of %s were not read completely (pr.list): open-prs.json not written" % repo)
             return None
         for p in pl["prs"]:
+            if isinstance(p, dict) and isinstance(branch_prs, dict):
+                hd = p.get("head")
+                ref = hd.get("ref") if isinstance(hd, dict) else (p.get("head_ref") or p.get("branch"))
+                bm = BRANCH_ROW.match(ref) if isinstance(ref, str) else None
+                if bm and isinstance(p.get("number"), int):
+                    branch_prs[bm.group(1)] = max(branch_prs.get(bm.group(1)) or 0, p["number"])
             row = pr_row_of(p) if isinstance(p, dict) else None
             if row is None:
                 continue
@@ -308,7 +315,11 @@ def build(queue, cmap, src, checkouts):
             continue
         adds[t] = a
         om |= o
-    prs = open_prs(src, notes)
+    bprs = {}
+    prs = open_prs(src, notes, bprs)
+    if prs is not None:      # the open PR list was read whole: a ticket whose branch row-N is the head of an open PR says so (clark-plan #2125); not read: no key, the check is not run
+        for t in merged:
+            merged[t]["open_branch_pr"] = bprs.get(t)
     out = {"claims": claims, "deps": deps, "files": files, "bodies": bodies, "stamps": stamps, "adds": adds, "on-main": sorted(om), "repos": repos, "heads": heads, "merged-prs": merged}
     if prs is not None:
         out["open-prs"] = prs
