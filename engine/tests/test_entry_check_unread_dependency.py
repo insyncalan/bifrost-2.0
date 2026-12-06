@@ -84,7 +84,7 @@ class Kv(unittest.TestCase):
                 json.dump(v, open(inputs[k], "w"))
         calls = []
 
-        def mover(t, step, cmd, reason):
+        def mover(t, step, cmd, reason, fields=None):
             calls.append(t)
             return {"frm": 1, "to": 2, "applied": True, "rev": 1}
         out = pickup_path.kv_run(r, [], tickets, HEAD, "go", inputs, apply=True, mover=mover, failed=failed)

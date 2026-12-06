@@ -30,17 +30,21 @@ The env `BIFROST_SWEEP_OFF=1` is the same switch.
 
 ## Install (by hand; the tool installs nothing)
 
-    python3 tools/sweep_tick.py --print-cron --state-dir STATE [--events FILE] [--python PATH] [--checkout DIR] [--logs-dir DIR]
+    python3 tools/sweep_tick.py --print-cron --state-dir STATE [--events FILE] [--cut FILE] [--repo DIR] [--python PATH] [--checkout DIR] [--logs-dir DIR]
 
 It prints two lines and writes nothing: a comment with `mkdir -p LOGS` (run it once) and the hourly line:
 
     17 * * * * flock -n STATE/sweep-tick.cron.lock python3 CHECKOUT/tools/sweep_tick.py --state-dir STATE --events STATE/sweep-events.json >> LOGS/sweep-tick.out 2>&1
 
+With `--cut FILE --repo DIR` the line carries both after `--events` (the stage 5 cut reader, row 2135):
+
+    17 * * * * flock -n STATE/sweep-tick.cron.lock python3 CHECKOUT/tools/sweep_tick.py --state-dir STATE --events STATE/sweep-events.json --cut CUT.json --repo REPO >> LOGS/sweep-tick.out 2>&1
+
 The line carries `--events` (default `STATE/sweep-events.json`, made by whoever has the events) and never `--apply` or `--state`. Minute 17 is off the feed's minutes (3, 8, 13) and the merge tick's (7). The tower crontab, python and timezone are NOT CHECKED here. If the tower already has a job that does the same hourly sweep, the two lines must never both run.
 
 ## Build and QA readers (row 2015)
 
-`--build-results FILE` (default `STATE/build-results.json`): the named-test results of the Build tickets, the file `tools/build_progress_tick.py` reads (`{"<ticket>": {"named": [...], "results": {...}, "hour": n, "history": [...]}}`), read once per run, regular file only, at most 8 MiB. Who makes it is NOT CHECKED (another row). A missing file, a bad file or a ticket with no entry leaves the Build rungs NOT CHECKED. The cron line carries `--build-results` only when you give it.
+`--build-results FILE` (default `STATE/build-results.json`): the named-test results of the Build tickets, the file `tools/build_progress_tick.py` reads (`{"<ticket>": {"named": [...], "results": {...}, "hour": n, "history": [...]}}`), read once per run, regular file only, at most 8 MiB. It is made by `tools/build_results.py` (row N3a, `docs/build-results-install.md`) from the stage clock events, the ticket bodies and the junit.xml of the QA run folder; the file is written only with `--write`, typed by a person, and its cron line has no `--write`. A missing file, a bad file or a ticket with no entry leaves the Build rungs NOT CHECKED. The cron line carries `--build-results` only when you give it.
 
 - Build: the rungs at hours 0, 2 and 4 pass when the ticket has an entry; hour 5 (`movement`) is a fail when the count did not rise and no verdict at a baseline.
 - QA: the head is `gh_state.head_sha` of the row and the results are the newest line of each check in the row field `qa` on that head. Hours 2 and 3 are a fail when `test_honesty`, `scope` or `ci` has no result (or `not checked`); when all three have one there is no verdict, because whether `read` or `by_eye` is also owed is not on the row (NOT CHECKED). A ticket whose `qa` field is not written yet (no `qa_tick --apply`) reads as no results, so hours 2 and 3 fail. Whether live rows carry `gh_state.head_sha` is NOT CHECKED.

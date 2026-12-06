@@ -253,6 +253,21 @@ class Cron(Base):
         sweep_tick.main(["--print-cron", "--state-dir", "/s", "--checkout", "/c", "--events", "/e/ev.json"], out=self.lines.append)
         self.assertIn("--state-dir /s --events /e/ev.json >> ", self.lines[1])
 
+    def test_print_cron_carries_cut_and_repo_only_when_given(self):
+        head = "17 * * * * flock -n /s/sweep-tick.cron.lock python3 /c/tools/sweep_tick.py --state-dir /s --events /s/sweep-events.json"
+        tail = " >> /s/logs/sweep-tick.out 2>&1"
+        base = ["--print-cron", "--state-dir", "/s", "--checkout", "/c"]
+        sweep_tick.main(base + ["--cut", "/s/cut.json", "--repo", "/r"], out=self.lines.append)
+        self.assertEqual(self.lines[1], head + " --cut /s/cut.json --repo /r" + tail)
+        self.lines.clear()
+        sweep_tick.main(base + ["--cut", "/s/cut.json"], out=self.lines.append)
+        self.assertEqual(self.lines[1], head + " --cut /s/cut.json" + tail)
+        self.lines.clear()
+        sweep_tick.main(base, out=self.lines.append)
+        self.assertEqual(self.lines[1], head + tail)
+        self.assertNotIn("--cut", self.lines[1])
+        self.assertNotIn("--repo", self.lines[1])
+
 
 class Skip(Base):
     def test_a_raising_gather_skips_that_ticket_not_the_run(self):

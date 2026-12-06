@@ -190,7 +190,7 @@ class Apply(unittest.TestCase):
         self.client = lambda op, payload, key, repo=None: {"status": "done"}      # #2117: the branch is ordered first; a pick is moved only after an order answered done/noop
 
     def mover(self, fail=()):
-        def mv(t, step, cmd, reason):
+        def mv(t, step, cmd, reason, fields=None):
             self.calls.append((t, step, cmd, reason))
             if t in fail:
                 raise fail[t]
@@ -233,6 +233,39 @@ class Apply(unittest.TestCase):
         self.assertTrue(by["2"]["skipped"].startswith("REFUSED"))
         self.assertIn("moved", by["3"])
         self.assertEqual(pickup_path.kv_exit(out), 2)
+
+    def test_row_2132_eight_pass_one_fails_the_eight_move_and_the_one_stays_at_stage_1_with_its_reason(self):
+        tickets = [str(i) for i in range(1, 10)]
+        self.r = {t: {"stage": 1, "stage_numbering": 2, "ready_hash": "h"} for t in tickets}
+        real = pickup_path.kv_decide
+
+        def decide(rows, tk, head, pickup, data, apply=False, limit=None, stopped=(), failed=()):
+            return [{"ticket": t, "stage": 1, "action": "skip", "skipped": "file_clash: a.py", "check": {"result": "fail"}} if t == "5"
+                    else {"ticket": t, "stage": 1, "action": "pick", "check": {"result": "pass"}} for t in tk]
+        pickup_path.kv_decide = decide
+        try:
+            out = pickup_path.kv_run(self.r, [], tickets, HEAD_SHA, QUOTE, {}, apply=True, mover=self.mover(), client=self.client)
+        finally:
+            pickup_path.kv_decide = real
+        self.assertEqual([c[0] for c in self.calls], [t for t in tickets if t != "5"])      # 8 moves, none for 5
+        by = {r["ticket"]: r for r in out["rows"]}
+        self.assertEqual(sum("moved" in r for r in out["rows"]), 8)
+        self.assertNotIn("moved", by["5"])
+        self.assertEqual((by["5"]["stage"], by["5"]["action"], by["5"]["skipped"]), (1, "skip", "file_clash: a.py"))
+        self.assertEqual(out["skipped"], ["skipped 5: file_clash: a.py"])      # the reason is in the report (and the pickup_path log)
+        self.assertEqual(pickup_path.kv_exit(out), 1)      # some rows passed: rc 1, not 2
+
+    def test_row_2132_a_stage_0_or_blocked_row_never_moves(self):
+        r = {"0": {"stage": 0, "stage_numbering": 2}, "3": {"stage": 3, "stage_numbering": 2}, "1": {"stage": 1, "stage_numbering": 2, "ready_hash": "h"},
+             "2": {"stage": 1, "stage_numbering": 2, "ready_hash": "h", "stopped": {"at": 1, "reason": "x", "by": "y"}}}
+        out = pickup_path.kv_run(r, [], ["0", "3", "1", "2"], HEAD_SHA, QUOTE, {}, apply=True, mover=self.mover(), client=self.client)
+        by = {x["ticket"]: x for x in out["rows"]}
+        for t in ("0", "3", "2"):
+            self.assertNotIn("moved", by[t], t)
+            self.assertEqual(by[t]["action"], "skip", t)
+        self.assertNotIn("0", [c[0] for c in self.calls])
+        self.assertNotIn("3", [c[0] for c in self.calls])
+        self.assertNotIn("2", [c[0] for c in self.calls])
 
     def test_exit_is_2_when_every_row_was_skipped_and_when_a_read_failed(self):
         self.assertEqual(pickup_path.kv_exit({"rows": [{"action": "skip", "skipped": "x", "check": {"result": "fail"}}]}), 2)
