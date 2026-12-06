@@ -50,6 +50,22 @@ def path_refs(line):
     return out
 
 
+LEFT_SKIP = {"and", "or", "also", "plus", "etc", "none", "nothing", "na", "n/a"}
+
+
+def _leftover(text):
+    """True when a Files value names a bare word or dot-name (`Makefile`, `x.py`) beside a path that was read: the word is dropped, so the line is NOT CHECKED (Hawkeye M1)."""
+    rest = TICKS.sub(lambda t: " " + t.group(1) + " ", text)
+    rest = re.sub(r"\([^()]*\)", " ", rest)      # a parenthetical such as (new) is a remark
+    rest = PATHREF.sub(" ", rest)
+    rest = ROOTREF.sub(" ", rest)
+    for item in re.split(r"[,;&+]|\band\b|\bor\b", rest):
+        w = item.strip(" \t*_:()\"'.`")
+        if w and w.lower() not in LEFT_SKIP and re.fullmatch(r"[\w.\-]+", w):
+            return True
+    return False
+
+
 def files_status(body):
     """-> (paths, why). paths = touched_files(body) widened to the real forms (path_refs; the old FILE paths still count); why = None, or "not checked: ..." when a Files-like header (`Files:`, `Files changed:`, `Files to edit:`, `Touches:` ...)
     has no readable path on its line or in the lines under it up to the next blank line (never [] for that). A header with the path on the next line, such as `Files:` then `- `engine/x.py``, is read and is NOT a reason (Hawkeye, #1012).
@@ -66,7 +82,7 @@ def files_status(body):
         got = lambda x: bool(path_refs(x) or FILE.findall(x))      # noqa: E731
         bad = None      # PER LINE: every Files value that gives no path stays NOT CHECKED, even when another line gives one (Hawkeye M1-M4)
         if val:
-            if not got(ln) and not NONE_WORDS.match(val):
+            if (not got(ln) and not NONE_WORDS.match(val)) or (got(ln) and _leftover(val)):
                 bad = ln
         else:
             items = []
@@ -78,7 +94,7 @@ def files_status(body):
             if not items:
                 bad = ln
             elif bullets:
-                bad = next((x for x in bullets if not got(x) and not NONE_WORDS.match(BULLET.sub("", x, 1).strip(" *:_"))), None)
+                bad = next((x for x in bullets if (not got(x) and not NONE_WORDS.match(BULLET.sub("", x, 1).strip(" *:_"))) or (got(x) and _leftover(BULLET.sub("", x, 1)))), None)
             elif not any(got(x) for x in items) and not NONE_WORDS.match(items[0].strip(" *:_")):
                 bad = ln
         if bad is not None:
@@ -98,7 +114,7 @@ def touched_files(body):
 TESTNAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)\s*$", re.I)
 NEW_TEST = re.compile(r"\(NEW\)\s*\|\s*test\s*:\s*([\w.\-]+(?:/[\w.\-]+)+\.\w+)", re.I)
 DEPS = re.compile(r"(?i)[ \t]*depends on:?[ \t]*(.+)")                    # matched on ONE line: the number is on the same line as the words
-DEPNUMS = re.compile(r"[ \t:*_)]*#?[0-9]+(?:(?:[ \t,;&+]|and)+#?[0-9]+)*")
+DEPNUMS = re.compile(r"[ \t:*_)]*#?[^\sA-Za-z,;&+]+(?:(?:[ \t,;&+]|and)+#?[^\sA-Za-z,;&+]+)*")      # the items straight after the words: no ASCII letter starts an item, so `the weather in 2026` is no list; a non-ASCII digit item (`#\uff17`, `\u0669`) is skipped, the ASCII numbers on the line are read (row 2089 pin)
 DEPS_ANY = re.compile(r"(?i)depends[ \t_*-]*on")      # row 2161: ANY line that has the words (any prefix, any case, `Depends-on`, `_Depends on_`), used by depends_status only (depends_lines and DEPS are pinned by row 2090)
 
 
