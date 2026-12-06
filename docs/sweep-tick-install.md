@@ -30,11 +30,15 @@ The env `BIFROST_SWEEP_OFF=1` is the same switch.
 
 ## Install (by hand; the tool installs nothing)
 
-    python3 tools/sweep_tick.py --print-cron --state-dir STATE [--events FILE] [--python PATH] [--checkout DIR] [--logs-dir DIR]
+    python3 tools/sweep_tick.py --print-cron --state-dir STATE [--events FILE] [--cut FILE] [--repo DIR] [--python PATH] [--checkout DIR] [--logs-dir DIR]
 
 It prints two lines and writes nothing: a comment with `mkdir -p LOGS` (run it once) and the hourly line:
 
     17 * * * * flock -n STATE/sweep-tick.cron.lock python3 CHECKOUT/tools/sweep_tick.py --state-dir STATE --events STATE/sweep-events.json >> LOGS/sweep-tick.out 2>&1
+
+With `--cut FILE --repo DIR` the line carries both after `--events` (the stage 5 cut reader, row 2135):
+
+    17 * * * * flock -n STATE/sweep-tick.cron.lock python3 CHECKOUT/tools/sweep_tick.py --state-dir STATE --events STATE/sweep-events.json --cut CUT.json --repo REPO >> LOGS/sweep-tick.out 2>&1
 
 The line carries `--events` (default `STATE/sweep-events.json`, made by whoever has the events) and never `--apply` or `--state`. Minute 17 is off the feed's minutes (3, 8, 13) and the merge tick's (7). The tower crontab, python and timezone are NOT CHECKED here. If the tower already has a job that does the same hourly sweep, the two lines must never both run.
 
