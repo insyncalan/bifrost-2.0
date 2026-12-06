@@ -224,8 +224,9 @@ def build(queue, cmap, src, checkouts):
         if t not in queue:
             continue
         stamps[t] = stamp_of(body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)])
-        if t in cmap:
-            claims[t] = [cmap[t]]      # the hand-made map wins (row 2131)
+        mo = cmap.get(t)
+        if isinstance(mo, str) and mo.strip():
+            claims[t] = [mo.strip()]      # the hand-made map wins (row 2131); a blank or non-text map owner is no map owner
         else:      # else the KV row owner; a row with none is read as [] ("no owner" in the entry check), never left out (that reads "claim not read" and holds the queue)
             own = (rows.get(t) or {}).get("owner") if isinstance(rows.get(t), dict) else None
             claims[t] = [own.strip()] if isinstance(own, str) and own.strip() else []

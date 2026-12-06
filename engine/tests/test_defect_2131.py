@@ -141,7 +141,37 @@ class DryTick(Tmp):
 
 class ListOwnerPin(unittest.TestCase):
     def test_a_kv_owner_that_is_a_list_reads_as_no_owner_pending_ruling(self):
-        # pin: reads as no owner; Romanoff to rule whether intended (Hawkeye 23:28)
+        # the PM ruled 23:31: list owner = no owner, reason says not a single name; name kept (test honesty)
         d = tempfile.mkdtemp()
+        rows = rows_ready(r10=["a", "b"])
         files, _n = pi.build(["10"], {}, Src(rows=rows_with(r10=["a", "b"])), {"bifrost": d, "clark": d})
         self.assertEqual(files["claims"], {"10": []})
+        files = {"claims": {"10": []}, "deps": {"10": []}, "files": {"10": []}, "bodies": {"10": GOOD}, "stamps": {"10": "current"}, "adds": {"10": []}, "on_main": []}
+        out = decide(rows, ["10"], files)
+        self.assertEqual(out[0]["action"], "skip")
+        self.assertIn("no owner: row 10 owner is not a single name", " ".join(map(str, out[0]["check"]["failing"])))
+        self.assertIn("not a single name", out[0]["skipped"])
+
+
+class BlankMapOwner(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.co = {"bifrost": self.d, "clark": self.d}
+
+    def claims(self, mapowner, kvowner):
+        files, _n = pi.build(["10"], {"10": mapowner}, Src(rows=rows_with(r10=kvowner)), self.co)
+        return files["claims"]["10"]
+
+    def test_a_blank_map_owner_falls_to_the_kv_owner(self):
+        for m in ("", " ", "  \t", None, 5, ["x"], {}):
+            with self.subTest(m=m):
+                self.assertEqual(self.claims(m, "kv-x"), ["kv-x"])
+
+    def test_a_blank_map_owner_with_no_kv_owner_is_no_owner(self):
+        for m in ("", " ", "\n ", None, 5):
+            for k in (None, "", "  "):
+                with self.subTest(m=m, k=k):
+                    self.assertEqual(self.claims(m, k), [])
+
+    def test_a_map_owner_is_stripped(self):
+        self.assertEqual(self.claims(" lead-a ", "kv-x"), ["lead-a"])

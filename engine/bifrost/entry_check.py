@@ -126,7 +126,10 @@ def entry_check(f, _queue_gate=True):
     if not isinstance(owners, list):
         no("claim", NC + "the claim was not read")
     elif not owners:
-        no("claim", "no owner: row %s has no owner in the claims map or the KV row" % f.get("ticket"))      # row 2131: its own skip reason; not an NC text, so the row settles and blocks no row behind it
+        if (f.get("claim") or {}).get("owner_note") == "not a single name":      # the owner is there but is a list, a record or another non-name
+            no("claim", "no owner: row %s owner is not a single name (claims map or KV row)" % f.get("ticket"))
+        else:
+            no("claim", "no owner: row %s has no owner in the claims map or the KV row" % f.get("ticket"))      # row 2131: its own skip reason; not an NC text, so the row settles and blocks no row behind it
     elif len(set(owners)) != 1:
         no("claim", "the claim names %d owners, it must name one" % len(set(owners)))
     h = f.get("five_hash") if isinstance(f.get("five_hash"), dict) else {}

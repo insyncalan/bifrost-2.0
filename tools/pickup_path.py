@@ -100,6 +100,12 @@ def queue_rows(con, ticket, head, pickup, data, own, kv=None):
     return entry_check.collect_queue_rows(data.get("queue"), ticket, own, build, gone)
 
 
+def _not_a_name(row):
+    """row 2131: the KV row has an owner that is not a single name (a list, a record, a number): the claim reads as no owner, and says why"""
+    o = row.get("owner") if isinstance(row, dict) else None
+    return o is not None and not isinstance(o, str)
+
+
 def gather(con, ticket, head, pickup, data, kv=None, _row=False):
     """The facts.json of one row. A fact whose input was not given is None: the entry check then fails it as 'not checked'.
     kv (the --kv path) = {"rows": {ticket: KV row}, "top": queue top, "passed": [...], "failed": [...]}: the stages, the busy tickets and the Ready hash come from the rows, no sqlite.
@@ -136,7 +142,7 @@ def gather(con, ticket, head, pickup, data, kv=None, _row=False):
     already = sorted(set(adds) & set(on_main)) if isinstance(adds, list) and isinstance(on_main, list) else None
     facts = {**extra, "lint": lint, "stamp": stamp, "tests": tests, "already_on_main": already,
             "ticket": ticket, "head": head, "pickup": pickup, "queue_top": top, "depends_on": _get(deps, ticket), "files": _get(files, ticket), "busy": busy,
-            "claim": {"owners": own} if own is not None and not (kv and kv_plan.stop_state(kv["rows"].get(ticket)) and isinstance(own, list) and any(isinstance(o, (list, dict)) for o in own)) else None,      # a stopped ticket with a list or a record as owner: the claim is NOT CHECKED, never a traceback
+            "claim": {"owners": own, **({"owner_note": "not a single name"} if own == [] and kv and _not_a_name(kv["rows"].get(ticket)) else {})} if own is not None and not (kv and kv_plan.stop_state(kv["rows"].get(ticket)) and isinstance(own, list) and any(isinstance(o, (list, dict)) for o in own)) else None,      # a stopped ticket with a list or a record as owner: the claim is NOT CHECKED, never a traceback
             "five_hash": {"now": five_items_hash(body) if isinstance(body, str) else None,
                           "ready": _get(ready, ticket) or (kv_plan.row_field(kv["rows"].get(ticket), "ready_hash") if kv else ledger_ready_hash(con, ticket))}}
     rows = None if _row else queue_rows(con, ticket, head, pickup, data, dict(facts), kv)
