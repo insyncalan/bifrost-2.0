@@ -152,3 +152,20 @@ def not_left_out_of_a_cut(data):
     """PURE. Verdict of verify `not_left_out_of_a_cut`: False when in_tag is True (in the cut tag and still Merged: left out), True when in_tag is False (waits for the next cut), None otherwise."""
     v = data.get("in_tag") if isinstance(data, dict) else None
     return (not v) if isinstance(v, bool) else None
+
+
+def branch_data(refs, ticket, pr=None):
+    """Row 2129: -> {"branch_exists": bool, "branch": "row-<ticket>"} read from `refs`, the stored Dum-E copy of the repo refs (PROPOSED shape: a dict whose keys are branch names; read once by the caller), or None = not read.
+    A copy that is not a dict = None; a ticket that is not a plain ASCII number = None; the key must match exactly (git branch names are case-sensitive: "Row-1" or "row-1 " is not row-1); the key present with a null, empty, blank or non-text value = None (NOT CHECKED). The branch in the copy = True; not in it = False, except that a row with a PR number (`pr`) and no such branch is None: that case is not ruled. Pure: no file, no gh."""
+    if not isinstance(refs, dict):
+        return None
+    if not (isinstance(ticket, str) and ticket.isascii() and ticket.isdigit()):
+        return None      # not a plain number: no branch name is built from it
+    name = "row-%s" % ticket
+    if name in refs:
+        if not (isinstance(refs[name], str) and refs[name].strip()):
+            return None      # a null/empty/non-text sha under the key is a broken copy, not proof: NOT CHECKED
+        return {"branch_exists": True, "branch": name}
+    if pr is not None:
+        return None
+    return {"branch_exists": False, "branch": name}
