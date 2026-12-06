@@ -137,7 +137,7 @@ class Ap5ReleaseTick(unittest.TestCase):
         for tag in ("v１.٢.３", "v1.2.²", "v٣.0.0", "v१.२.३", "v1.2.3²"):
             c, why = self.read_cut(tag)
             self.assertIsNone(c, tag)
-            self.assertEqual(why, "NOT CHECKED: the --cut file has no tag vN.N.N and is not skipped", tag)
+            self.assertEqual(why, "NOT CHECKED: the --cut file has no tag vN.N.N or vN.N.N-rcN and is not skipped", tag)
 
     def test_ap5_release_tick_ascii_still_passes(self):
         for tag in ("v1.2.3", "v10.0.123"):
