@@ -112,11 +112,11 @@ class Queue(Base):
         rows = {"1": row(4)}
         # the fresh row decides, not the row the run started with
         g = self.gather(rows, Stub(rows, {"1": row(4, gh_state={"pr": 9})}))
-        self.assertEqual(g("merge_queue", "1"), {"stage": 4, "pr": 9})
+        self.assertEqual(g("merge_queue", "1"), {"stage": 4, "pr": 9, "queued": None, "queue_reason": "no queue reader"})
         g = self.gather(rows, Stub(rows, {"1": row(5)}))
-        self.assertEqual(g("merge_queue", "1"), {"stage": 5, "pr": None})
+        self.assertEqual(g("merge_queue", "1"), {"stage": 5, "pr": None, "queued": None, "queue_reason": "no queue reader"})
         g = self.gather(rows, Stub(rows, {"1": row(4, sub_state="rework", pr=3)}))
-        self.assertEqual(g("merge_queue", "1"), {"stage": "4R", "pr": 3})
+        self.assertEqual(g("merge_queue", "1"), {"stage": "4R", "pr": 3, "queued": None, "queue_reason": "no queue reader"})
         kv = Stub(rows)
         self.gather(rows, kv)("merge_queue", "1")
         self.assertEqual(kv.gets, ["1"])
@@ -126,7 +126,7 @@ class Queue(Base):
         self.assertIsNone(self.gather(rows, BrokenGet(rows, RuntimeError("down")))("merge_queue", "1"))
         self.assertIsNone(self.gather(rows, Stub(rows, {"1": row(99)}))("merge_queue", "1"))
         self.assertIsNone(self.gather(rows, Stub(rows, {"1": "junk"}))("merge_queue", "1"))
-        self.assertEqual(self.gather(rows, Stub(rows, {"1": row(4, pr=1, gh_state={"pr": 2})}))("merge_queue", "1"), {"stage": 4, "pr": None})      # two PR numbers: the PR is not read, the stage is
+        self.assertEqual(self.gather(rows, Stub(rows, {"1": row(4, pr=1, gh_state={"pr": 2})}))("merge_queue", "1"), {"stage": 4, "pr": None, "queued": None, "queue_reason": "no queue reader"})      # two PR numbers: the PR is not read, the stage is
 
     def test_left_stage_verdict(self):
         lv = sweep_readers.left_stage
@@ -297,8 +297,8 @@ class Lines(Base):
         rows = {"1": row(4, gh_state={"pr": 12}), "2": row(4), "3": merged(), "4": merged()}
         p = self.cut_file(GOOD_CUT)
         self.go(rows, "--verbose", "--cut", p, "--repo", self.sd, events=ev, git=FakeGit(0))
-        self.assertIn("sweep gather 1 merge_queue stage=4 pr=12 queue: not read", self.lines)
-        self.assertIn("sweep gather 2 merge_queue stage=4 pr=- queue: not read", self.lines)
+        self.assertIn("sweep gather 1 merge_queue stage=4 pr=12 queue=not read (no queue reader)", self.lines)
+        self.assertIn("sweep gather 2 merge_queue stage=4 pr=- queue=not read (no queue reader)", self.lines)
         self.assertIn("sweep gather 3 cut tag=v1.2.3 in_tag=yes", self.lines)
         self.go(rows, "--verbose", "--cut", p, "--repo", self.sd, events=ev, git=FakeGit(1))
         self.assertIn("sweep gather 3 cut tag=v1.2.3 in_tag=no", self.lines)

@@ -2,7 +2,7 @@
 Nothing here reads a file, a clock, git or the ledger, and nothing is written: the caller hands in the results-file entry and the KV row.
 A fact that was not read is None = NOT CHECKED, never a pass and never "no movement". A verdict is given only from facts the entry or the row holds.
 LIMIT: whether a `read` or `by_eye` check is also owed (qa.required) is not on the row, so the QA verdict is False or None, never True; whether live rows carry gh_state.head_sha is NOT CHECKED.
-Row 2016 adds the Ready to Merge and Rework readers (gather merge_queue, verify left_stage) and the Merged reader (gather cut, verify not_left_out_of_a_cut). The Mergify queue state is not read here (GitHub): the gather says `queue: not read`.
+Row 2016 adds the Ready to Merge and Rework readers (gather merge_queue, verify left_stage) and the Merged reader (gather cut, verify not_left_out_of_a_cut). The Mergify queue state is read from the stored Dum-E commit-checks copy of the PR head (queue_state): a reader the caller injects; without one the gather says `queue=not read`.
 The cut reader runs git only through the `check` callable the caller hands in (in_tag.check_tag with an injected run)."""
 import re
 
@@ -91,8 +91,38 @@ _TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 _SHA = re.compile(r"[0-9a-f]{40}")
 
 
-def queue_data(got):
-    """PURE. `got` = what KVLedger.get gives on a FRESH read, (row, revision) or None -> {stage, pr} for the sweep's gather merge_queue (stage = the engine stage, "4R" for sub_state rework; pr = filled in by the caller with sweep_tick.pr_of), or None when the read failed, the row is not an object or its stage is outside the stage rules."""
+QUEUE_CHECK = "Queue: merge"
+
+
+def queue_state(detail, head=None):
+    """PURE. Queue state of a PR from the stored Dum-E commit-checks copy of its head sha (detail = {sha, check_runs [{name, status, conclusion}], check_total, complete, labels (optional)}) -> (state, reason): state True = queued, False = not queued, None = NOT CHECKED with the reason text.
+    Queued = a check run named `Queue: merge` that is NOT completed; a label whose name contains `queue` is a SECOND source (also queued). Not queued = the checks were read complete (and are for `head` when given) and neither source says queued.
+    Anything unreadable, malformed, incomplete or for another sha is (None, reason), never False."""
+    if not isinstance(detail, dict):
+        return None, "no checks copy"
+    labels = detail.get("labels")
+    if isinstance(labels, list) and any(isinstance(x, str) and "queue" in x.lower() for x in labels):
+        return True, "label"
+    if head is not None and detail.get("sha") != head:
+        return None, "checks copy is not for the head sha"
+    runs = detail.get("check_runs")
+    if not isinstance(runs, list) or not all(isinstance(r, dict) for r in runs):
+        return None, "checks copy malformed"
+    if detail.get("complete") is not True or detail.get("check_total") != len(runs):
+        return None, "checks copy not complete"
+    if labels is not None and not isinstance(labels, list):
+        return None, "labels malformed"
+    for r in runs:
+        if r.get("name") == QUEUE_CHECK:
+            st = r.get("status")
+            if not isinstance(st, str):
+                return None, "queue check has no status"
+            return st != "completed", "check"
+    return False, "no queue check"
+
+
+def queue_data(got, queue=None):
+    """PURE. `got` = what KVLedger.get gives on a FRESH read, (row, revision) or None -> {stage, pr, queued, queue_reason} for the sweep's gather merge_queue (stage = the engine stage, "4R" for sub_state rework; pr = filled in by the caller with sweep_tick.pr_of; queued = True/False/None from queue_state of `queue`, the stored checks copy the caller read, None = NOT CHECKED when `queue` is None or unreadable, queue_reason = the reason), or None when the read failed, the row is not an object or its stage is outside the stage rules."""
     row = got[0] if isinstance(got, tuple) and len(got) == 2 else None
     if not isinstance(row, dict):
         return None
@@ -104,7 +134,8 @@ def queue_data(got):
         return None
     if st == 4 and row.get("sub_state") == "rework":
         st = "4R"
-    return {"stage": st, "pr": None}
+    queued, why = queue_state(queue, (row.get("gh_state") or {}).get("head_sha") if isinstance(row.get("gh_state"), dict) else None) if queue is not None else (None, "no queue reader")
+    return {"stage": st, "pr": None, "queued": queued, "queue_reason": why}
 
 
 def left_stage(data):
