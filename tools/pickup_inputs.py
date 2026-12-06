@@ -6,7 +6,7 @@
 Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.json bodies.json stamps.json adds.json repos.json heads.json on-main.json open-prs.json.
   claims    {ticket: [lead]}      from --claims-map {ticket: lead} (the assignment; a ticket not in the map has no entry)
   deps      {ticket: [{ticket, merged}]}   from the body's `Depends on` lines; merged = the KV state of the dependency (entry_facts.kv_merged)
-  files     {ticket: [paths]}     the files the body says it touches (entry_facts.touched_files: not the ones on a `Not edited` or `Guarded:` line), for the queue rows and for every row in stages 2-4
+  files     {ticket: [paths]}     the files the body says it touches (entry_facts.touched_files: minus the paths on a line that starts `Not edited`), for the queue rows and for every row in stages 2-4
   bodies    {ticket: text}        the stored copy of the ticket (Dum-E store); a ticket with no stored copy has NO entry and one NOT CHECKED line
   stamps    {ticket: current|stale|none}   the last `REVIEW APPROVE <name> v<hex>` of the body then the comments: current when the hex is a prefix of points_hash(body)
   adds      {ticket: [paths]}     a (NEW) test case adds its file when the file is not on origin/main; a case whose function is already in the file on main lists the file here AND in on-main

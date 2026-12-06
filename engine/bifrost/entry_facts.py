@@ -22,15 +22,17 @@ from . import regfile, entry_check, kv_ledger, kv_pickup_plan, ready
 NC = "not checked: "
 MAIN = "origin/main"
 FILE = re.compile(r"`([\w.\-]+(?:/[\w.\-]+)+\.\w+)`")
-NOT_EDITED = re.compile(r"(?i)^\W*not\s+(edited|touched|changed)\b|\b(is|are)\s+not\s+(edited|touched|changed)\b|^\W*guarded\s*:\s*no\b")
+NOT_EDITED = re.compile(r"(?i)^\W*not\s+(edited|touched|changed)\b")
 
 
 def touched_files(body):
-    """The paths the ticket says it touches: every backticked path (FILE) EXCEPT those on a line that says the row does NOT edit them (a line that starts
-    `Not edited` / `Not touched` / `Not changed`, or says `is/are not edited|touched|changed`) and on a `Guarded: no` line (a negative list: CODEOWNERS does not list these files). `Guarded: yes ...` and any other Guarded line still count their paths (a
-    guarded file the row touches). clark-plan #2118: row 1415 named store.py as not edited and was held for a clash with an open PR on store.py. LIMIT: a file named ONLY on such a line
-    is not counted; the check is by line, not by sentence (Jarvis ruling 06-12 20:03: skip a Guarded line only when it starts `Guarded: no`)."""
-    return sorted({m for ln in body.split("\n") if not NOT_EDITED.search(ln) for m in FILE.findall(ln)})
+    """The paths the ticket says it touches: every backticked path (FILE) in the body, MINUS the paths named on lines that START `Not edited` / `Not touched` / `Not changed` (path level: the path is
+    dropped from the set). No other line is skipped, a Guarded line included, and a mixed line such as `Edits a.py; b.py is not edited` keeps both paths (it does not start with the words).
+    clark-plan #2118: row 1415 named store.py as not edited and was held for a clash with an open PR on store.py. LIMIT: a path named on a `Not edited` line is dropped even if another line says it is
+    edited (Hawkeye read, Jarvis 06-12 20:24)."""
+    lines = body.split("\n")
+    out = {m for ln in lines for m in FILE.findall(ln)}
+    return sorted(out - {m for ln in lines if NOT_EDITED.search(ln) for m in FILE.findall(ln)})
 
 
 TESTNAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)\s*$", re.I)
