@@ -36,9 +36,9 @@ class Refuse(unittest.TestCase):
         self.assertEqual(kv_ledger.plan_for_row({"stage": 3, "stage_numbering": 2}, "4"), (4, "ready_to_merge"))
 
     def test_intake_writes_stage_numbering_2_and_the_row_reads(self):
-        r = kv_intake.new_row({"ticket": "7", "time": 5, "event_id": "e"}, "t")
+        r = kv_intake.new_row({"ticket": "7", "time": "2026-12-01T04:00:00Z", "event_id": "e"}, "t")
         self.assertEqual((r["stage"], r["stage_numbering"]), (0, 2))
-        self.assertEqual(sorted(r), ["by", "src", "stage", "stage_numbering", "title", "ts"])
+        self.assertEqual(sorted(r), ["by", "hold", "owner", "pr", "release", "row", "src", "stage", "stage_numbering", "title", "ts"])
         self.assertEqual(kv_ledger.engine_view(r), (0, False))
 
     def test_pure_callers_say_not_checked_never_a_traceback_for_an_outside_row(self):
