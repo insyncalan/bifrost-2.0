@@ -103,7 +103,7 @@ class FifoReadsReleaseTick(unittest.TestCase):
     def test_state_valid_file_unchanged(self):
         st = self.p("ok.json", '{"done": [["T-1", "v1.0.0"]], "moved": []}')
         rc, out, err = self.run_tool("cli", self.state_argv(st, True), st)
-        self.assertEqual((rc, out), (2, "NOT CHECKED: the --cut file has no tag vN.N.N and is not skipped\n"), err)
+        self.assertEqual((rc, out), (2, "NOT CHECKED: the --cut file has no tag vN.N.N or vN.N.N-rcN and is not skipped\n"), err)
         rc, out, err = self.run_tool("cli", ["--db", self.d + "/none.db", "--state", st], st)
         self.assertEqual((rc, out), (2, "release_tick not_checked (the ledger file is not there)\n"), err)
         rc, out, err = self.run_tool("cli", ["--db", self.d + "/none.db", "--state", self.d + "/missing.json"], st)

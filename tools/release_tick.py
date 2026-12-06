@@ -95,6 +95,8 @@ def kv_published(pub):
         return [], None, "NOT CHECKED: no --published file: the published tag is not in the KV"
     if not isinstance(pub, dict) or not isinstance(pub.get("tag"), str) or not pub["tag"]:
         return [], None, "NOT CHECKED: the --published file has no tag"
+    if is_rc(pub["tag"]):
+        return [], None, "NOT CHECKED: the --published tag %s is an rc tag, not a published release" % pub["tag"]
     when = pub.get("when")
     return ([{"type": "RELEASE_PUBLISHED", "evidence": pub["tag"], "actor": pub.get("actor"), "when": when}],
             {"tag": pub["tag"], "published": True, "actor": pub.get("actor"), "when": when}, None)
@@ -125,6 +127,14 @@ def kv_cut_tickets(rows):
     return tickets, nc
 
 
+CUT_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?")
+
+
+def is_rc(tag):
+    """PURE. True for a vN.N.N-rcN tag: a pre-release cut, never a published release (clark-plan #2114)."""
+    return isinstance(tag, str) and CUT_TAG.fullmatch(tag) is not None and "-rc" in tag
+
+
 def read_cut(path):
     """-> (cut dict or None, NOT CHECKED line or None). The file is the caller's: json {tag, ubuntu, macos, published, skipped}."""
     try:
@@ -132,8 +142,8 @@ def read_cut(path):
     except (OSError, ValueError):
         return None, "NOT CHECKED: the --cut file is not readable"
     skipped = isinstance(c, dict) and c.get("skipped") is True
-    if not isinstance(c, dict) or not (skipped or (isinstance(c.get("tag"), str) and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", c["tag"]))):
-        return None, "NOT CHECKED: the --cut file has no tag vN.N.N and is not skipped"
+    if not isinstance(c, dict) or not (skipped or (isinstance(c.get("tag"), str) and CUT_TAG.fullmatch(c["tag"]))):
+        return None, "NOT CHECKED: the --cut file has no tag vN.N.N or vN.N.N-rcN and is not skipped"
     return c, None
 
 
@@ -493,6 +503,35 @@ def save_state(path, done, moved, decided, owed=(), requests_sent=(), released_t
     os.replace(tmp, path)
 
 
+def main_kv_rc(a, c, kvl, out, git):
+    """An rc cut tag (clark-plan #2114): the in-tag check runs against the rc tag and is printed per ticket; it is NEVER a published release: no event, no stage move, no request, no publish, no filing, no state or send write (also with --apply). -> exit code."""
+    try:
+        tickets, nc = kv_cut_tickets(kvl.rows())
+        nc = list(kvl.failed_lines()) + nc
+    except kv_ledger.NotChecked as e:
+        out(str(e))
+        return 2
+    finally:
+        kvl.close()
+    want = [{"ticket": t, "merge_sha": v["merge_sha"]} for t, v in tickets.items() if v["stage"] == 5 and v["merge_sha"]]
+    res = {"released": [], "not_in_tag": [], "not_checked": []}
+    try:
+        res = in_tag.check_tag(want, c["tag"], a.repo, run=git)
+    except Exception as e:      # noqa: BLE001  (not gathered = NOT CHECKED, never a guess)
+        nc.append("NOT CHECKED: the in-tag check was not gathered (%s)" % type(e).__name__)
+    for t in res["released"]:
+        out("rc in tag: %s released in %s" % (t, c["tag"]))
+    for n in res["not_in_tag"]:
+        out("rc in tag: %s not in tag %s" % (n["ticket"], c["tag"]))
+    for n in res["not_checked"]:
+        out("rc in tag: %s not checked: %s" % (n["ticket"], n["reason"]))
+    for x in nc:
+        out(x)
+    out("release_cut kv rc-check tag=%s (rc tag, not a published release) released=%d not_in_tag=%d not_checked=%d kv_not_checked=%d writes=0 events=0 requests=0 publish=none filings=0" % (
+        c["tag"], len(res["released"]), len(res["not_in_tag"]), len(res["not_checked"]), len(nc)))
+    return 2 if nc else (1 if res["not_checked"] else 0)
+
+
 def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=(), rsent=(), rtags=None, tried=None, cuts=None, tsha=None):
     """The cut tick on the KV rows. Without --apply SHADOW: one kvl.rows() read, writes 0. With --apply (needs --state and --send, checked by main_kv): live. -> exit code."""
     rtags = rtags or {}
@@ -507,6 +546,8 @@ def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=(), rsent=(), rtag
     kvl = kv_ledger.cli_open("release-tick")
     if kvl is None:
         return 2
+    if is_rc(c.get("tag")) and c.get("skipped") is not True:
+        return main_kv_rc(a, c, kvl, out, git)
     try:
         rows = kvl.rows()
         nc = list(kvl.failed_lines())
