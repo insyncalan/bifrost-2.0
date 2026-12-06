@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import kv_ledger, live_gates, read_record  # noqa: E402
+from bifrost import gate_results, kv_ledger, live_gates, read_record  # noqa: E402
 import exit_tick  # noqa: E402
 
 NAME = "live-gates-write"
@@ -30,11 +30,27 @@ def one(kvl, t, facts, apply):
     return "%s: no change" % t, 0
 
 
+def gate_line(kvl, t, facts, apply):
+    """#2121: the tick also leaves the stage 2 and 3 gate results (and read/merge) on the row, through the guarded writer. -> a suffix for the ticket's line ('' when nothing to say); a failure is a suffix, never a stop."""
+    try:
+        res = gate_results.tick_results(kvl.get(t)[0] if kvl.get(t) else None, facts)
+        if not res:
+            return ""
+        r = gate_results.write_gate_results(kvl, t, res, by=NAME, cmd=NAME, reason="gate results from the open PR facts", apply=apply)
+    except Exception as ex:
+        return "; gate_results NOT CHECKED: %s: %s" % (type(ex).__name__, str(ex)[:150])
+    if r["refused"]:
+        return "; gate_results " + "; ".join(r["notes"])
+    return "; gate_results written (rev %s)" % r["rev"] if r["applied"] else ("; gate_results would write %d" % len(res) if r["changed"] else "")
+
+
 def lines(kvl, facts, apply=False):
     """-> ([one line per ticket], exit code)."""
     out, rc = [], 0
     for t in sorted(facts, key=lambda x: (len(x), x)):
         ln, c = one(kvl, t, facts[t], apply)
+        if c == 0:      # a refused or not checked live_gates write leaves no gate results either
+            ln += gate_line(kvl, t, facts[t], apply)
         out.append(ln)
         rc = 2 if 2 in (rc, c) else max(rc, c)
     return out, rc
