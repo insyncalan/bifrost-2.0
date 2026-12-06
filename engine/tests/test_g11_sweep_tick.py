@@ -161,7 +161,7 @@ class Volume(Base):
         self.assertTrue(self.lines[-1].startswith("sweep tick visits=0 ") and "not_checked=800 " in self.lines[-1])
         self.lines.clear()
         self.go(None, "--verbose", kv=kv)
-        self.assertEqual(len(self.lines), 200 + 600 + 1)
+        self.assertEqual(len([ln for ln in self.lines if "--comments" not in ln]), 200 + 600 + 1)      # row 2134: not the missing comments file line
 
 
 class Apply(Base):
@@ -387,8 +387,9 @@ class Raises(Base):
             sweep_tick.sweep_runner.run = fake
             self.lines.clear()
             self.assertEqual(self.go({"1": row(0, entered=NOW)}), 2)
-            self.assertEqual(len(self.lines), 1)
-            self.assertTrue(self.lines[0].startswith("NOT CHECKED: the sweep raised "), self.lines)
+            rest = [ln for ln in self.lines if "--comments" not in ln]      # row 2134: the missing default comments file has its own line
+            self.assertEqual(len(rest), 1)
+            self.assertTrue(rest[0].startswith("NOT CHECKED: the sweep raised "), self.lines)
 
 
 class Hang(Base):

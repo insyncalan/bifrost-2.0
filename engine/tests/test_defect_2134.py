@@ -73,6 +73,30 @@ class Defect2134(unittest.TestCase):
             self.assertEqual(result_of(rep, t), "pass", t)
             self.assertEqual(rep["not_checked"], [], t)
 
+    def test_missing_comments_file_has_its_own_not_checked_line(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as sd:
+            for args, rc in (([], 0), (["--comments", sd + "/nope.json"], 2)):
+                lines = []
+                got = sweep_tick.main(["--state-dir", sd] + args, opener=lambda by: _Kv(), out=lines.append, now=NOW, env={}, events={})
+                path = args[1] if args else sd + "/issue-comments.json"
+                self.assertIn("NOT CHECKED: --comments %s: missing" % path, lines)
+                self.assertEqual(got, rc)      # named file missing = 2; the default path missing = the line only (dry, no crash)
+
+
+class _Kv:
+    def rows(self):
+        return {}
+
+    def failed_lines(self):
+        return []
+
+    def get(self, t):
+        return None
+
+    def close(self):
+        pass
+
 
 if __name__ == "__main__":
     unittest.main()

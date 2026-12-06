@@ -649,7 +649,10 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
             if not isinstance(cmts, dict):
                 raise ValueError("not a json object")
         except FileNotFoundError:
-            cmts = None      # not there: the donecheck rung is NOT CHECKED per ticket
+            cmts = None      # not there: its own line, and the donecheck rung is NOT CHECKED per ticket
+            out(exit_tick.safe_line("NOT CHECKED: --comments %s: missing" % cpath))
+            if a.comments:      # a file a person named and that is not there: exit 2; the default path missing (nothing writes it yet) is the line only, so the hourly dry run is not an error
+                rc = 2
         except (OSError, ValueError, RecursionError, MemoryError) as e:
             cmts = None
             out(exit_tick.safe_line("NOT CHECKED: --comments %s: %s: %s" % (cpath, type(e).__name__, e)))
