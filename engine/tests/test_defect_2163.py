@@ -53,6 +53,33 @@ class RowOfPr(unittest.TestCase):
         self.assertEqual(notes, [])
 
 
+class Hawkeye(unittest.TestCase):      # Hawkeye CHANGES on 20f4a275: one anchored ASCII form, capped notes
+    def test_only_one_ascii_form_reads_as_a_row(self):
+        for ref in ("row-012", "row-0", "row-00", "row-\u0661\u0662", "row-\uff11\uff12", "row-12\n", "row-1234567890", "ROW-12"):
+            self.assertIsNone(pi.pr_row_of(pr(1, "x", ref)), repr(ref))
+        for title in ("Row 012", "Row 0", "Row 00", "Row \u0661\u0662", "Row \uff11\uff12", "Row 1234567890", "Row\n12"):
+            self.assertIsNone(pi.pr_row_of(pr(1, title, "fix/x")), repr(title))
+        self.assertEqual(pi.pr_row_of(pr(1, "x", "row-12")), "12")
+        self.assertEqual(pi.pr_row_of(pr(1, "Row 12: x", "fix/x")), "12")
+        self.assertEqual(pi.pr_row_of(pr(1, "row 123456789 x", "fix/x")), "123456789")
+
+    def test_the_not_checked_notes_are_capped_and_the_key_is_short(self):
+        prs = [pr(n, "x", "a/b", files=("f%d.py" % n,)) for n in range(1, 40)] + [pr("9" * 500, "x", "a/b")]
+        out, notes = read(*prs)
+        self.assertEqual(len(out), 40, len(out))      # every PR still counts
+        self.assertLessEqual(len(notes), 12, len(notes))
+        self.assertTrue(any("more" in x for x in notes), notes)
+        self.assertTrue(all(len(k) < 80 for k in out), [len(k) for k in out][:3])
+
+    def test_a_text_and_a_number_pr_number_in_one_row_is_no_crash(self):
+        out, notes = read(pr("7", "Row 5: x", "row-5", files=("a.py",)), pr(9, "Row 5: y", "row-5", files=("b.py",)))
+        self.assertEqual(out["5"]["files"], ["a.py", "b.py"])
+        self.assertEqual(out["5"]["pr"], 9)
+
+    def test_the_docstring_no_longer_names_clark_plan_titles(self):
+        self.assertNotIn("clark-plan #N", open(pi.__file__, encoding="utf-8").read().split("No call to gh")[0].split("open-prs")[1])
+
+
 class Untellable(unittest.TestCase):
     def test_an_untellable_pr_is_a_clash_for_every_ticket(self):      # AP2: 1 PR, clash for all tickets, 1 NOT CHECKED line
         out, notes = read(pr(71, "Row #15 fix", "fix/15", files=("engine/x.py",)))
