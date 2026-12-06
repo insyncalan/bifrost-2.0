@@ -1,7 +1,7 @@
 """W5-1b, Ready for Build -> Build entry check (design v2.0, "Stage 1 Ready for Build -> 2 Build"). Scripts only: nothing here asks a model, reads git or the board, or writes the ledger.
 The caller (Dum-E) gathers the facts after PICKUP_REQUESTED and hands them in; the check decides and `build_event` makes the BUILD_ENTRY_CHECKED body for ledger.submit.
 Checks: (1) the pickup came from Alan or from a logged Jarvis relay that quotes Alan, (2) queue order: the ticket is the top of the queue (with `queue_rows`, the top is the first queue row that passes its other gates; a row failing its own gate is skipped), (3) every ticket it depends on has merged (a dependency that was not read is NOT CHECKED, never "not merged"),
-(4) file clash: no ticket in stages 2-4 touches a file this ticket names, (5) the claim names exactly one owner, (6) the five-item hash equals the one recorded at the Ready check, (7) the ready lint passed, (8) the REVIEW stamp is current, (9) the ticket names tests, (10) no file it adds is already on main (the last four give reason blocked).
+(4) file clash: no ticket in stages 2-4 touches a file this ticket names, (5) the claim names exactly one owner, (6) the five-item hash equals the one recorded at the Ready check, (7) the ready lint passed, (8) the REVIEW stamp is current, (9) the ticket names tests, (10) no file it adds is already on main (the last four give reason blocked), (11) the work is not already on main: a cited PR is merged (and none is open) or the done-check is on the issue, unless the row is a split (clark-plan #2125; only when `work_on_main` is given; reason blocked).
 A fact that was not gathered fails its check as "not checked": never a pass. A failing check (2)(3)(4)(5)(6) gives reason "blocked", a clash (4) gives "clash" (the two reasons row T05 takes; clash wins).
 
     python3 -m bifrost.entry_check <facts.json>      exit 0 pass, 1 fail, 2 could not run; prints {"result", "reason", "failing", ...} as JSON"""
@@ -62,7 +62,7 @@ def collect_queue_rows(queue, ticket, own, build, skip=lambda t: False):
 
 def entry_check(f, _queue_gate=True):
     """f: ticket, head (the main sha the branch is cut from), pickup {by: "Alan"|"Jarvis", quote, actor, time, pr?}, queue_top, depends_on [{ticket, merged}], files [paths],
-    busy [{ticket, stage, files}], open_pr_files (optional) {other row: {pr, files}}, claim {owners: [..]}, five_hash {now, ready}, lint {pass, codes}, stamp current|stale|none, tests [names], already_on_main [paths].
+    busy [{ticket, stage, files}], open_pr_files (optional) {other row: {pr, files}}, claim {owners: [..]}, five_hash {now, ready}, lint {pass, codes}, stamp current|stale|none, tests [names], already_on_main [paths], work_on_main (optional) {prs: [{pr, state merged|open|closed|not checked, date}], done_check, split}.
     -> {"result": "pass"|"fail", "reason": None|"blocked"|"clash", "failing": [{"check", "why"}], "skipped": [{"ticket", "failing"}], "head", "pr", "actor", "time"}: the last four echo the pickup, the same fields the exit
     check echoes; one that was not given is "not checked: ...", never invented. `pr` is "none yet" when the pickup says there is no PR (key present, value None)."""
     head, bad, skipped = f.get("head"), [], []
@@ -155,6 +155,21 @@ def entry_check(f, _queue_gate=True):
         no("files_on_main", NC + "the files the ticket adds were not compared with main")
     elif onmain:
         no("files_on_main", "already on main: " + ", ".join(str(x) for x in onmain))
+
+    if "work_on_main" in f:
+        w = f["work_on_main"]
+        prs = w.get("prs") if isinstance(w, dict) and isinstance(w.get("prs"), list) else None
+        if prs is None or not all(isinstance(x, dict) for x in prs):
+            no("work_on_main", NC + "PR state of the cited PRs not read")
+        elif [x for x in prs if x.get("state") == "not checked"]:
+            no("work_on_main", "NOT CHECKED: PR state of #%s not read" % [x for x in prs if x.get("state") == "not checked"][0].get("pr"))
+        elif not w.get("split"):
+            merged, opened = [x for x in prs if x.get("state") == "merged"], [x for x in prs if x.get("state") == "open"]
+            if w.get("done_check") is True:
+                no("work_on_main", "work already on main: done-check on the issue")
+            elif merged and not opened:
+                last = max(merged, key=lambda x: x.get("pr") or 0)
+                no("work_on_main", "work already on main: PR #%s merged %s" % (last.get("pr"), last.get("date")))
 
     def echo(v, what):
         return v if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip() else NC + what + " not given"
