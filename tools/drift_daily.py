@@ -113,7 +113,8 @@ def kv_drift(rows, board, day, closed=None, old_merged=None):
                 hand[rec["ticket"]] = {"actor": rec.get("actor"), "time": rec.get("time"), "evidence": rec.get("evidence")}
         board_c = {t: b for t, b in board.items() if t not in hand}
         out["board"] = "checked"
-        out["diffs"] = drift.compare({t: v for t, v in want.items() if t not in skip and t not in hand}, board_c)
+        released_off = {t for t in want if stage.get(t) == 6 and t not in board_c}  # Alan 06-12 16:1x via Wanda M48978: a Released ticket whose card is not in the board read is an archived card: skipped
+        out["diffs"] = drift.compare({t: v for t, v in want.items() if t not in skip and t not in hand and t not in released_off}, board_c)
         rel_board = {t: (dict(b, release=None) if want_rel.get(t, "x") is None and planning_label(b["release"]) else b) for t, b in board_c.items()}      # row 2056: a planning label on an unreleased ticket is no release
         out["diffs"] += drift.compare_release({t: v for t, v in want_rel.items() if t not in skip and t not in hand}, rel_board)
         out["diffs"] += [{"ticket": t, "ledger": want.get(t), "board": (board.get(t) or {}).get("status"), "kind": "closed_by_hand", **v} for t, v in sorted(hand.items())]
