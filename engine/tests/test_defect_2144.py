@@ -89,7 +89,7 @@ class Defect2144(unittest.TestCase):
         self.assertIn("sweep_comments tickets=2 entries=2 not_checked=0 written=%s" % self.out, lines[-1])
 
     def test_comments_are_sorted_oldest_first(self):
-        """Jarvis ruling: the stored order is not trusted; stable for equal times; no created_at is NOT CHECKED"""
+        """Head ruling: the stored order is not trusted; stable for equal times; no created_at is NOT CHECKED"""
         cs = [{"body": "c", "created_at": "2026-12-06T12:00:00Z"}, {"body": "a", "created_at": "2026-12-06T10:00:00Z"},
               {"body": "b1", "created_at": "2026-12-06T14:00:00+04:00"}, {"body": "b2", "created_at": "2026-12-06T10:00:00Z"}]
         bad = {"comments": [{"body": "x", "created_at": "2026-12-06T10:00:00Z"}, {"body": "y"}]}
