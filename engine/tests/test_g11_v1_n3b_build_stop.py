@@ -25,8 +25,20 @@ NOW = 1_700_050_000
 REFUSED_SWITCH = "REFUSED: --apply needs the stop switch file (a person makes it): %s"
 
 
+class FakeKV:
+    """row 2136b: the KV the stop move reads and moves through back_move.run_kv (kvl.move); no live KV."""
+    def get(self, t):
+        return {"stage": 2, "stage_numbering": 2}, 1
+
+    def move(self, *a, **k):
+        return {}
+
+    def close(self):
+        pass
+
+
 def entry(passing=3, hour=5, history=(3,), since=SINCE):
-    e = {"named": NAMED, "results": {t: "pass" for t in NAMED[:passing]}, "hour": hour, "history": list(history)}
+    e = {"named": NAMED, "results": {t: "pass" for t in NAMED[:passing]}, "hour": hour, "history": list(history), "branch": "team-x-10"}
     if since is not None:
         e["since"] = since
     return e
@@ -66,7 +78,8 @@ class Base(unittest.TestCase):
         return p
 
     def run_main(self, argv, rows=ROWS, reader=None):
-        return build_progress_tick.main(argv, reader=reader or (lambda: (rows, [])), out=self.lines.append, clock=lambda: NOW)
+        argv = list(argv) + ["--bundle-dir", os.path.join(self.dir, "state")]      # row 2136b: a stop also bundles the branch and moves the KV row 2 -> 1 (fakes here)
+        return build_progress_tick.main(argv, reader=reader or (lambda: (rows, [])), out=self.lines.append, clock=lambda: NOW, runner=lambda argv: 0, kv_open=FakeKV)
 
     def apply(self, p, rows=ROWS):
         return self.run_main(["--results", p, "--apply", "--db", self.dbpath, "--switch", self.switch], rows=rows)
@@ -157,8 +170,11 @@ class Dry(Base):
             self.lines.clear()
             rc = self.run_main(["--results", p, *extra])
             self.assertEqual(rc, 0)
-            self.assertEqual(self.lines, ["ticket 10 no movement count 3 last 3", "would write: ticket 10 BUILD_STOPPED hour 5", "ticket 20 movement count 4 last 1",
-                                          "ticket 40 no movement count 3 last 3", "would write: ticket 40 BUILD_STOPPED hour 6", "build-progress tickets=3 not_checked=0"])
+            b = os.path.join(self.dir, "state", "build-stop-%s-%d.bundle" % ("%s", SINCE))
+            mv = "KV stage 2 -> 1 (back_move.run_kv, guarded)"
+            self.assertEqual(self.lines, ["ticket 10 no movement count 3 last 3", "would write: ticket 10 BUILD_STOPPED hour 5", "would bundle: ticket 10 " + b % "10", "would move: ticket 10 " + mv,
+                                          "ticket 20 movement count 4 last 1", "ticket 40 no movement count 3 last 3", "would write: ticket 40 BUILD_STOPPED hour 6",
+                                          "would bundle: ticket 40 " + b % "40", "would move: ticket 40 " + mv, "build-progress tickets=3 not_checked=0"])
         self.assertEqual(sorted(os.listdir(self.dir)), before)
         self.assertFalse(os.path.lexists(self.dbpath))
 
@@ -169,8 +185,10 @@ class Apply(Base):
         p = self.results({"10": entry(hour=5), "20": entry(4, hour=2, history=(1,)), "40": entry(hour=6)})
         rc = self.apply(p, {"10": {"stage": 2, "stage_numbering": 2}, "20": {"stage": 2, "stage_numbering": 2}, "40": {"stage": 2, "stage_numbering": 2}})
         self.assertEqual(rc, 0)
-        self.assertEqual(self.lines, ["build_progress_tick writer=ledger-event", "ticket 10 no movement count 3 last 3", "written: ticket 10 BUILD_STOPPED hour 5", "ticket 20 movement count 4 last 1",
-                                      "ticket 40 no movement count 3 last 3", "written: ticket 40 BUILD_STOPPED hour 6", "build-progress tickets=3 not_checked=0"])
+        b = os.path.join(self.dir, "state", "build-stop-%s-%d.bundle" % ("%s", SINCE))
+        self.assertEqual(self.lines, ["build_progress_tick writer=ledger-event", "ticket 10 no movement count 3 last 3", "written: ticket 10 BUILD_STOPPED hour 5", "bundled: ticket 10 " + b % "10",
+                                      "applied 10: KV stage 2 -> 1", "ticket 20 movement count 4 last 1", "ticket 40 no movement count 3 last 3", "written: ticket 40 BUILD_STOPPED hour 6",
+                                      "bundled: ticket 40 " + b % "40", "applied 40: KV stage 2 -> 1", "build-progress tickets=3 not_checked=0"])
         ev = self.events()
         self.assertEqual([t for t, _ in ev], ["10", "40"])
         self.assertEqual(ev[0][1]["red"], {"hour": 5, "reason": "no movement: count 3, last 3"})
