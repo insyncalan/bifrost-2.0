@@ -101,6 +101,21 @@ class ReadHardening(unittest.TestCase):      # Hawkeye's CHANGES on #1012: fail 
         for line in ("Files changed: `a/b.py`", "Touches: `CLAUDE.md`", "Files: none", "The filesystem is fine", "Files are listed below"):
             self.assertIsNone(files(line)[1], line)
 
+    def test_the_files_check_is_per_line_one_path_does_not_clear_another(self):      # Hawkeye M1-M4
+        for body in ("Files: Makefile\nSee `a/b.py` too", "Files:\n- Makefile\n- `a/b.py`", "Files: x.py\nFiles: `a/b.py`", "Files: `a/b.py`\nTouches: the parser"):
+            paths, why = files(body)
+            self.assertTrue(why and why.startswith("not checked: "), body)
+        for body in ("Files: `a/b.py`\nTouches: `c/d.py`", "Files:\n- `a/b.py`\n- `c/d.py`", "Files:\n- none"):
+            self.assertIsNone(files(body)[1], body)
+        self.assertEqual(files("Files: Makefile\nSee `a/b.py` too")[0], ["a/b.py"])      # the path is still returned with the reason
+
+    def test_depends_reads_only_the_number_right_after_the_words(self):      # Hawkeye M5
+        nums, why = deps("Depends on the weather in 2026")
+        self.assertEqual(nums, [])
+        self.assertTrue(why and why.startswith("not checked: "))
+        for line, want in (("Depends on 9 and 2090", ["2090", "9"]), ("Depends on #9, #12", ["12", "9"]), ("- **Depends on:** 7", ["7"])):
+            self.assertEqual(deps(line), (want, None), line)
+
     def test_a_bare_name_next_to_a_path_is_a_limit_not_a_path(self):      # LIMIT stated in the PR body
         self.assertEqual(files("Files: a b/c.py"), (["b/c.py"], None))
 

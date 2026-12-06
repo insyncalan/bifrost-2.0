@@ -33,6 +33,7 @@ PATHREF = re.compile(SLASHPATH)
 ROOTREF = re.compile(r"(?<![\w./:\-])()([\w\-]+\.(?:" + ROOT_EXT + r"))(?::\d+(?:-\d+)?)?(?![\w/])")      # a root file (CLAUDE.md) counts only inside backticks: bare names in prose are not paths (row 1415 pins that)
 TICKS = re.compile(r"`([^`\n]*)`")
 FILES_HEAD = re.compile(r"(?i)^[ \t]*(?:[#>]+|[-*+]|[0-9]+[.)])?[ \t]*(?:\*\*|__|_)?(files(?:[ \t]+(?:changed|to[ \t]+edit|touched|edited))?|touches|touched[ \t]+files)(?:\*\*|__|_)?[ \t]*:(?:\*\*|__)?[ \t]*(.*)$")      # a Files-like header: the word, then a colon (no nested quantifier)
+BULLET = re.compile(r"^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]+")
 NONE_WORDS = re.compile(r"(?i)^\W*(none|nothing|no|n/a|na|nobody|no one)\b")
 
 
@@ -61,13 +62,27 @@ def files_status(body):
         m = FILES_HEAD.match(ln)
         if not m:
             continue
-        block = [ln]
-        for nxt in lines[i + 1:i + 41]:
-            if not nxt.strip():
-                break
-            block.append(nxt)
-        if not any(path_refs(x) or FILE.findall(x) for x in block) and not NONE_WORDS.match(m.group(2).strip(" *:_")):
-            why = NC + "a Files line is there but no path can be read from it (%r)" % ln.strip()[:60]
+        val = m.group(2).strip(" *:_")
+        got = lambda x: bool(path_refs(x) or FILE.findall(x))      # noqa: E731
+        bad = None      # PER LINE: every Files value that gives no path stays NOT CHECKED, even when another line gives one (Hawkeye M1-M4)
+        if val:
+            if not got(ln) and not NONE_WORDS.match(val):
+                bad = ln
+        else:
+            items = []
+            for nxt in lines[i + 1:i + 41]:
+                if not nxt.strip():
+                    break
+                items.append(nxt)
+            bullets = [x for x in items if BULLET.match(x)]
+            if not items:
+                bad = ln
+            elif bullets:
+                bad = next((x for x in bullets if not got(x) and not NONE_WORDS.match(BULLET.sub("", x, 1).strip(" *:_"))), None)
+            elif not any(got(x) for x in items) and not NONE_WORDS.match(items[0].strip(" *:_")):
+                bad = ln
+        if bad is not None:
+            why = NC + "a Files line is there but no path can be read from it (%r)" % bad.strip()[:60]
     return sorted(out - drop), why
 
 
@@ -83,6 +98,7 @@ def touched_files(body):
 TESTNAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)\s*$", re.I)
 NEW_TEST = re.compile(r"\(NEW\)\s*\|\s*test\s*:\s*([\w.\-]+(?:/[\w.\-]+)+\.\w+)", re.I)
 DEPS = re.compile(r"(?i)[ \t]*depends on:?[ \t]*(.+)")                    # matched on ONE line: the number is on the same line as the words
+DEPNUMS = re.compile(r"[ \t:*_)]*#?[0-9]+(?:(?:[ \t,;&+]|and)+#?[0-9]+)*")
 DEPS_ANY = re.compile(r"(?i)depends[ \t_*-]*on")      # row 2161: ANY line that has the words (any prefix, any case, `Depends-on`, `_Depends on_`), used by depends_status only (depends_lines and DEPS are pinned by row 2090)
 
 
@@ -99,11 +115,12 @@ def depends_status(body):
         w = DEPS_ANY.search(ln)
         if not w:
             continue
-        m = ln[w.end():]
-        found = re.findall(r"[0-9]+", m) if w.start() <= 24 else []      # numbers are read only when the words open the line (a prefix such as `- **`, `1.`, `Note:` is fine); prose that has the words later in a line gives no number, so it is NOT CHECKED, never junk numbers
+        lead = DEPNUMS.match(ln[w.end():]) if w.start() <= 24 else None      # numbers only straight after the words (a prefix such as `- **`, `1.`, `Note:` before them is fine); `Depends on the weather in 2026` gives none: NOT CHECKED (Hawkeye M5)
+        m = lead.group(0) if lead else ""
+        found = re.findall(r"[0-9]+", m)
         if found:
             nums.update(found)
-        elif not NONE_WORDS.match(m.strip(" *:_)-")):
+        elif not NONE_WORDS.match(ln[w.end():].strip(" *:_)-")):
             why = NC + "a Depends on line is there but names no ticket number (%r)" % ln.strip()[:60]
     return sorted(nums), why
 
