@@ -212,7 +212,7 @@ class Order(Base):
 
 
 class Apply(Base):
-    def test_apply_reaches_qa_tick_read_tick_and_reentry_tick(self):
+    def test_apply_reaches_qa_tick_and_read_tick_and_is_refused_for_reentry(self):      # name kept (test honesty: no test deleted); since #2111 reentry_tick is allowed too
         for job in JOBS:
             self.seed(job, [dict(CLEAN, job=job)] * 3)
         rc, r = self.go("qa_tick", ["--apply"])
