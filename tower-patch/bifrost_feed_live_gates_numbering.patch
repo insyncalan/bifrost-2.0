@@ -1,7 +1,7 @@
 Row 2076 (V6): the Merged and Released stage tests of bifrost_feed.py (merged_gates tag and donecheck lines, and the call guard) by the row's stage_numbering: 7, 8 on an old row, 5, 6 on a numbering-2 row, never 7 or 8 on a numbering-2 row. Layered AFTER bifrost_feed_live_gates.patch. Install on the tower is the tower lead's step. By hand: patch bifrost_feed.py < this file.
 --- a/bifrost_feed.py
 +++ b/bifrost_feed.py
-@@ -136,6 +136,16 @@
+@@ -158,6 +158,16 @@
  def prs_for(n, lst): return [p for p in lst if cites(p, n)]
  
  # ---------- merged / released gates
@@ -18,7 +18,7 @@ Row 2076 (V6): the Merged and Released stage tests of bifrost_feed.py (merged_ga
  def merged_gates(rec, pr, stage):
      """Wanda 26-11: gates of a stage 7/8 row from ledger evidence only (gate7 + gh_state). {} unless gate7.pr is the row's PR; a gate with no recorded evidence is left out (stays not checked)."""
      g7 = (rec or {}).get("gate7")
-@@ -152,8 +162,8 @@
+@@ -174,8 +184,8 @@
      if str(g.get("pr_state") or "").startswith("merged") and g.get("merged_at") and g7.get("merge_sha") and ck.get("state") == "success" and ck.get("failed") == 0 and ck.get("pending") == 0: out["merge"] = "pass"
      dc = g7.get("donecheck")
      if isinstance(dc, dict) and head and dc.get("head8") == head[:8]: out["donecheck"] = "pass"
@@ -29,7 +29,7 @@ Row 2076 (V6): the Merged and Released stage tests of bifrost_feed.py (merged_ga
      return {k: v for k, v in out.items() if v}
  
  def open_gates_of(rec, pr, stage, head8):
-@@ -239,7 +249,7 @@
+@@ -261,7 +271,7 @@
          if pr and stage < 7:
              cr = (GR.get("ci_scan") or {}).get(str(pr["number"]))
              if cr and cr.get("head") in (None, "", head8): gates["ci_scan"] = GMAP.get(cr.get("v"), NC)

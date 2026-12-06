@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import controls as ctl_mod, db, entry_check, kv_ledger, kv_pickup_plan as kv_plan, ledger  # noqa: E402
+from bifrost import controls as ctl_mod, db, entry_check, gate_results, kv_ledger, kv_pickup_plan as kv_plan, ledger  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 from bifrost.ready import five_items_hash, ready_lint, section_lines  # noqa: E402
 
@@ -264,16 +264,34 @@ def check_inputs(tickets, head):
         raise ValueError("head %r is not a full 40-hex sha" % str(head)[:60])
 
 
-def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, controls=None):
+def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, controls=None, gate_writer=True):
     """I/O wrapper: the one read is kvl.rows() (keys it could not read come back as NOT CHECKED lines), then kv_run. mover defaults to the guarded KVLedger.move."""
     check_inputs(tickets, head)
     rows = kvl.rows()
     if mover is None:
         mover = lambda t, step, cmd, reason: kvl.move(t, step, cmd=cmd, reason=reason, apply=True)      # noqa: E731
-    return kv_run(rows, kv_ledger_failed(kvl), tickets, head, quote, inputs, actor, when, pr, now, apply, client, mover, limit, failed=tuple(getattr(kvl, "failed", None) or ()), controls=controls)
+    if gate_writer is True:      # #2121: the gate results of the move are left on the row through the guarded writer
+        gate_writer = lambda t, results: gate_results.write_gate_results(kvl, t, results, by="pickup-path", cmd="pickup-path", reason="gate results of the pickup move", apply=True)      # noqa: E731
+    return kv_run(rows, kv_ledger_failed(kvl), tickets, head, quote, inputs, actor, when, pr, now, apply, client, mover, limit, failed=tuple(getattr(kvl, "failed", None) or ()), controls=controls, gate_writer=gate_writer or None)
 
 
-def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, failed=(), controls=None):
+def leave_results(gate_writer, row, status, branch, repo):
+    """#2121: after the branch order (and the move) write the stage 1 results and branch_exists on the KV row. A failed write is a note on the row, never a stop of the move."""
+    if gate_writer is None:
+        return
+    try:
+        results = gate_results.pickup_results(row.get("check"), status, branch, repo)
+        if row.get("action") == "resume" or row.get("check") is None:      # a resumed row has no entry check this tick: its stage 1 results stay as written, only branch_exists is refreshed
+            results = {"branch_exists": results["branch_exists"]}
+        res = gate_writer(row["ticket"], results)
+        if res and res.get("refused"):
+            row["gate_results_note"] = "; ".join(res.get("notes") or [])[:300]
+    except Exception as e:
+        row["gate_results_note"] = "NOT CHECKED: gate results not written: %s: %s" % (type(e).__name__, str(e)[:200])
+        log.warning("gate results for %s: %s", row["ticket"], row["gate_results_note"])
+
+
+def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, failed=(), controls=None, gate_writer=None):
     """The --kv path. mover(ticket, engine step, cmd, reason) does the one guarded move (default: KVLedger.move with apply=True); tests pass a recording one. rows = {ticket: row} as read; the decision is kv_decide (pure). apply False (default): nothing is written. apply True: for a ticket that passes the entry check, ONE guarded stage move 1 -> 2 (KVLedger.move, the one thing the
     sqlite mode records as events: PICKUP_REQUESTED + BUILD_ENTRY_CHECKED), then the branch order through `client` (as in the sqlite mode; None = NOT DONE). A ticket at stage 2 with an entry_head in its row
     gets the branch order only. A failed, skipped or not checked ticket is listed with its reason and the next one goes on."""
@@ -308,6 +326,7 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
                         row["action"], row["note"] = "skip", not_done(client, branch, res, repo, bh, False)
                         row["skipped"] = row["note"]
                         log.warning("skipped %s: %s", t, row["skipped"])
+                        leave_results(gate_writer, row, (res or {}).get("status"), branch, repo)
                         continue
                     row["branch"] = branch
                     try:
@@ -316,8 +335,10 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
                         row["branch_ordered"] = branch
                         raise
                     row["moved"] = {"from": mv["frm"], "to": mv["to"], "applied": mv["applied"], "rev": mv["rev"]}
+                    leave_results(gate_writer, row, (res or {}).get("status"), branch, repo)
                 else:
                     res = order_ref(client, branch, bh, repo)
+                    leave_results(gate_writer, row, (res or {}).get("status"), branch, repo)
                     if (res or {}).get("status") in ("done", "noop"):
                         row["branch"] = branch
                     else:

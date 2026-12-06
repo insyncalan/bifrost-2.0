@@ -156,10 +156,11 @@ class Cli(unittest.TestCase):
         self.assertIn("1: would write live_gates ci_scan=pass pointmap=pass ci=pass read=pass merge=pass argos=pass", out)
         self.assertEqual(k.guard.write.calls, [])
         rc, out, _ = self.run_main(["--kv", "--apply", "--facts", f], kvl=k)
-        self.assertEqual((rc, len(k.guard.write.calls)), (0, 1))
+        self.assertEqual((rc, len(k.guard.write.calls)), (0, 2))
+        self.assertIn("gate_results written", out)      # #2121: the tick also leaves the gate results, as a second guarded write
         self.assertIn("1: written (rev 8)", out)
         rc, out, _ = self.run_main(["--kv", "--apply", "--facts", f], kvl=k)
-        self.assertEqual((rc, len(k.guard.write.calls)), (0, 1))
+        self.assertEqual((rc, len(k.guard.write.calls)), (0, 2))
         self.assertIn("1: no change", out)
 
     def test_pr_mismatch_and_stage_outside_are_refused_exit_1_nothing_written(self):

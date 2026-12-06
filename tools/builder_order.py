@@ -19,7 +19,16 @@ def tower_sender(to, text, key):
         raise RuntimeError("send returned %s" % r.returncode)
 
 
-def order_text(ticket, owner, title, branch, repo, sha8):
-    return ("Jarvis (pickup): row %s '%s' is yours at stage 2 Build. Branch %s in %s exists at %s. Ticket: https://github.com/insyncalan/clark-plan/issues/%s. "
-            "Build now: commit on the branch, open the PR 'Row %s: ...' citing the row and Built by: %s, run ci_scan first, then tell Jarvis the PR number."
-            % (ticket, " ".join(str(title).split()), branch, repo, sha8, ticket, ticket, owner))
+def order_text(ticket, owner, title, branch, repo, sha8, limit=900):
+    """the approved line; a title too long for `limit` characters is cut (with ...) so the ticket link and the build line are never cut by the send"""
+    def build(t):
+        return ("Jarvis (pickup): row %s '%s' is yours at stage 2 Build. Branch %s in %s exists at %s. Ticket: https://github.com/insyncalan/clark-plan/issues/%s. "
+                "Build now: commit on the branch, open the PR 'Row %s: ...' citing the row and Built by: %s, run ci_scan first, then tell Jarvis the PR number."
+                % (ticket, t, branch, repo, sha8, ticket, ticket, owner))
+    t = " ".join(str(title).split())
+    text = build(t)
+    over = len(text) - limit
+    if over > 0:
+        t = t[:max(0, len(t) - over - 3)].rstrip() + "..."
+        text = build(t)
+    return text

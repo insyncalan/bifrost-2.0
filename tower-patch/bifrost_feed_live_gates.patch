@@ -1,10 +1,11 @@
 SUPERSEDED (row 2076): apply bifrost_feed_live_gates_numbering.patch after this file; its stage names / stage lines are replaced there. This file still applies first.
---- a/bifrost_feed.py	2026-12-01 12:09:53.591264838 +0400
-+++ b/bifrost_feed.py	2026-12-01 12:09:53.594264915 +0400
-@@ -156,6 +156,17 @@
+--- a/bifrost_feed.py
++++ b/bifrost_feed.py
+@@ -177,6 +177,17 @@
+     elif stage == 7: out["donecheck"] = "due before close"
      if stage == 7 and not gs.get("tag"): out["tag"] = "due before release"
      return {k: v for k, v in out.items() if v}
- 
++
 +def open_gates_of(rec, pr, stage, head8):
 +    """Live gates of a stage 2-6 row with an OPEN PR: the ledger row's live_gates (tools/live_gates_write.py), used ONLY when its pr is the row's PR, its head_sha starts with this PR's head8 and its `at` is under 1800 s old. -> (gates, basis text); gates is {} (the display values stay) when not used. Values pass|fail|wait|not checked, anything else reads as not checked."""
 +    lgs = (rec or {}).get("live_gates")
@@ -15,11 +16,10 @@ SUPERSEDED (row 2076): apply bifrost_feed_live_gates_numbering.patch after this 
 +    gs = lgs.get("gates") if isinstance(lgs.get("gates"), dict) else {}
 +    out = {k: (gs.get(k) if gs.get(k) in ("pass", "fail", "wait", NC) else NC) for k in ("ci_scan", "pointmap", "ci", "read", "merge", "argos")}
 +    return out, "live gates from the ledger row (open PR #%s, head %s, %d s old)" % (pr, head8, NOW - at)
-+
+ 
  def nc_merged(items):
      """Wanda 26-11: Sources panel lines for the stage 7/8 gates, counted from this run's cards."""
-     out = ["point-map, Argos, done-check and tag check on rows below stage 7 (computed for merged rows only)"]
-@@ -229,6 +240,9 @@
+@@ -251,6 +262,9 @@
              cr = (GR.get("ci_scan") or {}).get(str(pr["number"]))
              if cr and cr.get("head") in (None, "", head8): gates["ci_scan"] = GMAP.get(cr.get("v"), NC)
      if stage in (7, 8): gates.update(merged_gates((LEDROWS or {}).get(n), lpr, stage))

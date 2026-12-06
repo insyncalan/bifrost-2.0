@@ -152,13 +152,21 @@ class Signal(Base):
         self.run_tool([{"ticket": "2123", "action": "pick"}], apply=False)
         self.assertEqual(len(self.orders()), 1)      # printed, not sent
 
+    def test_a_long_title_is_cut_so_the_ticket_link_and_build_line_stay_whole(self):
+        import builder_order
+        text = builder_order.order_text("2123", "Parker", "long " * 300, "row-2123", "insyncalan/bifrost-2.0", "cdcdcdcd")
+        self.assertLessEqual(len(text), 900)
+        self.assertIn("Ticket: https://github.com/insyncalan/clark-plan/issues/2123. Build now:", text)
+        self.assertTrue(text.endswith("then tell Jarvis the PR number."))
+        self.assertIn("...' is yours", text)
+
     def test_honesty_check_passes_on_the_branch(self):
-        """No skip or expected failure in this file, and the 11 tests of it are all still there."""
+        """No skip or expected failure in this file, and the 12 tests of it are all still there."""
         with open(__file__) as f:
             src = f.read()
         body = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         self.assertIsNone(re.search(r"@unittest\.(skip|expectedFailure)|\bskipTest\(|\bxfail\b", body))
-        self.assertEqual(len(re.findall(r"(?m)^    def test_", src)), 11)
+        self.assertEqual(len(re.findall(r"(?m)^    def test_", src)), 12)
 
 
 if __name__ == "__main__":
