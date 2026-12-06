@@ -4,6 +4,6 @@
  "engine/bifrost/pickup.py": "5259348cebca9cd67622f9e16d052a7d10310fcd2481b11ac718cf4e2443ff83",
  "engine/bifrost/pickup_path.py": "dcb956f05e4b340c446036a61dc8c60855fb1dcfed0d0833df00f61c11cc70d7",
  "tools/pickup_path.py": "ce764851431602c686d4ee1f1755f4dd45cf5017f63b9a0162e2e77ead67ecbf",
- "tools/pickup_tick_run.py": "73a9deed39192f7ac7429f874826df0560ae673a677ad7e537b22a19acdbf958",
+ "tools/pickup_tick_run.py": "46ef5675505e77b4d9340666904f4b862cba199620afb28fad162db425bd22f5",
  "tower-patch/fixtures/ledger_guard.live-03-12-3c76e6df.py": "3c76e6df16300234b5e76b2889cae48486a51cfa949dca1e72aeaf96ba6a106b"
 }
