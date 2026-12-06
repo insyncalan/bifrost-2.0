@@ -103,11 +103,11 @@ def build_results_of(path):
     return v, None
 
 
-def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None, run=None):
+def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None, run=None, queue_read=None):
     """The real gather of a shadow run: -> gather(name, ticket) reading ONLY the KV rows (no GitHub, no file, no write). Returns exactly the facts the existing rungs read that a row holds:
     intake_check = intake_check.kv_decide for the ticket (flags, not_checked); branch_exists = True when the row holds a PR number (a row with none is not read, never False).
     build_progress = sweep_readers.build_data of the entry of `build_results` ({ticket: entry}, read once by the caller; None = no file) for the ticket; checks = sweep_readers.checks_data of the row (gh_state.head_sha and row["qa"]).
-    merge_queue = sweep_readers.queue_data of a FRESH `kv.get(ticket)` plus pr_of (the Mergify queue state is not read); cut = sweep_readers.cut_data of the `cut` object (the --cut file, read once by the caller), the row and `repo`, git only through in_tag.check_tag with `run`, at most one call per ticket.
+    merge_queue = sweep_readers.queue_data of a FRESH `kv.get(ticket)` plus pr_of; queued/queue_reason = sweep_readers.queue_state of `queue_read(pr)` (an injected reader of the stored Dum-E checks copy of the PR head; None or a failing reader = NOT CHECKED, never not queued); cut = sweep_readers.cut_data of the `cut` object (the --cut file, read once by the caller), the row and `repo`, git only through in_tag.check_tag with `run`, at most one call per ticket.
     Anything else is None = not read = NOT CHECKED. A line per gathered ticket is appended to `facts`."""
     def gather(name, t):
         if name == "intake_check":
@@ -136,10 +136,24 @@ def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None
                 got = kv.get(t) if kv is not None else None
             except Exception:      # noqa: BLE001  (a failed read is not read)
                 return None
+            pr = pr_of(got[0]) if isinstance(got, tuple) and len(got) == 2 and isinstance(got[0], dict) else None
             data = sweep_readers.queue_data(got)
-            if data is not None:
-                data["pr"] = pr_of(got[0])
-                facts.append("sweep gather %s merge_queue stage=%s pr=%s queue: not read" % (t, data["stage"], "-" if data["pr"] is None else data["pr"]))
+            if data is None:
+                return None
+            data["pr"] = pr
+            in_lane = data["stage"] == 4 or data["stage"] == "4R"
+            if in_lane and queue_read is not None and pr is not None:
+                try:
+                    qd = queue_read(pr)
+                except Exception:      # noqa: BLE001  (a failed read is not read)
+                    qd = None
+                data = dict(sweep_readers.queue_data(got, qd), pr=pr)
+            elif in_lane and queue_read is not None:
+                data["queue_reason"] = "no PR"
+            line = "sweep gather %s merge_queue stage=%s pr=%s" % (t, data["stage"], "-" if pr is None else pr)
+            if in_lane:      # a PR that left stage 4 is not judged by the queue: no queue words, no queue read
+                line += " " + sweep_readers.queue_words(data)
+            facts.append(line)
             return data
         if name == "cut":
             if t not in seen:
