@@ -44,6 +44,13 @@ class PlanningLabels(unittest.TestCase):
         self.assertEqual(releases(out), [("3", "1.6", "Active Sprint")])
         self.assertEqual(len(out["alerts"]), 1)
 
+    def test_a_released_ticket_not_on_the_board_is_an_archived_card_and_gives_no_alert_alan_06_12(self):
+        rows = {"1": row(6, release="1.5.1"), "2": row(6, release="1.5.1"), "3": row(2)}
+        board = {"2": {"status": "5 Merged", "release": "1.5.1"}}
+        out = dh.kv_hourly(rows, board)
+        self.assertEqual(sorted(d["ticket"] for d in out["diffs"] if d["kind"] == "fix"), ["2", "3"])
+        self.assertEqual(len(out["alerts"]), 2)
+
     def test_a_label_is_only_an_exact_label(self):
         for lab in ("Active Sprint 2", "active sprint", "Backlogged", "Backlog-Low", "v1.x", "Backlog -"):
             out = dh.kv_hourly({"1": row(1)}, {"1": ready(lab)})

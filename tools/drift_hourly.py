@@ -49,10 +49,12 @@ def kv_hourly(rows, board):
     """PURE. The hourly check over rows = {ticket: KV row dict}, board = {ticket: {"status", "release"}} or None (not read).
     -> {"board", "diffs", "stale": "not checked", "alerts": [{"to", "why"}], "not_checked": [text], "read_failed": 0}. Nothing is written; every NOT CHECKED is a line of out["not_checked"]."""
     out = {"board": "not checked", "diffs": [], "stale": "not checked", "alerts": [], "not_checked": [], "read_failed": 0}
-    want, want_rel, skip = {}, {}, set()
+    want, want_rel, skip, released = {}, {}, set(), set()
     for t, r in sorted(rows.items(), key=lambda kv: (len(str(kv[0])), str(kv[0]))):
         try:
             want[t], stage = kv_row_status(r, t)
+            if stage == 6:
+                released.add(t)
         except kv_ledger.NotChecked as e:
             out["not_checked"].append("NOT CHECKED: %s" % e)
             out["read_failed"] += 1
@@ -85,7 +87,7 @@ def kv_hourly(rows, board):
         board = {t: b for t, b in board.items() if str(t) not in skip}
         out["board"] = "checked"
         rel_board = {t: (dict(b, release=None) if want_rel.get(t, "x") is None and planning_label(b["release"]) else b) for t, b in board.items()}      # row 2056: a planning label on an unreleased ticket is no release
-        out["diffs"] = drift.compare({t: v for t, v in want.items() if t not in skip}, board) + drift.compare_release({t: v for t, v in want_rel.items() if t not in skip}, rel_board)
+        out["diffs"] = drift.compare({t: v for t, v in want.items() if t not in skip and not (t in released and t not in board)}, board) + drift.compare_release({t: v for t, v in want_rel.items() if t not in skip}, rel_board)
         for d in out["diffs"]:
             if d["kind"] == "board_only":
                 continue      # on the board, not in the KV: listed, not a Status difference of a ledger ticket
