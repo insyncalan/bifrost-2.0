@@ -3,7 +3,7 @@
 
     python3 tools/pickup_inputs.py --queue FILE --out DIR --claims-map FILE --checkout DIR [--clark-checkout DIR] [--sources MODULE:FUNC]
 
-Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.json bodies.json stamps.json adds.json on-main.json open-prs.json.
+Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.json bodies.json stamps.json adds.json repos.json heads.json on-main.json open-prs.json.
   claims    {ticket: [lead]}      from --claims-map {ticket: lead} (the assignment; a ticket not in the map has no entry)
   deps      {ticket: [{ticket, merged}]}   from the body's `Depends on` lines; merged = the KV state of the dependency (entry_facts.kv_merged)
   files     {ticket: [paths]}     the files the body names (entry_facts.FILE), for the queue rows and for every row in stages 2-4
@@ -11,6 +11,8 @@ Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.
   stamps    {ticket: current|stale|none}   the last `REVIEW APPROVE <name> v<hex>` of the body then the comments: current when the hex is a prefix of points_hash(body)
   adds      {ticket: [paths]}     a (NEW) test case adds its file when the file is not on origin/main; a case whose function is already in the file on main lists the file here AND in on-main
   on-main   [paths]               the files of the rows above that hold their (NEW) case on origin/main already
+  repos     {ticket: Dum-E repo name} for each queued ticket ("bifrost-2.0" for a Bifrost title, "code" = clark otherwise; clark-plan #2117)
+  heads     {repo: full 40-hex sha of origin/main in that repo's checkout} (the base of the branch order); a repo whose sha is not read is NOT CHECKED and has no entry
   open-prs  {row: {"pr": N, "files": [paths]}}   open pull requests whose title says `row N` or `clark-plan #N` (or whose branch is row-N), with the files of each (Dum-E pr.list, then pr.diff per PR)
 No call to gh. Reads: the KV (rows), the Dum-E store (bodies), Dum-E pr.list / pr.diff (open PRs), `git` on origin/main in the checkout of the ticket's repo (bifrost-2.0 for a title that says
 "Bifrost 2.0, Pipeline" or starts "Bifrost Defect", else clark). A fact that cannot be read is left OUT of its file and printed as one `NOT CHECKED: ...` line, exit 2, never a guess. Exit 0 = every fact read.
@@ -91,6 +93,9 @@ class Live:
 
     def main_file(self, checkout, path):
         return git_main_file(checkout, path)
+
+    def main_sha(self, checkout):
+        return git_main_sha(checkout)
 
 
 def git_main_file(checkout, path):
@@ -187,6 +192,16 @@ def open_prs(src, notes):
     return out
 
 
+def git_main_sha(checkout):
+    """-> the full 40-hex sha of origin/main in the checkout, or None (git failed or the answer is not a full sha)."""
+    try:
+        r = subprocess.run(["git", "-C", checkout, "rev-parse", "origin/main"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = r.stdout.strip()
+    return out if r.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", out) else None
+
+
 def build(queue, cmap, src, checkouts):
     """-> (files {name: object}, notes [lines]). checkouts = {"bifrost": dir|None, "clark": dir|None}."""
     notes = []
@@ -197,6 +212,7 @@ def build(queue, cmap, src, checkouts):
     queue = [str(x) for x in queue]
     busy = sorted({b for t in queue for b, _s in ef.kv_busy(rows, t) if b not in queue})
     bodies, stamps, claims, deps, files, adds, om = {}, {}, {}, {}, {}, {}, set()
+    repos, heads = {}, {}      # #2117: the Dum-E repo of each queued ticket and the main sha of each repo (the branch order's base)
     for t in queue + busy:
         d = src.doc(t)
         if not isinstance(d, dict) or not isinstance(d.get("body"), str):
@@ -212,6 +228,15 @@ def build(queue, cmap, src, checkouts):
             claims[t] = [cmap[t]]
         deps[t] = [{"ticket": x, "merged": merged_of(rows, x)} for x in sorted({n for m in ef.depends_lines(body) for n in re.findall(r"[0-9]+", m)})]
         kind = "bifrost" if BIFROST_TITLE.search(d.get("title") or "") else "clark"
+        repo = BIFROST_REPO if kind == "bifrost" else CLARK_REPO
+        if repo not in heads and checkouts.get(kind):
+            sha = src.main_sha(checkouts[kind]) if hasattr(src, "main_sha") else None
+            if sha:
+                heads[repo] = sha
+            else:
+                notes.append("NOT CHECKED: main sha of %s (origin/main in the %s checkout) was not read" % (repo, kind))
+        if repo in heads:
+            repos[t] = repo
         if not checkouts.get(kind):
             notes.append("NOT CHECKED: ticket %s: no %s checkout given, so adds and on-main are not read" % (t, kind))
             continue
@@ -222,13 +247,13 @@ def build(queue, cmap, src, checkouts):
         adds[t] = a
         om |= o
     prs = open_prs(src, notes)
-    out = {"claims": claims, "deps": deps, "files": files, "bodies": bodies, "stamps": stamps, "adds": adds, "on-main": sorted(om)}
+    out = {"claims": claims, "deps": deps, "files": files, "bodies": bodies, "stamps": stamps, "adds": adds, "on-main": sorted(om), "repos": repos, "heads": heads}
     if prs is not None:
         out["open-prs"] = prs
     return out, notes
 
 
-NAMES = ("claims", "deps", "files", "bodies", "stamps", "adds", "on-main", "open-prs")
+NAMES = ("claims", "deps", "files", "bodies", "stamps", "adds", "on-main", "open-prs", "repos", "heads")
 
 
 def write_all(outdir, files):
