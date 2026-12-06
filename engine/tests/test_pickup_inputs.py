@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(ROOT, "engine"))
 import pickup_inputs as pi  # noqa: E402
 from bifrost import points_hash as ph  # noqa: E402
 
-NAMES = ("claims", "deps", "files", "bodies", "stamps", "adds", "on-main", "open-prs")
+NAMES = ("claims", "deps", "files", "bodies", "stamps", "adds", "on-main", "open-prs", "repos", "heads")
 FIVE = "## Five items\nSize: S\nSplit: none\nRisk: none\nTest cases:\n%s"
 CASE = "1. it works (NEW) | test: engine/tests/test_new.py::test_a\n"
 
@@ -44,6 +44,9 @@ PRS = {"code": {"complete": True, "prs": [{"number": 70, "title": "Row 9 thing",
 DIFFS = {("%s" % pi.BIFROST_REPO, 71): {"file_list": [{"filename": "tools/q.py"}]}}
 
 
+MAIN_SHA = "d" * 40
+
+
 class Src:
     """the handed-in readers; every call is recorded"""
     def __init__(self, docs=None, rows=None, main=None, prs=None):
@@ -56,14 +59,20 @@ class Src:
         self.calls.append(("doc", t))
         return self.docs.get(t)
 
+    def main_sha(self, checkout):
+        self.calls.append(("main_sha", checkout))
+        return MAIN_SHA
+
     def main_file(self, checkout, path):
         self.calls.append(("main", checkout, path))
         return self.main.get(path, ("absent", None))
 
     def pr_list(self, repo):
+        self.calls.append(("pr_list", repo))
         return self.prs.get(repo)
 
     def pr_diff(self, repo, n):
+        self.calls.append(("pr_diff", repo, n))
         return DIFFS.get((repo, n))
 
 
@@ -93,12 +102,15 @@ class Tmp(unittest.TestCase):
 
 class Inputs(Tmp):
     def test_it_writes_the_eight_input_files_for_the_queue_rows(self):
+        """name kept from PR 979 (a rename reads as a deleted test); since #2117 the files are TEN: the eight and repos.json + heads.json"""
         with mock.patch("builtins.print"):
             rc = run_main("%s:factory" % __name__, self.d)
         self.assertEqual(rc, 0)
         self.assertEqual(sorted(f[:-5] for f in os.listdir(os.path.join(self.d, "out"))), sorted(NAMES))      # exactly the 8, no .tmp left
         for n in NAMES:
             self.assertIsNotNone(self.out(n))
+        self.assertEqual(self.out("repos"), {"10": pi.CLARK_REPO, "11": pi.BIFROST_REPO})      # #2117: the repo of each queued ticket, by its title
+        self.assertEqual(self.out("heads"), {pi.CLARK_REPO: MAIN_SHA, pi.BIFROST_REPO: MAIN_SHA})      # and the full main sha of each repo
         self.assertEqual(sorted(self.out("bodies")), ["10", "11", "9"])      # the queue rows and the stage 2-4 row
         self.assertEqual(self.out("open-prs"), {"9": {"pr": 70, "files": ["engine/bifrost/z.py"]}, "11": {"pr": 71, "files": ["tools/q.py"]}})
 
@@ -122,6 +134,29 @@ class Inputs(Tmp):
         self.assertEqual(files["on-main"], ["engine/tests/test_old.py"])      # test_not_there is a new case in an existing file: adds no file, not on main
         self.assertEqual(notes, [])
 
+    def test_a_repo_whose_main_sha_cannot_be_read_gets_no_repos_entry_and_is_not_checked(self):
+        class NoSha(Src):
+            def main_sha(self, checkout):
+                return None
+        files, notes = pi.build(["10", "11"], {}, NoSha(), {"bifrost": "/x", "clark": "/x"})
+        self.assertEqual(files["repos"], {})
+        self.assertEqual(files["heads"], {})
+        self.assertTrue(all(n.startswith("NOT CHECKED: main sha of") for n in notes if "main sha" in n))
+        self.assertEqual(len([n for n in notes if "main sha" in n]), 2)
+
+    def test_git_main_sha_is_a_full_hex_sha_or_none(self):
+        self.assertIsNone(pi.git_main_sha(os.path.join(self.d, "nope")))
+        subprocess.run(["git", "init", "-q", self.d], check=True)
+        self.assertIsNone(pi.git_main_sha(self.d))      # no origin/main in an empty repo
+
+    def test_the_repo_name_passed_to_dume_for_a_bifrost_row_is_the_long_form_it_accepts(self):
+        self.assertEqual(pi.BIFROST_REPO, "insyncalan/bifrost-2.0")      # the short name is refused by Dum-E ("not allowed", probed 06-12 18:46)
+        self.assertEqual(pi.CLARK_REPO, "code")
+        src = Src()
+        pi.build(["11"], {}, src, {"bifrost": self.d, "clark": self.d})
+        self.assertIn(("pr_list", "insyncalan/bifrost-2.0"), src.calls)
+        self.assertIn(("pr_diff", "insyncalan/bifrost-2.0", 71), src.calls)
+
     def test_the_builder_makes_no_gh_call(self):
         with open(os.path.join(ROOT, "tools", "pickup_inputs.py")) as fh:
             src = fh.read()
@@ -129,7 +164,7 @@ class Inputs(Tmp):
         with mock.patch("subprocess.run", side_effect=AssertionError("a subprocess was started")):
             files, notes = pi.build(["10", "11"], {}, Src(), {"bifrost": self.d, "clark": self.d})
         self.assertEqual(notes, [])
-        self.assertEqual(len(files), 8)
+        self.assertEqual(len(files), 10)
 
     def test_an_unreadable_fact_is_left_out_and_said_not_checked(self):
         docs = {k: v for k, v in DOCS.items() if k != "11"}
@@ -167,7 +202,7 @@ def factory_partial_prs():
 STUB_PICKUP_PATH = '''import json, os, sys
 a = sys.argv[1:]
 flags = {k[2:]: a[i + 1] for i, k in enumerate(a) if k.startswith("--") and i + 1 < len(a)}
-need = ("queue", "claims", "deps", "files", "bodies", "stamps", "adds", "on-main", "open-prs")
+need = ("queue", "claims", "deps", "files", "bodies", "stamps", "adds", "on-main", "open-prs", "repos", "heads")
 missing = [n for n in need if n not in flags or not os.path.isfile(flags[n])]
 assert not missing, missing
 assert "--apply" not in a

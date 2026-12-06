@@ -1,6 +1,7 @@
 #!/bin/bash
 # clark-plan #2116: build the pickup input files, then run ONE pickup_tick_run. DRY: no --apply (going live is a person adding --apply here after 3 clean dry runs).
 # Paths come from the environment; the defaults are the tower's.
+# heads.json = git rev-parse origin/main in each checkout; this script does NOT fetch: keep the checkouts fetched (git fetch origin) before the tick.
 ST=${PICKUP_STATE:-$HOME/wo/state/bifrost-ticks-main}
 CK=${PICKUP_CHECKOUT:-$HOME/bifrost-ticks-main}
 PY=${PICKUP_PYTHON:-$HOME/wo/venv/bin/python}
@@ -13,4 +14,4 @@ CLARK=()
 # the builder's exit (2 = some fact NOT CHECKED) does not stop the tick: the tick then says not checked for that fact
 "$PY" "$CK/tools/pickup_inputs.py" --queue "$ST/pickup-queue.json" --out "$I" --claims-map "$ST/pickup-claims-map.json" --checkout "$CK" "${CLARK[@]}" $PICKUP_INPUTS_EXTRA
 exec "$PY" "$CK/tools/pickup_tick_run.py" --queue "$ST/pickup-queue.json" --python "$PY" --state-dir "$ST" --checkout "$CK" --quote "$QUOTE" \
-  --claims "$I/claims.json" --deps "$I/deps.json" --files "$I/files.json" --bodies "$I/bodies.json" --stamps "$I/stamps.json" --adds "$I/adds.json" --on-main "$I/on-main.json" --open-prs "$I/open-prs.json"
+  --claims "$I/claims.json" --deps "$I/deps.json" --files "$I/files.json" --bodies "$I/bodies.json" --stamps "$I/stamps.json" --adds "$I/adds.json" --on-main "$I/on-main.json" --open-prs "$I/open-prs.json" --repos "$I/repos.json" --heads "$I/heads.json"

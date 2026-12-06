@@ -11,8 +11,8 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import pickup_path  # noqa: E402
 
 ENGINE_SHA, BIFROST_MAIN, CLARK_MAIN = "7" * 40, "b" * 40, "c" * 40
-REPOS = {"1": "bifrost-2.0", "2": "code", "3": "code"}
-HEADS = {"bifrost-2.0": BIFROST_MAIN, "code": CLARK_MAIN}
+REPOS = {"1": "insyncalan/bifrost-2.0", "2": "code", "3": "code"}
+HEADS = {"insyncalan/bifrost-2.0": BIFROST_MAIN, "code": CLARK_MAIN}
 QUOTE = "pick up (06-12-2026 18:00)"
 
 
@@ -45,7 +45,7 @@ class RepoAndSha(unittest.TestCase):
     def test_a_bifrost_row_orders_its_branch_in_bifrost_at_its_main_sha(self):
         f = Fake()
         out = run(["1"], f, kvdata=DATA)
-        self.assertEqual(f.log[0], ("order", "git.ref.create", "bifrost-2.0", "refs/heads/row-1", BIFROST_MAIN, "pickup:bifrost-2.0:row-1:" + "b" * 12))
+        self.assertEqual(f.log[0], ("order", "git.ref.create", "insyncalan/bifrost-2.0", "refs/heads/row-1", BIFROST_MAIN, "pickup:insyncalan/bifrost-2.0:row-1:" + "b" * 12))
         self.assertEqual(out["rows"][0]["branch"], "row-1")
 
     def test_a_clark_row_orders_its_branch_at_clark_main(self):
@@ -84,7 +84,7 @@ class RepoAndSha(unittest.TestCase):
         self.assertEqual(out["rows"][0]["moved"]["to"], 2)
 
     def test_a_row_with_no_repo_or_no_main_sha_is_not_checked_and_nothing_is_ordered(self):
-        for data in ({"repos": {"1": "bifrost-2.0"}, "heads": {}}, {"repos": {}, "heads": HEADS}):
+        for data in ({"repos": {"1": "insyncalan/bifrost-2.0"}, "heads": {}}, {"repos": {}, "heads": HEADS}):
             f = Fake()
             out = run(["1"], f, kvdata=data)
             self.assertEqual(f.log, [])
