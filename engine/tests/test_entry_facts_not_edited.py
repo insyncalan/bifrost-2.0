@@ -1,5 +1,5 @@
 """clark-plan #2118: entry_facts.touched_files (the files a ticket says it touches, used by the pickup entry check and the file-clash input) does not count a path
-on a line that says the row does NOT edit it (`Not edited ...`, `is/are not edited|touched|changed`) or on a `Guarded:` line; a path the ticket edits is still counted and
+on a line that says the row does NOT edit it (`Not edited ...`, `is/are not edited|touched|changed`) or on a `Guarded: no` line; a path the ticket edits is still counted and
 still clashes with an open PR on the same file. The 1415 lines are shortened copies of the stored body (06-12), not the whole ticket.
 LIMIT: by line, not by sentence: a path named only on such a line is not counted."""
 import os
@@ -34,6 +34,13 @@ class NotEdited(unittest.TestCase):
         self.assertNotIn("src/clark/store.py", got)
         self.assertNotIn("src/clark/app_settings.py", got)
         self.assertEqual(got, ["src/clark/ask_files.py", "src/clark/page/src/edit/AskSettings.jsx", "tests/test_ask_safety_1294.py"])
+
+    def test_a_guarded_no_line_is_skipped_but_guarded_yes_and_other_guarded_lines_count(self):
+        self.assertEqual(ef.touched_files("Guarded: no. CODEOWNERS does not list `src/clark/store.py`.\n"), [])
+        self.assertEqual(ef.touched_files("GUARDED: NO - `src/clark/store.py` is not on the list.\n"), [])      # case-insensitive
+        self.assertEqual(ef.touched_files("Guarded: yes: `src/clark/store.py`.\n"), ["src/clark/store.py"])
+        self.assertEqual(ef.touched_files("Guarded: one file, `src/clark/store.py`.\n"), ["src/clark/store.py"])
+        self.assertEqual(ef.touched_files("Guarded: nobody knows `src/clark/a.py`.\n"), ["src/clark/a.py"])      # `no` is a word, not the start of `nobody`
 
     def test_a_real_store_py_edit_still_clashes_with_an_open_pr(self):
         pr = {"1299": {"pr": 2713, "files": ["src/clark/store.py"]}}

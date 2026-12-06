@@ -22,14 +22,14 @@ from . import regfile, entry_check, kv_ledger, kv_pickup_plan, ready
 NC = "not checked: "
 MAIN = "origin/main"
 FILE = re.compile(r"`([\w.\-]+(?:/[\w.\-]+)+\.\w+)`")
-NOT_EDITED = re.compile(r"(?i)^\W*not\s+(edited|touched|changed)\b|\b(is|are)\s+not\s+(edited|touched|changed)\b|^\W*guarded\s*:")
+NOT_EDITED = re.compile(r"(?i)^\W*not\s+(edited|touched|changed)\b|\b(is|are)\s+not\s+(edited|touched|changed)\b|^\W*guarded\s*:\s*no\b")
 
 
 def touched_files(body):
     """The paths the ticket says it touches: every backticked path (FILE) EXCEPT those on a line that says the row does NOT edit them (a line that starts
-    `Not edited` / `Not touched` / `Not changed`, or says `is/are not edited|touched|changed`) and on a `Guarded:` line (it says which files are guarded, not what is
-    edited). clark-plan #2118: row 1415 named store.py as not edited and was held for a clash with an open PR on store.py. LIMIT: a file named ONLY on such a line
-    is not counted; the check is by line, not by sentence."""
+    `Not edited` / `Not touched` / `Not changed`, or says `is/are not edited|touched|changed`) and on a `Guarded: no` line (a negative list: CODEOWNERS does not list these files). `Guarded: yes ...` and any other Guarded line still count their paths (a
+    guarded file the row touches). clark-plan #2118: row 1415 named store.py as not edited and was held for a clash with an open PR on store.py. LIMIT: a file named ONLY on such a line
+    is not counted; the check is by line, not by sentence (Jarvis ruling 06-12 20:03: skip a Guarded line only when it starts `Guarded: no`)."""
     return sorted({m for ln in body.split("\n") if not NOT_EDITED.search(ln) for m in FILE.findall(ln)})
 
 
