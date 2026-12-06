@@ -58,7 +58,7 @@ class Dume:
 
 
 def doc(*bodies):
-    return {"body": "ticket text", "comments": [{"body": b, "author": {"login": "x"}} for b in bodies]}
+    return {"body": "ticket text", "comments": [{"body": b, "id": i, "user": "x", "created_at": "2026-12-06T10:%02d:00Z" % i} for i, b in enumerate(bodies)]}
 
 
 def run(rows, reader, out_path, *extra, boom=None):
@@ -87,6 +87,17 @@ class Defect2144(unittest.TestCase):
         self.assertTrue(stat.S_ISREG(os.lstat(self.out).st_mode))
         self.assertEqual(stat.S_IMODE(os.lstat(self.out).st_mode), 0o600)
         self.assertIn("sweep_comments tickets=2 entries=2 not_checked=0 written=%s" % self.out, lines[-1])
+
+    def test_comments_are_sorted_oldest_first(self):
+        """Jarvis ruling: the stored order is not trusted; stable for equal times; no created_at is NOT CHECKED"""
+        cs = [{"body": "c", "created_at": "2026-12-06T12:00:00Z"}, {"body": "a", "created_at": "2026-12-06T10:00:00Z"},
+              {"body": "b1", "created_at": "2026-12-06T14:00:00+04:00"}, {"body": "b2", "created_at": "2026-12-06T10:00:00Z"}]
+        bad = {"comments": [{"body": "x", "created_at": "2026-12-06T10:00:00Z"}, {"body": "y"}]}
+        rd = Dume({"11": {"comments": cs}, "12": bad})
+        rc, lines = run({"11": row(5), "12": row(5)}, rd, self.out, "--write")
+        self.assertEqual(rc, 2)
+        self.assertEqual(json.loads(slurp(self.out)), {"11": ["a", "b1", "b2", "c"]})      # a, b1 (14:00+04:00) and b2 are all 10:00Z: stored order kept
+        self.assertEqual(len([x for x in lines if "ticket 12:" in x]), 1)
 
     def test_unreadable_ticket_is_absent_and_not_checked(self):
         """AP2"""

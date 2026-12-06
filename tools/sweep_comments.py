@@ -6,13 +6,16 @@
 
 Tickets: the ones the sweep visits, the KV rows (sweep_tick.tickets_from_rows, reused), nothing else.
 Source: the stored Dum-E copy of each ticket, read by the Dum-E document reader of tools/pickup_inputs.py (Live.doc). No GitHub call, no process of its own, no write to GitHub, no write to the KV.
-File: {ticket: [comment body, ...]} in the order the stored copy holds them (oldest first is the sweep reader's rule, not checked here), at most 8 MiB.
+File: {ticket: [comment body, ...]} sorted oldest first by the created_at of each stored comment (stable for equal times; the stored order is not trusted), at most 8 MiB.
+A comment with no created_at or one that does not parse (ISO text with an offset or Z, or a number of seconds) makes that ticket NOT CHECKED.
 A ticket whose stored copy cannot be read (no copy, the reader raises, comments that are not a list of texts) has NO key and one line `NOT CHECKED: ticket T: <why>`.
 DRY is the default: prints the lines and the summary, writes nothing. --write writes the whole file at once (temp file in the same folder, then os.replace, mode 0600): a failed run leaves the old file exactly as it was.
 A run that reads no ticket at all (the KV cannot be opened or read, or every ticket is NOT CHECKED) writes nothing, exit 2. An --out that exists and is not a regular file is REFUSED (exit 2), dry too.
 Last line: sweep_comments tickets=<n> entries=<n> not_checked=<n> written=<path or ->. Exit 0 = nothing NOT CHECKED, 2 = anything NOT CHECKED or REFUSED or a bad argument.
-LIMIT: not run against the live KV or the live Dum-E store: whether the store holds the comments of every ticket the sweep visits (and in which order) is NOT CHECKED. A ticket the store lacks stays NOT CHECKED and the done-check rung stays NOT CHECKED for it."""
+LIMIT: order read oldest-first for 3 comments of ticket 2128 only; not checked for every swept ticket; not checked for more than 30 comments (paging NOT CHECKED).
+LIMIT: not run against the live KV or the live Dum-E store: whether the store holds the comments of every ticket the sweep visits is NOT CHECKED. A ticket the store lacks stays NOT CHECKED and the done-check rung stays NOT CHECKED for it."""
 import argparse
+import datetime
 import json
 import os
 import shlex
@@ -27,23 +30,39 @@ import pickup_inputs  # noqa: E402
 import sweep_events  # noqa: E402
 import sweep_tick  # noqa: E402
 
-CRON_MINUTE = 15      # after the sweep events at 12, before the sweep at 17
+CRON_MINUTE = 41      # off the pickup live slots :15 :35 :55 and the sweep events at :12
 CRON_TIMEOUT = "timeout -k 10 300"
 MAX_BYTES = 8 * 1024 * 1024      # the size tools/sweep_tick.py --comments accepts
 
 
+def when(c):
+    """PURE. The time of a stored comment as seconds; raises sweep_events.NotChecked."""
+    v = c.get("created_at") if isinstance(c, dict) else None
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < sweep_events.MAX_TS:
+        return float(v)
+    if isinstance(v, str):
+        try:
+            d = datetime.datetime.fromisoformat(v.strip().replace("Z", "+00:00"))
+            if d.tzinfo is not None:
+                return d.timestamp()
+        except (ValueError, OverflowError, OSError):
+            pass
+    raise sweep_events.NotChecked("a stored comment has no created_at that can be read")
+
+
 def bodies_of(d):
-    """PURE. The list of comment bodies of a stored issue document; raises sweep_events.NotChecked."""
+    """PURE. The comment bodies of a stored issue document, oldest first by created_at (stable); raises sweep_events.NotChecked."""
     cs = d.get("comments") if isinstance(d, dict) else None
     if not isinstance(cs, list):
         raise sweep_events.NotChecked("the stored copy has no comment list")
-    out = []
+    keyed = []
     for c in cs:
-        b = c.get("body") if isinstance(c, dict) else c
+        b = c.get("body") if isinstance(c, dict) else None
         if not isinstance(b, str):
             raise sweep_events.NotChecked("a stored comment has no text")
-        out.append(b)
-    return out
+        keyed.append((when(c), b))
+    keyed.sort(key=lambda x: x[0])
+    return [b for _, b in keyed]
 
 
 def build(tickets, doc):
