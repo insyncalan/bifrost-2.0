@@ -231,6 +231,31 @@ class Apply(Base):
         self.assertNotIn("--state", r.calls[0])
 
 
+class ApplyStaysOpen(Base):
+    """clark-plan #2113: after the first apply run the gate must stay open (dry,dry,dry,apply,apply allows apply)."""
+    def entries(self, modes, rc_last=0):
+        out = [dict(CLEAN, mode=m) for m in modes]
+        out[-1]["rc"] = rc_last
+        return out
+
+    def test_dry_dry_dry_apply_apply_allows_apply(self):
+        self.seed("qa_tick", self.entries(["dry", "dry", "dry", "apply", "apply"]))
+        rc, r = self.go("qa_tick", ["--apply"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(r.calls), 1)
+        self.assertEqual(self.log("qa_tick")[-1]["mode"], "apply")
+
+    def test_apply_only_log_is_still_refused(self):
+        self.seed("qa_tick", self.entries(["apply", "apply", "apply"]))
+        rc, r = self.go("qa_tick", ["--apply"])
+        self.assertEqual((rc, r.calls), (2, []))
+
+    def test_failed_apply_closes_the_gate(self):
+        self.seed("qa_tick", self.entries(["dry", "dry", "dry", "apply"], rc_last=2))
+        rc, r = self.go("qa_tick", ["--apply"])
+        self.assertEqual((rc, r.calls), (2, []))
+
+
 class RunLine(Base):
     def test_run_line_log_line_and_bad_exit_code(self):
         rc, r = self.go("qa_tick", runner=FakeRunner(rc=1, text="REFUSED: a rule\nNOT CHECKED: x\nother"))

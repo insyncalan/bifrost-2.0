@@ -159,7 +159,7 @@ def _main(argv, runner, now, out, ctx):
     if a.apply and job == "reentry_tick":
         out("REFUSED: qa-tick-run does not run reentry_tick --apply (run tools/reentry_tick.py --kv --apply by hand)")
         return 2
-    if a.apply and not clean_dry_runs(log_p):
+    if a.apply and not clean_dry_runs(log_p, skip_applied=True):
         out("REFUSED: --apply needs 3 clean dry runs in a row")
         return 2
     lock_fd = open_regular(os.path.join(sd, job + ".lock"), os.O_RDWR | os.O_CREAT)
