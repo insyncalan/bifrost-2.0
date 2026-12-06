@@ -47,8 +47,8 @@ def open_regular(path, flags):
         return None
 
 
-def clean_dry_runs(log_path):
-    """-> True when the last CLEAN_NEEDED lines of the log are all mode dry with rc 0. Only the last LOG_TAIL_BYTES are read. Anything unreadable or odd (a FIFO, a symlink, bad bytes, nested json) is not clean."""
+def clean_dry_runs(log_path, skip_applied=False):
+    """-> True when the last CLEAN_NEEDED lines of the log are all mode dry with rc 0. With skip_applied, trailing apply lines with rc 0 are first set aside (an apply that worked keeps the gate open; a failed apply, or a log of apply lines only, does not). Only the last LOG_TAIL_BYTES are read. Anything unreadable or odd (a FIFO, a symlink, bad bytes, nested json) is not clean."""
     fd = open_regular(log_path, os.O_RDONLY)
     if fd is None:
         return False
@@ -70,6 +70,16 @@ def clean_dry_runs(log_path):
     if start > 0:
         lines = lines[1:]      # the first line may be cut
     lines = [x for x in lines if x.strip()]
+    if skip_applied:
+        while lines:
+            try:
+                e = json.loads(lines[-1])
+            except (ValueError, RecursionError):
+                return False
+            if isinstance(e, dict) and e.get("mode") == "apply" and type(e.get("rc")) is int and e["rc"] == 0:
+                lines.pop()
+            else:
+                break
     if len(lines) < CLEAN_NEEDED:
         return False
     for ln in lines[-CLEAN_NEEDED:]:
