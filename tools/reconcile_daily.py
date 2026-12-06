@@ -6,7 +6,7 @@
 
 One run: (1) every row of the KV (kv_ledger rows(), the one read; a key that failed is a NOT CHECKED line); (2) the board Status and Release compare is drift_daily.kv_drift (the same code, not a copy; its diffs are listed as board_status, board_release, board_only);
 (3) GitHub facts per ticket, {"issue": "open"|"closed", "pr": number|None, "pr_state": "open"|"merged"|"closed"|None, "owner": text|None}, from --github-json FILE (made by the caller from Dum-E READ ops). A missing or invalid issue, pr, pr_state or owner type (or NaN) is a NOT CHECKED line for that row. The board read is live (shadow_daily.read_board_live) unless --board-json FILE or a caller gives it. --day is ASCII YYYY-MM-DD. Printed values are escaped and capped, so a value never forges a line. A facts or board file must be a regular file (a FIFO or a directory is NOT CHECKED, never opened).
-A mismatch is (row, field, ledger value, GitHub value): `stage` (a row at Merged or Released whose issue is open, a row below Merged whose PR is merged or whose issue is closed), `pr` (the row's pr is not the linked PR), `owner` (both sides name an owner and they differ).
+A mismatch is (row, field, ledger value, GitHub value): `stage` (a row at Merged or Released whose issue is open, a row below Merged whose PR is merged or whose issue is closed), `pr` (the row's pr is not the linked PR), `owner` (both sides name an owner, '' counts as none, and they differ).
 Dry (default): prints, writes nothing. --write needs --report FILE and writes exactly that one report file (a temp file in the same folder, then os.replace). Nothing else is written: no KV, no board, no GitHub, no NATS.
 Printed: `MISMATCH row <t> <field>: ledger <x> github <y>`, `NOT CHECKED: ...` lines, then `reconcile-daily <date time Dubai> mode=<dry|write> rows=<n> mismatches=<n> not_checked=<n>`, then, when the exit is not 0, ONE JSON alert line {job, exit, mismatches, not_checked, report}.
 Exit 0 = no mismatch and nothing not checked; 1 = mismatches; 2 = something NOT CHECKED (a failed or missing read is never counted as no mismatch) or bad arguments.
@@ -103,7 +103,7 @@ def github_mismatches(rows, facts, not_checked):
         if (lp is not None or gp is not None) and text(lp) != text(gp):
             out.append({"row": t, "field": "pr", "ledger": text(lp), "github": text(gp)})
         lo, go = r.get("owner"), f.get("owner")
-        if lo is not None and go is not None and lo != go:
+        if lo not in (None, "") and go not in (None, "") and lo != go:      # '' = no owner (clark-plan #2115: new intake rows carry owner ''), as in kv_pickup_plan and sweep_flags
             out.append({"row": t, "field": "owner", "ledger": text(lo), "github": text(go)})
     return out
 

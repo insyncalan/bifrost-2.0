@@ -331,7 +331,7 @@ class Malformed(Env):
         self.assertIn("events.list raised OSError", out)
 
 class Owner(Env):
-    def test_owner_empty_when_the_ticket_names_none(self):
+    def test_owner_absent_when_the_ticket_names_none(self):
         rc, out, err = self.apply([opened(2, 7)])
         self.assertEqual(self.store["7"]["owner"], "")      # empty, not a name (clark-plan #2115): the opener (actor) is never the owner
         self.assertNotEqual(self.store["7"].get("by"), "someone")
