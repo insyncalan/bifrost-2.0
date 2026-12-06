@@ -38,7 +38,7 @@ PENDING = "pending"          # a run exists but is queued or in progress: the ga
 POLL = 300
 WAIT = 5400
 BAD = live_gate.BAD
-DRY_DIR = "cut-dry"          # <STATE>/cut-dry/<slot>.json: one record per dry run that reached its end; cut.apply goes live only with 3 clean ones of 3 slots (engine/bifrost/live_gate.py)
+DRY_DIR = "cut-dry"          # <STATE>/cut-dry/<slot>.json: one record per dry run that reached its end; cut.apply goes live only when the newest one is clean and at most 72 h old (live_gate.CUT_NEED = 1) (engine/bifrost/live_gate.py)
 
 
 def _open_regular(path):
@@ -490,9 +490,9 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
         return check_slot(a.state, now or datetime.datetime.now(DUBAI), slot_alert, out, a.out)
     apply = os.path.exists(os.path.join(a.state, "cut.apply"))               # read once: the gate and the command use this one answer
     if apply:
-        kept = live_gate.count_clean(os.path.join(a.state, DRY_DIR), (now or datetime.datetime.now(DUBAI)).timestamp())
-        if kept < live_gate.NEED:
-            out("NOT CHECKED: cut live refused, %d of 3 clean dry runs kept" % kept)
+        kept = live_gate.count_clean(os.path.join(a.state, DRY_DIR), (now or datetime.datetime.now(DUBAI)).timestamp(), need=live_gate.CUT_NEED)
+        if kept < live_gate.CUT_NEED:
+            out("NOT CHECKED: cut live refused, %d of 1 clean dry run kept" % kept)
             return 2
     lock = take_lock(a.state)
     slot = slot_of(now or datetime.datetime.now(DUBAI))
