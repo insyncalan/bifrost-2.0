@@ -22,6 +22,17 @@ from . import regfile, entry_check, kv_ledger, kv_pickup_plan, ready
 NC = "not checked: "
 MAIN = "origin/main"
 FILE = re.compile(r"`([\w.\-]+(?:/[\w.\-]+)+\.\w+)`")
+NOT_EDITED = re.compile(r"(?i)^\W*not\s+(edited|touched|changed)\b|\b(is|are)\s+not\s+(edited|touched|changed)\b|^\W*guarded\s*:")
+
+
+def touched_files(body):
+    """The paths the ticket says it touches: every backticked path (FILE) EXCEPT those on a line that says the row does NOT edit them (a line that starts
+    `Not edited` / `Not touched` / `Not changed`, or says `is/are not edited|touched|changed`) and on a `Guarded:` line (it says which files are guarded, not what is
+    edited). clark-plan #2118: row 1415 named store.py as not edited and was held for a clash with an open PR on store.py. LIMIT: a file named ONLY on such a line
+    is not counted; the check is by line, not by sentence."""
+    return sorted({m for ln in body.split("\n") if not NOT_EDITED.search(ln) for m in FILE.findall(ln)})
+
+
 TESTNAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)\s*$", re.I)
 NEW_TEST = re.compile(r"\(NEW\)\s*\|\s*test\s*:\s*([\w.\-]+(?:/[\w.\-]+)+\.\w+)", re.I)
 DEPS = re.compile(r"(?i)[ \t]*depends on:?[ \t]*(.+)")                    # matched on ONE line: the number is on the same line as the words
@@ -150,7 +161,7 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamp
     if not isinstance(body, str):
         f["files"] = f["files_on_main"] = f["depends_on"] = nb
     else:
-        files = sorted(set(FILE.findall(body)))
+        files = touched_files(body)
         f["files"] = files
         f["files_on_main"] = {p: (hashlib.sha256(o).hexdigest() if ok_ else NC + o) for p in files for ok_, o in [_show(repo, p)]}
         deps = sorted({d for m in depends_lines(body) for d in re.findall(r"[0-9]+", m)})
@@ -184,7 +195,7 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamp
             if o == t:
                 continue
             if isinstance(bodies.get(o), str):
-                busy.append({"ticket": o, "stage": st, "files": sorted(set(FILE.findall(bodies[o])))})
+                busy.append({"ticket": o, "stage": st, "files": touched_files(bodies[o])})
             else:
                 miss.append(o)
         f["busy"] = NC + "no body for ticket(s) in stages 2-4: " + ", ".join(miss) if miss else busy
