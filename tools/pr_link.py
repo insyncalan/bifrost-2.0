@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""pr_link (row 2141): link each open PR to the KV row its title (`row N`, `clark-plan #N`) or its branch (row-N) names, so live_gates_run / gh_facts_collect can find the row ('no KV row has this PR' came from stage-2 rows holding pr null).
+
+    python3 tools/pr_link.py --prs FILE|- [--apply]
+
+--prs FILE is a json list of open PRs [{"number": N, "title": text, "head": {"ref": branch}}] (the `gh pr list` / Dum-E pr.list shape of both repos); '-' reads it from stdin. Whoever makes that file is the caller's (NOT CHECKED here).
+Dry by default: one line `WOULD LINK row N -> PR n` per link, nothing written. --apply writes each link with ONE pr_set.kv_writer write (keep the first: a row that already has a PR is refused and listed).
+Only rows at engine stage 2 to 4 are linked (the range gh_facts_collect.ticket_for_pr reads); a PR whose row is not there, a PR that names no row, and a row with two open PRs are listed `PR n: not linked: <reason>` and never written.
+Lines: LINKED row N -> PR n | WOULD LINK row N -> PR n | PR n: not linked: <reason>. Exit 0 = done (listed PRs included), 2 = anything NOT CHECKED (open PRs not read, KV rows not read): nothing is written then.
+LIMIT: not run against the live KV or GitHub (NOT CHECKED); the cron line and who writes the --prs file are not part of this tool."""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "engine"))
+sys.path.insert(0, str(HERE))
+from bifrost import kv_ledger, pr_set  # noqa: E402
+import pickup_inputs  # noqa: E402
+
+NAME = "pr-link"
+STAGES = (2, 3, 4)
+
+
+def _ok(n):
+    return isinstance(n, int) and not isinstance(n, bool) and n > 0
+
+
+def read_prs(path):
+    """-> the list of PRs, or None when it cannot be read as a list of objects."""
+    try:
+        data = json.load(sys.stdin if path == "-" else open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, list) else None
+
+
+def plan(rows, prs):
+    """-> (links [(row, pr)], listed [lines]) PURE."""
+    by_row, listed = {}, []
+    for p in sorted((x for x in prs if isinstance(x, dict) and _ok(x.get("number"))), key=lambda x: x["number"]):
+        t = pickup_inputs.pr_row_of(p)
+        if t is None:
+            listed.append("PR %d: not linked: no row in its title or its branch" % p["number"])
+        else:
+            by_row.setdefault(t, []).append(p["number"])
+    links = []
+    for t, ns in sorted(by_row.items(), key=lambda kv: (len(kv[0]), kv[0])):
+        r = rows.get(t)
+        try:
+            st = kv_ledger.row_engine_stage(r, t)[0] if isinstance(r, dict) else None
+        except kv_ledger.NotChecked:
+            st = None
+        if st not in STAGES:
+            listed += ["PR %d: not linked: row %s is not at stage 2 to 4 in the KV" % (n, t) for n in ns]
+        elif len(ns) > 1:
+            listed.append("row %s: not linked: %d open PRs name it (%s)" % (t, len(ns), ", ".join(str(n) for n in ns)))
+        else:
+            links.append((t, ns[0]))
+    return links, listed
+
+
+def main(argv=None, kvl=None, prs=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--prs", required=True)
+    ap.add_argument("--apply", action="store_true")
+    a = ap.parse_args(argv)
+    if prs is None:
+        prs = read_prs(a.prs)
+    if not isinstance(prs, list):
+        print("NOT CHECKED: the open PRs were not read (--prs %s): nothing linked" % a.prs, file=sys.stderr)
+        return 2
+    own = kvl is None
+    if own:
+        kvl = kv_ledger.cli_open(NAME)
+        if kvl is None:
+            return 2
+    try:
+        try:
+            rows = kvl.rows()
+            failed = kv_ledger.failed_lines(kvl.failed) if getattr(kvl, "failed", None) else []
+            if failed:
+                raise kv_ledger.NotChecked("; ".join(failed))
+        except Exception as e:
+            print("NOT CHECKED: KV rows not read (%s): nothing linked" % (str(e) or type(e).__name__), file=sys.stderr)
+            return 2
+        links, listed = plan(rows, prs)
+        out = []
+        write = pr_set.kv_writer(kvl, by=NAME, cmd=NAME) if a.apply else None
+        for t, n in links:
+            if write is None:
+                out.append("WOULD LINK row %s -> PR %d" % (t, n))
+                continue
+            res = write({"name": "PR_OPENED", "ticket": t, "pr": n})
+            if res["applied"]:
+                out.append("LINKED row %s -> PR %d" % (t, n))
+            else:
+                listed.append("PR %d: not linked: %s" % (n, "; ".join(res["lines"]) or "the write did not happen"))
+        print("\n".join(out + listed))
+        return 0
+    finally:
+        if own:
+            kvl.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
