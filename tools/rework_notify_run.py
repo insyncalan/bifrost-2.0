@@ -167,13 +167,16 @@ def main(argv=None, run=None, now=None, out=print, sender=None):
         os.close(lock)
 
 
+_main = main  # the real run function; entry() calls it by this fixed name
+
+
 def say_sender(say_sh, run=subprocess.run, timeout=SAY_TIMEOUT):
     """-> sender(to, text, key) that runs `WO_FROM=rework-notify SAY_SH wanda TEXT` (no shell, text as one argument, timeout). Every notice goes to wanda whatever `to` is (ruling 06-12). A non-zero exit, a timeout or an OS error raises: the send failed, never counted as sent."""
     def send(to, text, key):
         text = " ".join(str(text).split())[:SAY_MAX]
-        r = run([say_sh, SAY_TO, text], shell=False, timeout=timeout, env=dict(os.environ, WO_FROM="rework-notify"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        r = run([say_sh, SAY_TO, text], shell=False, timeout=timeout, env=dict(os.environ, WO_FROM="rework-notify"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         if r.returncode != 0:
-            raise RuntimeError("say.sh exit %s" % r.returncode)
+            raise RuntimeError("say.sh exit %s: %s" % (r.returncode, " ".join((r.stderr or "").split())[:200]))
     return send
 
 
@@ -186,7 +189,7 @@ def entry(argv=None, env=None, main_fn=None):
         sender = say_sender(path)
     else:
         print("%s: %s is unset or not an executable file, dry" % (NC, SAY_ENV), file=sys.stderr)
-    return (main_fn or main)(argv, sender=sender)
+    return (main_fn or _main)(argv, sender=sender)
 
 
 if __name__ == "__main__":

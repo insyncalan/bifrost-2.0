@@ -12,6 +12,11 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import rework_notify_run as rnr  # noqa: E402
 
 
+class Done:
+    def __init__(self, rc, err=""):
+        self.returncode, self.stderr = rc, err
+
+
 class FakeRun:
     def __init__(self, rc=0, exc=None):
         self.calls, self.rc, self.exc = [], rc, exc
@@ -20,7 +25,7 @@ class FakeRun:
         self.calls.append((argv, kw))
         if self.exc:
             raise self.exc
-        return subprocess.CompletedProcess(argv, self.rc, "", "")
+        return Done(self.rc, "boom " + "e" * 400)
 
 
 class SayFile(unittest.TestCase):
@@ -53,6 +58,12 @@ class SenderTests(SayFile):
     def test_nonzero_exit_raises(self):
         with self.assertRaises(RuntimeError):
             rnr.say_sender(self.say, run=FakeRun(rc=1))("Cap", "t", "k")
+
+    def test_failure_reason_has_first_200_chars_of_stderr(self):
+        with self.assertRaises(RuntimeError) as c:
+            rnr.say_sender(self.say, run=FakeRun(rc=3))("Cap", "t", "k")
+        self.assertIn("boom", str(c.exception))
+        self.assertLess(len(str(c.exception)), 240)
 
     def test_timeout_and_oserror_raise(self):
         for exc in (subprocess.TimeoutExpired("x", 1), OSError("gone")):
@@ -87,6 +98,26 @@ class EntryTests(SayFile):
             rc, s, err = self.entry({"REWORK_NOTIFY_SAY_SH": p})
             self.assertIsNone(s)
             self.assertIn("NOT CHECKED", err)
+
+    def test_entry_without_main_fn_runs_the_real_main(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(os.rmdir, d)
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(rnr.entry(["--state-dir", d], env={"REWORK_NOTIFY_SAY_SH": self.say}), 0)
+        for f in os.listdir(d):
+            os.remove(os.path.join(d, f))
+
+    def test_script_run_as_main_does_not_crash(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(os.rmdir, d)
+        env = {k: v for k, v in os.environ.items() if k != "BIFROST_HEARTBEATS"}
+        env["REWORK_NOTIFY_SAY_SH"] = self.say
+        r = subprocess.run([sys.executable, os.path.join(HERE, "..", "..", "tools", "rework_notify_run.py"), "--state-dir", d], env=env, capture_output=True, text=True, timeout=60)
+        for f in os.listdir(d):
+            os.remove(os.path.join(d, f))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("TypeError", r.stderr)
+        self.assertIn("mode=dry outbox=absent", r.stdout)
 
     def test_no_baked_in_personal_path(self):
         src = open(os.path.join(HERE, "..", "..", "tools", "rework_notify_run.py")).read()
