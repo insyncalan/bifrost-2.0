@@ -1,5 +1,5 @@
 """Row 2120: the ticket page gates of tower-ref/bifrost_feed.py are the 15 Bifrost 2.0 gates (stages 1 to 6, no Argos), the state of each comes from the ledger row's live_gates
-and is pass, fail or not checked (an unread gate is never pass). Labels as approved by Jarvis 06-12 20:08. The feed is a script (it runs on import), so only its GATES table and the
+and is pass, fail or not checked (an unread gate is never pass). Labels as approved in ticket comment 06-12 20:08. The feed is a script (it runs on import), so only its GATES table and the
 pure gate functions are cut out of the source and run; no KV, no GitHub, no tower file is touched."""
 import ast
 import os
@@ -96,6 +96,13 @@ class FeedGates(unittest.TestCase):
         self.assertEqual(self.ns["OLD_TO_20"], {0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 3, 6: 4, 7: 5, 8: 6})
         self.assertEqual(sorted(self.ns["GATE_WORDS"].values()), ["Fail", "Not checked", "Pass"])
         self.assertIsNone(re.search(r"stage [78]\b", text.lower()))
+
+    def test_a_stage_outside_the_old_map_shows_no_gates(self):
+        old = self.ns["OLD_TO_20"]
+        for bad in (-1, 9, 99, None, "3"):
+            self.assertEqual(self.ns["gates_shown"](old.get(bad, -1), {}, None), [], bad)
+        self.assertIn("OLD_TO_20.get(stage, -1)", open(SRC).read())
+        self.assertNotIn("OLD_TO_20[", open(SRC).read())
 
 
 if __name__ == "__main__":

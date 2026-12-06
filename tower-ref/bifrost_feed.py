@@ -48,7 +48,7 @@ STAGES = [
  (7, "Merged", "On main; done-check and Romanoff APPROVE before close"),
  (8, "Released", "Closed and release-tagged; tag check of every point"),
 ]
-GATES = [  # id, label, Bifrost 2.0 stage 1-6 (row 2120; wording approved by Jarvis 06-12 20:08)
+GATES = [  # id, label, Bifrost 2.0 stage 1-6 (row 2120; wording approved in ticket comment 20:08)
  ("lint", "Ticket passes the ready lint", 1),
  ("stamp", "Review stamp is current", 1),
  ("clash", "No file clash with open work", 1),
@@ -275,7 +275,7 @@ for d in rows:
     if gh_nr: basis += "; github state not read"
     items.append({"row": n, "title": title, "release": d.get("release") or "none", "owner": owner, "stage": stage, "ledger_stage": ls, "basis": basis, "board": board_txt, "mismatch": mismatch,
         "pr": pr["number"] if pr else None, "pr_state": ("draft" if pr and pr.get("isDraft") else "open" if (ops and stage < 7) else "merged" if (pr and stage >= 7) else None),
-        "head": head8, "ci": ci or (NC if stage in (3, 4, 5, 6) else None), "merge_state": mstate, "read": rd_state, "gates": gates, "gates_shown": gates_shown(OLD_TO_20[stage], gates, lg_at), "lint_detail": lint_detail, "closed_still": cs, "since": round(since) if since else None, "since_src": since_src,
+        "head": head8, "ci": ci or (NC if stage in (3, 4, 5, 6) else None), "merge_state": mstate, "read": rd_state, "gates": gates, "gates_shown": gates_shown(OLD_TO_20.get(stage, -1), gates, lg_at), "lint_detail": lint_detail, "closed_still": cs, "since": round(since) if since else None, "since_src": since_src,
         "hist": (stage_hist.build((LEDROWS.get(n) or LEDROWS.get(str(n)) or {}).get("fix_log")) if LEDROWS is not None else None), "since_dt": stage_hist.dt_full(since) if since else None, "age_s": age, "blocked": ({"why": blocked["why"], "since": round(blocked["since"]) if blocked.get("since") else None} if blocked else None), "next": na, "s7": s7g, "gh_not_read": gh_nr})
 
 # ---------- persist state, movements, snapshots
