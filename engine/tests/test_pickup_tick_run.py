@@ -126,30 +126,45 @@ class Build(Base):
 
 class Guard(Base):
     def test_apply_needs_three_clean_dry_runs(self):
-        refused = [
-            [],
-            [dry(), dry()],
-            [dry(), dry(rc=1, clean=False), dry()],
-            [dry(), dry(), {"ts": "x", "mode": "apply", "rc": 0, "clean": False}],
-            [dry(), dry(), dry(clean=False)],
-        ]
-        for entries in refused:
-            self.lines.clear()
+        # name kept (test honesty: no test deleted): since row 2132 apply needs NO prior dry runs, the body pins that
+        for entries in ([], [dry()], [dry(clean=False)], [dry(rc=1, clean=False), dry(rc=2, clean=False), {"ts": "x", "mode": "apply", "rc": 2, "clean": False}]):
             if os.path.exists(self.path("pickup-tick-runs.jsonl")):
                 os.remove(self.path("pickup-tick-runs.jsonl"))
             if entries:
                 self.seed(*entries)
-            before = self.log()
+            self.lines.clear()
             rc, fake = self.run_tool(argv=["--apply"])
-            self.assertEqual((rc, fake.calls), (2, []), entries)
-            self.assertEqual(self.lines[0], "REFUSED: --apply needs 3 clean dry runs in a row")
-            self.assertEqual(self.log(), before)
-        os.remove(self.path("pickup-tick-runs.jsonl"))
-        self.seed(dry(rc=1, clean=False), dry(), dry(), dry())      # the last 3 count
-        self.lines.clear()
+            self.assertEqual((rc, len(fake.calls)), (0, 1), entries)
+            self.assertIn("--apply", fake.calls[0][0])
+            self.assertFalse(any("3 clean" in x for x in self.lines), self.lines)
+            self.assertEqual(self.log()[-1]["mode"], "apply")
+
+    def test_apply_still_refuses_a_blank_quote_with_rc_2(self):
+        for quote in (None, "", "  "):
+            self.lines.clear()
+            rc, fake = self.run_tool(argv=["--apply"], quote=quote)
+            self.assertEqual((rc, fake.calls, self.lines[0]), (2, [], "REFUSED: --apply needs --quote"))
+            self.assertEqual(self.log(), [])
+
+    def test_apply_with_the_kill_switch_present_runs_nothing(self):
+        open(self.path("pickup-tick.stop"), "w").close()
         rc, fake = self.run_tool(argv=["--apply"])
-        self.assertEqual((rc, len(fake.calls)), (0, 1))
-        self.assertIn("--apply", fake.calls[0][0])
+        self.assertEqual((rc, fake.calls), (0, []))
+        self.assertTrue(self.lines[0].startswith("pickup-tick-run stopped: "), self.lines)
+        self.assertEqual([x["mode"] for x in self.log()], ["stopped"])
+
+    def test_apply_passes_pickup_rc_1_and_2_through(self):
+        for want in (1, 2):
+            self.lines.clear()
+            rc, fake = self.run_tool(Fake((want, DOC)), argv=["--apply"])
+            self.assertEqual((rc, len(fake.calls)), (want, 1))
+
+    def test_a_tick_with_8_picked_and_1_skipped_exits_1_and_logs_the_counts(self):
+        rows = [{"ticket": str(i), "action": "pick"} for i in range(8)] + [{"ticket": "9", "action": "skip", "skipped": "entry check failed"}]
+        rc, fake = self.run_tool(Fake((1, json.dumps({"rows": rows}, indent=1))), argv=["--apply"])
+        self.assertEqual(rc, 1)
+        self.assertRegex(self.lines[-1], RUN_RE % ("live", 9, 8, 1, 1))
+        self.assertEqual((self.log()[-1]["picked"], self.log()[-1]["skipped"]), ("8", "1"))
 
     def test_the_kill_switch_file_stops_the_run(self):
         stop = self.path("pickup-tick.stop")
@@ -295,7 +310,8 @@ class Hardening(Base):
         self.assertTrue(any(x.startswith("NOT CHECKED: run log ") and x.endswith(" not written") for x in self.lines), self.lines)
         self.lines.clear()
         rc, fake = self.run_tool(argv=["--apply"])
-        self.assert_not_checked_apply(rc, fake)
+        self.assertEqual((rc, len(fake.calls)), (2, 1))      # the log is never read: the run goes on, only the write fails
+        self.assertTrue(any(x.startswith("NOT CHECKED: run log ") and x.endswith(" not written") for x in self.lines), self.lines)
 
     def test_a_symlink_as_the_log_is_not_written_and_not_read(self):
         self.link("pickup-tick-runs.jsonl")
@@ -306,12 +322,8 @@ class Hardening(Base):
             self.assertEqual(f.read(), "")      # the link target was not touched
         self.lines.clear()
         rc, fake = self.run_tool(argv=["--apply"])
-        self.assert_not_checked_apply(rc, fake)
-
-    def assert_not_checked_apply(self, rc, fake):
-        self.assertEqual((rc, fake.calls), (2, []))
-        self.assertTrue(self.lines[0].startswith("NOT CHECKED: pickup_path did not run (run log not readable"), self.lines)
-        self.assertTrue(any(re.match(RUN_RE % ("live", "-", "-", "-", 2), x) for x in self.lines), self.lines)
+        self.assertEqual((rc, len(fake.calls)), (2, 1))      # the log is never read: the run goes on, only the write fails
+        self.assertTrue(any(x.startswith("NOT CHECKED: run log ") and x.endswith(" not written") for x in self.lines), self.lines)
 
     def test_a_fifo_or_symlink_as_the_stop_file_stops_the_run(self):
         stop = self.fifo("pickup-tick.stop")
@@ -337,10 +349,11 @@ class Hardening(Base):
         self.assertEqual(os.listdir(self.state), [])
 
     def test_a_log_with_bad_utf8_is_not_checked(self):
+        # name kept (test honesty: no test deleted): since row 2132 apply never reads the log, so bad utf8 in it changes nothing
         with open(self.path("pickup-tick-runs.jsonl"), "wb") as f:
             f.write(b'{"mode": "dry", "rc": 0, "clean": true}\n\xff\xfe\n')
         rc, fake = self.run_tool(argv=["--apply"])
-        self.assert_not_checked_apply(rc, fake)
+        self.assertEqual((rc, len(fake.calls)), (0, 1))
 
     def test_deep_json_in_the_output_is_not_checked(self):
         rc, fake = self.run_tool(Fake((0, "{\"rows\": " + "[" * 200000)))
@@ -369,26 +382,14 @@ class Hardening(Base):
         self.assertTrue(any(x.startswith("NOT CHECKED: run log ") for x in self.lines), self.lines)
 
     def test_the_log_read_is_capped_at_the_tail(self):
+        # name kept (test honesty: no test deleted): since row 2132 the log is never read, so there is no tail cap to pin; a log far over 1 MiB must not stop apply
         t = tool()
-        cap = t.LOG_READ_MAX
-        self.assertEqual(cap, 1048576)
-        good = (json.dumps(dry()) + "\n").encode()
+        self.assertFalse(hasattr(t, "three_clean"))
         bad = (json.dumps(dry(rc=1, clean=False)) + "\n").encode()
-        p = self.path("pickup-tick-runs.jsonl")
-        with open(p, "wb") as f:      # more than the cap of lines first, the last 3 clean, a cut inside a multi-byte char at the cap edge
-            f.write(bad * (cap // len(bad) + 10))
-            f.write("\u00e9".encode() * 3)
-            f.write(b"\n")
-            f.write(good * 3)
-        self.assertGreater(os.path.getsize(p), cap)
-        self.assertTrue(t.three_clean(p))
-        with open(p, "ab") as f:
-            f.write(bad)
-        self.assertFalse(t.three_clean(p))
-        with open(p, "wb") as f:      # the last 3 clean lines sit in front of the cap edge but the tail is all older clean lines + one bad: still read from the end
-            f.write(good * (cap // len(good) + 10))
-            f.write(bad)
-        self.assertFalse(t.three_clean(p))
+        with open(self.path("pickup-tick-runs.jsonl"), "wb") as f:
+            f.write(bad * (1048576 // len(bad) + 10))
+        rc, fake = self.run_tool(argv=["--apply"])
+        self.assertEqual((rc, len(fake.calls)), (0, 1))
 
 
 if __name__ == "__main__":

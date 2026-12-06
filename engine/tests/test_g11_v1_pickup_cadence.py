@@ -33,8 +33,8 @@ class Doc(unittest.TestCase):
 
     def test_apply_is_still_a_person_decision(self):
         text = doc()
-        self.assertIn("Going live is typing `--apply` into the crontab line by a person, after the quote and the 3 clean dry runs exist.", text)
-        self.assertIn("Rule: 3 clean dry runs in a row before a live run", text)
+        self.assertIn("Going live is typing `--apply` into the crontab line by a person, after the quote exists.", text)
+        self.assertIn("No dry-run count (row 2132)", text)
 
 
 class Jobs(unittest.TestCase):
