@@ -13,10 +13,10 @@ Dry is the default: nothing is written; a ticket the step says to stop gets a `w
 --apply --db LEDGER --switch FILE (row NEW-N3b) writes BUILD_STOPPED for each stage 2 ticket whose step is "stop", through bifrost.red_marker.send_back (red and its BOARD_SET order at hour 5 only),
 with ts = the entry's `since` (the window start, a whole number: never the wall clock), so a second run is a duplicate and writes nothing. It is REFUSED unless the switch is a regular file a person made
 (exit_tick.open_regular: never blocks, no symlink). The cron line never carries --apply.
-Row 2136b: with --bundle-dir DIR a stop then (1) re-reads the KV row: engine stage must be exactly 2, else NOT CHECKED, nothing runs; (2) runs gate_fail_orders.plan_bundle's `git bundle create -- DIR/build-stop-<t>-<since>.bundle <branch>` (DIR made absolute)
-(the entry's `branch`; absent or junk = NOT CHECKED); (3) only when that exited 0, back_move.run_kv(kvl, t, "1", apply=True) (the KV pinned to the revision read, if_rev) moves the row 2 -> 1 (guarded path, no direct KV write). The once-key <t>:BUILD_STOPPED:<since> is the file
-DIR/build-stop-<t>-<since>.done, made after (2) and (3) both succeeded: a rerun is "already written", a failed bundle or move may be retried. The sqlite event and the KV move are two writes: a failed second one is a
-NOT CHECKED line, exit 2, the event stays (only a failure of the bundle or the move itself: the bundle dir, the branch and the KV stage 2 are all checked BEFORE the event is written, so a misconfigured run or a stage 3 row writes nothing). Dry prints `would bundle:` and `would move:` lines. Not checked: that run_kv is the Dum-E identity, the live KV, a real bundle on a live branch.
+Row 2136b: with --bundle-dir DIR a stop then (1) reads the KV row ONCE, before the event is written (engine stage must be exactly 2, else NOT CHECKED, nothing written; that read's revision is the pin); (2) runs gate_fail_orders.plan_bundle's `git bundle create -- DIR/build-stop-<t>-<since>.bundle <branch>` (DIR made absolute)
+(the entry's `branch`; absent or junk = NOT CHECKED); (3) only when that exited 0, back_move.run_kv(kvl, t, "1", apply=True, event_id="<t>:BUILD_STOPPED:<since>") (given the first read, so its if_rev is that revision) moves the row 2 -> 1 (guarded path, no direct KV write). The once-key <t>:BUILD_STOPPED:<since> is the file
+DIR/build-stop-<t>-<since>.done, made after (2) and (3) both succeeded (O_CREAT|O_EXCL|O_NOFOLLOW; anything of any type already at that path, a folder or a link even dangling, is NOT CHECKED and never rewritten): a rerun is "already written", a failed bundle or move may be retried. The sqlite event and the KV move are two writes: a failed second one is a
+NOT CHECKED line, exit 2, the event stays. --apply needs a usable --bundle-dir: made with os.makedirs(exist_ok) when missing, then it must be a folder with os.access W_OK|X_OK, else REFUSED exit 2 and nothing is written (only a failure of the bundle or the move itself: the bundle dir, the branch and the KV stage 2 are all checked BEFORE the event is written, so a misconfigured run or a stage 3 row writes nothing). Dry prints `would bundle:` and `would move:` lines. Not checked: that run_kv is the Dum-E identity, the live KV, a real bundle on a live branch.
 An entry that stops needs `since` (a whole number of seconds, 0 to 4102444800); without it the ticket is NOT CHECKED and stops nothing.
 Output, one result line per ticket (a stop adds its would write / written / already written line), then one summary line:
     ticket <t> movement count <n> last <m>          the count rose
@@ -34,6 +34,7 @@ LIMIT: not run against the live KV, GitHub, Dum-E or the tower crontab (NOT CHEC
 import argparse
 import os
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -50,7 +51,7 @@ STAGE = 2
 KV_USER = "build-progress"
 REFUSED_APPLY = "REFUSED: --apply writes nothing: no writer is named"
 REFUSED_SWITCH = "REFUSED: --apply needs the stop switch file (a person makes it): %s"
-REFUSED_BUNDLE = "REFUSED: --apply needs --bundle-dir, the folder of the bundle of a stopped row (NOT CHECKED, nothing written)"
+REFUSED_BUNDLE = "REFUSED: --apply needs --bundle-dir, a folder that exists or can be made and that is writable and enterable (NOT CHECKED, nothing written)"
 WRITER_NAME = "ledger-event"
 MAX_SINCE = 4102444800      # year 2100: a larger time is not a time
 MAX_HOUR = 100000           # a stop at a larger hour is not a build hour
@@ -88,32 +89,27 @@ def plan_stop(t, ent, since, bundle_dir):
 
 
 class PinnedRev:
-    """I/O wrapper. the KV row read once (its revision) and the move done only while the row is still at that revision: move() adds if_rev, so another writer in between makes it NotChecked, nothing written (back_move.run_kv has no if_rev of its own)."""
-    def __init__(self, kv, rev):
-        self.kv, self.rev = kv, rev
+    """I/O wrapper. the KV row read ONCE (before the event is written): get() answers that first read (row, revision), so back_move.run_kv decides on it and passes its revision as if_rev
+    to move(); another writer in between makes the move NotChecked, nothing written. (back_move.run_kv has no if_rev parameter of its own: it takes the revision of the read it is given.)"""
+    def __init__(self, kv, first):
+        self.kv, self.first = kv, first
 
     def get(self, t):
-        return self.kv.get(t)
-
-    def move(self, *a, **k):
-        return self.kv.move(*a, if_rev=self.rev, **k)
+        return self.first
 
     def __getattr__(self, name):
         return getattr(self.kv, name)
 
 
 def kv_stage(kv, t):
-    """I/O. -> (engine stage of the KV row, its revision or None); a row that cannot be read as stage 2 is the caller's NOT CHECKED."""
+    """I/O. -> (engine stage of the KV row, the whole read (row, revision) or None); a row that cannot be read as stage 2 is the caller's NOT CHECKED."""
     got = kv.get(t)
-    return kv_ledger.row_engine_stage(got[0] if got else None, t)[0], (got[1] if got else None)
+    return kv_ledger.row_engine_stage(got[0] if got else None, t)[0], got
 
 
-def move_row(t, plan, kv, runner, bundle_dir, since, out, repo=None):
+def move_row(t, plan, pinned, runner, bundle_dir, since, out, repo=None):
     """I/O, apply only. The KV row must be at engine stage 2 exactly (checked BEFORE anything runs); then the bundle runs; ONLY when it exited 0 the row moves 2 -> 1 through back_move.run_kv (the guarded path, never a direct write).
     -> True when the row moved. Raises ValueError (the caller says NOT CHECKED) for anything else; nothing is recorded then, so a rerun retries."""
-    stage, rev = kv_stage(kv, t)
-    if stage != STAGE:
-        raise ValueError("the KV row is at engine stage %r, not %d: nothing bundled, nothing moved" % (stage, STAGE))
     try:
         os.makedirs(bundle_dir, exist_ok=True)
     except OSError as e:
@@ -122,14 +118,17 @@ def move_row(t, plan, kv, runner, bundle_dir, since, out, repo=None):
     if rc != 0:
         raise ValueError("the bundle failed (exit %s): the row is not moved" % rc)
     out("bundled: ticket %s %s" % (t, plan["path"]))
-    code, lines = back_move.run_kv(PinnedRev(kv, rev), t, "1", apply=True)
+    code, lines = back_move.run_kv(pinned, t, "1", apply=True, event_id="%s:BUILD_STOPPED:%s" % (t, since))
     if code != 0:
         raise ValueError("the KV move did not happen, the bundle is at %s: %s" % (plan["path"], " | ".join(str(x) for x in lines)))
     for ln in lines:
         out(ln)
     try:
-        with open(once_path(bundle_dir, t, since), "w") as f:
-            f.write("%s:BUILD_STOPPED:%s\n" % (t, since))
+        fd = os.open(once_path(bundle_dir, t, since), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)      # never through a link, never over anything that exists
+        try:
+            os.write(fd, ("%s:BUILD_STOPPED:%s\n" % (t, since)).encode())
+        finally:
+            os.close(fd)
     except OSError as e:
         raise ValueError("the row moved and the bundle is at %s, but the once-record cannot be written (%s)" % (plan["path"], type(e).__name__))
     return True
@@ -195,9 +194,24 @@ def switch_ok(path):
         os.close(fd)
 
 
-def is_done(path):
-    """True when the once-record is a regular file (a symlink or a folder of that name is not a record)."""
-    return os.path.isfile(path) and not os.path.islink(path)
+def once_state(path):
+    """I/O (lstat, never follows a link). -> None (nothing at that path), "done" (a regular file) or "other" (a folder, a symlink even dangling, anything else: NOT CHECKED, never rewritten, never counted as not done)."""
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "other"
+    return "done" if stat.S_ISREG(mode) else "other"
+
+
+def bundle_dir_usable(path):
+    """I/O. makes the folder when it is missing (os.makedirs exist_ok) and -> True only when it is then a folder (a link to one counts) this process can write and enter (os.access W_OK|X_OK)."""
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        return False
+    return os.path.isdir(path) and os.access(path, os.W_OK | os.X_OK)
 
 
 def main(argv=None, reader=None, out=print, clock=time.time, runner=None, kv_open=None):
@@ -231,12 +245,12 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None):
         out(REFUSED_SWITCH % (a.switch or "(none)"))
         out(SUMMARY % ("-", "-"))
         return 2
-    if a.apply and (not a.bundle_dir or "\0" in a.bundle_dir or os.path.isfile(a.bundle_dir)):
+    if a.bundle_dir and "\0" not in a.bundle_dir:
+        a.bundle_dir = os.path.abspath(a.bundle_dir)
+    if a.apply and (not a.bundle_dir or "\0" in a.bundle_dir or not bundle_dir_usable(a.bundle_dir)):
         out(REFUSED_BUNDLE)      # before anything is written: a stop that cannot be bundled and moved must not change the ledger
         out(SUMMARY % ("-", "-"))
         return 2
-    if a.bundle_dir and "\0" not in a.bundle_dir:
-        a.bundle_dir = os.path.abspath(a.bundle_dir)
     try:
         got = (reader or live_reader)()
         if not (isinstance(got, (tuple, list)) and len(got) == 2 and isinstance(got[0], dict) and isinstance(got[1], list)):
@@ -293,13 +307,16 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None):
                     out("would bundle: ticket %s %s" % (t, plan["path"]))
                     out("would move: ticket %s KV stage 2 -> 1 (back_move.run_kv, guarded)" % t)
                     continue
-                if is_done(once_path(a.bundle_dir, t, since)):
+                once = once_state(once_path(a.bundle_dir, t, since))
+                if once == "other":
+                    raise ValueError("the once-record path holds something that is not a plain file (folder or link): nothing written, nothing bundled, nothing moved")
+                if once == "done":
                     out("already written: " + tag)      # the once-key <t>:BUILD_STOPPED:<since> is recorded: nothing written, no second bundle, no second move
                     continue
                 plan = plan_stop(t, ent, since, a.bundle_dir)      # every refusal comes BEFORE the ledger write
                 if kv is None:
                     kv = (kv_open or (lambda: kv_ledger.open_live(by=KV_USER)))()
-                stage = kv_stage(kv, t)[0]
+                stage, first = kv_stage(kv, t)      # the ONE read the move is pinned to, taken before the event is written
                 if stage != STAGE:
                     raise ValueError("the KV row is at engine stage %r, not %d: nothing written, nothing bundled, nothing moved" % (stage, STAGE))
                 res = red_marker.send_back(con, t, ent["hour"], got, since, int(clock()))
@@ -308,7 +325,7 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None):
                     out("NOT CHECKED: ticket %s: the ledger refused BUILD_STOPPED (%s)" % (t, res.get("reason")))
                     continue
                 out(("already written: " if res["status"] == "duplicate" else "written: ") + tag)
-                move_row(t, plan, kv, runner, a.bundle_dir, since, out, a.repo)
+                move_row(t, plan, PinnedRev(kv, first), runner, a.bundle_dir, since, out, a.repo)
             except (ValueError, TypeError, kv_ledger.NotChecked) as e:
                 bad += 1
                 out("ticket %s NOT CHECKED: %s" % (t, e))

@@ -310,6 +310,7 @@ class ReviewFixes(Base):
         self.assertEqual(self.counts(), before)
 
     def test_c_done_symlink_or_folder_is_not_done(self):
+        """round 2: a symlink or a folder at the once-record path is NOT CHECKED (nothing written, no bundle, no move), no longer 'not done'."""
         state = os.path.join(self.dir, "state")
         os.makedirs(state)
         done = os.path.join(state, "build-stop-10-%d.done" % SINCE)
@@ -324,11 +325,11 @@ class ReviewFixes(Base):
                 else:
                     os.mkdir(done)
                 self.lines.clear(), self.ran.clear()
+                before = self.counts()
                 with self.spy() as rk:
-                    self.run_main(entry())
-                self.assertEqual(len(self.ran), 1, self.lines)      # not counted as done: the bundle ran
-                self.assertEqual(rk.call_count, 1)
-                self.assertTrue(any(l.startswith("bundled:") for l in self.lines), self.lines)
+                    rc = self.run_main(entry())
+                self.assertEqual((rc, self.ran, rk.call_count, self.counts()), (2, [], 0, before), self.lines)
+                self.assertTrue(any("NOT CHECKED" in l for l in self.lines), self.lines)
 
     def test_c_a_regular_done_file_still_counts(self):
         state = os.path.join(self.dir, "state")
@@ -401,6 +402,96 @@ class ReviewFixes(Base):
         rc = self.run_main(entry())
         self.assertEqual((rc, kv.moves), (2, []), self.lines)
         self.assertFalse(os.path.exists(os.path.join(self.dir, "state", "build-stop-10-%d.done" % SINCE)))
+
+
+class ReviewRound2(Base):
+    """Round 2 on 1002: the bundle dir is checked before the event, the once-file is never followed or rewritten, the move is pinned to the first KV read."""
+    counts = ReviewFixes.counts
+
+    def run_dir(self, bdir):
+        argv = ["--results", self.results({"10": entry()}), "--bundle-dir", bdir, "--apply", "--db", self.dbpath, "--switch", self.switch]
+        with self.spy() as rk:
+            rc = build_progress_tick.main(argv, reader=lambda: (ROWS, []), out=self.lines.append, clock=lambda: NOW, runner=self.runner, kv_open=self.kv_open)
+        return rc, rk
+
+    def test_a_bundle_dir_that_cannot_be_made_writes_nothing(self):
+        blocker = os.path.join(self.dir, "blocker")
+        open(blocker, "w").close()
+        before = self.counts()
+        rc, rk = self.run_dir(os.path.join(blocker, "sub"))      # the parent is a file: the folder can never be made
+        self.assertEqual((rc, self.ran, rk.call_count, self.kv.moves, self.counts()), (2, [], 0, [], before), self.lines)
+        self.assertTrue(any(l.startswith("REFUSED") for l in self.lines), self.lines)
+
+    def test_a_unwritable_bundle_dir_writes_nothing(self):
+        d = os.path.join(self.dir, "ro")
+        os.makedirs(d)
+        os.chmod(d, 0o500)
+        self.addCleanup(os.chmod, d, 0o700)
+        before = self.counts()
+        real = os.access
+        with mock.patch.object(os, "access", side_effect=lambda p, m, *x, **k: False if os.fspath(p) == d else real(p, m, *x, **k)):
+            rc, rk = self.run_dir(d)
+        self.assertEqual((rc, self.ran, rk.call_count, self.kv.moves, self.counts()), (2, [], 0, [], before), self.lines)
+        self.assertTrue(any(l.startswith("REFUSED") for l in self.lines), self.lines)
+
+    def test_a_missing_bundle_dir_that_can_be_made_is_made(self):
+        d = os.path.join(self.dir, "fresh", "deeper")
+        rc, rk = self.run_dir(d)
+        self.assertEqual((rc, rk.call_count, os.path.isdir(d)), (0, 1, True), self.lines)
+
+    def test_c_dangling_done_symlink_is_not_written_through(self):
+        state = os.path.join(self.dir, "state")
+        os.makedirs(state)
+        target = os.path.join(self.dir, "target-never-made")
+        os.symlink(target, os.path.join(state, "build-stop-10-%d.done" % SINCE))
+        before = self.counts()
+        with self.spy() as rk:
+            rc = self.run_main(entry())
+        self.assertEqual((rc, self.ran, rk.call_count, self.kv.moves, self.counts()), (2, [], 0, [], before), self.lines)
+        self.assertFalse(os.path.lexists(target))
+        self.assertTrue(any("NOT CHECKED" in l for l in self.lines), self.lines)
+
+    def test_c_dangling_symlink_appearing_after_the_move_is_not_written_through(self):
+        state = os.path.join(self.dir, "state")
+        target = os.path.join(self.dir, "target-never-made")
+
+        def bundle(argv):
+            self.ran.append(list(argv))
+            os.symlink(target, os.path.join(state, "build-stop-10-%d.done" % SINCE))      # planted after the first check
+            return 0
+        with self.spy():
+            rc = build_progress_tick.main(["--results", self.results({"10": entry()}), "--bundle-dir", state, "--apply", "--db", self.dbpath, "--switch", self.switch],
+                                          reader=lambda: (ROWS, []), out=self.lines.append, clock=lambda: NOW, runner=bundle, kv_open=self.kv_open)
+        self.assertEqual(rc, 2, self.lines)
+        self.assertFalse(os.path.lexists(target))
+        self.assertTrue(any("once-record" in l for l in self.lines), self.lines)
+
+    def test_e2_the_pin_is_the_first_read_taken_before_the_event(self):
+        """the row's revision is 1 at the first read and 2 at every later read: the move carries if_rev 1 and the stub refuses it."""
+        from bifrost import kv_ledger
+        kv, reads = self.kv, []
+
+        def get(t):
+            reads.append(t)
+            return ({"stage": 2, "stage_numbering": 2}, 1 if len(reads) == 1 else 2)
+
+        def move(t, step, cmd, reason, apply=False, if_rev=None, **k):
+            if if_rev != get(t)[1]:
+                raise kv_ledger.NotChecked("NOT CHECKED: ticket %s changed since the read (revision), nothing written" % t)
+            kv.moves.append(((t, step), k))
+        kv.get, kv.move = get, move
+        rc = self.run_main(entry())
+        self.assertEqual((rc, kv.moves), (2, []), self.lines)
+        self.assertTrue(any("NOT CHECKED" in l for l in self.lines), self.lines)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "state", "build-stop-10-%d.done" % SINCE)))
+        self.assertEqual(reads[0], "10")
+
+    def test_e2_run_kv_gets_the_event_id_and_the_first_read(self):
+        with self.spy() as rk:
+            self.run_main(entry())
+        self.assertEqual(rk.call_count, 1)
+        self.assertEqual(rk.call_args[1].get("event_id"), "10:BUILD_STOPPED:%d" % SINCE)
+        self.assertEqual(rk.call_args[0][0].get("10"), ({"stage": 2, "stage_numbering": 2}, 1))
 
 
 if __name__ == "__main__":
