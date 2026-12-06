@@ -76,7 +76,7 @@ class RepoAndSha(unittest.TestCase):
             self.assertIn("the row stays at stage 1", out["rows"][0]["skipped"])
             self.assertNotIn("moved", out["rows"][0])
 
-    def test_a_good_order_moves_the_row_to_stage_2_once(self):
+    def test_a_good_order_moves_the_row_to_stage_2(self):
         f = Fake()
         out = run(["1", "2"], f, kvdata=DATA)
         self.assertEqual([e[0] for e in f.log], ["order", "move", "order", "move"])      # order first, then the move, per row
