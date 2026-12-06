@@ -157,6 +157,13 @@ class Ap(unittest.TestCase):
         self.assertEqual(diff.returncode, 0, diff.stderr)      # base 9e257ed0 must be in the checkout (drop this test body when 2145/2146 are squashed)
         diff = diff.stdout
         added = [ln[1:] for ln in diff.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
+        # when HEAD is a merge of main, lines that main itself brought (second parent) are not 2146's
+        theirs = set()
+        for fn in ("tools/pickup_path.py", "tools/reentry_tick.py", "tools/digest_tick.py"):
+            sp = subprocess.run(["git", "show", "HEAD^2:" + fn], cwd=root, capture_output=True, text=True)
+            if sp.returncode == 0:
+                theirs.update(sp.stdout.splitlines())
+        added = [ln for ln in added if ln not in theirs]
         self.assertTrue(added)
         for ln in added:
             code = ln.split("#")[0]
