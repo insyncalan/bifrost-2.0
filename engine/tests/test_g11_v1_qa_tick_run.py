@@ -212,7 +212,7 @@ class Order(Base):
 
 
 class Apply(Base):
-    def test_apply_reaches_qa_tick_and_read_tick_and_is_refused_for_reentry(self):
+    def test_apply_reaches_qa_tick_read_tick_and_reentry_tick(self):
         for job in JOBS:
             self.seed(job, [dict(CLEAN, job=job)] * 3)
         rc, r = self.go("qa_tick", ["--apply"])
@@ -222,9 +222,8 @@ class Apply(Base):
         rc, r = self.go("read_tick", ["--apply"])
         self.assertEqual(rc, 0)
         self.assertEqual(r.calls[0], [PY, "tools/read_tick.py", "--kv", "--apply"])
-        self.out.clear()
-        rc, r = self.go("reentry_tick", ["--apply"])
-        self.assertEqual((rc, r.calls, self.out), (2, [], ["REFUSED: qa-tick-run does not run reentry_tick --apply (run tools/reentry_tick.py --kv --apply by hand)"]))
+        rc, r = self.go("reentry_tick", ["--apply"])      # #2111: allowed behind the same gate (see test_g11_v1_reentry_tick_apply.py)
+        self.assertEqual(r.calls[0], [PY, "tools/reentry_tick.py", "--kv", "--apply"])
         # a dry run carries no --apply and no --state
         rc, r = self.go("qa_tick")
         self.assertNotIn("--apply", r.calls[0])
