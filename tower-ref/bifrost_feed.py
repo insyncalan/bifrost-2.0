@@ -48,17 +48,39 @@ STAGES = [
  (7, "Merged", "On main; done-check and Romanoff APPROVE before close"),
  (8, "Released", "Closed and release-tagged; tag check of every point"),
 ]
-GATES = [  # id, label, sits after stage n
- ("lint", "ticket-lint + dev lead REVIEW APPROVE", 0),
- ("ci_scan", "ci_scan before PR", 2),
- ("pointmap", "point-map check (report-only)", 3),
- ("ci", "Tests passed (CI)", 3),
- ("read", "READ APPROVE on exact head", 4),
- ("merge", "merge state CLEAN + all green", 6),
- ("argos", "Argos screenshots", 6),
- ("donecheck", "done-check + Romanoff APPROVE", 7),
- ("tag", "tag check of every point", 8),
+GATES = [  # id, label, Bifrost 2.0 stage 1-6 (row 2120; wording approved by Jarvis 06-12 20:08)
+ ("lint", "Ticket passes the ready lint", 1),
+ ("stamp", "Review stamp is current", 1),
+ ("clash", "No file clash with open work", 1),
+ ("branch", "Branch row-N exists", 2),
+ ("prcite", "PR names the row and who built it", 2),
+ ("ci_scan", "Scan passed", 2),
+ ("ci", "Engine job passed", 3),
+ ("closes", "Closes guard passed", 3),
+ ("pointmap", "Point map passed", 3),
+ ("testexists", "Test-exists check passed", 3),
+ ("relabel", "Release label check passed", 3),
+ ("read", "READ APPROVE on this exact head", 4),
+ ("merge", "Merge state is clean", 4),
+ ("donecheck", "Done-check approved by Romanoff", 5),
+ ("tag", "Release tag is on it", 6),
 ]
+GATE_WORDS = {"pass": "Pass", "fail": "Fail", "not checked": "Not checked"}   # the three states of the ticket page, in these words only
+OLD_TO_20 = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 3, 6: 4, 7: 5, 8: 6}   # ledger stage of the old numbering -> Bifrost 2.0 stage
+def gate_state(v): return v if v in ("pass", "fail") else "not checked"   # anything the engine did not read (wait, legacy, missing, other text) is Not checked, never Pass
+def row_live_gates(row):
+    """-> (states {gate id: pass|fail|not checked} for every gate in GATES, at or None) from the ledger row's live_gates {gates, at}; an unreadable or absent record = all not checked."""
+    lg = row.get("live_gates") if isinstance(row, dict) else None
+    gs = lg.get("gates") if isinstance(lg, dict) and isinstance(lg.get("gates"), dict) else {}
+    at = lg.get("at") if isinstance(lg, dict) and isinstance(lg.get("at"), (int, float)) and not isinstance(lg.get("at"), bool) else None
+    return {g[0]: gate_state(gs.get(g[0])) for g in GATES}, at
+def gates_shown(stage, gates, at=None):
+    """The gates of the row's Bifrost 2.0 stage and the stages before it (1..stage), each with its state, the page word and the engine's time; stage below 1 shows none."""
+    out = []
+    for gid, label, st in GATES:
+        if isinstance(stage, int) and not isinstance(stage, bool) and 1 <= st <= stage:
+            v = gate_state((gates or {}).get(gid)); out.append({"id": gid, "label": label, "stage": st, "state": v, "word": GATE_WORDS[v], "at": at if v != "not checked" else None})
+    return out
 lock = open(ST + "/lock", "w")
 try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except Exception: sys.exit(0)
@@ -146,24 +168,22 @@ def merged_gates(rec, pr, stage):
     def last(key, name):
         r = [x[1] for x in (ck.get(key) or []) if isinstance(x, (list, tuple)) and len(x) > 1 and x[0] == name]
         return {"success": "pass", "failure": "fail"}.get(r[-1]) if r else None
-    out = {"ci_scan": last("runs", "Scan"), "pointmap": last("runs", "bifrost-point-map"), "argos": last("statuses", "argos"),
+    out = {"ci_scan": last("runs", "Scan"), "pointmap": last("runs", "bifrost-point-map"),
            "ci": last("runs", "Tests passed") or ("pass" if g7.get("tests") == "success" else None)}
     if head and g7.get("read") == "APPROVE" and not g7.get("rule20"): out["read"] = "pass"   # rule20 = the APPROVE names an earlier head, not this one
     if str(g.get("pr_state") or "").startswith("merged") and g.get("merged_at") and g7.get("merge_sha") and ck.get("state") == "success" and ck.get("failed") == 0 and ck.get("pending") == 0: out["merge"] = "pass"
     dc = g7.get("donecheck")
     if isinstance(dc, dict) and head and dc.get("head8") == head[:8]: out["donecheck"] = "pass"
-    elif stage == 7: out["donecheck"] = "due before close"
-    if stage == 7 and not gs.get("tag"): out["tag"] = "due before release"
     return {k: v for k, v in out.items() if v}
 
 def nc_merged(items):
     """Wanda 26-11: Sources panel lines for the stage 7/8 gates, counted from this run's cards."""
-    out = ["point-map, Argos, done-check and tag check on rows below stage 7 (computed for merged rows only)"]
+    out = ["point-map, done-check and tag check on rows below stage 7 (computed for merged rows only)"]
     if not LEDROWS: return out + ["all gates of stage 7 and 8 rows from merge evidence (full ledger rows not read this run)"]
     by = {s: [i for i in items if i["stage"] == s] for s in (7, 8)}
     miss = {s: sum(1 for i in v if not (i["pr"] and str(((LEDROWS.get(i["row"]) or {}).get("gate7") or {}).get("pr")) == str(i["pr"]))) for s, v in by.items()}
     out.append("rows without a gate7 record matching the row's PR (no merge evidence used): stage 7 %d of %d, stage 8 %d of %d" % (miss[7], len(by[7]), miss[8], len(by[8])))
-    for gid, name in (("ci_scan", "ci_scan"), ("pointmap", "point-map check"), ("ci", "Tests passed (CI)"), ("read", "READ APPROVE"), ("merge", "merge"), ("argos", "Argos"), ("donecheck", "done-check"), ("tag", "tag check of every point")):
+    for gid, name in (("ci_scan", "ci_scan"), ("pointmap", "point-map check"), ("ci", "Tests passed (CI)"), ("read", "READ APPROVE"), ("merge", "merge"), ("donecheck", "done-check"), ("tag", "tag check of every point")):
         c = {s: sum(1 for i in v if i["gates"][gid] == NC) for s, v in by.items()}; due = sum(1 for i in by[7] if i["gates"][gid].startswith("due"))
         if c[7] or c[8] or due: out.append("%s: not checked on %d of %d stage 7 rows%s and %d of %d stage 8 rows" % (name, c[7], len(by[7]), (" (%d more show due)" % due) if due else "", c[8], len(by[8])))
     return out
@@ -229,6 +249,10 @@ for d in rows:
             cr = (GR.get("ci_scan") or {}).get(str(pr["number"]))
             if cr and cr.get("head") in (None, "", head8): gates["ci_scan"] = GMAP.get(cr.get("v"), NC)
     if stage in (7, 8): gates.update(merged_gates((LEDROWS or {}).get(n), lpr, stage))
+    lg_st, lg_at = row_live_gates(d)   # row 2120: the engine's live_gates on the ledger row decide; a gate it did not write keeps the other evidence above or says not checked
+    for _g, _v in lg_st.items():
+        if _v != NC: gates[_g] = _v
+    gates = {k: gate_state(v) for k, v in gates.items()}   # three states only: pass, fail, not checked
     bs = board.get(n); bnum = int(bs[0]) if bs and bs[:1].isdigit() else None
     board_txt = bs if bs else NC
     mismatch = ("board says %s; GitHub facts say %d %s" % (bs, stage, nm(stage))) if (bnum is not None and bnum != stage) else None
@@ -249,7 +273,7 @@ for d in rows:
     if gh_nr: basis += "; github state not read"
     items.append({"row": n, "title": title, "release": d.get("release") or "none", "owner": owner, "stage": stage, "ledger_stage": ls, "basis": basis, "board": board_txt, "mismatch": mismatch,
         "pr": pr["number"] if pr else None, "pr_state": ("draft" if pr and pr.get("isDraft") else "open" if (ops and stage < 7) else "merged" if (pr and stage >= 7) else None),
-        "head": head8, "ci": ci or (NC if stage in (3, 4, 5, 6) else None), "merge_state": mstate, "read": rd_state, "gates": gates, "lint_detail": lint_detail, "closed_still": cs, "since": round(since) if since else None, "since_src": since_src,
+        "head": head8, "ci": ci or (NC if stage in (3, 4, 5, 6) else None), "merge_state": mstate, "read": rd_state, "gates": gates, "gates_shown": gates_shown(OLD_TO_20[stage], gates, lg_at), "lint_detail": lint_detail, "closed_still": cs, "since": round(since) if since else None, "since_src": since_src,
         "hist": (stage_hist.build((LEDROWS.get(n) or LEDROWS.get(str(n)) or {}).get("fix_log")) if LEDROWS is not None else None), "since_dt": stage_hist.dt_full(since) if since else None, "age_s": age, "blocked": ({"why": blocked["why"], "since": round(blocked["since"]) if blocked.get("since") else None} if blocked else None), "next": na, "s7": s7g, "gh_not_read": gh_nr})
 
 # ---------- persist state, movements, snapshots
@@ -308,7 +332,7 @@ if BRD_OK:
         REL_SHOW.append({"id": g, "total": len(_rows), "open": sum(1 for i in _rows if i["stage"] < 8), "published": [], "board": True})
 S7 = stage7.from_items(items)  # {total, checked, groups:[{id,name,desc,count,rows}]}; the three counts sum to total
 feed = {"at": round(NOW), "asOf": hm(NOW) + " Dubai", "baseline": baseline, "stages": [{"n": a, "name": b, "desc": c} for a, b, c in STAGES],
-        "excluded_closed_stage0": excluded_closed0, "gates": [{"id": g[0], "label": g[1], "after": g[2]} for g in GATES], "releases": REL_SHOW, "board": {"ok": BRD_OK, "age_s": BRD_AGE, "matched": sum(1 for i in items if i.get("board_release"))}, "default_release": default,
+        "excluded_closed_stage0": excluded_closed0, "gates": [{"id": g[0], "label": g[1], "stage": g[2], "after": g[2]} for g in GATES], "gate_words": GATE_WORDS, "releases": REL_SHOW, "board": {"ok": BRD_OK, "age_s": BRD_AGE, "matched": sum(1 for i in items if i.get("board_release"))}, "default_release": default,
         "default_reason": "decided by Alan 21-11: 1.3" if default == tl else "lowest-numbered release with unreleased items",
         "drafts": drafts, "latest_published": [x["tag"] for x in published[:3]], "sources": src_status, "recent_moves": hist[::-1], "stage7": S7, "items": items,
         "not_checked": ([] if GR_OK else ["ticket-lint and ci_scan (tower gate pusher older than 30 min or missing)"]) + ["draft releases (not in the ledger)"] + nc_merged(items) + ["stage 0 from labels (board Status only)", "stage 2 from branches (ledger only)"]}
@@ -327,7 +351,7 @@ try:
         _it = {k: (NC if isinstance(v, str) else None) for k, v in _tpl.items()}
         _it.update(row=int(_t), title="Issue #%s (title not in the ledger)" % _t, release="2.0", board_release="2.0", owner=NC, stage=int(_s), ledger_stage=int(_s),
                    basis="ledger ticket_state stage %d %s%s" % (_s, B2_STAGES[_s][1] if 0 <= _s < 7 else "?", (" / " + _sub) if _sub else ""), board=None, mismatch=None, pr=None, pr_state=None,
-                   gates={g: NC for g in ("lint", "ci_scan", "pointmap", "ci", "read", "merge", "argos", "donecheck", "tag")}, hist=[], blocked=({"why": "work_state " + _w, "since": _since} if _w in ("hold", "escalated") else None),
+                   gates={g[0]: NC for g in GATES}, gates_shown=gates_shown(int(_s), {}), hist=[], blocked=({"why": "work_state " + _w, "since": _since} if _w in ("hold", "escalated") else None),
                    since=_since, since_src="ledger ticket_state.since", since_dt=None, age_s=max(0, round(NOW - _since)), next=(("Rework: " if _sub else "") + B2_STAGES[_s][2]), s7=None, gh_not_read=False,
                    url="https://github.com/insyncalan/clark-plan/issues/" + str(_t))
         _items.append(_it)
@@ -375,7 +399,7 @@ try:
         _it = {k: (NC if isinstance(v, str) else None) for k, v in _tpl.items()}
         _it.update(row=int(_t), title="Issue #%s" % _t, release=_v.get("Release") or "none", board_release=_v.get("Release") or "Unscheduled", owner=NC, stage=-1, ledger_stage=-1,
                    basis="not in ledger (board Release %s, board Status %s, board cache %s)" % (_v.get("Release"), _v.get("Status"), _bhm), board=_v.get("Status"), mismatch=None, pr=None, pr_state=None,
-                   gates={g: NC for g in ("lint", "ci_scan", "pointmap", "ci", "read", "merge", "argos", "donecheck", "tag")}, hist=[], blocked=None, since=None, since_src=NC, since_dt=None, age_s=None,
+                   gates={g[0]: NC for g in GATES}, gates_shown=[], hist=[], blocked=None, since=None, since_src=NC, since_dt=None, age_s=None,
                    next="not in ledger: no stage", s7=None, gh_not_read=False, url="https://github.com/insyncalan/clark-plan/issues/" + _t)
         _items.append(_it)
     _cnt = {}
@@ -386,9 +410,9 @@ try:
     _rels = [{"id": r, "total": _cnt[r], "open": (sum(1 for i in _items if i["board_release"] == r and 0 <= i["stage"] < 6) if r == "Active Sprint" else _cnt[r]), "published": [], "board": True} for r in _names]
     _bnote = "board Release counts as of %s (last board cache; no live GitHub read)" % _bhm
     if _items:
-        feed["stages"] = [{"n": a, "name": b, "desc": c} for a, b, c in B2_STAGES]; feed["items"] = _items; feed["gates"] = [{"id": g[0], "label": g[1], "after": {"merge": 4, "argos": 4, "donecheck": 5, "tag": 5}.get(g[0], g[2])} for g in GATES]; feed["recent_moves"] = sorted(_mv, key=lambda m: m["t"], reverse=True)[:60]; feed["stage7"] = {"total": 0, "checked": 0, "groups": []}
+        feed["stages"] = [{"n": a, "name": b, "desc": c} for a, b, c in B2_STAGES]; feed["items"] = _items; feed["gates"] = [{"id": g[0], "label": g[1], "stage": g[2], "after": g[2]} for g in GATES]; feed["gate_words"] = GATE_WORDS; feed["recent_moves"] = sorted(_mv, key=lambda m: m["t"], reverse=True)[:60]; feed["stage7"] = {"total": 0, "checked": 0, "groups": []}
         feed["releases"] = _rels; feed["board_note"] = _bnote; feed["default_release"] = "Active Sprint"; feed["default_reason"] = "Bifrost 2.0 ledger (ticket_state) = Active Sprint"
-        feed["baseline"] = False; feed["not_checked"] = ["owner, PR, CI, READ, merge, argos, done-check, tag gates (not in the ledger yet; shown as not checked)"]
+        feed["baseline"] = False; feed["not_checked"] = ["owner, PR and the gates (live_gates is not in the ledger table read here; shown as not checked)"]
         feed["sources"] = {"ledger.sqlite ticket_state (read-only)": {"age_s": 0, "ok": True, "rows": len(_have)}, "board Release cache (board-releases.json)": {"age_s": (round(NOW - _bt) if isinstance(_bt, (int, float)) else None), "ok": bool(_bc)}}
         feed["counts"] = {B2_STAGES[n][1]: sum(1 for i in _items if i["stage"] == n) for n in range(7)}  # Wanda 30-11 (Alan): ALL ledger rows by stage, sums to ledger row count
 except Exception as _e:
