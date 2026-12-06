@@ -68,9 +68,11 @@ class Src:
         return self.main.get(path, ("absent", None))
 
     def pr_list(self, repo):
+        self.calls.append(("pr_list", repo))
         return self.prs.get(repo)
 
     def pr_diff(self, repo, n):
+        self.calls.append(("pr_diff", repo, n))
         return DIFFS.get((repo, n))
 
 
@@ -145,6 +147,14 @@ class Inputs(Tmp):
         self.assertIsNone(pi.git_main_sha(os.path.join(self.d, "nope")))
         subprocess.run(["git", "init", "-q", self.d], check=True)
         self.assertIsNone(pi.git_main_sha(self.d))      # no origin/main in an empty repo
+
+    def test_the_repo_name_passed_to_dume_for_a_bifrost_row_is_the_long_form_it_accepts(self):
+        self.assertEqual(pi.BIFROST_REPO, "insyncalan/bifrost-2.0")      # the short name is refused by Dum-E ("not allowed", probed 06-12 18:46)
+        self.assertEqual(pi.CLARK_REPO, "code")
+        src = Src()
+        pi.build(["11"], {}, src, {"bifrost": self.d, "clark": self.d})
+        self.assertIn(("pr_list", "insyncalan/bifrost-2.0"), src.calls)
+        self.assertIn(("pr_diff", "insyncalan/bifrost-2.0", 71), src.calls)
 
     def test_the_builder_makes_no_gh_call(self):
         with open(os.path.join(ROOT, "tools", "pickup_inputs.py")) as fh:

@@ -11,7 +11,7 @@ Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.
   stamps    {ticket: current|stale|none}   the last `REVIEW APPROVE <name> v<hex>` of the body then the comments: current when the hex is a prefix of points_hash(body)
   adds      {ticket: [paths]}     a (NEW) test case adds its file when the file is not on origin/main; a case whose function is already in the file on main lists the file here AND in on-main
   on-main   [paths]               the files of the rows above that hold their (NEW) case on origin/main already
-  repos     {ticket: Dum-E repo name} for each queued ticket ("bifrost-2.0" for a Bifrost title, "code" = clark otherwise; clark-plan #2117)
+  repos     {ticket: Dum-E repo name} for each queued ticket ("insyncalan/bifrost-2.0" for a Bifrost title, "code" = clark otherwise; clark-plan #2117)
   heads     {repo: full 40-hex sha of origin/main in that repo's checkout} (the base of the branch order); a repo whose sha is not read is NOT CHECKED and has no entry
   open-prs  {row: {"pr": N, "files": [paths]}}   open pull requests whose title says `row N` or `clark-plan #N` (or whose branch is row-N), with the files of each (Dum-E pr.list, then pr.diff per PR)
 No call to gh. Reads: the KV (rows), the Dum-E store (bodies), Dum-E pr.list / pr.diff (open PRs), `git` on origin/main in the checkout of the ticket's repo (bifrost-2.0 for a title that says
@@ -32,7 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 from bifrost import entry_facts as ef, kv_ledger, points_hash as ph, ready, review_stamp as rs  # noqa: E402
 
-BIFROST_REPO, CLARK_REPO = "bifrost-2.0", "code"      # Dum-E short repo names ("insyncalan/bifrost-2.0" is rejected, Wanda 03-12; "code" = clark, engine/tower/dume_client.py)
+BIFROST_REPO, CLARK_REPO = "insyncalan/bifrost-2.0", "code"      # the repo names Dum-E accepts (probed by Jarvis 06-12 18:46 as requester pickup_inputs: the short "bifrost-2.0" is refused "not allowed", the long form works for pr.list and pr.diff; "code" = clark)
 REQUESTER = "pickup_inputs"
 SOURCES_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*")
 NEWCASE = re.compile(r"\(NEW\)\s*\|\s*test\s*:\s*([\w.\-]+(?:/[\w.\-]+)+\.\w+)(?:::([\w:]+))?", re.I)
