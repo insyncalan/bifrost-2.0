@@ -15,3 +15,8 @@ The sha read is the head of branch `row-<ticket>` (not the main sha used by entr
 `as_head_reader(runner, repo)` is the hook for build_results (row 2128) once that merges: it returns `head_reader(ticket, row)` -> 40-hex sha, or None (NOT CHECKED there).
 Only Dum-E status `done` is a read (as daily_cut.py:56); `noop` is NOT CHECKED. The request is `commit.get` with payload `{"ref": "row-<ticket>"}` (as daily_cut.py:53-55).
 The live Dum-E `commit.get` on insyncalan/bifrost-2.0 is NOT CHECKED (the local ~/wo/dume_queue.py REPOS refuses the repo name; tools/pickup_inputs.py:35 says a probe showed the long form works for pr.list/pr.diff). The requester `head_source` also needs the Dum-E allow rule for `commit.get`.
+
+## Row 2145: entry_check reads the row-branch head (injected reader)
+`entry_check(facts, head_reader=None)`: a row whose facts carry a `branch` is checked on that branch's head. `head_reader(ticket, facts)` returns a 40-hex sha or None; `head_source.as_head_reader(runner, repo)` fits it. The result's `head` (and `branch_head`) is that sha, so BUILD_ENTRY_CHECKED echoes the branch head.
+No reader, None, a raise or a sha that is not 40 lowercase hex = failing check `branch_head`, "NOT CHECKED: ...", reason blocked, for that row only. A row without `branch` is unchanged and never read; queue rows ahead of the ticket are not read. The reader writes nothing; no KV writer is added.
+Still NOT wired: `tools/pickup_path.py` does not put `branch` in the facts and passes no reader, so the live pickup tick and the cron line behave as before. Wiring the live reader is a later step.
