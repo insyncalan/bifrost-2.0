@@ -4,7 +4,7 @@
     python3 tools/pickup_inputs.py --queue FILE --out DIR --claims-map FILE --checkout DIR [--clark-checkout DIR] [--sources MODULE:FUNC]
 
 Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.json bodies.json stamps.json adds.json repos.json heads.json on-main.json open-prs.json.
-  claims    {ticket: [lead]}      from --claims-map {ticket: lead} (the assignment; a ticket not in the map has no entry)
+  claims    {ticket: [lead]}      from --claims-map {ticket: lead} (wins), else the KV row `owner`, else [] (read, no owner; row 2131)
   deps      {ticket: [{ticket, merged}]}   from the body's `Depends on` lines; merged = the KV state of the dependency (entry_facts.kv_merged)
   files     {ticket: [paths]}     the files the body says it touches (entry_facts.touched_files: minus the paths on a line that starts `Not edited`), for the queue rows and for every row in stages 2-4
   bodies    {ticket: text}        the stored copy of the ticket (Dum-E store); a ticket with no stored copy has NO entry and one NOT CHECKED line
@@ -225,7 +225,10 @@ def build(queue, cmap, src, checkouts):
             continue
         stamps[t] = stamp_of(body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)])
         if t in cmap:
-            claims[t] = [cmap[t]]
+            claims[t] = [cmap[t]]      # the hand-made map wins (row 2131)
+        else:      # else the KV row owner; a row with none is read as [] ("no owner" in the entry check), never left out (that reads "claim not read" and holds the queue)
+            own = (rows.get(t) or {}).get("owner") if isinstance(rows.get(t), dict) else None
+            claims[t] = [own.strip()] if isinstance(own, str) and own.strip() else []
         deps[t] = [{"ticket": x, "merged": merged_of(rows, x)} for x in sorted({n for m in ef.depends_lines(body) for n in re.findall(r"[0-9]+", m)})]
         kind = "bifrost" if BIFROST_TITLE.search(d.get("title") or "") else "clark"
         repo = BIFROST_REPO if kind == "bifrost" else CLARK_REPO
