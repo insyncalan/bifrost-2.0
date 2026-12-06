@@ -41,6 +41,9 @@ PR_ROW = (re.compile(r"(?i)\brow\s+(\d+)\b"), re.compile(r"(?i)clark-plan\s+#(\d
 BRANCH_ROW = re.compile(r"^row-(\d+)$")
 
 
+MAX_DOC_BYTES = 8388608      # the largest stdout of the Dum-E store read that Live.doc parses (same cap as tools/sweep_comments.py)
+
+
 class NotChecked(Exception):
     """a source that cannot be read; the message is the one line printed"""
 
@@ -67,6 +70,8 @@ class Live:
             return None
         try:
             r = subprocess.run([sys.executable, store, "get", str(t)], capture_output=True, text=True, timeout=120)
+            if len(r.stdout.encode()) > MAX_DOC_BYTES:      # UTF-8 bytes of the text-mode stdout; over the cap is not parsed (NOT CHECKED for every caller)
+                return None
             d = json.loads(r.stdout)
         except (OSError, subprocess.SubprocessError, ValueError):
             return None
