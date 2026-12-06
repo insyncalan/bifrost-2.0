@@ -65,13 +65,30 @@ class Defect2134(unittest.TestCase):
     def test_1458_and_2118_read_pass(self):
         # synthetic fixture in the real comment form; no network, no live copy
         stored = {
-            "1458": ["noise", "APPROVE-DONECHECK 7e8a6ec0 by R (row 1458; head 7e8a6ec0, 5 of 5 done)"],
-            "2118": ["APPROVE-DONECHECK 5d1c9f20 by R (row 2118; the done list is met)"],
+            "1458": ["noise", "APPROVE-DONECHECK 1458 7e8a6ec0 by R (head 7e8a6ec0, 5 of 5 done)"],
+            "2118": ["APPROVE-DONECHECK 2118 5d1c9f20 by R (the done list is met)"],
         }
         for t in ("1458", "2118"):
             rep, _ = run_rung(t, stored)
             self.assertEqual(result_of(rep, t), "pass", t)
             self.assertEqual(rep["not_checked"], [], t)
+
+    def test_id_must_be_the_first_token_after_the_verb(self):
+        for line in ("APPROVE-DONECHECK 1458.5", "APPROVE-DONECHECK 1458-x", "APPROVE-DONECHECK 2118 not 1458", "APPROVE-DONECHECK v1.1458",
+                     "NOT-COMPLETE-DONECHECK 2118 not 1458", "APPROVE-DONECHECK 14580 by R"):
+            rep, _ = run_rung("1458", {"1458": [line]})
+            self.assertEqual(result_of(rep, "1458"), "not checked", line)
+        for line, want in (("APPROVE-DONECHECK 1458", "pass"), ("APPROVE-DONECHECK 1458 %s by R" % SHA, "pass"), ("  APPROVE-DONECHECK   1458", "pass"),
+                           ("NOT-COMPLETE-DONECHECK 1458 %s" % SHA, "fail")):
+            self.assertEqual(result_of(run_rung("1458", {"1458": [line]})[0], "1458"), want, line)
+        # a '#1458' id: the old pattern did not match it either, and the new one does not (the bare id is the form)
+        self.assertEqual(result_of(run_rung("1458", {"1458": ["APPROVE-DONECHECK #1458 %s" % SHA]})[0], "1458"), "not checked")
+
+    def test_install_doc_matches_the_missing_default_path(self):
+        doc = (ROOT / "docs" / "sweep-tick-install.md").read_text()
+        line = [x for x in doc.splitlines() if "default `STATE/issue-comments.json`" in x][0]
+        self.assertNotIn("a missing or bad file is one", line)      # the code gives rc 0 for a missing default path: the doc must say so
+        self.assertIn("default path missing", line)
 
     def test_missing_comments_file_has_its_own_not_checked_line(self):
         import tempfile

@@ -147,6 +147,7 @@ class Volume(Base):
 
 
     def test_read_failed_and_outside_the_rules_lines_are_bounded_too(self):
+        Path(self.sd, "issue-comments.json").write_text("{}")      # row 2134: the stored comments copy is present
         rows = {str(i): row(9) for i in range(1, 301)}
         rows.update({str(i): row(2, sub_state="hold") for i in range(301, 601)})
         kv = Stub(rows)
@@ -161,7 +162,7 @@ class Volume(Base):
         self.assertTrue(self.lines[-1].startswith("sweep tick visits=0 ") and "not_checked=800 " in self.lines[-1])
         self.lines.clear()
         self.go(None, "--verbose", kv=kv)
-        self.assertEqual(len([ln for ln in self.lines if "--comments" not in ln]), 200 + 600 + 1)      # row 2134: not the missing comments file line
+        self.assertEqual(len(self.lines), 200 + 600 + 1)
 
 
 class Apply(Base):
@@ -396,15 +397,15 @@ class Raises(Base):
             self.lines.clear()
             self.assertEqual(self.go(None, kv=kv), 2)
             self.assertEqual(self.lines, [line])
+        Path(self.sd, "issue-comments.json").write_text("{}")      # row 2134: the stored comments copy is present
         old = sweep_tick.sweep_runner.run
         self.addCleanup(setattr, sweep_tick.sweep_runner, "run", old)
         for fake in (lambda *a, **k: (_ for _ in ()).throw(ValueError("x")), lambda *a, **k: None, lambda *a, **k: {"items": 1}):
             sweep_tick.sweep_runner.run = fake
             self.lines.clear()
             self.assertEqual(self.go({"1": row(0, entered=NOW)}), 2)
-            rest = [ln for ln in self.lines if "--comments" not in ln]      # row 2134: the missing default comments file has its own line
-            self.assertEqual(len(rest), 1)
-            self.assertTrue(rest[0].startswith("NOT CHECKED: the sweep raised "), self.lines)
+            self.assertEqual(len(self.lines), 1)
+            self.assertTrue(self.lines[0].startswith("NOT CHECKED: the sweep raised "), self.lines)
 
 
 class Hang(Base):
