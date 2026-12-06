@@ -1,35 +1,55 @@
 #!/usr/bin/env python3
 """exit_facts_run (defect 2139, part 1): one scheduled run that makes DIR/exit-facts.json, the facts file tools/exit_tick_run.py reads.
 
-    python3 tools/exit_facts_run.py --state-dir DIR --runlog FILE --db FILE --bodies FILE [--gh-facts-dir DIR] [--mirror DIR] [--wo-dir DIR] [--apply]
+    python3 tools/exit_facts_run.py --state-dir DIR --runlog FILE --db FILE [--bodies FILE] [--gh-facts-dir DIR] [--mirror DIR] [--wo-dir DIR] [--apply]
 
-One run: (1) kill switch DIR/exit-facts.stop present (any content): one line, exit 0, nothing run; (2) lock DIR/exit-facts-run.lock (held: one line, exit 0); (3) tools/gh_facts_collect.py --open --repo insyncalan/bifrost-2.0 --out-dir G [--write]; (4) tools/exit_facts.py --gh-facts G --bodies F --runlog R --db B --out DIR/exit-facts.json [--mirror M] [--write]. G defaults to DIR/gh-facts (made when it is missing and --apply is given).
+One run: (1) kill switch DIR/exit-facts.stop present (any content): one line, exit 0, nothing run; (2) lock DIR/exit-facts-run.lock (held: one line, exit 0); (3) tools/gh_facts_collect.py --open --repo insyncalan/bifrost-2.0 --out-dir G [--write]; (3b) unless --bodies FILE is given: DIR/exit-bodies.json = {ticket: body} from read_body(ticket) for each ticket named by a G file <ticket>-<head8>.json (a body that cannot be read: NOT CHECKED line with the reason, ticket left out; written only with --apply); with --bodies FILE that file is used, nothing is read or written; (4) tools/exit_facts.py --gh-facts G --bodies F --runlog R --db B --out DIR/exit-facts.json [--mirror M] [--write]. G defaults to DIR/gh-facts (made when it is missing and --apply is given).
 Dry unless --apply is typed: --apply becomes --write on both calls and nothing else. exit_facts writes ONE file (exit-facts.json); a ticket whose facts, signal or body are missing is left OUT of it with a NOT CHECKED line (exit_facts' own), so the exit tick cannot move it.
-A collector call that raises, times out or exits other than 0 or 1 is NOT CHECKED, exit 2, and exit_facts is NOT run (the old file stays). Exit: exit_facts' own code (0 clean, 2 anything NOT CHECKED), else 2 for a failed call. Every line a call prints is printed unchanged.
-The READY_FOR_QA run log (--runlog) is NOT made here: it is the Dum-E collector's (docs/design-v2.0.md); this tool only passes the path. exit_facts reads the ledger through --db (sqlite); it has no --kv.
-LIMIT: not run against the live KV, Dum-E, mirror or tower crontab (NOT CHECKED)."""
+A collector call that raises, times out (600 s) or exits other than 0 or 1 is NOT CHECKED, exit 2, and exit_facts is NOT run (the old file stays). Collector exit 1 (some open PR not checked) is kept going: exit_facts still runs on the files already in G (possibly stale, a ticket's file is its newest read) and ONE 'NOT CHECKED: ... collector exit 1' line says so. exit_facts has a 300 s timeout, same NOT CHECKED, exit 2.
+Dry: the first dry run exits 2 when G does not exist yet (exit_facts: NOT CHECKED, nothing to read). The lock file DIR/exit-facts-run.lock is created even in dry mode. Every call runs with stdin closed (DEVNULL). Exit: exit_facts' own code (0 clean, 2 anything NOT CHECKED), else 2 for a failed call. Every line a call prints is printed unchanged.
+The READY_FOR_QA run log (--runlog) is NOT made here: tools/feed_events.py --run-log FILE writes it (trigger_log, engine/bifrost/feed.py); this tool only passes the path.
+The default read_body is the one shape the repo already uses for a ticket body (tools/pickup_inputs.py Live.doc): `python3 WO/dume_store.py get TICKET`, json, key body. No WO/dume_store.py = 'NOT CHECKED: no ticket reader', exit 2, nothing run. exit_facts reads the ledger through --db (sqlite); it has no --kv.
+LIMIT: not run against the live KV, Dum-E (the live ticket body read included), mirror or tower crontab (NOT CHECKED). The KV read is NOT CHECKED: exit_facts has no KV mode, this producer reads what it is given (--db, --runlog)."""
 import argparse
 import fcntl
+import json
 import os
+import re
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = "insyncalan/bifrost-2.0"
 COLLECT_TIMEOUT, FACTS_TIMEOUT = 600, 300
+GH_FILE = re.compile(r"([^/]+)-[0-9a-f]{8}\.json\Z")      # the name tools/gh_facts_collect.py gives a facts file (same as exit_facts.GH_FILE)
+
+
+def store_reader(wo):
+    """-> read_body(ticket) -> the body text, over the Dum-E store (the shape of pickup_inputs.Live.doc); raises when it cannot be read; None when there is no dume_store.py"""
+    store = os.path.join(wo, "dume_store.py")
+    if not os.path.isfile(store):
+        return None
+
+    def read_body(t):
+        r = subprocess.run([sys.executable, store, "get", str(t)], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        d = json.loads(r.stdout)
+        if not isinstance(d, dict) or not isinstance(d.get("body"), str):
+            raise ValueError("no body in the stored document")
+        return d["body"]
+    return read_body
 
 
 def real_run(argv, timeout, env):
-    r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env)
+    r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL)
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
-def main(argv=None, run=None, out=print, home=None):
+def main(argv=None, run=None, out=print, home=None, read_body=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--runlog", required=True)
     ap.add_argument("--db", required=True)
-    ap.add_argument("--bodies", required=True)
+    ap.add_argument("--bodies")
     ap.add_argument("--gh-facts-dir")
     ap.add_argument("--mirror")
     ap.add_argument("--wo-dir")
@@ -51,7 +71,7 @@ def main(argv=None, run=None, out=print, home=None):
         except OSError:
             out("exit facts run: another run holds the lock, nothing done")
             return 0
-        return _run(a, run or real_run, out, home or os.path.expanduser("~"))
+        return _run(a, run or real_run, out, home or os.path.expanduser("~"), read_body)
     finally:
         lock.close()
 
@@ -69,8 +89,42 @@ def _call(run, argv, timeout, env, out):
     return rc, "exit %s" % rc
 
 
-def _run(a, run, out, home):
+def _bodies(a, gh_dir, read_body, out):
+    """-> the --bodies path for exit_facts; builds DIR/exit-bodies.json (with --apply) when --bodies was not given"""
+    path = os.path.join(a.state_dir, "exit-bodies.json")
+    tickets = set()
+    try:
+        names = os.listdir(gh_dir)
+    except OSError:
+        names = []
+    for n in names:
+        m = GH_FILE.match(n)
+        if m:
+            tickets.add(m.group(1))
+    bodies = {}
+    for t in sorted(tickets):
+        try:
+            b = read_body(t)
+            if not isinstance(b, str):
+                raise ValueError("not text")
+            bodies[t] = b
+        except Exception as e:      # noqa: BLE001
+            out("NOT CHECKED: %s: ticket body not read (%s)" % (t, type(e).__name__))
+    if a.apply:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(bodies, f)
+        os.replace(tmp, path)
+    return path
+
+
+def _run(a, run, out, home, read_body=None):
     wo = a.wo_dir or os.path.join(home, "wo")
+    if not a.bodies and read_body is None:
+        read_body = store_reader(wo)
+        if read_body is None:
+            out("NOT CHECKED: no ticket reader (no %s), nothing run" % os.path.join(wo, "dume_store.py"))
+            return 2
     env = dict(os.environ)
     env["BIFROST_WO"] = wo
     env["PATH"] = wo + os.pathsep + env.get("PATH", "")
@@ -82,7 +136,10 @@ def _run(a, run, out, home):
     if c not in (0, 1):
         out("NOT CHECKED: exit facts run: collector did not finish: %s; exit_facts not run, the old file stays" % why)
         return 2
-    cmd = [sys.executable, os.path.join(HERE, "exit_facts.py"), "--gh-facts", gh_dir, "--bodies", a.bodies, "--runlog", a.runlog, "--db", a.db,
+    if c == 1:
+        out("NOT CHECKED: exit facts run: collector exit 1 (some open PR not checked); exit_facts runs on the files already in %s, which may be stale" % gh_dir)
+    bodies = a.bodies or _bodies(a, gh_dir, read_body, out)
+    cmd = [sys.executable, os.path.join(HERE, "exit_facts.py"), "--gh-facts", gh_dir, "--bodies", bodies, "--runlog", a.runlog, "--db", a.db,
            "--out", os.path.join(a.state_dir, "exit-facts.json")] + (["--mirror", a.mirror] if a.mirror else []) + w
     c, why = _call(run, cmd, FACTS_TIMEOUT, env, out)
     if c is None:
