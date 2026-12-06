@@ -52,6 +52,9 @@ BAD_CHILD = ("failure", "error", "skipped")
 class Cannot(Exception):
     """this ticket is left out; the text is the why of its NOT CHECKED line"""
 
+class NoRunFolder(Cannot):
+    """the run folder itself is absent (no run started on that head); a folder that exists without junit.xml is a plain Cannot"""
+
 def _walk_depth(root):
     stack = [(root, 1)]
     while stack:
@@ -67,7 +70,7 @@ def read_junit(runs, pr, head, name=None):
     try:
         st = os.lstat(folder)
     except FileNotFoundError:
-        raise Cannot("no junit.xml in the QA run folder %s" % name) from None
+        raise NoRunFolder("no junit.xml in the QA run folder %s" % name) from None
     except OSError as e:
         raise Cannot("junit file %s: the run folder cannot be read (%s)" % (JUNIT, type(e).__name__)) from None
     if not stat.S_ISDIR(st.st_mode):
@@ -167,9 +170,7 @@ def one_ticket(t, row, sweep, events, bodies, runs, now, head_reader=None):
         ref = "row-%s" % t
         try:
             root = read_junit(runs, ref, head, name="%s-%s" % (ref, head[:8]))
-        except Cannot as e:
-            if not str(e).startswith("no junit.xml in the QA run folder"):
-                raise
+        except NoRunFolder:
             return {"named": named, "results": {i: "missing" for i in named}, "hour": hour, "since": since, "branch": ref}
         return {"named": named, "results": results_of(root, named), "hour": hour, "since": since, "branch": ref}
     return {"named": named, "results": results_of(read_junit(runs, pr, head), named), "hour": hour, "since": since}

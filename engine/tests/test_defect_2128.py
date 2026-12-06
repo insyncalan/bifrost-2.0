@@ -121,6 +121,51 @@ class Defect2128(n3a.Base):
         self.assertEqual(rc, 0, lines)
         self.assertEqual([l for l in lines if "BUILD_STOPPED" in l], [], lines)
 
+    def folder(self):
+        return os.path.join(self.runs, "row-10-%s" % HEAD[:8])
+
+    def branch_junit(self, text):
+        os.makedirs(self.folder(), exist_ok=True)
+        with open(os.path.join(self.folder(), "junit.xml"), "w") as f:
+            f.write(text)
+
+    def test_folder_present_without_junit_is_not_checked(self):
+        os.mkdir(self.folder())
+        rc, lines = self.go(self.write_args())
+        self.assertEqual(rc, 2, lines)
+        self.assertEqual(len(self.not_checked(lines)), 1, lines)
+        self.assertIn("entries=0", lines[-1])
+        self.assertFalse(os.path.exists(self.out_path))
+
+    def test_folder_absent_counts_zero_entry(self):
+        rc, lines = self.go(self.write_args())
+        self.assertEqual(rc, 0, lines)
+        e = self.made()["10"]
+        self.assertEqual(set(e["results"].values()), {"missing"})
+        self.assertEqual(e["branch"], "row-10")
+
+    def test_hostile_junit_on_branch_only_path_is_not_checked(self):
+        import shutil
+        # symlinked folder
+        real = os.path.join(self.dir, "realfolder")
+        os.mkdir(real)
+        with open(os.path.join(real, "junit.xml"), "w") as f:
+            f.write(n3a.junit_text(GOOD, ref="row-10"))
+        os.symlink(real, self.folder())
+        rc, lines = self.go()
+        self.assertEqual((rc, len(self.not_checked(lines))), (2, 1), lines)
+        os.unlink(self.folder())
+        # wrong ref
+        self.branch_junit(n3a.junit_text(GOOD, ref="805"))
+        rc, lines = self.go()
+        self.assertEqual((rc, len(self.not_checked(lines))), (2, 1), lines)
+        # oversize
+        self.branch_junit(n3a.junit_text(GOOD, ref="row-10") + " " * (build_results.MAX_JUNIT + 1))
+        rc, lines = self.go()
+        self.assertEqual((rc, len(self.not_checked(lines))), (2, 1), lines)
+        self.assertIn("over", self.not_checked(lines)[0])
+        shutil.rmtree(self.folder())
+
     def test_no_head_reader_is_not_checked(self):
         """PIN, not red-first: the default head_reader=None was already NOT CHECKED when this test was written; it holds that default so nobody wires a guess."""
         rc, lines = self.go(head_reader=None)
