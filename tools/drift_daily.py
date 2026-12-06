@@ -91,7 +91,7 @@ def kv_drift(rows, board, day, closed=None, old_merged=None):
                 skip.add(t)
                 continue
             want_rel[t] = rel
-        elif stage[t] == 5 and drift.norm_release(r.get("release")) not in (None, drift.UNREAD):
+        elif stage[t] == 5 and drift.norm_release(r.get("release")) not in (None, drift.UNREAD, "none"):
             want_rel[t] = drift.norm_release(r.get("release"))  # Alan 06-12 14:0x via Wanda M48914: a Merged row's board Release is its ledger release (v1.6 Bifrost 2.0 = 1.6)
         else:
             want_rel[t] = None
