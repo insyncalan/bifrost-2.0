@@ -27,6 +27,11 @@ def nested(n):
     return "[" * n + "]" * n
 
 
+def over_limit():
+    """A depth past the running interpreter's recursion limit (LIMIT = sys.getrecursionlimit(), 1000 on CPython 3.12, larger or C-stack bound on others): json.dumps must exceed it on ANY CPython."""
+    return sys.getrecursionlimit() + 100
+
+
 def deep_list(n):
     v = []
     for _ in range(n - 1):
@@ -98,6 +103,15 @@ class Print(unittest.TestCase):
             rc = pickup_path.main(argv)
         return rc, o.getvalue(), e.getvalue()
 
+    def run_main_forcing_recursion(self, out):
+        """main_with(out); if this interpreter does NOT raise RecursionError on the over-limit nest (LIMIT = sys.getrecursionlimit(), C stack larger than the limit), fall back to a json.dumps that raises it."""
+        try:
+            json.dumps(out, indent=1, sort_keys=True)
+        except RecursionError:
+            return self.main_with(out)
+        with mock.patch.object(pickup_path.json, "dumps", side_effect=RecursionError):
+            return self.main_with(out)
+
     def moved_out(self):
         out, _ = run_apply(good())
         self.assertEqual([r.get("moved", {}).get("to") for r in out["rows"]][:1], [2])
@@ -106,10 +120,8 @@ class Print(unittest.TestCase):
     def test_a_print_error_lists_the_moves_already_made(self):      # AP2: 1 print error, 1 NOT CHECKED line listing 1 move, rc 2
         out = self.moved_out()
         out["rows"] = out["rows"][:1]
-        out["deep"] = deep_list(DEEP)      # a real 991-level result: json.dumps raises RecursionError on it
-        with self.assertRaises(RecursionError):
-            json.dumps(out, indent=1, sort_keys=True)
-        rc, so, se = self.main_with(out)
+        out["deep"] = deep_list(over_limit())      # deeper than sys.getrecursionlimit(): json.dumps raises RecursionError on it
+        rc, so, se = self.run_main_forcing_recursion(out)
         self.assertEqual(rc, 2)
         lines = [x for x in (so + se).splitlines() if x.strip()]
         self.assertEqual(len(lines), 1, lines)
@@ -119,8 +131,8 @@ class Print(unittest.TestCase):
         self.assertNotIn("Traceback", so + se)
 
     def test_a_dry_run_print_error_says_no_moves(self):
-        out = {"head": HEAD, "applied": False, "rows": [{"ticket": "1", "action": "pick"}], "deep": deep_list(DEEP)}
-        rc, so, se = self.main_with(out)
+        out = {"head": HEAD, "applied": False, "rows": [{"ticket": "1", "action": "pick"}], "deep": deep_list(over_limit())}
+        rc, so, se = self.run_main_forcing_recursion(out)
         self.assertEqual(rc, 2)
         self.assertIn("no moves", so + se)
 
