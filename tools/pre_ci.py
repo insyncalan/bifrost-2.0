@@ -10,6 +10,9 @@ Steps (each alone; one failing never hides another):
   4 affected  the test modules of the changed files (a changed engine/<x>/<name>.py runs the test files whose name holds <name>; a changed test file runs itself), through the load gate
   5 py39      every changed .py file compiles on Python 3.9 (python3.9 if the box has one, else the 3.9 grammar of the running Python; the step says which)
   6 smoke     one engine decision through decide.mjs (a new ticket goes to stage 0) and the transitions file parses
+--post PR (defect 2215, off by default): after the run, when the result is pass, write ONE comment `PRE-CI <head sha8> pass` on that PR of insyncalan/bifrost-2.0 through the Dum-E writer (issue.comment), so the 'tests run' record exists per head with no hook edit. A fail or not_checked run posts nothing (rc 1 / 2 as without --post).
+  The head of the facts must be the git HEAD of CLONE at post time (else rc 2, nothing posted); a step result that is not pass, fail or not_checked, a bad PR number, or a writer that raises, times out or does not answer done/noop is rc 2 with a NOT CHECKED line, never rc 0. Without --post nothing changes: same output, same rc, no writer is imported or called.
+  The record is read back by engine/bifrost/gh_facts.py (pre_ci_record: exact sha8, the word pass, a login of the authors file only).
 Output: one JSON line {"head", "base", "result": "pass"|"fail"|"not_checked", "steps": {name: {"result", "why"}}, "pr_size"} (pr_size is information, never a failure).
 Exit 0 pass; 1 ONLY when a step failed, then a `FAIL <step>` line per failed step is printed last; 2 on any internal error or unreadable input (a traceback exits 2, never 1) or a step not checked (never a pass; a load gate that does not start a run, rc 75, is not checked). Each step prints its result line as it lands.
 LIMIT: needs npm ci in engine/xstate first (without it smoke is not_checked; named and affected tests that need node fail with their own error); the tools run are the ones next to this file, so run it from the BASE checkout; the scan is the small port, not the clark scan; "affected" is by file name, not by import."""
@@ -27,6 +30,36 @@ sys.path.insert(0, HERE)
 import exit_tick  # noqa: E402
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 NAMED = re.compile(r"tests/(test_[A-Za-z0-9_]+)\.py::(test[A-Za-z0-9_]*)\Z")
+
+
+BIFROST_REPO = "insyncalan/bifrost-2.0"
+PR_NUM = re.compile(r"[1-9][0-9]{0,8}\Z")
+RAN = re.compile(r"^Ran ([0-9]{1,9}) tests?\b", re.M)
+RESULTS = ("pass", "fail", "not_checked")
+
+
+def record_body(head, result):
+    """-> the comment text `PRE-CI <head sha8> pass`; ValueError for a head that is not 40 lowercase hex or a result that is not exactly pass (only a pass is ever recorded)."""
+    if not isinstance(head, str) or not SHA.match(head):
+        raise ValueError("the record needs a full 40-hex head")
+    if not isinstance(result, str) or result != "pass":
+        raise ValueError("only pass is recorded")
+    return "PRE-CI %s pass" % head[:8]
+
+
+def post_record(send, pr, head, result, note=""):
+    """Hand the record to the writer: send(op, repo, target, payload, requester, key, reason=...) (dume_client.send in main; a stub in the tests). Nothing is sent for a bad pr, head or result (ValueError);
+    a writer that raises (a timeout too) or answers anything but status done/noop is RuntimeError."""
+    if not isinstance(pr, str) or not PR_NUM.match(pr):
+        raise ValueError("the PR must be a number as text")
+    body = record_body(head, result)
+    try:
+        res = send("issue.comment", BIFROST_REPO, pr, {"body": body}, "pre_ci", "PRECI:%s:%s:%s" % (pr, head, result), reason=("pre-CI result of the exact head" + (" (%s)" % note if note else ""))[:300])
+    except Exception as e:
+        raise RuntimeError("the writer raised %s" % type(e).__name__)
+    st = res.get("status") if isinstance(res, dict) else None
+    if st not in ("done", "noop"):
+        raise RuntimeError("the writer did not take the record (status %s)" % str(st)[:20])
 
 
 def run(cmd, cwd=None, env=None, timeout=900):
@@ -95,8 +128,13 @@ def tested(gate, repo, args):
 
 def test_step(gate, repo, args, label):
     rc, out = tested(gate, repo, args)
-    if rc == 0:
-        return step("pass")
+    if rc == 0:      # Hawkeye 2215: rc 0 alone is not a pass; Python < 3.12 runs 0 tests for `-k nomatch` and exits 0
+        ran = RAN.findall(out)
+        if len(ran) != 1:
+            return step("not_checked", f"{label}: the runner printed {len(ran)} 'Ran N tests' lines, not exactly 1")
+        if int(ran[0]) == 0:
+            return step("not_checked", f"{label}: ran 0 tests")
+        return step("pass", f"ran {int(ran[0])} test{'' if int(ran[0]) == 1 else 's'}")
     if rc == 75:
         return step("not_checked", f"{label}: the load gate did not start it")
     return step("fail", f"{label}: " + (out.splitlines() or [""])[-1])
@@ -186,13 +224,17 @@ def _fold(parts):
         hit = [p for p in parts if p["result"] == want]
         if hit:
             return step(want, "; ".join(p["why"] for p in hit))
-    return step("pass")
+    ran = "; ".join(p["why"] for p in parts if p["why"].startswith("ran "))
+    r = step("pass", "; ".join(p["why"] for p in parts if p["why"] and not p["why"].startswith("ran ")))
+    if ran:
+        r["_ran"] = ran      # the run counts ride along to the writer reason only; never printed (AP1: same JSON line as before)
+    return r
 
 
-def main(argv=None):
+def main(argv=None, send=None):
     """Exit 0 all six pass; 1 ONLY when a step failed (then a `FAIL <step>` line per failed step, LAST on stdout); 2 on any internal error, unreadable input or a step not checked."""
     try:
-        return _main(list(sys.argv[1:] if argv is None else argv))
+        return _main(list(sys.argv[1:] if argv is None else argv), send)
     except Exception as e:      # a traceback must never read as a failed step
         import traceback
         traceback.print_exc(file=sys.stderr)
@@ -200,9 +242,15 @@ def main(argv=None):
         return 2
 
 
-def _main(argv):
-    gate, repo = os.path.join(HERE, "qa_server", "loadgate.sh"), None
+def _main(argv, send=None):
+    gate, repo, post = os.path.join(HERE, "qa_server", "loadgate.sh"), None, None
     try:
+        if "--post" in argv:
+            i = argv.index("--post")
+            post = argv[i + 1]
+            del argv[i:i + 2]
+            if not PR_NUM.match(post):
+                raise ValueError("--post needs a PR number")
         if "--repo" in argv:
             i = argv.index("--repo")
             repo = argv[i + 1]
@@ -224,11 +272,31 @@ def _main(argv):
     except (ValueError, IndexError, OSError, RuntimeError, subprocess.SubprocessError) as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         return 2
+    if not s:
+        print("NOT CHECKED: no step result at all; nothing was posted", file=sys.stderr)
+        return 2
+    if post is not None and any(v.get("result") not in RESULTS for v in s.values()):      # an odd step result is never folded into a pass that gets posted
+        print("NOT CHECKED: a step result is not pass, fail or not_checked; nothing was posted", file=sys.stderr)
+        return 2
     res = "fail" if any(v["result"] == "fail" for v in s.values()) else "not_checked" if any(v["result"] == "not_checked" for v in s.values()) else "pass"
-    print(json.dumps({"head": facts["head"], "base": facts["base_sha"], "result": res, "steps": dict(s), "pr_size": size}, sort_keys=True))
+    print(json.dumps({"head": facts["head"], "base": facts["base_sha"], "result": res, "steps": {k: {a: b for a, b in v.items() if a != "_ran"} for k, v in s.items()}, "pr_size": size}, sort_keys=True))
     for k, v in s.items():
         if v["result"] == "fail":
             print(f"FAIL {k}")
+    if post is not None and res == "pass":
+        try:
+            now = git(repo, "rev-parse", "HEAD")
+            if now != facts["head"]:
+                raise ValueError("the head moved: the run tested %s, CLONE is at %s" % (facts["head"][:8], now[:8]))
+            if send is None:
+                sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
+                import dume_client      # same import as board_apply.live_client
+                send = dume_client.send
+            note = "; ".join("%s %s" % (k, s[k].get("_ran") or s[k]["why"]) for k in ("named", "affected") if k in s and str(s[k].get("_ran") or s[k].get("why", "")).startswith("ran "))
+            post_record(send, post, facts["head"], res, note)
+        except (ValueError, RuntimeError, ImportError) as e:
+            print(f"NOT CHECKED: the record was not written: {e}", file=sys.stderr)
+            return 2
     return {"pass": 0, "fail": 1}.get(res, 2)
 
 
