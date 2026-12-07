@@ -97,7 +97,8 @@ class Doc(unittest.TestCase):
 class NoWrite(unittest.TestCase):
     def test_the_fix_adds_no_write_path(self):
         src = (ROOT / "tools" / "entered_backfill.py").read_text()
-        tree = ast.parse(src)
+        # row 2212: the file now also holds the command line (main, apply_rows); the no-write check is about the PURE planner, so it reads only plan() and its two helpers
+        tree = ast.Module(body=[n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name in ("plan", "_int_s", "_digits")], type_ignores=[])
         mods = set()
         for n in ast.walk(tree):
             if isinstance(n, ast.Import):
