@@ -83,6 +83,12 @@ class HeadReaderIsPassed(unittest.TestCase):
             pickup_path.main(["1", "--db", "x.db", "--head", "a" * 40, "--quote", "go"])
         self.assertIs(run_.call_args.kwargs.get("head_reader"), reader)
 
+    def test_kv_main_passes_a_reader(self):
+        kvl = mock.Mock()
+        with mock.patch.object(pickup_path.ctl_mod, "pause_view", return_value=("run", [])), mock.patch.object(pickup_path.kv_ledger, "open_live", return_value=kvl), mock.patch.object(pickup_path, "run_kv", return_value={"rows": []}) as run_, mock.patch.object(pickup_path, "_dume_head_reader", return_value=reader), mock.patch.object(pickup_path, "kv_exit", return_value=0):
+            pickup_path.main(["1", "--kv", "--head", "a" * 40, "--quote", "go"])
+        self.assertIs(run_.call_args.kwargs.get("head_reader"), reader)
+
 
 if __name__ == "__main__":
     unittest.main()
