@@ -11,7 +11,7 @@ Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.
   stamps    {ticket: current|stale|none}   the last `REVIEW APPROVE <name> v<hex>` of the body then the comments: current when the hex is a prefix of points_hash(body)
   adds      {ticket: [paths]}     a (NEW) test case adds its file when the file is not on origin/main; a case whose function is already in the file on main lists the file here AND in on-main
   on-main   [paths]               the files of the rows above that hold their (NEW) case on origin/main already
-  repos     {ticket: Dum-E repo name} for each queued ticket ("insyncalan/bifrost-2.0" for a Bifrost title, "code" = clark otherwise; clark-plan #2117)
+  repos     {ticket: Dum-E repo name} for each queued ticket ("insyncalan/bifrost-2.0" for a Bifrost title or label, "code" = clark only for a body line `Repo: clark`; no rule, disagreeing rules, two Repo lines or an unknown value = NOT CHECKED, no entry; clark-plan #2117, #2169)
   heads     {repo: full 40-hex sha of origin/main in that repo's checkout} (the base of the branch order); a repo whose sha is not read is NOT CHECKED and has no entry
   merged-prs {ticket: {"prs": [{"pr", "repo", "state": merged|open|closed|not checked, "date"}], "done_check", "split"}} for each queued ticket (clark-plan #2125): the PRs the issue (body and comments) cites, read with Dum-E pr.get;
             cited = a pull URL https://github.com/<owner>/<repo>/pull/N only (insyncalan/clark = "code", insyncalan/bifrost-2.0; other repos ignored; no bare `PR N` / `#N` text: the repo would be a guess); counted = only a cited PR whose head branch is row-<ticket> or whose title says `Row <ticket>` / `clark-plan #<ticket>` (pr.get), else it is only mentioned. open_branch_pr = the number of an open PR whose head branch is row-<ticket> (from pr.list; key only when the whole open PR list was read), else null.
@@ -252,22 +252,41 @@ def open_prs(src, notes, branch_prs=None):
     return out
 
 
+REPO_LINE = re.compile(r"^Repo:[ \t]*([^\r\n]*?)[ \t\r]*$", re.M)      # row 2169: one body line, anchored at the line start, ASCII; trailing spaces, tabs and CR are dropped; any other text before `Repo:` or a lookalike letter is not a Repo line
+REPO_VALUES = {"clark": CLARK_REPO, "bifrost-2.0": BIFROST_REPO}
+
+
 def repo_of(d):
-    """row 2169: -> (repo, None) from a KNOWN rule, or (None, why). No default repo. Rules (Romanoff PM 07-12): the Bifrost title prefix, the Bifrost 2.0 label, an explicit repos field (a str holding an allowed name).
-    An empty or missing title is NOT CHECKED. ASSUMPTION (not told): the doc keys `labels` (list of str or {"name"}) and `repos` are not in the Live.doc shape probed so far; read here as such."""
+    """row 2169: -> (repo, None) from a KNOWN rule, or (None, why). No default repo. Rule (Romanoff 07-12 07:04):
+    (1) the title prefix `Bifrost Defect:` (BIFROST_TITLE) or the label `Bifrost 2.0` gives bifrost-2.0;
+    (2) a body line exactly `Repo: clark` or `Repo: bifrost-2.0`, ONCE, is the only way to clark.
+    Rules that disagree, two Repo lines, an unknown Repo value, a non-str body, or an empty title with no Repo line: (None, why).
+    ASSUMPTION (not told): the Live.doc shape probed so far is body, comments, title; the key `labels` (list of str or {"name"}) is read if present."""
+    body = d.get("body")
+    if not isinstance(body, str):
+        return None, "the body is not text"
+    lines = REPO_LINE.findall(body)
+    if len(lines) > 1:
+        return None, "the body has %d Repo lines" % len(lines)
+    told = None
+    if lines:
+        if lines[0] not in REPO_VALUES:
+            return None, "the Repo line value %r is not clark or bifrost-2.0" % (lines[0][:60],)
+        told = REPO_VALUES[lines[0]]
     title = d.get("title")
-    if not isinstance(title, str) or not title.strip():
-        return None, "the title is empty or missing"
-    explicit = d.get("repos")
-    if explicit is not None:
-        if isinstance(explicit, str) and explicit in ALLOWED_REPOS:
-            return explicit, None
-        return None, "the repos field %r is not an allowed repo name" % (str(explicit)[:60],)
+    title = title if isinstance(title, str) else ""
     labels = d.get("labels") if isinstance(d.get("labels"), list) else []
     names = {(x.get("name") if isinstance(x, dict) else x) for x in labels}
-    if BIFROST_TITLE.search(title) or "Bifrost 2.0" in names:
+    bif = bool(BIFROST_TITLE.search(title)) or "Bifrost 2.0" in names
+    if bif and told == CLARK_REPO:
+        return None, "the title or label says bifrost-2.0 but the body says Repo: clark (the rules disagree)"
+    if bif:
         return BIFROST_REPO, None
-    return None, "the title has no Bifrost prefix, no Bifrost 2.0 label, no repos field"
+    if told:
+        return told, None
+    if not title.strip():
+        return None, "the title is empty or missing and the body has no Repo line"
+    return None, "the title has no Bifrost prefix, no Bifrost 2.0 label and the body has no Repo line"
 
 
 def cited_prs(texts, repo):

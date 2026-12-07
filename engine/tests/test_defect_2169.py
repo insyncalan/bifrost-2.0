@@ -1,4 +1,4 @@
-"""Row 2169 (Bifrost 2.0 defect): the pickup has no default repo. A repo is told only by a known rule (the Bifrost title prefix, the Bifrost 2.0 label, an explicit repos field); otherwise the row is NOT CHECKED: no repos.json entry, no ref, no builder order."""
+"""Row 2169 (Bifrost 2.0 defect): the pickup has no default repo. Romanoff's rule (07-12 07:04): the Bifrost title prefix or the Bifrost 2.0 label gives bifrost-2.0; a body line exactly `Repo: clark` or `Repo: bifrost-2.0` (once) is the only way to clark; the rules disagreeing, two Repo lines or an unknown value is NOT CHECKED; otherwise the row is NOT CHECKED: no repos.json entry, no ref, no builder order."""
 import datetime
 import json
 import os
@@ -50,24 +50,73 @@ def doc(**kw):
 
 
 class Defect2169(unittest.TestCase):
-    def test_an_unknown_repo_is_not_checked_and_nothing_is_ordered(self):
-        docs = {"1": doc(title=""), "2": doc(), "3": doc(title="Fix the thing"), "4": doc(title=None)}      # empty, missing, no prefix, null
-        files, notes = build(docs)
-        self.assertEqual(files["repos"], {})      # no repo, so pickup_path orders no git.ref.create for any of them
-        for t in docs:
-            self.assertEqual(sum(1 for n in notes if n.startswith("NOT CHECKED: ticket %s: no known rule tells the repo" % t)), 1, (t, notes))
-            self.assertNotIn(t, files["merged-prs"])
-            self.assertNotIn(t, files["adds"])
+    def one(self, d):
+        """-> (repos.json, notes) for the one row 1 built from doc d."""
+        files, notes = build({"1": d})
+        return files["repos"], notes
+
+    def assertNotChecked(self, d, word=""):
+        repos, notes = self.one(d)
+        self.assertEqual(repos, {})      # no repos entry, so pickup_path orders no git.ref.create
+        self.assertEqual(sum(1 for n in notes if n.startswith("NOT CHECKED: ticket 1: no known rule tells the repo")), 1, notes)
+        self.assertTrue(word in "".join(notes), notes)
+        files, _n = build({"1": d})
+        self.assertNotIn("1", files["merged-prs"])
+        self.assertNotIn("1", files["adds"])
         self.assertEqual(files["heads"], {})
 
-    def test_repos_json_holds_only_allowed_repos_from_a_rule(self):
-        docs = {"1": doc(title="Bifrost Defect: x"), "2": doc(title="Row 2", repos="code"), "3": doc(title="Row 3", repos="insyncalan/other"),
-                "4": doc(title="Row 4", labels=[{"name": "Bifrost 2.0"}]), "5": doc(title="Row 5", labels=["Bifrost 2.0"])}
-        files, notes = build(docs)
-        self.assertEqual(files["repos"], {"1": pi.BIFROST_REPO, "2": "code", "4": pi.BIFROST_REPO, "5": pi.BIFROST_REPO})
-        self.assertEqual(set(files["repos"].values()), {pi.BIFROST_REPO, "code"})      # the 2 allowed names written
-        self.assertNotIn("3", files["repos"])      # the unknown name is refused
-        self.assertTrue(any(n.startswith("NOT CHECKED: ticket 3:") and "insyncalan/other" in n for n in notes), notes)
+    def test_title_alone_is_bifrost(self):
+        self.assertEqual(self.one(doc(title="Bifrost Defect: x"))[0], {"1": pi.BIFROST_REPO})
+
+    def test_label_alone_is_bifrost(self):
+        self.assertEqual(self.one(doc(title="Row 1", labels=[{"name": "Bifrost 2.0"}]))[0], {"1": pi.BIFROST_REPO})
+        self.assertEqual(self.one(doc(title="Row 1", labels=["Bifrost 2.0"]))[0], {"1": pi.BIFROST_REPO})
+
+    def test_repo_clark_alone_is_clark(self):
+        self.assertEqual(self.one(doc(title="Row 1", body=BODY + "\nRepo: clark\n"))[0], {"1": "code"})
+
+    def test_repo_bifrost_alone_is_bifrost(self):
+        self.assertEqual(self.one(doc(title="Row 1", body="Repo: bifrost-2.0\n" + BODY))[0], {"1": pi.BIFROST_REPO})
+
+    def test_title_and_repo_line_agree(self):
+        self.assertEqual(self.one(doc(title="Bifrost Defect: x", body=BODY + "\nRepo: bifrost-2.0"))[0], {"1": pi.BIFROST_REPO})
+
+    def test_title_and_repo_line_disagree_is_not_checked(self):
+        self.assertNotChecked(doc(title="Bifrost Defect: x", body=BODY + "\nRepo: clark\n"), "disagree")
+        self.assertNotChecked(doc(title="Row 1", labels=["Bifrost 2.0"], body=BODY + "\nRepo: clark\n"), "disagree")
+
+    def test_two_repo_lines_is_not_checked(self):
+        self.assertNotChecked(doc(title="Row 1", body="Repo: clark\n" + BODY + "\nRepo: clark\n"), "2 Repo lines")
+        self.assertNotChecked(doc(title="Row 1", body="Repo: clark\nRepo: bifrost-2.0\n"), "2 Repo lines")
+
+    def test_unknown_repo_value_is_not_checked(self):
+        self.assertNotChecked(doc(title="Row 1", body="Repo: insyncalan/other\n" + BODY), "insyncalan/other")
+        self.assertNotChecked(doc(title="Row 1", body="Repo: Clark\n"), "Clark")
+        self.assertNotChecked(doc(title="Row 1", body="Repo: code\n"), "code")
+
+    def test_repo_line_is_exact_ascii_per_line(self):
+        self.assertEqual(self.one(doc(title="Row 1", body="x\r\nRepo: clark  \r\ny"))[0], {"1": "code"})      # CR and trailing spaces are handled
+        self.assertEqual(self.one(doc(title="Row 1", body="Repo: clark\t"))[0], {"1": "code"})
+        for body in ("see Repo: clark here", "  Repo: clark", "repo: clark", "Repo:clark x", "Rеpo: clark", "Repo: сlark"):      # prose, indent, case, Cyrillic lookalikes
+            repos, notes = self.one(doc(title="Row 1", body=body))
+            self.assertEqual(repos, {}, body)
+
+    def test_no_rule_is_not_checked(self):
+        self.assertNotChecked(doc(title="Fix the thing"), "no Repo line")
+
+    def test_empty_or_missing_title_without_repo_line_is_not_checked(self):
+        for t in ("", "  ", None):
+            self.assertNotChecked(doc(title=t), "title")
+        self.assertNotChecked({"body": BODY, "comments": []}, "title")      # key absent
+        self.assertEqual(self.one(doc(title="", body="Repo: clark"))[0], {"1": "code"})      # the Repo line still tells
+
+    def test_non_str_body_is_not_checked(self):
+        for b in (None, 5, ["Repo: clark"]):
+            files, notes = build({"1": {"title": "Bifrost Defect: x", "body": b, "comments": []}})
+            self.assertEqual(files["repos"], {}, b)
+            self.assertTrue(any(n.startswith("NOT CHECKED") for n in notes), b)
+        import pickup_inputs
+        self.assertEqual(pickup_inputs.repo_of({"title": "Bifrost Defect: x", "body": 5})[0], None)      # repo_of itself refuses it
 
     def test_the_order_text_names_the_repo_and_the_title(self):
         b = Base("setUp")
