@@ -778,6 +778,20 @@ class MergedTo5TitleLink(unittest.TestCase):
         other = dict(feed_of({"8": rec()})["prs"][0], title="Row 1: again", head={"ref": "x", "sha": "d" * 40})
         self.not_checked("all merged with the title Row 1", title="Row 1: x", extra=[other])
 
+    def test_the_row_n_match_ends_only_at_a_space_tab_colon_or_the_end(self):
+        for t in ("Row 1\u0661 x", "Row 1\u00e9", "Row 1\u00b2", "Row 1\u2160", "Row 1\u0301", "Row 1\u00a0", "Row 1,", "Row 1)"):
+            self.assertEqual(m5.title_row(t)[0], None, repr(t))
+        for t in ("Row 1", "Row 1: x", "Row 1 x"):
+            self.assertEqual(m5.title_row(t), ("1", None), repr(t))
+        # a tab is refused earlier by the control-character check (_CTRL, unchanged), so Row 1<TAB>x is no row
+        self.assertEqual(m5.title_row("Row 1\tx"), (None, "the title holds a control character"))
+        for t in ("Row 01", "Row 1.0", "Row 1 and 2", " 1", "Row \uff11", "row 1"):
+            self.assertEqual(m5.title_row(t)[0], None, repr(t))
+
+    def test_a_non_ascii_char_after_the_row_number_is_no_row_end_to_end(self):
+        for t in ("Row 1\u0661 x", "Row 1\u00e9", "Row 1\u00b2 x", "Row 1\u2160", "Row 1\u0301 x", "Row 1\u00a0x"):
+            self.not_checked("does not start with Row N", title=t)
+
 
 class Stub:
     def __init__(self):
