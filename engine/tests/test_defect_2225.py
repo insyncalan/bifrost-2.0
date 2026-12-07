@@ -75,22 +75,22 @@ class Plan(unittest.TestCase):
         self.assertEqual((out["orders"], out["not_checked"]), ([], []))
 
     def test_kv_plan_plans_released_from_the_row_tag(self):
-        rows = {"1": row(6, release="v1.2"), "2": row(6), "3": row(5, release="v1.2")}
+        rows = {"1": row(6, release="v1.2", builder="stark"), "2": row(6, builder="stark"), "3": row(5, release="v1.2", builder="stark")}
         b = board(**{"1": ("6 Released", None), "2": ("6 Released", None), "3": ("5 Merged", None)})
-        out = ba.kv_plan(rows, b, ids(1, 2, 3), OPTS, {})
+        out = ba.kv_plan(rows, b, ids(1, 2, 3), OPTS, {"1": "stark", "2": "stark", "3": "stark"})
         self.assertEqual([(o["ticket"], o["field"], o["to"], o["option"]) for o in out["orders"]], [("1", "release", "v1.2", "OPT_R12")])
         self.assertEqual(len(out["not_checked"]), 1)
         self.assertIn("ticket 2", out["not_checked"][0])
         self.assertIn("no release tag", out["not_checked"][0])
 
     def test_a_release_tag_with_no_option_id_is_not_checked_and_a_matching_release_is_same(self):
-        rows = {"1": row(6, release="v9"), "2": row(6, release="v1.2")}
-        out = ba.kv_plan(rows, board(**{"1": ("6 Released", None), "2": ("6 Released", "v1.2")}), ids(1, 2), OPTS, {})
+        rows = {"1": row(6, release="v9", builder="stark"), "2": row(6, release="v1.2", builder="stark")}
+        out = ba.kv_plan(rows, board(**{"1": ("6 Released", None), "2": ("6 Released", "v1.2")}), ids(1, 2), OPTS, {"1": "stark", "2": "stark"})
         self.assertEqual(out["orders"], [])
         self.assertEqual(len(out["not_checked"]), 1)
         self.assertIn("'v9'", out["not_checked"][0])
 
-    def test_the_release_note_line_is_not_printed(self):
+    def test_the_release_note_line_is_still_printed(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         p = os.path.join(d.name, "b.json")
@@ -99,14 +99,14 @@ class Plan(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: Stub({"1": row(1)})), contextlib.redirect_stdout(out):
             ba.main(["--kv", "--board-json", p], clock=lambda: NOW)
-        self.assertNotIn("release field is not planned", out.getvalue())
+        self.assertIn(ba.KV_RELEASE_NOTE, out.getvalue())
 
     def test_the_old_three_argument_call_plans_the_status_only(self):
         out = ba.kv_plan({"1": row(6, release="v1.2", builder="stark")}, board(**{"1": ("5 Merged", None)}), ids(1))
         self.assertEqual([o["field"] for o in out["orders"]], ["status"])
 
 
-class Hostile(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.TemporaryDirectory()
         self.addCleanup(self.d.cleanup)
@@ -124,6 +124,8 @@ class Hostile(unittest.TestCase):
             rc = ba.main(["--kv", "--board-json", self.board] + list(args), clock=lambda: NOW)
         return rc, out.getvalue(), err.getvalue()
 
+
+class Hostile(Base):
     def test_hostile_board_input_is_not_checked_without_a_crash(self):
         def it(n, st, iid="PVTI_%d"):
             return {"id": iid % n if "%" in iid else iid, "type": "Issue", "status": st, "content": {"repository": REPO, "number": n}}
@@ -195,11 +197,75 @@ class Hostile(unittest.TestCase):
         rc, out, err = self.run_main(rows, ["--options", self.opts])
         lines = [x for x in out.splitlines() if x.startswith("NOT CHECKED")]
         self.assertEqual(rc, 2)
+        lines = [x for x in lines if x != ba.KV_RELEASE_NOTE]
         self.assertIn("not_checked=%d " % len(lines), out)
-        self.assertEqual(len(lines), 3)
+        self.assertEqual(len(lines), 4)
         self.assertTrue(any("'nobody'" in x for x in lines))
+        self.assertTrue(any("ticket 2: the row has no builder" in x for x in lines))
         self.assertTrue(any("no release tag" in x for x in lines))
         self.assertTrue(any("KV stage 9" in x for x in lines))
+
+
+class Round2(Base):
+    """Fix round: the --options file is read hard, plain --kv keeps rc 0, a row with no builder and a board with no Team print clean lines."""
+
+    def put_raw(self, text, name="o.json"):
+        path = os.path.join(self.d.name, name)
+        with open(path, "w") as f:
+            f.write(text)
+        return path
+
+    def one_card(self, status="2 Build"):
+        self.put(self.board, [{"id": "PVTI_1", "type": "Issue", "status": status, "content": {"repository": REPO, "number": 1}}])
+
+    def assert_refused(self, path, cause):
+        self.one_card()
+        rc, out, err = self.run_main({"1": row(2, builder="stark")}, ["--options", path])
+        self.assertEqual(rc, 2, out + err)
+        self.assertIn("NOT CHECKED: the --options file", out)
+        self.assertIn(cause, out)
+        self.assertNotIn("would set", out)
+        self.assertNotIn("Traceback", out + err)
+
+    def test_a_duplicate_key_in_the_options_is_not_checked(self):
+        self.assert_refused(self.put_raw('{"team": {"stark": "A", "stark": "B"}}'), "duplicate key")
+
+    def test_a_duplicate_top_level_key_is_not_checked(self):
+        self.assert_refused(self.put_raw('{"team": {"stark": "A"}, "team": {"stark": "B"}}'), "duplicate key")
+
+    def test_a_100000_deep_options_file_is_not_checked_rc_2(self):
+        self.assert_refused(self.put_raw("[" * 100000), "not readable JSON")
+
+    def test_an_options_file_over_the_size_cap_is_not_checked(self):
+        self.assert_refused(self.put_raw('{"team": {"stark": "%s"}}' % ("a" * (ba.MAX_OPTIONS_BYTES + 10))), "larger than")
+
+    def test_an_options_file_that_is_a_symlink_or_a_directory_is_not_checked(self):
+        real = self.put_raw('{"team": {"stark": "A"}}', "real.json")
+        link = os.path.join(self.d.name, "link.json")
+        os.symlink(real, link)
+        self.assert_refused(link, "not a regular file")
+        self.assert_refused(self.d.name, "not a regular file")
+
+    def test_a_good_options_file_still_plans_the_team(self):
+        self.one_card()
+        self.put(self.opts, OPTS)
+        rc, out, err = self.run_main({"1": row(2, builder="stark")}, ["--options", self.opts])
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("would set ticket 1 team '(not set)' -> 'stark'", out)
+        self.assertNotIn("'None'", out)
+
+    def test_plain_kv_with_no_options_keeps_rc_0_for_a_row_with_a_builder(self):
+        self.one_card()
+        rc, out, err = self.run_main({"1": row(2, builder="stark")})
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("would_set=0 same=1 not_on_board=0 not_checked=0 dry-run", out)
+
+    def test_a_row_with_no_builder_prints_a_not_checked_line_when_options_are_given(self):
+        self.one_card()
+        self.put(self.opts, OPTS)
+        rc, out, err = self.run_main({"1": row(2)}, ["--options", self.opts])
+        self.assertEqual(rc, 2, out + err)
+        self.assertIn("NOT CHECKED: ticket 1: the row has no builder", out)
 
 
 if __name__ == "__main__":
