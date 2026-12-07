@@ -66,11 +66,20 @@ def _text(ticket, reason, deadline=None):
     return " ".join(x for x in (str(reason), str(ticket), deadline) if x)
 
 
+def failed_result(r):
+    """True when a sender's return value says the send failed: False, or a dict with status error/failed/not sent or ok False. None (a sender that only raises on failure) is not a failure here."""
+    if r is False:
+        return True
+    if isinstance(r, dict):
+        return r.get("ok") is False or str(r.get("status", "")).lower() in ("error", "failed", "failure", "not sent", "not_sent")
+    return False
+
+
 def _send(con, sender, to, text, key, now):
-    """One attempt: attempts counts every try; the row turns 'sent' only when the sender did not raise. A ledger failure after a good send does not undo it."""
+    """One attempt: attempts counts every try; the row turns 'sent' only when the sender did not raise and did not return a failure (False or an error status dict). A ledger failure after a good send does not undo it."""
     ok = True
     try:
-        sender(to, text, key)
+        ok = not failed_result(sender(to, text, key))
     except Exception:      # any sender failure leaves the row pending
         ok = False
     try:

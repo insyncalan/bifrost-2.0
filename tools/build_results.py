@@ -12,6 +12,10 @@ A ticket this tool cannot read in full is left out and listed NOT CHECKED, never
 Dry is the default: nothing is written. --write (needs --out and --history) writes both by temp file and os.replace, mode 0600; a run with 0 entries writes nothing.
 Output: one `NOT CHECKED: ticket <t>: <why>` line per ticket left out, then `build_results tickets=<n> entries=<n> not_checked=<n> written=<path or ->`.
 Exit 0 = every entry made (or no ticket at stage 2), 2 = anything NOT CHECKED, a bad argument, an unreadable input or REFUSED.
+A row with a row-N branch and no pr (pr null, no head on the row) takes its head from the injected head_reader(ticket, row) (main(head_reader=...)); the KV row is never the source. The default is None: such a row is NOT CHECKED
+("no pr or head on the row"); an unreadable head is NOT CHECKED "branch head not read: <why>". No live head source is wired here (NOT CHECKED); it is tracked in clark-plan #2143. Its results come from RUNS/row-<t>-<head8>/junit.xml (root ref row-<t>); no folder = every named test missing.
+If the row carries a branch field it must be row-<t>, else NOT CHECKED; a row with no branch field is read through the head_reader alone.
+--write also makes the --runs folder when absent.
 LIMIT: not run against the live KV, GitHub, Dum-E or the tower crontab (NOT CHECKED)."""
 import argparse
 import json
@@ -48,6 +52,9 @@ BAD_CHILD = ("failure", "error", "skipped")
 class Cannot(Exception):
     """this ticket is left out; the text is the why of its NOT CHECKED line"""
 
+class NoRunFolder(Cannot):
+    """the run folder itself is absent (no run started on that head); a folder that exists without junit.xml is a plain Cannot"""
+
 def _walk_depth(root):
     stack = [(root, 1)]
     while stack:
@@ -57,13 +64,15 @@ def _walk_depth(root):
         stack.extend((c, d + 1) for c in el)
     return False
 
-def read_junit(runs, pr, head):
-    name = "%s-%s" % (pr, head[:8])
+def read_junit(runs, pr, head, name=None):
+    name = name or "%s-%s" % (pr, head[:8])
     folder = os.path.join(runs, name)
     try:
         st = os.lstat(folder)
     except FileNotFoundError:
-        raise Cannot("no junit.xml in the QA run folder %s" % name) from None
+        if not os.path.isdir(runs):      # a wrong or absent --runs is NOT CHECKED, never "no test ran" (Hawkeye, #995)
+            raise Cannot("the QA runs folder %s does not exist" % runs) from None
+        raise NoRunFolder("no junit.xml in the QA run folder %s" % name) from None
     except OSError as e:
         raise Cannot("junit file %s: the run folder cannot be read (%s)" % (JUNIT, type(e).__name__)) from None
     if not stat.S_ISDIR(st.st_mode):
@@ -128,11 +137,28 @@ def clock_of(sweep, events, now):
         raise Cannot("no stage 2 clock event in the events file")
     return hour, max(ts)
 
-def one_ticket(t, row, sweep, events, bodies, runs, now):
+def branch_head(head_reader, t, row):
+    """the head of the row-N branch from the injected head_reader(ticket, row) -> 40-hex; None, a raise or anything else is Cannot (NOT CHECKED, never a pass). The KV row is not a source."""
+    if head_reader is None:
+        raise Cannot("no pr or head on the row")
+    try:
+        head = head_reader(t, row)
+    except Exception as e:      # noqa: BLE001
+        raise Cannot("branch head not read: %s" % type(e).__name__) from None
+    if not isinstance(head, str) or not SHA40.match(head):
+        raise Cannot("branch head not read: the reader gave no 40-hex head")
+    return head
+
+def one_ticket(t, row, sweep, events, bodies, runs, now, head_reader=None):
     pr, gs = row.get("pr"), row.get("gh_state")
     head = gs.get("head_sha") if isinstance(gs, dict) else None
+    branch_only = pr is None and not (isinstance(head, str) and SHA40.match(head))
     pr = str(pr) if isinstance(pr, (int, str)) and not isinstance(pr, bool) else None
-    if pr is None or not PR_TEXT.match(pr) or not isinstance(head, str) or not SHA40.match(head):
+    if branch_only:
+        if "branch" in row and row["branch"] != "row-%s" % t:
+            raise Cannot("the row's branch is not row-%s" % t)      # a row with no branch field still works: the reader names the head
+        head = branch_head(head_reader, t, row)
+    elif pr is None or not PR_TEXT.match(pr) or not isinstance(head, str) or not SHA40.match(head):
         raise Cannot("no pr or head on the row")
     hour, since = clock_of(sweep, events.get(t, []), now)
     try:
@@ -141,6 +167,14 @@ def one_ticket(t, row, sweep, events, bodies, runs, now):
         named = exit_facts._named(bodies[t])
     except exit_facts.NotChecked:
         raise Cannot("the ticket body names no test") from None
+    if branch_only:
+        # no pr, so no run folder is named by a pr: row-<t>-<head8> with ref row-<t>; no folder = no test has run on that head = every named test missing (count 0)
+        ref = "row-%s" % t
+        try:
+            root = read_junit(runs, ref, head, name="%s-%s" % (ref, head[:8]))
+        except NoRunFolder:
+            return {"named": named, "results": {i: "missing" for i in named}, "hour": hour, "since": since, "branch": ref}
+        return {"named": named, "results": results_of(root, named), "hour": hour, "since": since, "branch": ref}
     return {"named": named, "results": results_of(read_junit(runs, pr, head), named), "hour": hour, "since": since}
 
 def load_history(path):
@@ -203,17 +237,17 @@ def cron_lines(a):
             "2-57/5 * * * * flock -n %s timeout -k 10 120 %s >> %s 2>&1" % (j("build-results.cron.lock"), cmd, q(os.path.join(logs, "build-results.out")))]
 
 
-def main(argv=None, reader=None, clock=None, out=print):
+def main(argv=None, reader=None, clock=None, out=print, head_reader=None):
     raw, out = out, (lambda x: raw(safe_line(x)))
     try:
-        return _main(argv, reader, clock, out)
+        return _main(argv, reader, clock, out, head_reader)
     except Exception as e:      # noqa: BLE001
         out("NOT CHECKED: build_results crashed (%s), nothing more done" % type(e).__name__)
         out(NO_COUNTS)
         return 2
 
 
-def _main(argv, reader, clock, out):
+def _main(argv, reader, clock, out, head_reader=None):
     import time
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     for f in ("events", "bodies", "runs", "history", "out", "state-dir", "python", "checkout", "logs-dir"):
@@ -276,13 +310,18 @@ def _main(argv, reader, clock, out):
         out("NOT CHECKED: an input file was not read (%s: %s)" % (type(e).__name__, e))
         out(NO_COUNTS)
         return 2
+    if a.write:
+        try:
+            os.makedirs(runs, mode=0o700, exist_ok=True)      # --write makes the facts folder first, so an absent --runs on the first run is not read as a wrong path
+        except OSError:
+            pass      # the write below says NOT CHECKED
     entries, log, nc = {}, dict(old), 0
     for t in list(log):
         if t not in tickets:
             del log[t]
     for t in tickets:
         try:
-            ent = one_ticket(t, got[0][t], sweep, events, bodies, runs, now)
+            ent = one_ticket(t, got[0][t], sweep, events, bodies, runs, now, head_reader)
         except Cannot as e:
             nc += 1
             out("NOT CHECKED: ticket %s: %s" % (t, e))
@@ -293,6 +332,7 @@ def _main(argv, reader, clock, out):
     written = "-"
     if a.write and entries:
         try:
+            os.makedirs(runs, mode=0o700, exist_ok=True)      # the facts folder the cron line names must exist
             write_atomic(a.history, log)
             write_atomic(a.out, entries)
             written = a.out
