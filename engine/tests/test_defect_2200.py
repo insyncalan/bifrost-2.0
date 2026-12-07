@@ -7,6 +7,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import pickup_path  # noqa: E402
+import pickup_tick_run  # noqa: E402
 from bifrost import entry_check as e  # noqa: E402
 from tests.test_entry_facts_queue_rows import data, kvrows, HEAD  # noqa: E402
 from tests.test_w5_1b_entry_check import facts, why  # noqa: E402
@@ -99,6 +100,14 @@ class Defect2200(unittest.TestCase):
         top, _nc, skipped, unread = e.queue_walk([row("1", busy=None, files=["a.py"]), row("2", files=["a.py"]), row("3", files=["z.py"])], "4")
         self.assertEqual((top, [s["ticket"] for s in skipped], [u["ticket"] for u in unread]), ("3", ["2"], ["1"]))
 
+
+    def test_a_clash_refusal_that_rests_on_unread_files_counts_as_not_decided(self):
+        # Hawkeye's reader 02:03: the clash text must match tools/pickup_tick_run.UNREAD_WORDS, else unread_skip calls the refusal decided (row 2201's exit code)
+        for mine, theirs in ((["z.py"], None), (None, ["a.py"])):
+            got = e.entry_check(facts(ticket="2", files=mine, queue_rows=[row("1", busy=None, files=theirs), row("2", files=mine)]))
+            self.assertEqual((got["result"], got["reason"]), ("fail", "clash"))
+            self.assertTrue(why(got, "file_clash")[0].startswith(e.NC), why(got, "file_clash"))
+            self.assertTrue(pickup_tick_run.unread_skip({"skipped": "entry check failed", "queue_skipped": [], "check": got}))
 
 if __name__ == "__main__":
     unittest.main()

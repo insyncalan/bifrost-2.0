@@ -212,9 +212,9 @@ def _unread_clash(r, unread):
     mine = set(files) if isinstance(files, list) and all(isinstance(x, str) for x in files) else None
     for u in unread:
         if mine is None:
-            return "file clash with skipped row %s cannot be told: the files of %s were not read" % (u["ticket"], r.get("ticket"))
+            return NC + "file clash with skipped row %s cannot be told: the files of %s were not read" % (u["ticket"], r.get("ticket"))
         if u["files"] is None:
-            return "file clash with skipped row %s cannot be told: its files were not read" % u["ticket"]
+            return NC + "file clash with skipped row %s cannot be told: its files were not read" % u["ticket"]
         if mine & set(u["files"]):
             return "same files as skipped row %s (%s)" % (u["ticket"], ", ".join(sorted(mine & set(u["files"]))))
         if isinstance(deps, list) and any(isinstance(d, dict) and str(d.get("ticket")) == u["ticket"] for d in deps):
