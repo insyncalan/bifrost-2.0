@@ -33,7 +33,12 @@ def _iso(ago=3600):
 
 
 def pr(n, ref=None, title="x", state="MERGED"):
-    d = {"number": n, "title": title, "state": state, "head": {"ref": ref or "main"}}
+    """a state-form entry (FIXTURE FROM THE REAL KEY LIST of #1032: number, title, merged_at, merge_commit_sha, head_sha, base_ref, head_ref display only). A ref of the form row-N is only a display value; with the default title the row is named in the TITLE ('Row N x'), the only place the tool reads it."""
+    m = re.fullmatch(r"row-([0-9]+)", ref or "")
+    if title == "x" and m:
+        title = "Row %s x" % m.group(1)
+    d = {"number": n, "title": title, "head_ref": ref or "main", "base_ref": "main", "head_sha": "a" * 40, "merge_commit_sha": "b" * 40}
+    d["state"] = state      # extra key (older tests of the merged-field contradictions use it); real() below has none
     if state == "MERGED":
         d["merged_at"] = _iso()      # a merged PR carries a provable merged_at (row 2196 D1)
     return d
@@ -61,7 +66,7 @@ class Link(Base):
     def test_a_merged_row_pr_links_its_row_and_dry_writes_nothing(self):      # AP1: 1 merged PR, stage 2/3/4 linked under --apply, 0 writes in dry
         rows = {"9001": row(row=9001), "9003": row(row=9003, stage=3), "9004": row(row=9004, stage=4)}
         k = fk.kvl(rows)
-        prs = [pr(901, "row-9001", "Row 9001: a"), pr(903, "row-9003"), pr(904, "row-9004", "no number here")]
+        prs = [pr(901, "row-9001", "Row 9001: a"), pr(903, "row-9003"), pr(904, "row-9004", "Row 9004 no number here")]
         rc, out, err = self.run_tool(k, prs)
         self.assertEqual(rc, 0, err)
         self.assertEqual(out[1:], ["WOULD LINK row 9001 -> PR 901", "WOULD LINK row 9003 -> PR 903", "WOULD LINK row 9004 -> PR 904"])
@@ -73,21 +78,21 @@ class Link(Base):
         self.assertIn("LINKED row 9001 -> PR 901", out)
         self.assertEqual(k.bucket.row("9001")["stage"], 2)      # linked, not moved
 
-    def test_loose_branch_names_do_not_link(self):      # AP2: 4 shapes, 0 links; the exact branch links (control)
-        for ref in ("row-12\n", " row-12", "ROW-12", "row-012"):
-            k = fk.kvl({"12": row(row=12), "012": row(row=12)})
-            rc, out, err = self.run_tool(k, [pr(7, ref)], apply=True)
+    def test_loose_branch_names_do_not_link(self):      # AP2 (changed, ruling WO-M51602 Q2: the branch is never the row source): 5 head_ref values incl. the exact row-12 and 2 real names, 0 links; the title Row 12 links (control)
+        for ref in ("row-12", "row-12\n", "ROW-12", "parker-1626b2", "team-cap-t6-everyday"):
+            k = fk.kvl({"12": row(row=12)})
+            rc, out, err = self.run_tool(k, [pr(7, ref, "no number")], apply=True)
             self.assertEqual((rc, k.bucket.updates, k.bucket.row("12")["pr"]), (0, [], None), repr(ref))
-            self.assertIn("PR 7: not linked: no row-N head branch", out, repr(ref))
+            self.assertIn("NOT CHECKED: PR 7: no Row N in the title or body, not linked", out, repr(ref))
         k = fk.kvl({"12": row(row=12)})
-        self.run_tool(k, [pr(7, "row-12")], apply=True)
+        self.run_tool(k, [pr(7, "parker-1626b2", "Row 12: x")], apply=True)
         self.assertEqual(k.bucket.row("12")["pr"], 7)
 
     def test_clashes_and_disagreements_are_refused(self):      # AP3: 3 cases (+1 two merged PRs on one row), each rc 2, a NOT CHECKED line naming row and PR, 0 writes
         cases = {
-            "two rows": ([pr(20, "row-31", "Row 31 and Row 32: x")], {"31": row(row=31), "32": row(row=32)}, ("PR 20", "row 31")),
+            "two rows": ([pr(20, None, "Row 31 and Row 32: x")], {"31": row(row=31), "32": row(row=32)}, ("PR 20", "row 31")),
             "other pr": ([pr(21, "row-33")], {"33": row(row=33, pr=5)}, ("PR 21", "row 33")),
-            "title disagrees": ([pr(22, "row-34", "Row 35: y")], {"34": row(row=34), "35": row(row=35)}, ("PR 22", "row 34")),
+            "title disagrees": ([dict(pr(22, None, "Row 34: y"), body="Row 35: y")], {"34": row(row=34), "35": row(row=35)}, ("PR 22", "row 34", "row 35")),
             "two prs one row": ([pr(23, "row-36"), pr(24, "row-36")], {"36": row(row=36)}, ("PR 23", "PR 24", "row 36")),
         }
         for name, (prs, rows, words) in cases.items():
@@ -169,17 +174,19 @@ def raw(n, branch_key="headRefName", ref="row-5", **extra):
 class Findings(Base):
     """Findings of the reads on PR #1027 (G1 to G4, H1 to H9). Ticket rules win where a finding disagrees (named in the PR body)."""
 
-    def test_gh_cli_headRefName_links_row(self):      # G1: gh pr list --json number,title,state,headRefName,mergedAt has no head object
+    def test_gh_cli_headRefName_links_row(self):      # G1 (changed, ruling WO-M51602 Q2): the branch keys (headRefName, head_ref, branch, head.ref) are never the row source; the title is
         for key in ("headRefName", "head_ref", "branch"):
             k = fk.kvl({"5": row()})
             rc, out, err = self.run_tool(k, [raw(7, key, mergedAt="2026-12-07T01:00:00Z", state="MERGED")], apply=True)
+            self.assertEqual((rc, k.bucket.updates, k.bucket.row("5")["pr"]), (0, [], None), (key, err))
+            rc, out, err = self.run_tool(k, [raw(7, key, title="Row 5 x")], apply=True)
             self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 7), (key, err))
         k = fk.kvl({"5": row()})
-        rc, out, err = self.run_tool(k, [{"number": 8, "title": "x", "state": "OPEN", "headRefName": "row-5", "mergedAt": None}], apply=True)
+        rc, out, err = self.run_tool(k, [{"number": 8, "title": "Row 5 x", "state": "OPEN", "headRefName": "row-5", "mergedAt": None}], apply=True)
         self.assertEqual((rc, k.bucket.updates), (0, []))
-        k = fk.kvl({"5": row()})      # head.ref still wins when both are there
+        k = fk.kvl({"5": row()})      # head.ref is not read either
         rc, out, err = self.run_tool(k, [dict(raw(9, ref="row-6"), head={"ref": "row-5"})], apply=True)
-        self.assertEqual(k.bucket.row("5")["pr"], 9)
+        self.assertEqual((rc, k.bucket.updates), (0, []))
 
     def test_empty_pr_list_says_so(self):      # G2
         k = fk.kvl({"5": row()})
@@ -292,17 +299,18 @@ class Findings(Base):
 
     def test_title_row_mid_title_not_a_clash(self):      # H8: the ticket says the title STARTS with Row N
         k = fk.kvl({"5": row()})
-        rc, out, err = self.run_tool(k, [pr(1, "row-5", "Fix Row 3 header")], apply=True)
-        self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 1), err)
-        k = fk.kvl({"5": row()})      # leading zero names no row (the branch rule): no clash
+        rc, out, err = self.run_tool(k, [pr(1, "row-5", "Fix Row 3 header")], apply=True)      # changed (WO-M51602 Q2): mid-title Row 3 is not at the start and the branch is not read: nothing linked, NOT CHECKED
+        self.assertEqual((rc, k.bucket.updates), (0, []), err)
+        self.assertTrue(any("PR 1: no Row N" in l for l in out), out)
+        k = fk.kvl({"5": row()})      # leading zero: NOT CHECKED, not linked (smallest reading)
         rc, out, err = self.run_tool(k, [pr(2, "row-5", "Row 05: x")], apply=True)
-        self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 2), err)
+        self.assertEqual((rc, k.bucket.updates), (0, []), err)
+        self.assertTrue(any(l.startswith("NOT CHECKED: PR 2") and "leading zero" in l for l in out), out)
 
     def test_title_lowercase_row_clash(self):      # H8
         k = fk.kvl({"5": row(), "6": row(row=6)})
-        rc, out, err = self.run_tool(k, [pr(1, "row-5", "  row 6: x")], apply=True)
-        self.assertEqual((rc, k.bucket.updates), (2, []))
-        self.assertTrue(any("NOT CHECKED" in l and "row 6" in l for l in err.splitlines()), err)
+        rc, out, err = self.run_tool(k, [pr(1, "row-5", "  row 6: x")], apply=True)      # changed (WO-M51602 Q2): the title decides, a row-5 branch is ignored: links row 6, no clash
+        self.assertEqual((rc, k.bucket.row("6")["pr"], k.bucket.row("5")["pr"]), (0, 1, None), err)
 
     def test_long_branch_echo_is_capped(self):      # H9
         ref = "row-" + "7" * 400
@@ -340,11 +348,13 @@ class SecondRead(Base):
             rc, out, err = self.run_tool(k, [pr(1, "row-5", title)], apply=True)
             self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 1), (title, err))
 
-    def test_blank_head_ref_falls_back_to_headRefName(self):      # R2-3
+    def test_blank_head_ref_falls_back_to_headRefName(self):      # R2-3 (changed, WO-M51602 Q2): no fallback to any branch key; a blank head_ref does not matter, the title links
         for blank in ("", "  "):
             k = fk.kvl({"5": row()})
             p = {"number": 1, "title": "x", "state": "MERGED", "merged_at": _iso(), "head": {"ref": blank}, "headRefName": "row-5"}
             rc, out, err = self.run_tool(k, [p], apply=True)
+            self.assertEqual((rc, k.bucket.updates), (0, []), (blank, err))
+            rc, out, err = self.run_tool(k, [dict(p, title="Row 5 x")], apply=True)
             self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 1), (blank, err))
 
     def test_prs_from_a_real_file_links(self):      # R1-4: read_prs on a good file, not only a bad one
@@ -467,6 +477,95 @@ class FeedShape(Base):
     def test_d5_doc_does_not_claim_the_removed_guard(self):
         with open(os.path.join(ROOT, "tools", "pr_link_merged.py")) as f:
             self.assertNotIn("exactly 30 or 100", f.read())
+
+
+class RealStateForm(Base):
+    """Row 2196 rework (ruling WO-M51602 Q2): the row comes from the TITLE, then the body, never from a branch. Entries are FIXTURE FROM THE REAL KEY LIST of #1032 (number, title, merged_at, merge_commit_sha, head_sha, base_ref, [body], [head_ref display only]); no state key, no head object. Red first: each failed on the branch rule."""
+
+    def real(self, n, title, **extra):
+        d = {"number": n, "title": title, "merged_at": _iso(), "merge_commit_sha": "c" * 40, "head_sha": "d" * 40, "base_ref": "main"}
+        d.update(extra)
+        return d
+
+    def test_title_row_links_with_any_head_ref(self):      # 2 real-style titles x 3 head_ref shapes (none, parker-1626b2, team-cap-t6-everyday): all link the TITLE row
+        for title, tr in (("Row 1626 part B2 fix the thing", "1626"), ("Row 2122: x", "2122")):
+            for extra in ({}, {"head_ref": "parker-1626b2"}, {"head_ref": "team-cap-t6-everyday"}):
+                k = fk.kvl({tr: row(row=int(tr)), "1": row(row=1)})
+                rc, out, err = self.run_tool(k, [self.real(5, title, **extra)], apply=True)
+                self.assertEqual((rc, k.bucket.row(tr)["pr"], k.bucket.row("1")["pr"]), (0, 5, None), (title, extra, err))
+
+    def test_head_ref_alone_links_nothing(self):      # branch row-N, parker-1626b2, team-cap-t6-everyday with a title without Row N: no link, NOT CHECKED named, rc 0
+        for ref in ("parker-1626b2", "team-cap-t6-everyday", "row-1626", "row-5"):
+            k = fk.kvl({"1626": row(row=1626), "5": row()})
+            rc, out, err = self.run_tool(k, [self.real(5, "Fix the thing", head_ref=ref)], apply=True)
+            self.assertEqual((rc, k.bucket.updates), (0, []), (ref, err))
+            self.assertIn("NOT CHECKED: PR 5: no Row N in the title or body, not linked", out)
+
+    def test_body_used_only_when_title_has_no_row(self):
+        k = fk.kvl({"7": row(row=7), "8": row(row=8)})
+        rc, out, err = self.run_tool(k, [self.real(1, "Fix the thing", body="Row 7: the details")], apply=True)
+        self.assertEqual((rc, k.bucket.row("7")["pr"]), (0, 1), err)
+        rc, out, err = self.run_tool(k, [self.real(2, "Row 8 x", body="Row 8: the same")], apply=True)      # title and body name the same row
+        self.assertEqual((rc, k.bucket.row("8")["pr"]), (0, 2), err)
+        k = fk.kvl({"7": row(row=7)})
+        rc, out, err = self.run_tool(k, [self.real(3, "Fix the thing", body="see Row 7 above")], apply=True)      # body Row N not at its start names nothing
+        self.assertEqual((rc, k.bucket.updates), (0, []), err)
+
+    def test_title_and_body_naming_different_rows_is_not_checked(self):
+        k = fk.kvl({"7": row(row=7), "8": row(row=8), "9": row(row=9)})
+        rc, out, err = self.run_tool(k, [self.real(1, "Row 7 x", body="Row 8: y"), self.real(2, "Row 9 ok")], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertTrue(any(l.startswith("NOT CHECKED: PR 1") and "row 7" in l and "row 8" in l for l in err.splitlines()), err)
+
+    def test_two_different_rows_in_the_title_is_not_checked(self):
+        for title in ("Row 7 and Row 8: x", "Row 7 and 8", "Row 7-8"):
+            k = fk.kvl({"7": row(row=7), "8": row(row=8)})
+            rc, out, err = self.run_tool(k, [self.real(1, title)], apply=True)
+            self.assertEqual((rc, k.bucket.updates), (2, []), title)
+            self.assertIn("PR 1", err)
+
+    def test_no_row_anywhere_is_not_checked_not_guessed(self):
+        k = fk.kvl({"7": row(row=7)})
+        rc, out, err = self.run_tool(k, [self.real(1, "Fix the thing", body="nothing here", head_ref="row-7"), self.real(2, "Row 7 x")], apply=True)
+        self.assertEqual((rc, k.bucket.row("7")["pr"]), (0, 2), err)
+        self.assertIn("NOT CHECKED: PR 1: no Row N in the title or body, not linked", out)
+
+    def test_digits_only_and_at_most_18(self):      # smallest reading: leading zero and over 18 digits are NOT CHECKED, not linked, rc 0; 18 digits ok; non-ASCII digits are not digits
+        big18, big19 = "9" * 18, "9" * 19
+        k = fk.kvl({big18: row(row=1), "5": row()})
+        rc, out, err = self.run_tool(k, [self.real(1, "Row %s x" % big18)], apply=True)
+        self.assertEqual((rc, k.bucket.row(big18)["pr"]), (0, 1), err)
+        for title in ("Row 05 x", "Row %s x" % big19, "Row \u0665 x", "Row 5x"):
+            k = fk.kvl({"5": row(), big19: row(row=1)})
+            rc, out, err = self.run_tool(k, [self.real(2, title)], apply=True)
+            self.assertEqual((rc, k.bucket.updates), (0, []), title)
+            self.assertTrue(any(l.startswith("NOT CHECKED: PR 2") for l in out), (title, out))
+
+    def test_row_must_exist_at_stage_2_to_4(self):
+        k = fk.kvl({"7": row(row=7, stage=5)})
+        rc, out, err = self.run_tool(k, [self.real(1, "Row 7 x"), self.real(2, "Row 99 x")], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (0, []))
+        self.assertTrue(any("NOT CHECKED: PR 1" in l and "row 7" in l for l in out), out)
+        self.assertTrue(any("NOT CHECKED: PR 2" in l and "row 99" in l for l in out), out)
+
+    def test_real_entries_through_the_shared_reader_from_a_file(self):      # the file goes through pr_merged_feed.read_list; no branch key is read
+        import tempfile
+        k = fk.kvl({"1626": row(row=1626)})
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "p.json")
+            with open(path, "w") as f:
+                json.dump(fresh_doc([self.real(2702, "Row 1626 part B2: x", head_ref="parker-1626b2"), self.real(2741, "Tidy", head_ref="team-cap-t6-everyday")]), f)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = tool().main(["--prs", path, "--apply"], kvl=k)
+        self.assertEqual((rc, k.bucket.row("1626")["pr"]), (0, 2702), err.getvalue())
+        self.assertIn("NOT CHECKED: PR 2741", out.getvalue())
+
+    def test_no_branch_key_is_read_by_the_tool(self):
+        with open(os.path.join(ROOT, "tools", "pr_link_merged.py")) as f:
+            code = f.read().split('"""', 2)[2]
+        for word in ("headRefName", "BRANCH_ROW", 'get("head")', 'p.get("branch")', "_ref("):
+            self.assertNotIn(word, code, word)
 
 
 class FeedModuleAbsent(unittest.TestCase):
