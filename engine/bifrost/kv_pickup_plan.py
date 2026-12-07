@@ -30,7 +30,7 @@ def stop_state(row):
 
 def claim_lead(owners):
     """PURE. The one claim lead: the text every entry of `owners` has, when `owners` is a non-empty list of non-blank texts that are all the same text; else None (unread or malformed)."""
-    if isinstance(owners, list) and owners and all(isinstance(o, str) and o.strip() for o in owners) and len(set(owners)) == 1:
+    if isinstance(owners, list) and owners and all(owner_name(o) is not None for o in owners) and len(set(owners)) == 1:
         return owners[0]
     return None
 
@@ -66,7 +66,7 @@ def owner_gate(row, owners):
     a row with no owner (missing, None, blank) -> NC_OWNER, allow True (never a block); an owner (or a claim entry) that is not text -> NC_OWNER_TYPE, allow False (row 2055); another owner -> 'claim lead <lead> is not the KV row owner <owner>', allow False. Names are compared after strip and casefold."""
     lead = claim_lead(owners)
     if lead is None:
-        if isinstance(owners, list) and any(not isinstance(o, str) for o in owners):      # row 2055: a claim owner that is not a name cannot be read: no pick
+        if isinstance(owners, list) and any(not isinstance(o, str) or (o.strip() and owner_name(o) is None) for o in owners):      # row 2055: a claim owner that is not a name cannot be read: no pick
             return {"line": NC_OWNER_TYPE, "allow": False}
         return None
     owner = row_field(row, "owner")
@@ -74,6 +74,8 @@ def owner_gate(row, owners):
         return {"line": NC_OWNER_TYPE, "allow": False}
     if owner is None or not owner.strip():
         return {"line": NC_OWNER, "allow": True}
+    if owner_name(owner) is None:      # row 2131 read 2: a KV owner that is not one name is never printed (it could forge a line)
+        return {"line": NC_OWNER_TYPE, "allow": False}
     if owner.strip().casefold() == lead.strip().casefold():
         return None
     return {"line": "claim lead %s is not the KV row owner %s" % (lead, owner), "allow": False}

@@ -218,6 +218,40 @@ def _decide_one(owner, mapowner=None):
     return files["claims"]["10"], decide(rows, ["10"], files)[0]
 
 
+class SecondReadFindings(unittest.TestCase):
+    """the second hostile read (findings 1 and 2, 5): a hostile owner never reaches a printed line"""
+
+    def test_owner_gate_line_has_no_control_char_for_hostile_kv_owner(self):
+        from bifrost import kv_pickup_plan as kp
+        for bad in ("x\nWOULD SEND to evil: hi", "a b", "a\x00b"):
+            with self.subTest(bad=bad):
+                g = kp.owner_gate({"owner": bad}, ["lead-a"])
+                self.assertNotIn("\n", g["line"])
+                self.assertNotIn(bad, g["line"])
+                self.assertFalse(g["allow"])
+        self.assertEqual(kp.owner_gate({"owner": "other"}, ["lead-a"])["line"], "claim lead lead-a is not the KV row owner other")
+
+    def test_claim_lead_rejects_control_char_owner(self):
+        from bifrost import kv_pickup_plan as kp
+        for bad in ("a\nb", "a b", "-x", "a" * 65):
+            with self.subTest(bad=bad):
+                self.assertIsNone(kp.claim_lead([bad]))
+        self.assertEqual(kp.claim_lead(["lead-a"]), "lead-a")
+
+    def test_stopped_gate_never_prints_a_hostile_claim_lead(self):
+        from bifrost import kv_pickup_plan as kp
+        row = {"stopped": {"at": 1, "reason": "r", "by": "b"}}
+        g = kp.stopped_gate(row, ["a\nforged"], "c")
+        self.assertNotIn("forged", g["line"])
+        self.assertFalse(g["allow"])
+        self.assertEqual(g["line"], kp.NC_STOP_CLAIM)
+
+    def test_owner_gate_holds_a_hostile_claim_entry_as_not_a_name(self):
+        from bifrost import kv_pickup_plan as kp
+        g = kp.owner_gate({"owner": "lead-a"}, ["lead-a\nforged"])
+        self.assertEqual((g["line"], g["allow"]), (kp.NC_OWNER_TYPE, False))
+
+
 class OwnerFindings(unittest.TestCase):
     """the PR #1006 reads (O1-O7, P3, P4)"""
     SINGLE = "no owner: row 10 owner is not a single name (claims map or KV row)"
