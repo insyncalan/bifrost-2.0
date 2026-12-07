@@ -5,7 +5,7 @@
     python3 tools/pr_merged_feed.py --out FILE --check-fresh [--max-age 7200]      exit 0 only when written_at INSIDE FILE is at most --max-age seconds old
     python3 tools/pr_merged_feed.py --print-cron --state-dir DIR [--checkout DIR]  print the cron line, install nothing
 
-Read: only Dum-E pr.list {"state": "closed", "since": window start, "max_pages": 10} (the path tools/daily_cut.py uses); no gh call, no token. The reply counts only when result_rows_cut is exactly False, `count` is a whole number equal to the entries read (a reply without them is NOT CHECKED), no more-pages marker is set, and one of: (a) complete is True; (b) complete is False and the window is PROVEN covered: the OLDEST time in the reply (the minimum of closed_at and merged_at over every entry, ISO text) is older than window_from. Any other complete value (None, 1, "true") is NOT CHECKED. A complete False reply is never read as complete. Rule (b) is a conservative proof of this file, an open question for the PM: WHY the real closed reply says complete false is NOT CHECKED (the executor is on the tower). A refusal says "closed PR list" in its own words (the shared open-list wording is not used). Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old file stays.
+Read: only Dum-E pr.list {"state": "closed", "since": window start, "max_pages": 10} (the path tools/daily_cut.py uses); no gh call, no token. The reply counts only when result_rows_cut is exactly False, complete is exactly True, `count` is a whole number equal to the entries read (a reply without them is NOT CHECKED), no more-pages marker is set, `pages` (when present) is exactly 1 and `rows_shown` (when present) equals the entries read. complete False (the REAL closed reply says complete false) is NOT CHECKED "the closed PR list is not complete (complete False)": there is no other route, so the real closed reply writes nothing until Dum-E returns complete true. An entry whose `state` (when present) is not exactly closed is dropped and named. fields_trimmed / truncated_bodies true is not refused (required keys are checked per entry, body is not written). A refusal says "closed PR list" in its own words (the shared open-list wording is not used). Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old file stays.
 Shape (ruling WO-M51602): the Dum-E STATE form of pr.list (closed). Each entry holds number, title, merged_at, merge_commit_sha, head_sha, base_ref (must be main, else the entry is dropped and named) and, if present, body (text) and head_ref (display only, text). The webhook shape (head.ref, head.sha, merge_commit) is removed from the reader and the writer. This file never parses a row number and never reads anything from the branch name: the shared loader owns that.
 File: one JSON object {"written_at": int seconds, "window_from": int seconds, "prs": [{"number", "title", "merged_at", "merge_commit_sha", "head_sha", "base_ref", ["body"], ["head_ref"]}]} sorted by number. written_at is the time of the write, inside the file; file mtime is never read.
 Window: WINDOW_DAYS = 14. A closed PR with no merged_at (closed, not merged: never an error), or merged before window_from, is not in the window. Every other entry of the reply counts in the window count (the source count); an entry that is not a whole PR (number a whole number from 1 to PR_MAX 99999999, the merged_to_5 limit, title text, head_sha 40 lowercase hex, merge_commit_sha 40 lowercase hex, base_ref main, body and head_ref text when present, merged_at an ISO time not in the future, number not repeated) is DROPPED and named in the run line with the dropped count, never guessed. A repeated number is dropped for every copy. written + dropped must equal the window count.
@@ -99,16 +99,18 @@ def entries_of(d, now):
         raise NotChecked("the closed PR list has no count key")
     if d.get("result_rows_cut") is not False:
         raise NotChecked("the closed PR list does not say result_rows_cut false (result_rows_cut=%r)" % (d.get("result_rows_cut"),))
-    if comp is not True and comp is not False:
+    if comp is False:
+        raise NotChecked("the closed PR list is not complete (complete False)")
+    if comp is not True:
         raise NotChecked("the closed PR list has an unusable complete value (complete=%r)" % (comp,))
     if not isinstance(cnt, int) or isinstance(cnt, bool) or cnt != len(prs):
         raise NotChecked("the closed PR list was not read in full (count %s, entries %d)" % (cnt, len(prs)))
     if gh_facts.more_marker(d, d):
         raise NotChecked("the closed PR list shows more pages")
-    if comp is False:                                           # never read as complete: accepted only when the window is proven covered (see the docstring)
-        times = [t for p in prs if isinstance(p, dict) for t in (_secs(p.get("closed_at")), _secs(p.get("merged_at"))) if t is not None]
-        if not times or min(times) >= wf:
-            raise NotChecked("the closed PR list does not reach back to window_from (complete false)")
+    if "pages" in d and (not isinstance(d["pages"], int) or isinstance(d["pages"], bool) or d["pages"] != 1):
+        raise NotChecked("the closed PR list is not one page (pages=%r)" % (d["pages"],))
+    if "rows_shown" in d and (not isinstance(d["rows_shown"], int) or isinstance(d["rows_shown"], bool) or d["rows_shown"] != len(prs)):
+        raise NotChecked("the closed PR list rows_shown is not the number of entries (rows_shown=%r, entries %d)" % (d["rows_shown"], len(prs)))
     cand, dropped, counted = [], [], 0
     for i, p in enumerate(prs):
         if not isinstance(p, dict):
@@ -116,6 +118,10 @@ def entries_of(d, now):
             dropped.append(("entry %d" % i, "not an object"))
             continue
         name = "#%s" % p["number"] if _whole(p.get("number")) else "entry %d (number %r)" % (i, p.get("number"))
+        if "state" in p and p["state"] != "closed":
+            counted += 1
+            dropped.append((name, "state is %r, not closed" % (str(p["state"])[:40],)))
+            continue
         ma = p.get("merged_at")
         if ma is None:
             continue                                            # closed, not merged

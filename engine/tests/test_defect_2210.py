@@ -604,20 +604,19 @@ class Fix2210ClosedForm(Base):
         r.update(over)
         return r
 
-    def test_a_complete_false_reply_that_reaches_back_past_the_window_is_written(self):
-        rc, o, e = self.run_feed(lambda repo: self.deep())
-        self.assertEqual(rc, 0, e)
-        a, b = self.data()["prs"]
-        self.assertEqual((a["number"], b["number"]), (2702, 2741))
-        for k in ("body", "body_len", "state", "draft", "mergeable", "labels", "html_url"):
-            self.assertNotIn(k, a)
-        self.assertEqual(sorted(a), ["base_ref", "head_ref", "head_sha", "merge_commit_sha", "merged_at", "number", "title"])
-
-    def test_a_complete_false_reply_that_does_not_reach_window_from_is_not_checked(self):
+    def test_a_complete_false_reply_even_one_that_reaches_back_past_the_window_is_not_checked(self):
         old = self.seed()
-        rc, o, e = self.run_feed(lambda repo: self.two())     # the oldest entry is 3 days old: the window is not proven covered
+        rc, o, e = self.run_feed(lambda repo: self.deep())     # the old entry used to prove coverage: no coverage route exists now
         self.assertEqual(rc, 2, o + e)
-        self.assertIn("the closed PR list does not reach back to window_from (complete false)", e)
+        self.assertIn("the closed PR list is not complete (complete False)", e)
+        self.assertNotIn("Traceback", e)
+        self.kept(old)
+
+    def test_a_complete_false_reply_without_an_old_entry_is_not_checked(self):
+        old = self.seed()
+        rc, o, e = self.run_feed(lambda repo: self.two())
+        self.assertEqual(rc, 2, o + e)
+        self.assertIn("the closed PR list is not complete (complete False)", e)
         self.assertNotIn("open PR list", e)
         self.kept(old)
 
@@ -635,18 +634,15 @@ class Fix2210ClosedForm(Base):
             self.assertNotIn("open PR list", e, name)
             self.kept(old)
 
-    def test_an_entry_time_that_is_not_iso_proves_nothing(self):
+    def test_an_old_unmerged_close_does_not_make_complete_false_pass(self):
         res = self.two()
-        res["prs"].append(real_entry(2601, "Row 8: x", 20.0, merged_at=None, closed_at="garbage"))
+        res["prs"].append(real_entry(2601, "Row 8: x", 20.0, merged_at=None, closed_at=iso(time.time() - 20 * DAY)))
         res["count"] = res["rows_shown"] = 3
         old = self.seed()
         rc, o, e = self.run_feed(lambda repo: res)
         self.assertEqual(rc, 2, o + e)
-        self.assertIn("does not reach back", e)
+        self.assertIn("not complete (complete False)", e)
         self.kept(old)
-        res["prs"][-1]["closed_at"] = iso(time.time() - 20 * DAY)      # an unmerged close, older than the window, does prove the reach
-        rc, o, e = self.run_feed(lambda repo: res)
-        self.assertEqual(rc, 0, e)
 
     def test_any_other_complete_value_is_not_checked_and_true_stays_strict(self):
         for v in (None, 1, "true", 0, "false"):
@@ -681,6 +677,45 @@ class Fix2210ClosedForm(Base):
         rc, o, e = self.run_feed(lambda repo: None)
         self.assertEqual(rc, 2)
         self.assertIn("closed PR list", e)
+
+    def test_pages_other_than_exactly_one_is_not_checked(self):
+        for v in (5, 0, True, 1.0, "1", None):
+            old = self.seed()
+            rc, o, e = self.run_feed(lambda repo, v=v: self.two(complete=True, pages=v))
+            self.assertEqual(rc, 2, repr(v))
+            self.assertIn("not one page", e, repr(v))
+            self.assertNotIn("Traceback", e)
+            self.kept(old)
+
+    def test_rows_shown_that_is_not_the_entry_count_is_not_checked(self):
+        for v in (1, 3, True, "2", None, 2.0):
+            old = self.seed()
+            rc, o, e = self.run_feed(lambda repo, v=v: self.two(complete=True, rows_shown=v))
+            self.assertEqual(rc, 2, repr(v))
+            self.assertIn("rows_shown", e, repr(v))
+            self.kept(old)
+
+    def test_pages_and_rows_shown_absent_are_not_required(self):
+        res = self.two(complete=True)
+        del res["pages"], res["rows_shown"]
+        rc, o, e = self.run_feed(lambda repo: res)
+        self.assertEqual(rc, 0, e)
+
+    def test_an_entry_whose_state_is_not_closed_is_dropped_and_named(self):
+        res = self.two(complete=True)
+        res["prs"].append(real_entry(2900, "Row 5: o", 1.0, state="open"))      # state open with merged_at set
+        res["count"] = res["rows_shown"] = 3
+        rc, o, e = self.run_feed(lambda repo: res)
+        self.assertEqual(rc, 0, e)
+        self.assertEqual([p["number"] for p in self.data()["prs"]], [2702, 2741])
+        self.assertIn("#2900", o + e)
+        self.assertIn("dropped 1", o)
+
+    def test_trimmed_fields_and_truncated_bodies_are_not_refused(self):
+        rc, o, e = self.run_feed(lambda repo: self.two(complete=True, truncated_bodies=True, fields_trimmed=True))
+        self.assertEqual(rc, 0, e)
+        for p in self.data()["prs"]:
+            self.assertNotIn("body", p)
 
 
 if __name__ == "__main__":
