@@ -2,10 +2,8 @@
 A RecursionError, ValueError or MemoryError from json.loads gives None; a returncode other than 0 gives None whatever stdout holds; bytes or None stdout gives None.
 Nothing real is run: subprocess.run is patched with a fake result.
 LIMIT: a live store read is NOT CHECKED; the streamed read at the pipe is a separate row (ruled in 2147), so AP4 is the stated reason in the source.
-LIMIT: AP5 compares the head with origin/main by git; when git or origin/main cannot be read the file list is empty and the test passes on that (NOT CHECKED there)."""
-import ast
+AP5 (only pickup_inputs.py changes) is shown by the PR file list, not by a test: a git-diff test goes red when main moves."""
 import os
-import subprocess
 import sys
 import tempfile
 import types
@@ -67,20 +65,23 @@ class Defect2158(unittest.TestCase):
         self.assertTrue(read(None) is None)
 
     def test_the_output_is_read_with_a_pipe_limit(self):
-        with open(os.path.join(ROOT, "tools", "pickup_inputs.py")) as f:
-            src = f.read()
-        fn = [n for c in ast.walk(ast.parse(src)) if isinstance(c, ast.ClassDef) and c.name == "Live" for n in c.body if isinstance(n, ast.FunctionDef) and n.name == "doc"][0]
-        text = ast.get_source_segment(src, fn)
-        self.assertIn("NO PIPE LIMIT:", text)      # the one-line reason: the streamed read (Popen, read(limit+1)) is a separate row; the cap bounds parsing, not memory
-
-    def test_the_fix_touches_only_pickup_inputs(self):
-        try:
-            out = subprocess.run(["git", "-C", ROOT, "diff", "--name-only", "origin/main...HEAD"], capture_output=True, text=True, timeout=60)
-            names = out.stdout.split() if out.returncode == 0 else []
-        except (OSError, subprocess.SubprocessError):
-            names = []
-        self.assertEqual([n for n in names if n not in ("tools/pickup_inputs.py", "engine/tests/test_defect_2158.py")], [])
-
+        # AP4: the one reason line (no pipe limit, PM ruling). Run the real Live.doc with a stub and check what it does and the one line that states why.
+        import inspect
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "dume_store.py"), "w"):
+                pass
+            res = types.SimpleNamespace(stdout='{"body": "b"}', returncode=0)
+            with mock.patch.object(pi.subprocess, "run", return_value=res) as run, mock.patch.object(pi.subprocess, "Popen") as popen:
+                got = pi.Live(wo=d).doc("7")
+        self.assertEqual(got, {"body": "b"})
+        self.assertEqual(run.call_count, 1)        # one buffered read: no streamed read at the pipe
+        self.assertEqual(popen.call_count, 0)
+        self.assertTrue(run.call_args[1].get("capture_output"))
+        lines = inspect.getsource(pi.Live.doc).splitlines()
+        reasons = [i for i, ln in enumerate(lines) if "NO PIPE LIMIT:" in ln]
+        self.assertEqual(len(reasons), 1, "exactly one reason line in Live.doc")
+        self.assertIn("subprocess.run(", lines[reasons[0] - 1])        # the reason sits right under the read it explains
+        self.assertIn("streamed read", lines[reasons[0]])
 
 if __name__ == "__main__":
     unittest.main()
