@@ -194,10 +194,108 @@ class Cap(unittest.TestCase):
         import io
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = mg.main(["--kv", "--prs", f.name, "--max-rows", "3"], opener=lambda name, k=self.k: k, reader=rd)
+            rc = mg.main(["--kv", "--prs", f.name, "--apply", "--max-rows", "3"], opener=lambda name, k=self.k: k, reader=rd)
         self.assertEqual(rc, 2)
         self.assertEqual(len(rd.seen), 3)
         self.assertEqual(len(re.findall(r"NOT CHECKED.*cap", buf.getvalue())), 22)
+
+
+class Starve(unittest.TestCase):
+    """Hawkeye CHANGES 1: K unreadable rows in front of 15 clean rows, cap 10: every clean row is written within 4 runs, never 0 forever"""
+
+    def setUp(self):
+        self.max_runs = 4
+
+    def build(self, k_bad):
+        rows, prs = rows25(k_bad + 15)
+        for i in range(1, k_bad + 16):
+            prs[str(100 + i)]["head_sha"] = "%040x" % (0xabc000 + i)
+        bad = {prs[str(100 + i)]["head_sha"] for i in range(1, k_bad + 1)}
+        return fk.kvl(rows), prs, bad
+
+    def test_unreadable_rows_in_front_never_starve_the_rows_behind(self):
+        for k_bad in (9, 10, 12, 25):
+            with self.subTest(k=k_bad):
+                kv, prs, bad = self.build(k_bad)
+                self.assertEqual(len(bad), k_bad, "every row needs its own head")
+
+                def reader(head, bad=bad):
+                    return (None, "refused") if head in bad else ([list(r) for r in RUNS], None)
+                failed, done_at = {}, None
+                for n in range(1, 8):
+                    _l, _nc, _w = one_run(kv, prs, reader, failed=failed)
+                    ok = [t for t in kv.bucket.d if kv.bucket.row(t).get("gh_state")]
+                    if n == 1 and k_bad < 10:
+                        self.assertGreater(len(ok), 0)
+                    if len(ok) == 15 and done_at is None:
+                        done_at = n
+                self.assertIsNotNone(done_at, "0 written forever")
+                self.assertLessEqual(done_at, self.max_runs)
+                self.assertEqual(set(failed), {str(i) for i in range(1, k_bad + 1)})      # the unreadable rows stay marked, behind
+
+    def test_a_failed_read_does_not_use_the_row_cap(self):
+        kv, prs, bad = self.build(5)
+        rd = lambda head: (None, "refused") if head in bad else ([list(r) for r in RUNS], None)      # noqa: E731
+        st = {}
+        _l, nc, w = one_run(kv, prs, rd, stats=st)
+        self.assertEqual((w, st["read"], st["over"]), (10, 15, 5))      # 5 failed + 10 good reads
+        self.assertEqual(nc, 10)
+
+    def test_the_failed_read_cap_bounds_the_unreadable_rows(self):
+        kv, prs, bad = self.build(25)
+        rd = lambda head: (None, "refused") if head in bad else ([list(r) for r in RUNS], None)      # noqa: E731
+        st = {}
+        _l, nc, w = one_run(kv, prs, rd, stats=st)
+        self.assertEqual((w, st["read"]), (0, mg.MAX_FAILED))      # first run: 10 failed reads, then the cap
+        self.assertEqual(mg.MAX_FAILED, 10)
+
+
+class Summary(unittest.TestCase):
+    def go(self, argv):
+        import contextlib
+        import io
+        import json
+        import tempfile
+        rows, prs = rows25()
+        k = fk.kvl(rows)
+        rd = counting_reader()
+        with tempfile.TemporaryDirectory() as d:
+            fp = os.path.join(d, "merged.json")
+            with open(fp, "w") as f:
+                json.dump(feed_of(prs), f)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = mg.main(["--kv", "--prs", fp] + argv, opener=lambda name, k=k: k, reader=rd)
+            return rc, buf.getvalue(), os.listdir(d)
+
+    def test_dry_prints_the_counts_and_is_rc_0_over_the_cap(self):
+        rc, out, files = self.go([])
+        self.assertEqual(rc, 0)
+        last = out.strip().splitlines()[-1]
+        self.assertIn("read=10 would_write=10 left_over_cap=15", last)
+        self.assertEqual(len(re.findall(r"NOT CHECKED.*cap", out)), 15)
+        self.assertEqual(files, ["merged.json"])      # dry writes no state file
+
+    def test_dry_unreadable_rows_still_make_rc_2(self):
+        import contextlib
+        import io
+        import json
+        import tempfile
+        rows, prs = rows25(3)
+        k = fk.kvl(rows)
+        with tempfile.TemporaryDirectory() as d:
+            fp = os.path.join(d, "merged.json")
+            with open(fp, "w") as f:
+                json.dump(feed_of(prs), f)
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = mg.main(["--kv", "--prs", fp], opener=lambda name, k=k: k, reader=lambda h: (None, "refused"))
+        self.assertEqual(rc, 2)
+
+    def test_apply_prints_the_counts_and_keeps_rc_2_when_rows_are_left(self):
+        rc, out, files = self.go(["--apply"])
+        self.assertEqual(rc, 2)
+        self.assertIn("read=10 written=10 left_over_cap=15", out.strip().splitlines()[-1])
+        self.assertIn("gstate-failed.json", files)
 
 
 if __name__ == "__main__":
