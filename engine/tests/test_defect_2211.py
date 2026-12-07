@@ -1,0 +1,101 @@
+"""Row 2211: the acceptance judge (engine/bifrost/v3_acceptance.py) sees every person message of a number ticket and never passes on a ticket it cannot decide."""
+import unittest
+
+from bifrost import board_queue, v3_acceptance as v
+
+T = "12"
+FORMS_FOR_12 = [" 12", "012", "#12", 12.0, [12], "\t#0012 \n", [" 12"], 12]
+
+
+def led(path=(0, 1, 2, 3, 4, 5, 6), over=None):
+    over = over or {}
+    out = []
+    for i, st in enumerate(path):
+        e = {"ticket": T, "seq": i + 1, "kind": "X", "stage": st, "source": "gh", "role": "Builder", "result": "pass"}
+        out.append(dict(e, **over[i]) if i in over else e)
+    return out
+
+
+def brd(path=(0, 1, 2, 3, 4, 5, 6)):
+    return [{"ticket": T, "kind": "BOARD_SET", "idem_key": "BOARD_SET:%s:status:seq%d" % (T, i + 1),
+             "payload": {"field": "status", "value": board_queue.status_text(st, None)}} for i, st in enumerate(path)]
+
+
+def judge(msgs=(), l=None, b=None, n=(), ticket=T):
+    return v.check(ticket, led() if l is None else l, brd() if b is None else b, list(n), list(msgs), read_at=1)
+
+
+def deep(n):
+    x = []
+    for _ in range(n):
+        x = [x]
+    return x
+
+
+class Defect2211(unittest.TestCase):
+    def test_the_ticket_is_normalised_once_and_a_person_message_is_seen(self):
+        self.assertEqual(judge()["verdict"], "PASS")        # the stub run is clean without a message
+        for f in FORMS_FOR_12:
+            r = judge([{"ticket": f}])
+            self.assertEqual(r["verdict"], "FAIL", (f, r["why"]))
+            self.assertEqual(len(r["person_messages"]), 1, f)
+        self.assertEqual(judge([{"ticket": "12"}])["verdict"], "FAIL")      # the exact string still counts
+
+    def test_an_undecidable_ticket_is_not_checked_never_unseen(self):
+        for f in (None, True, False, float("nan"), [[12]], [12, 13], "1a2", "", " ", "#", "##12", "# 12", "١٢", [], {}):
+            r = judge([{"ticket": f}])
+            self.assertEqual(r["verdict"], v.NC, (f, r))
+            self.assertTrue(any(w.startswith(v.NC) for w in r["why"]), f)
+        r = judge([{"note": "no ticket field at all"}])
+        self.assertEqual(r["verdict"], v.NC)
+        r = judge([{"ticket": None}, {"ticket": " 12"}])                  # a seen message still fails the run
+        self.assertEqual(r["verdict"], "FAIL")
+
+    def test_an_exact_repeat_fails(self):
+        r = judge(l=led((0, 1, 2, 3, 3, 4, 5, 6)), b=brd((0, 1, 2, 3, 3, 4, 5, 6)))
+        self.assertEqual(r["verdict"], "FAIL", r["why"])
+        self.assertTrue(any("move 2 -> 3 is repeated" in w for w in r["why"]), r["why"])
+        self.assertEqual(judge()["verdict"], "PASS")
+
+    def test_a_message_for_another_ticket_is_not_counted(self):
+        for f in ("13", " 013", "#13", 13.0, [13]):
+            r = judge([{"ticket": f}])
+            self.assertEqual(r["person_messages"], [], f)
+            self.assertEqual(r["verdict"], "PASS", (f, r["why"]))
+
+    def test_hostile_ticket_values_are_not_checked_without_a_crash(self):
+        for f in (10 ** 5000, float("nan"), True, [[[12]]], deep(100000), "9" * 100000, float("inf"), -12, 10 ** 30):
+            try:
+                r = judge([{"ticket": f}])
+            except BaseException as e:      # a crash is the failure this test is for
+                self.fail("%s for a hostile ticket" % type(e).__name__)
+            self.assertEqual(r["verdict"], v.NC, r["why"])
+        for t in (10 ** 5000, deep(100000)):          # the judge's own ticket and a ledger row hostile too
+            try:
+                v.check(T, [{"ticket": t, "seq": 1, "stage": 0}] + led(), brd(), [], [{"ticket": t}])
+            except BaseException as e:
+                self.fail("%s for a hostile row ticket" % type(e).__name__)
+
+    def test_an_event_result_of_none_is_not_checked_and_fail_fails(self):
+        # NOT CHECKED here: an event with result None stays PASS in the existing judge tests (every led() there has result None and expects PASS); the row asks for NOT CHECKED, an R4 question, so None is not asserted.
+        print("NOT CHECKED: result None (conflicts with existing asserts, R4 needed)")
+        miss = led()
+        del miss[2]["result"]
+        for l in (miss, led(over={2: {"result": "weird"}}), led(over={2: {"result": "not checked"}}), led(over={2: {"result": 5}})):
+            r = judge(l=l)
+            self.assertEqual(r["verdict"], v.NC, r["why"])
+        r = judge(l=led(over={2: {"result": "fail"}}))      # no notifier event: the run fails
+        self.assertEqual(r["verdict"], "FAIL")
+        self.assertEqual(judge()["verdict"], "PASS")
+
+    def test_the_existing_judge_asserts_are_unchanged(self):
+        from tests import test_v3_acceptance as mod
+        suite = unittest.defaultTestLoader.loadTestsFromModule(mod)
+        res = unittest.TestResult()
+        suite.run(res)
+        self.assertGreaterEqual(res.testsRun, 40)
+        self.assertEqual([str(x[0]) for x in res.failures + res.errors], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -7,6 +7,8 @@ Shapes are the real ones (all JSON-decoded dicts):
  messages       = person messages about tickets: [{ticket, ...}]. NO shape exists in the engine for them; this module only reads the ticket field.
 A fact that is None was not read: that item is NOT CHECKED and the verdict is never PASS. A fact that was read and is wrong gives FAIL."""
 import json
+import math
+import re
 
 from . import board_queue
 
@@ -15,6 +17,10 @@ PATH = (0, 1, 2, 3, 4, 5, 6)
 HAND_SOURCES = ("back-move", "forward-move")      # back_move.py SOURCE / FWD_SOURCE (the sources of a move made by hand)
 PERSON_ROLES = ("Alan", "Jarvis", "Wanda")        # roles.py LEDGER_ROLES: the three that are people
 FAIL_RESULT = "fail"                              # ledger.py RESULTS
+KNOWN_RESULTS = ("pass", "fail", "not checked")   # ledger.py RESULTS without None (None is the default word of an event the runner did not read)
+_DIGITS = re.compile(r"[0-9]+")                   # ASCII digits only: str.isdigit() accepts other scripts
+_WS = " \t\r\n\f\v"
+_MAX_DIGITS = 18                                  # a ticket id with more digits is not a ticket id: NOT CHECKED
 
 
 def _payload(row):
@@ -45,8 +51,68 @@ def _norm(label, rows, why):
     return rows, False
 
 
+def _one(x):
+    """One scalar ticket form -> canonical digit string, or None when it cannot be decided. No recursion, no str() of an unbounded value."""
+    if isinstance(x, bool):
+        return None
+    if isinstance(x, int):
+        if x < 0 or x.bit_length() > 62:
+            return None
+        return str(x)
+    if isinstance(x, float):
+        if not math.isfinite(x) or not x.is_integer() or abs(x) >= 2 ** 53 or x < 0:
+            return None
+        return str(int(x))
+    if isinstance(x, str):
+        t = x.strip(_WS)
+        if t.startswith("#"):
+            t = t[1:]
+        if not _DIGITS.fullmatch(t):
+            return None
+        t = t.lstrip("0") or "0"
+        return t if len(t) <= _MAX_DIGITS else None
+    return None
+
+
+def norm_ticket(x):
+    """The ticket of a message, normalised ONCE: whitespace around, one leading '#', leading zeros, an integer-valued float, a one-element list of those -> the digit string. Anything else (None, bool, NaN, nested list, list of two, letters, huge int, any depth of list) -> None = cannot be decided."""
+    if isinstance(x, list):
+        if len(x) != 1 or isinstance(x[0], (list, tuple, dict)):
+            return None
+        x = x[0]
+    return _one(x)
+
+
+def _plain(x):
+    """str(x) for the exact-match of the ledger, board and notifier rows; None when str() itself fails (huge int, deep list)."""
+    if isinstance(x, str):
+        return x
+    try:
+        return str(x)
+    except (ValueError, RecursionError):
+        return None
+
+
 def _mine(rows, ticket):
-    return [r for r in rows if isinstance(r, dict) and str(r.get("ticket")) == ticket]
+    return [r for r in rows if isinstance(r, dict) and _plain(r.get("ticket")) == ticket]
+
+
+def _split_messages(messages, ticket):
+    """(for this ticket, number that cannot be decided). A message for another ticket is in neither."""
+    mine, undecided = [], 0
+    want = norm_ticket(ticket)
+    for m in messages:
+        if _plain(m.get("ticket")) == ticket:      # the exact string, as before
+            mine.append(m)
+            continue
+        if want is None:                           # the judge's own ticket is no number (an id like 'T9'): only the exact string is FOR it, as before
+            continue
+        n = norm_ticket(m.get("ticket"))
+        if n is None:
+            undecided += 1
+        elif n == want:
+            mine.append(m)
+    return mine, undecided
 
 
 def _board_has(board, ticket, seq, stage):
@@ -63,7 +129,9 @@ def _board_has(board, ticket, seq, stage):
 
 
 def check(ticket, ledger_events, board_rows, notifier_events, messages, read_at=None):
-    ticket = str(ticket)
+    ticket = _plain(ticket)
+    if ticket is None:
+        return {"ticket": None, "read_at": read_at, "moves": [], "person_messages": [], "failure_notified": NC, "verdict": NC, "why": [NC + ": the ticket is not a usable value"]}
     why, fail = [], False
     moves, hand = [], []
     ledger_events, l_bad = _norm("ledger events", ledger_events, why)
@@ -107,6 +175,9 @@ def check(ticket, ledger_events, board_rows, notifier_events, messages, read_at=
                         moves.append(extra)
                         why.append("FAIL: a move %d -> %d is not the next stage" % (cur, st))
                         fail = True
+                elif st != 4 and cur is not None and st in seen and e is not seen[st] and all(e.get(k) == seen[st].get(k) for k in ("kind", "source", "role", "result")):
+                    why.append("FAIL: the move %d -> %d is repeated (seq %r after seq %r)" % (st - 1, st, e["seq"], seen[st]["seq"]))
+                    fail = True
                 cur = st
             for a, b in zip(PATH, PATH[1:]):
                 e = seen.get(b)
@@ -130,7 +201,10 @@ def check(ticket, ledger_events, board_rows, notifier_events, messages, read_at=
         if not m_bad:
             why.append(NC + ": person messages were not read")
     else:
-        pm += [dict(m, type=m.get("type", "message")) for m in _mine(messages, ticket)]
+        for_me, undecided = _split_messages(messages, ticket)
+        pm += [dict(m, type=m.get("type", "message")) for m in for_me]
+        if undecided:
+            why.append(NC + ": %d person message(s) have a ticket that cannot be decided" % undecided)
     if pm:
         fail = True
         why.append("FAIL: %d person message or hand move touched the ticket" % len(pm))
@@ -139,6 +213,10 @@ def check(ticket, ledger_events, board_rows, notifier_events, messages, read_at=
         fn = NC
     else:
         fails = [e for e in evs if e.get("result") == FAIL_RESULT]
+        odd = [e for e in evs if "result" not in e or (e["result"] is not None and not (isinstance(e["result"], str) and e["result"] in KNOWN_RESULTS))]
+        odd += [e for e in evs if e.get("result") == "not checked"]
+        if odd:
+            why.append(NC + ": %d ledger event(s) have a result that is missing, not a known word or not checked" % len(odd))
         if not fails:
             fn = "no failure"
         elif notifier_events is None:
