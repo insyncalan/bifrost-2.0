@@ -463,5 +463,55 @@ class Fix2203(Base):
         self.assertIs(self.state_of()["cap"]["escalated"], False)
 
 
+class Hawkeye2203(Base):
+    """Hawkeye CHANGES at cc32bb81, points 1 to 3."""
+
+    def test_state_is_written_per_lead_so_a_crash_on_a_later_lead_keeps_the_first(self):
+        for lead in ("cap", "stark", "parker", "banner"):
+            self.pane(lead, IDLE, 8)
+        self.rows["2400"] = dict(ROW, owner="stark")
+        real = t.judge_pane
+        self.pane("parker", "CRASH\n" + IDLE, 8)
+
+        def boom(text):
+            if "CRASH" in text:
+                raise RuntimeError("crash on lead 3")
+            return real(text)
+        t.judge_pane = boom
+        self.addCleanup(setattr, t, "judge_pane", real)
+        rc, out = self.run_tick(live=True)
+        self.assertEqual(rc, 2)
+        self.assertTrue(any("crashed" in l for l in out), out)
+        st = json.loads(self.state.read_text())
+        self.assertEqual(st["cap"]["nudged"], 1)
+        self.assertEqual(st["stark"]["nudged"], 1)
+
+    def test_escalation_text_has_the_prefix_and_the_limit_and_does_not_claim_not_woken(self):
+        for i in range(2):
+            self.pane("cap", IDLE, 8)
+            self.run_tick(live=True)
+        msg = self.calls("wo.log")[0][6]
+        self.assertTrue(msg.startswith("lead_nudge_tick (Wanda tooling): "), msg)
+        self.assertIn("LIMIT: this tool types a fixed nudge only at an idle empty prompt; a pane it could not read is NOT CHECKED and gets no nudge.", msg)
+        self.assertNotIn("Not woken", msg)
+        self.assertIn("still under the floor after 2 nudged ticks", msg)
+        self.assertIn("2203", msg)
+        self.assertTrue(all(c.isprintable() for c in msg), msg)
+
+    def test_a_stale_prompt_followed_by_output_lines_is_not_checked_not_idle(self):
+        for n in (1, 2, 3):
+            (self.dir / "tmux.log").unlink(missing_ok=True)
+            self.pane("cap", "work\n❯ \n" + "".join("output %d\n" % i for i in range(n)) + "  8/30 agents\n")
+            rc, out = self.run_tick(live=True)
+            self.assertEqual(self.sends(), [], n)
+            self.assertTrue(any("lead=cap" in l and "NOT CHECKED" in l and "nudged=no" in l for l in out), (n, out))
+            with self.assertRaises(ValueError):
+                t.judge_pane("work\n❯ \n" + "".join("output %d\n" % i for i in range(n)) + "  8/30 agents\n")
+
+    def test_footer_lines_after_the_prompt_still_read_as_idle(self):
+        self.assertEqual(t.judge_pane(IDLE % 8), (8, "idle"))
+        self.assertEqual(t.judge_pane("x\n│ > \n  8/30 agents\n"), (8, "idle"))
+
+
 if __name__ == "__main__":
     unittest.main()

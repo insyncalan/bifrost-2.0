@@ -80,6 +80,8 @@ def judge_pane(text):
     got = input_line(text)
     if got is None:
         raise ValueError("the pane shows no known prompt shape and no busy mark")
+    if stale_prompt(text):
+        raise ValueError("the prompt is stale: output lines follow it")
     return count, ("idle" if got == "" else "typing")
 
 
@@ -91,6 +93,24 @@ def input_line(text):
         if m:
             return m.group(1)
     return None
+
+
+def stale_prompt(text):
+    """PURE. True when a non-footer line follows the last prompt line (footer = the `N/30 agents` count line,
+    `? for shortcuts`, box borders). Output after a prompt means the prompt is old."""
+    lines = [l for l in text.splitlines() if l.strip()]
+    last = None
+    for i in range(len(lines) - 1, -1, -1):
+        if PROMPT_RE.match(lines[i]):
+            last = i
+            break
+    if last is None:
+        return False
+    for l in lines[last + 1:]:
+        if COUNT_RE.search(l) or "? for shortcuts" in l or not re.search(r"[A-Za-z0-9]", l):
+            continue
+        return True
+    return False
 
 
 def rows_owed(rows, builder):
@@ -285,7 +305,8 @@ def _main(argv, reader, out, clock):
         if nudged:
             n, esc = n0 + 1, esc0
             if n >= ESCALATE_AFTER and not esc and can_escalate:
-                msg = "Lead %s still under the floor or idle after %d nudged ticks: agents %d, rows owed %s. Not woken." % (lead, n, count, ", ".join(owed))
+                msg = ("lead_nudge_tick (Wanda tooling): Lead %s is still under the floor after %d nudged ticks: agents %d, rows owed %s. " % (lead, n, count, ", ".join(owed))
+                       + "LIMIT: this tool types a fixed nudge only at an idle empty prompt; a pane it could not read is NOT CHECKED and gets no nudge.")
                 try:
                     send_jarvis(a.wo, msg)
                     esc, why = True, why + "; escalated to jarvis"
@@ -297,6 +318,12 @@ def _main(argv, reader, out, clock):
             why += "; would send jarvis one message"
         if entry is not None:
             new_state[lead] = {"nudged": entry[0], "escalated": entry[1], "at": int(now)}
+            if live and a.state:        # per lead, right after its send: a later crash keeps this lead's state
+                try:
+                    write_whole(a.state, json.dumps(new_state).encode(), os.O_TRUNC)
+                except (OSError, ValueError) as e:
+                    nc += 1
+                    out("NOT CHECKED: state not written (%s)" % type(e).__name__)
         lines.append("%s lead=%s agents=%d owed=%s nudged=%s %s" % (stamp, lead, count, ",".join(owed) or "-", "yes" if nudged else "no", why))
     for l in lines:
         out(l)
@@ -305,7 +332,7 @@ def _main(argv, reader, out, clock):
             if a.log:
                 write_whole(a.log, ("\n".join(safe_line(l) for l in lines) + "\n").encode(), os.O_APPEND)
             if a.state:
-                write_whole(a.state, json.dumps(new_state).encode(), os.O_TRUNC)
+                write_whole(a.state, json.dumps(new_state).encode(), os.O_TRUNC)    # final write kept: also covers a lead with no entry change
         except (OSError, ValueError) as e:
             nc += 1
             out("NOT CHECKED: log or state not written (%s)" % type(e).__name__)
