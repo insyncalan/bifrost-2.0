@@ -29,7 +29,7 @@ import urllib.request
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 FRESH_S = 45
 TIMEOUT_S = 10
-DEADLINE_S = 20      # one query, start to last byte
+DEADLINE_S = 20      # one query, start to last byte: a total wall-clock cap (row 2185), checked after every socket read
 SKEW_S = 5           # a sample stamped more than this far ahead of now is not fresh
 NAME = re.compile(r"[A-Za-z0-9._-]{1,63}\Z")
 VALUES = ("load_per_core", "mem_free_pct", "disk_free_pct")
@@ -92,7 +92,7 @@ def get_vector(prom, query):
             while len(buf) <= 8 * 1024 * 1024:
                 if time.monotonic() > end:
                     raise TimeoutError("deadline")
-                chunk = r.read(65536)
+                chunk = r.read1(65536)      # returns after ONE socket read: the deadline is checked after every chunk, not after 65536 bytes
                 if not chunk:
                     break
                 buf += chunk
@@ -154,6 +154,8 @@ def read_state(prom, names, now):
     sel = 'instance=~"^(%s)(:9100)?$"' % "|".join(n.replace(".", "\\\\.") for n in names)
     q = lambda metric, extra="": get_vector(prom, "%s{%s%s}" % (metric, sel, extra))      # noqa: E731
     up = table(q("up"))
+    if not any(one(up, n) or sum(1 for (bx, _) in up if bx == n) for n in names):
+        raise Down("Prometheus answered no up sample for any box (a wrong --prom or a restart)")      # all boxes null is not a reading (row 2185)
     load = table(q("node_load1"))
     cpus = table(get_vector(prom, "count by (instance) (node_cpu_seconds_total{%s,mode=\"idle\"})" % sel))
     ma, mt = table(q("node_memory_MemAvailable_bytes")), table(q("node_memory_MemTotal_bytes"))
