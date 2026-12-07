@@ -312,5 +312,53 @@ class Authors(Scratch):
         self.assertEqual(gh_facts.PRE_CI_AUTHORS_FILE, "~/wo/state/pre-ci-authors.txt")
 
 
+class ZeroTests(Scratch):
+    """Hawkeye CHANGES on 6283c5a2: on Python < 3.12 `unittest -k nomatch` runs 0 tests with rc 0; that is never a pass"""
+    def fake_gate(self, text, rc=0):
+        p = os.path.join(self.d, "fakegate.sh")
+        with open(p, "w") as fh:
+            fh.write("cat <<'EOF'\n%s\nEOF\nexit %d\n" % (text, rc))
+        os.makedirs(os.path.join(self.repo, "engine"), exist_ok=True)
+        return p
+
+    def one(self, text, rc=0):
+        return pre_ci.test_step(self.fake_gate(text, rc), self.repo, ["x"], "t")
+
+    def test_ran_0_tests_rc_0_is_not_a_pass(self):
+        for text in ("Ran 0 tests in 0.000s\n\nOK", "Ran 0 test in 0.000s\n\nOK", "", "OK", "Ran many tests", "Ran -1 tests", "Ran 3 tests in 0.1s\nOK\nRan 0 tests in 0.0s"):
+            r = self.one(text)
+            self.assertEqual(r["result"], "not_checked", text)
+            self.assertNotEqual(r["result"], "pass", text)
+
+    def test_ran_n_tests_ok_is_a_pass_with_the_count(self):
+        r = self.one("..F\nRan 3 tests in 0.1s\n\nOK")
+        self.assertEqual(r["result"], "pass")
+        self.assertIn("3", r["why"])
+        self.assertEqual(self.one("Ran 1 test in 0.1s\n\nOK")["result"], "pass")
+        self.assertEqual(self.one("Ran 3 tests in 0.1s\n\nFAILED (failures=1)", 1)["result"], "fail", "rc 1 is still a fail")
+
+    def test_a_zero_run_through_main_posts_nothing_and_is_rc_2(self):
+        s = Store()
+        z = self.one("Ran 0 tests in 0.0s\n\nOK")
+        rc, out, err = self.run_main({"scan": {"result": "pass", "why": ""}, "named": z}, ["--post", "12"], s)
+        self.assertEqual((rc, s.calls), (2, []))
+
+    def test_empty_steps_are_refused_and_post_nothing(self):
+        s = Store()
+        rc, out, err = self.run_main({}, ["--post", "12"], s)
+        self.assertEqual((rc, s.calls), (2, []))
+        self.assertIn("NOT CHECKED", err)
+        self.assertEqual(self.run_main({}, [], s)[0], 2)
+
+    def test_the_count_is_handed_to_the_writer_and_the_body_stays_readable(self):
+        s = Store()
+        st = {"scan": {"result": "pass", "why": ""}, "named": {"result": "pass", "why": "ran 3 tests"}}
+        self.assertEqual(self.run_main(st, ["--post", "12"], s)[0], 0)
+        a, k = s.calls[0]
+        self.assertIn("ran 3 tests", k["reason"])
+        self.assertEqual(a[3]["body"], "PRE-CI %s pass" % self.head[:8])
+        self.assertEqual(gh_facts.pre_ci_record(s.comments, self.head, [LOGIN]), "pass")
+
+
 if __name__ == "__main__":
     unittest.main()

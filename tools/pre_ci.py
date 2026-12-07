@@ -34,6 +34,7 @@ NAMED = re.compile(r"tests/(test_[A-Za-z0-9_]+)\.py::(test[A-Za-z0-9_]*)\Z")
 
 BIFROST_REPO = "insyncalan/bifrost-2.0"
 PR_NUM = re.compile(r"[1-9][0-9]{0,8}\Z")
+RAN = re.compile(r"^Ran ([0-9]{1,9}) tests?\b", re.M)
 RESULTS = ("pass", "fail", "not_checked")
 
 
@@ -46,14 +47,14 @@ def record_body(head, result):
     return "PRE-CI %s pass" % head[:8]
 
 
-def post_record(send, pr, head, result):
+def post_record(send, pr, head, result, note=""):
     """Hand the record to the writer: send(op, repo, target, payload, requester, key, reason=...) (dume_client.send in main; a stub in the tests). Nothing is sent for a bad pr, head or result (ValueError);
     a writer that raises (a timeout too) or answers anything but status done/noop is RuntimeError."""
     if not isinstance(pr, str) or not PR_NUM.match(pr):
         raise ValueError("the PR must be a number as text")
     body = record_body(head, result)
     try:
-        res = send("issue.comment", BIFROST_REPO, pr, {"body": body}, "pre_ci", "PRECI:%s:%s:%s" % (pr, head, result), reason="pre-CI result of the exact head")
+        res = send("issue.comment", BIFROST_REPO, pr, {"body": body}, "pre_ci", "PRECI:%s:%s:%s" % (pr, head, result), reason=("pre-CI result of the exact head" + (" (%s)" % note if note else ""))[:300])
     except Exception as e:
         raise RuntimeError("the writer raised %s" % type(e).__name__)
     st = res.get("status") if isinstance(res, dict) else None
@@ -127,8 +128,13 @@ def tested(gate, repo, args):
 
 def test_step(gate, repo, args, label):
     rc, out = tested(gate, repo, args)
-    if rc == 0:
-        return step("pass")
+    if rc == 0:      # Hawkeye 2215: rc 0 alone is not a pass; Python < 3.12 runs 0 tests for `-k nomatch` and exits 0
+        ran = RAN.findall(out)
+        if len(ran) != 1:
+            return step("not_checked", f"{label}: the runner printed {len(ran)} 'Ran N tests' lines, not exactly 1")
+        if int(ran[0]) == 0:
+            return step("not_checked", f"{label}: ran 0 tests")
+        return step("pass", f"ran {int(ran[0])} test{'' if int(ran[0]) == 1 else 's'}")
     if rc == 75:
         return step("not_checked", f"{label}: the load gate did not start it")
     return step("fail", f"{label}: " + (out.splitlines() or [""])[-1])
@@ -218,7 +224,7 @@ def _fold(parts):
         hit = [p for p in parts if p["result"] == want]
         if hit:
             return step(want, "; ".join(p["why"] for p in hit))
-    return step("pass")
+    return step("pass", "; ".join(p["why"] for p in parts if p["why"]))      # the run counts ride along
 
 
 def main(argv=None, send=None):
@@ -262,6 +268,9 @@ def _main(argv, send=None):
     except (ValueError, IndexError, OSError, RuntimeError, subprocess.SubprocessError) as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         return 2
+    if not s:
+        print("NOT CHECKED: no step result at all; nothing was posted", file=sys.stderr)
+        return 2
     if post is not None and any(v.get("result") not in RESULTS for v in s.values()):      # an odd step result is never folded into a pass that gets posted
         print("NOT CHECKED: a step result is not pass, fail or not_checked; nothing was posted", file=sys.stderr)
         return 2
@@ -279,7 +288,8 @@ def _main(argv, send=None):
                 sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
                 import dume_client      # same import as board_apply.live_client
                 send = dume_client.send
-            post_record(send, post, facts["head"], res)
+            note = "; ".join("%s %s" % (k, s[k]["why"]) for k in ("named", "affected") if k in s and str(s[k].get("why", "")).startswith("ran "))
+            post_record(send, post, facts["head"], res, note)
         except (ValueError, RuntimeError, ImportError) as e:
             print(f"NOT CHECKED: the record was not written: {e}", file=sys.stderr)
             return 2
