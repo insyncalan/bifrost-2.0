@@ -122,7 +122,7 @@ def stop_at_is_int(row):
 def bad_stop_lines(rows, tickets):
     """PURE. Row 2173: one 'NOT CHECKED: ticket <t> stopped.at is not an int, not listed first' line per listed ticket whose row has a well-formed stop with an `at` that is not an int, in list order."""
     return ["NOT CHECKED: ticket %s stopped.at is not an int, not listed first" % t for t in tickets
-            if kv_pickup_plan.stop_state(rows[t]) == "ok" and not stop_at_is_int(rows[t])]
+            if kv_ledger.stopped_of(rows[t]) is not None and not stop_at_is_int(rows[t])]
 
 
 def no_p_lines(rows, tickets):

@@ -70,7 +70,7 @@ class Defect2173(Base):
         self.assertIn("NOT CHECKED: ticket 1 has no p, sorted after P3", self.text())
 
     def test_stopped_at_must_be_an_int(self):
-        for bad in ("5", " 7 ", 5.5, str(10 ** 400)):
+        for bad in ("5", " 7 ", 5.5, str(10 ** 400), True, False, float("nan"), float("inf")):
             self.lines.clear()
             rows = {"1": dict(READY), "2": dict(READY, stopped={"at": bad, "reason": "r", "by": "x"})}
             self.run_main([], reader_of(rows))
