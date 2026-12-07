@@ -6,7 +6,7 @@
 Reads a manifest file and a logs folder, prints one line per job and one summary line, writes one JSON report (only with --report, for the tower page). It calls no sender, writes no KV, edits no cron; the only file it writes is the --report path. --now is the Dubai clock as an argument (default: the real clock).
 MANIFEST: {"jobs": [JOB, ...]}; every JOB has exactly: name (letters, digits, _ -), interval (int minutes >= 1), mode ("live"), log (a file name inside the logs folder), predicate ({"name": KEY, "file": a file name inside the logs folder}), switches (list of file names, listed in the report and NOT read or judged: what they must hold is not ruled), dry_hours (int >= 1, the hours of dry-with-work that flag; a manifest field, not a constant). A missing or extra field, a duplicate name, a non-integer interval, a name or file with a path in it = the manifest is NOT CHECKED, rc 2, no report written.
 LOG: one file per job, with two kinds of line, no other key is read. (a) the lines tools/qa_tick_run.py appends: {ts "YYYY-MM-DD HH:MM" Dubai, job, mode dry|apply|stopped, rc}; mode apply is "live". (b) the dry line of tools/sweep_tick.py:718 "sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True|False": only would_write, shadow and (if present) writes are read; shadow=True with would_write >= 1 and writes absent or 0 is dry, shadow=True with would_write 0 is idle (not dry), shadow=False or writes >= 1 is live. That line has no ts and no rc: a dry run that began on such a line has an unknown age, so that job is NOT CHECKED when work waits (the age is never guessed). A half-written LAST line (no newline) is skipped and counted (half_written=N). Any other line that does not parse (bad json, key, type, job of another name, ts in the future) makes THAT job NOT CHECKED. Only the last 4 MiB are read; a line over 64 KiB is bad.
-PREDICATE: the work-waiting count is read from the file the manifest names: a json object {KEY: int >= 0} (the stand-in for the KV read count of the stage; the log has no such key). A file that cannot be read or holds anything else = that job NOT CHECKED, never "no work".
+PREDICATE: the work-waiting count is read from the file the manifest names: a json object {KEY: int >= 0} (the stand-in for the KV read count of the stage; the log has no such key). A file that cannot be read or holds anything else = that job NOT CHECKED, never "no work" (also when the log is missing: no log + unreadable predicate = NOT CHECKED, not silent). Every JSON read (manifest, predicate, log line) refuses a duplicate key (NOT CHECKED, never last wins).
 RULES, per job (all reasons are listed on its one line):
   silent         the log file is missing, or its mtime is older than 2 intervals;
   dry-with-work  the last line is mode dry, the trailing run of dry lines began more than dry_hours hours ago, and the predicate count is 1 or more;
@@ -45,9 +45,18 @@ def _no_const(c):
     raise ValueError("bad json constant " + c)
 
 
+def _no_dup(pairs):
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            raise ValueError("duplicate json key " + k)
+        d[k] = v
+    return d
+
+
 def _loads(text):
     try:
-        return json.loads(text, parse_constant=_no_const)
+        return json.loads(text, parse_constant=_no_const, object_pairs_hook=_no_dup)
     except RecursionError:
         raise ValueError("nested too deep")
 
@@ -228,6 +237,10 @@ def judge(job, logs, now):
     name, why, half = job["name"], [], 0
     log_p = os.path.join(logs, job["log"])
     if not os.path.lexists(log_p):
+        try:                                         # a job whose predicate cannot be read is never judged flagged or clear
+            read_count(os.path.join(logs, job["predicate"]["file"]), job["predicate"]["name"])
+        except NotChecked as e:
+            return "not_checked", ["no log file %s and the predicate is not readable: %s" % (job["log"], e)], 0
         return "flag", ["silent: no log file %s" % job["log"]], 0
     try:
         entries, mtime, half = read_log(log_p, name, now)

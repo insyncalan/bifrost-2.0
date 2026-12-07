@@ -423,5 +423,62 @@ class Accept(Base):
         self.assertIn("jobs=1 flagged=0 not_checked=0 clear=1", r.stdout)
 
 
+class Hawkeye1062(Base):
+    def test_duplicate_json_keys_are_not_checked_never_last_wins(self):
+        # manifest (top level and a job), predicate file, log line: each is NOT CHECKED for what it breaks
+        ok = json.dumps({"jobs": [job_entry("a")]})
+        dup_top = ok[:-1] + ', "jobs": []}'
+        dup_job = ok.replace('"interval": 60', '"interval": 60, "interval": 5')
+        self.assertNotEqual(dup_job, ok)
+        for why, text in (("top", dup_top), ("job", dup_job)):
+            with self.subTest(why):
+                self.log("a", [run_line("a", 5)])
+                self.waiting("a", 0)
+                rc, out = self.go(self.manifest(text))
+                self.assertEqual(rc, 2, out)
+                self.assertIn("NOT CHECKED", out)
+                self.assertFalse(os.path.lexists(self.report))
+        man = self.manifest({"jobs": [job_entry("p"), job_entry("l")]})
+        self.put("p-waiting.json", '{"waiting": 0, "waiting": 5}')
+        self.log("p", [run_line("p", 5)])
+        self.waiting("l", 0)
+        good = json.loads(run_line("l", 5))
+        self.log("l", ['{"ts": "%s", "job": "l", "mode": "apply", "rc": 0, "rc": 2}' % good["ts"]])
+        rc, out = self.go(man)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("NOT CHECKED", self.lines_for(out, "p")[0])
+        self.assertIn("NOT CHECKED", self.lines_for(out, "l")[0])
+        self.assertIn("not_checked=2", out)
+
+    def test_a_missing_log_with_an_unreadable_predicate_is_not_checked_not_silent(self):
+        man = self.manifest({"jobs": [job_entry("gone")]})
+        for body in (None, "not json", json.dumps({"other": 1}), '{"waiting": 0, "waiting": 1}'):
+            with self.subTest(body=body):
+                p = os.path.join(self.logs, "gone-waiting.json")
+                if os.path.lexists(p):
+                    os.remove(p)
+                if body is not None:
+                    self.put("gone-waiting.json", body)
+                rc, out = self.go(man)
+                self.assertEqual(rc, 2, out)
+                self.assertIn("NOT CHECKED", self.lines_for(out, "gone")[0])
+                self.assertNotIn("FLAG", self.lines_for(out, "gone")[0])
+        # the readable predicate keeps the old answer: missing log = FLAG silent
+        self.waiting("gone", 0)
+        rc, out = self.go(man)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("silent", self.lines_for(out, "gone")[0])
+
+    def test_other_log_and_predicate_combinations(self):
+        man = self.manifest({"jobs": [job_entry("old"), job_entry("bad")]})
+        self.log("old", [run_line("old", 130)], age_min=121)      # silent by mtime, predicate unreadable
+        self.log("bad", ["{not json"])                            # bad log, predicate readable
+        self.waiting("bad", 0)
+        rc, out = self.go(man)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("NOT CHECKED", self.lines_for(out, "old")[0])
+        self.assertIn("NOT CHECKED", self.lines_for(out, "bad")[0])
+
+
 if __name__ == "__main__":
     unittest.main()
