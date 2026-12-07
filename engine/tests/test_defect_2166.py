@@ -85,6 +85,33 @@ class Closed(unittest.TestCase):
         self.assertEqual([x for x in self.lines if x.startswith("sweep skipped")], ["sweep skipped 9: closed by hand (%s)" % FILE])
         self.assertEqual(self.lines[-1], "sweep tick visits=1 waiting=0 pass=1 fail=0 not_checked=0 would_write=2 shadow=True")
 
+    def test_only_whole_ticket_numbers_count(self):
+        self.write_file({"ticket": "12.5"}, {"ticket": "012"}, {"ticket": "\u0661\u0662"}, {"ticket": 0}, {"ticket": -3}, {"ticket": True}, {"ticket": " 7 "}, {"ticket": 8})
+        rows = {t: row(2) for t in ("12", "7", "8")}
+        rc = self.go(rows, list(rows))
+        self.assertEqual(rc, 2)
+        self.assertEqual([x for x in self.lines if x.startswith("sweep skipped")], ["sweep skipped 7: closed by hand (%s)" % FILE, "sweep skipped 8: closed by hand (%s)" % FILE])
+        self.assertIn("sweep 12 stage 2 hour 2 rung build_progress pass", self.lines)
+        self.assertIn("NOT CHECKED: %s: 6 lines are not a json object with a ticket and were skipped" % FILE, self.lines)
+
+    def test_the_run_leaves_the_file_unchanged_and_never_makes_it(self):
+        self.write_file({"ticket": 1}, {"ticket": "2"})
+        path = os.path.join(self.sd, FILE)
+        before, st = Path(path).read_bytes(), os.stat(path)
+        self.go({"1": row(2)}, ["1"])
+        after = os.stat(path)
+        self.assertEqual((Path(path).read_bytes(), after.st_size, after.st_mtime_ns), (before, st.st_size, st.st_mtime_ns))
+        os.remove(path)
+        self.assertEqual(self.go({"1": row(2)}, ["1"]), 2)
+        self.assertFalse(os.path.exists(path))
+
+    def test_the_heartbeat_file_map_does_not_count_the_sweep_as_a_writer(self):
+        from bifrost import heartbeat
+        w = heartbeat.writes()
+        self.assertNotIn(FILE, w["sweep_tick"])
+        self.assertIn(FILE, w["feed_events"])
+        self.assertEqual([c for c in __import__("tests.test_g11_heartbeat_schedules", fromlist=["x"]).clashes(heartbeat.JOBS, w) if c[0] == FILE], [])
+
     def test_the_fix_touches_only_sweep_tick_closed(self):
         env = dict(os.environ, GIT_CONFIG_COUNT="0")
         r = subprocess.run(["git", "diff", "--name-only", "origin/main"], cwd=ROOT, env=env, capture_output=True, text=True)

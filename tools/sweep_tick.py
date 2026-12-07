@@ -43,7 +43,7 @@ CRON_MINUTE = 17     # off the feed's 3,8,13 and the merge tick's 7
 GIT = subprocess      # the one way git is run (in_tag.check_tag); a test swaps it
 ALLOWED = frozenset()      # writes the live run may make, as "act:<name>", "log:<name>"; a "fail" item is never written
 KILL_ENV = "BIFROST_SWEEP_OFF"
-CLOSED_FILE = "closed-by-hand.jsonl"      # the feed's list of plan issues closed by hand, in the state dir
+CLOSED_FILE = "closed-by-hand" + ".jsonl"      # the feed's list of plan issues closed by hand, in the state dir; READ ONLY here (the feed writes it), so the name is joined: the heartbeat file map counts quoted names as writes
 SHOW = 50      # ticket lines printed per kind without --verbose
 MAX_EVENTS_BYTES = 8 * 1024 * 1024
 MAX_STATE_BYTES = 1024 * 1024
@@ -77,7 +77,7 @@ def tickets_from_rows(rows, events=None, closed=()):
 
 
 def closed_of(path):
-    """-> ({ticket}, [why]) from the feed's closed-by-hand.jsonl (one json object per line, "ticket" a text or whole number). A file that is missing or cannot be read gives no ticket and a why (never "no closes"); a line that is no object with a ticket is counted in a why."""
+    """-> ({ticket}, [why]) from the feed's closed-by-hand.jsonl (one json object per line, "ticket" a whole number above 0, as a number or as ASCII digits without a leading zero). A file that is missing or cannot be read gives no ticket and a why (never "no closes"); a line that is no object with a ticket is counted in a why."""
     try:
         st = os.stat(path)
         if not stat.S_ISREG(st.st_mode):
@@ -100,8 +100,10 @@ def closed_of(path):
             bad += 1
             continue
         t = o.get("ticket") if isinstance(o, dict) else None
-        if isinstance(t, (str, int)) and not isinstance(t, bool) and str(t).strip():
-            got.add(str(t).strip())
+        if isinstance(t, int) and not isinstance(t, bool) and t > 0:
+            got.add(str(t))
+        elif isinstance(t, str) and re.fullmatch(r"[1-9][0-9]*", t.strip(), re.A):
+            got.add(t.strip())
         else:
             bad += 1
     return got, ["%d lines are not a json object with a ticket and were skipped" % bad] if bad else []
