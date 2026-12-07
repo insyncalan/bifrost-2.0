@@ -223,9 +223,9 @@ def ledger_stage_of(con):
 MERGE_STEP = "merged"      # engine 5; plan_move writes KV 7 on a numbering-1 row and refuses a numbering-2 row (row 1878: waits for the Merged gate (KV 7) piece)
 
 
-def merge_allowed(rules, stage, hand):
-    """PURE. True when the transition table has a MERGED row to 5 from engine `stage` (T26 from 4; T27 from 1, 2, 3 only for a hand merge)."""
-    return any(r["event"] == "MERGED" and r["to"] == "5" and str(stage) in r["from"] and (not r["effect"].get("outside_pipeline") or hand) for r in rules["rows"])
+def merge_allowed(rules, stage, hand, evidence=False):
+    """PURE. True when the transition table has a MERGED row to 5 from engine `stage` (T26 from 4; T27 from 1, 2, 3 only for a hand merge), or, only when `evidence` is True (row 2198: the merged PR on the row's exact head), the MERGED_EXTERNAL row (T42, from 2: merged PR to 5, no body_hash)."""
+    return any(r["event"] == "MERGED" and r["to"] == "5" and str(stage) in r["from"] and (not r["effect"].get("outside_pipeline") or hand) for r in rules["rows"]) or evidence is True and any(r["event"] == EXTERNAL and r["to"] == "5" and str(stage) in r["from"] for r in rules["rows"])
 
 
 def _merged_at(ts):
@@ -273,7 +273,7 @@ def kv_plan(row, env, rules):
     mk = marker_of(row)
     if mk is not None and same_identity(mk, ident):
         return None, ["already recorded: no change"]              # a row sent back after this very merge (the marker is never cleared): the old event is not written again
-    if not merge_allowed(rules, st, ev.get("hand_merge") is True):
+    if not merge_allowed(rules, st, ev.get("hand_merge") is True, ev.get("merged_pr_evidence") is True):
         raise kv_ledger.NotChecked("ticket %s: the transition table has no MERGED row from engine stage %s%s" % (t, st, " for a queued merge" if st in (1, 2, 3) else ""))
     mv = kv_ledger.plan_move(row, t, MERGE_STEP)                  # numbering 2: NotChecked, kept
     new = mv["new"]
