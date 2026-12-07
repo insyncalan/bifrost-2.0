@@ -177,8 +177,8 @@ class T(unittest.TestCase):
         self.assertTrue([x for x in lines if x.startswith("NOT CHECKED") and "NEW_FLAG" in x])
         self.assertEqual(rc, 1)
 
-    def test_only_a_known_row_owner_exact_case_is_a_recipient(self):
-        for bad in ("all", "stark", "Stark\n", " Stark", "Stark ", "STARK", "Nobody", "Stark x"):
+    def test_only_a_known_row_owner_is_a_recipient(self):
+        for bad in ("all", "stark\n", " stark", "Stark ", "Nobody", "Stark x", "st\u00e5rk"):
             s = Sender()
             rc, lines = self.run_tick(rows={"2340": {"owner": bad}}, checks={"2340": FAILED}, sender=s)
             self.assertEqual(s.plain(), [], repr(bad))
@@ -187,6 +187,21 @@ class T(unittest.TestCase):
         s = Sender()
         self.run_tick(rows={"2341": {"owner": "Stark"}}, checks={"2341": FAILED}, sender=s)
         self.assertEqual([c[0] for c in s.plain()], ["Stark"])
+
+    def test_the_owner_is_matched_in_ascii_lower_case_and_sent_under_the_roster_name(self):
+        for o in ("stark", "STARK", "Stark"):
+            s = Sender()
+            rc, lines = self.run_tick(rows={"2342": {"owner": o}}, checks={"2342": FAILED}, sender=s)
+            self.assertEqual([c[0] for c in s.plain()], ["Stark"], repr(o))
+            os.remove(os.path.join(self.d, "outbox.db"))
+
+    def test_a_non_text_check_or_why_never_prints_as_None(self):
+        for chk in ({"result": "fail", "failing": [{"check": 5, "why": None}]}, {"result": "fail", "failing": None, "reason": None}, {"result": "fail", "failing": [{"check": None}]}):
+            s = Sender()
+            rc, lines = self.run_tick(rows={"2343": {"owner": "Stark"}}, checks={"2343": chk}, sender=s)
+            self.assertTrue(s.plain(), repr(chk))
+            self.assertNotIn("None", " ".join(c[1] for c in s.plain()), repr(chk))
+            os.remove(os.path.join(self.d, "outbox.db"))
 
     def test_a_sender_result_that_is_not_positive_is_a_failed_send(self):
         for res in (None, False, {"status": "error"}, 0, ""):
