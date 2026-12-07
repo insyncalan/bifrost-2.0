@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """read_tick --kv [--facts-dir DIR | --facts FILE ...] [--apply]: turn the READ comments held by the facts files of tools/gh_facts_collect.py ({ticket: facts}, default folder ~/wo/state/gh-facts) into read_record entries and hand them to tools/read_record_write.py (the existing writer). Only rows at KV stage 2 to 6 are written (kv_stage_of as stored under either numbering; 2 to 6 like the collector, ruling Jarvis 16:52). Dry by default: prints `entry` lines and what would be written. --apply writes through the guarded helper only. Reads local files and the KV; never calls GitHub.
-A facts file that cannot be read, or whose comments were not read in full, is NOT CHECKED for that ticket only; the rest goes on.
+A facts file that cannot be read, or whose comments were not read in full, is NOT CHECKED for that ticket only; the rest goes on. A fact for a ticket with no KV row is skipped and counted on one line `no KV row: skipped <n>` (not NOT CHECKED, not exit 2); a KV read that fails is still NOT CHECKED.
 Exit 0 = every line done or unchanged, 1 = a rule refused a read (REFUSED), 2 = anything NOT CHECKED."""
 import argparse
 import json
@@ -20,7 +20,7 @@ def load(path):
     """-> ({ticket: facts}, None) or (None, note)."""
     try:
         d = json.load(open(path))
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RecursionError) as e:
         return None, "%s: NOT CHECKED: facts file: %s" % (os.path.basename(path), type(e).__name__)
     if not isinstance(d, dict) or not d:
         return None, "%s: NOT CHECKED: facts file is not a {ticket: facts} object" % os.path.basename(path)
@@ -76,6 +76,7 @@ def run(kvl, paths, apply=False):
     """-> ([lines], exit code). One facts file or ticket never stops the others."""
     out, rc = [], 0
     merged_unread = 0
+    no_row = 0
 
     def bump(c):
         nonlocal rc
@@ -99,8 +100,7 @@ def run(kvl, paths, apply=False):
                 continue
             row = got[0] if got else None
             if row is None:
-                out.append("%s: NOT CHECKED: no KV row" % t)
-                bump(2)
+                no_row += 1      # a fact for a ticket with no KV row (an old ticket): skipped and counted, never exit 2 (N1)
                 continue
             if not read_tick.stage_ok(row):
                 out.append("%s: skipped: KV stage %s is not 2 to 6" % (t, row.get("stage")))
@@ -155,6 +155,8 @@ def run(kvl, paths, apply=False):
                     bump(c)
     if merged_unread:
         out.append("merged: not read %d" % merged_unread)
+    if no_row:
+        out.append("no KV row: skipped %d" % no_row)
     return out, rc
 
 
