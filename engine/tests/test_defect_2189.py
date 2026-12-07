@@ -38,6 +38,15 @@ class Pause(unittest.TestCase):
         self.assertEqual((rc, boom.call_count), (2, 0))      # 0 KV opens, 0 writes, 0 orders
         self.assertEqual(controls.pause_view(self.dangling(live=False), "pickup"), ("run", ["WOULD PAUSE pickup"]))      # shadow still only reports
 
+    def test_resume_lifts_a_dangling_pause_link_and_pause_is_a_noop_on_it(self):
+        ctl = self.dangling()
+        link = os.path.join(ctl, "pickup.pause")
+        rc, lines = controls.pause(ctl, "pickup", "ann", "why", True, "2026-12-07 16:00")
+        self.assertEqual((rc, os.path.islink(link)), (0, True))      # already paused, link untouched, no target created
+        self.assertFalse(os.path.exists(os.path.join(ctl, "no-such-target")))
+        rc, lines = controls.pause(ctl, "pickup", "ann", "why", True, "2026-12-07 16:00", resume=True)
+        self.assertEqual((rc, os.path.lexists(link)), (0, False), lines)      # the link is gone
+
     def test_valid_pause_and_stop_files_still_pause(self):
         self.assertEqual(controls.pause_view(drv.folder(self, live=True, pickup_pause=drv.pause_text("ann", "w")), "pickup"), ("paused", ["pickup paused by ann: w"]))
         self.assertEqual(controls.pause_view(drv.folder(self, live=True, pickup_pause=""), "pickup")[0], "unreadable")      # an empty file pauses (NOT CHECKED), as today

@@ -103,7 +103,7 @@ def pause(ctl, job, by, reason, apply, now, resume=False, state=None):
         path = os.path.join(ctl, job + ".pause")
     else:
         return 2, [REF + "%s: only %s can be paused" % (job, ", ".join(PAUSE_JOBS + (STOP_JOB,)))]
-    if resume != os.path.exists(path):
+    if resume != os.path.lexists(path):      # row 2189: a dangling link is a pause that resume lifts
         return 0, ["noop: %s is already %s" % (job, "running" if resume else "paused")]
 
     def change():
