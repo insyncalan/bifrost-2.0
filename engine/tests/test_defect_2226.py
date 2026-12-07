@@ -114,10 +114,20 @@ class FlipTests(Base):
         ls = lines(self.tmp)
         self.assertEqual(len(ls), 2)
         self.assertEqual(ls[0]["cmd"], "flip")
+        self.assertNotEqual(ls[1]["cmd"], ls[0]["cmd"])
+        self.assertEqual((ls[1]["by"], ls[1]["ts"]), (ls[0]["by"], ls[0]["ts"]))
         self.assertIn("change failed", json.dumps(ls[1]))
         self.assertIn("nothing was changed", json.dumps(ls[1]))
         self.assertEqual(ls[1]["target"], "pickup-tick.stop")
         self.assertEqual(set(ls[0]), set(ls[1]))
+
+    def test_placeholder_by_names_are_refused(self):
+        for by in ("X", "t", " X "):
+            rc, out = run(["flip", "sweep.pause", "on", "--by", by, "--reason", "r", "--apply"], self.tmp)
+            self.assertEqual(rc, 2, by)
+            self.assertTrue(out[0].startswith("REFUSED"), out)
+        self.assertEqual(lines(self.tmp), [])
+        self.assertEqual(self.tree(), [])
 
     def test_hostile_switch_names_are_refused(self):
         names = ["../escape", "", "sweep.pause\n", "a" * 300, "/etc/passwd", "sub/cut.apply"]

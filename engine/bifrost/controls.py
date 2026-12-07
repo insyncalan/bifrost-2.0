@@ -42,6 +42,8 @@ def who_why(by, reason):
     for label, v in (("--by", by), ("--reason", reason)):
         if not isinstance(v, str) or not v.strip():
             return REF + "%s is missing or blank" % label
+    if by.strip() in ("X", "t"):
+        return REF + "--by X and t are placeholder names of test lines, give a real name"
     if not BY_OK.match(by.strip()):
         return REF + "--by must be plain ASCII letters, digits, space, . _ @ - (1 to 64 characters)"
     return None
@@ -69,7 +71,7 @@ def _do(ctl, now, cmd, target, by, reason, before, after, change, apply, **more)
     except Exception as ex:
         why = "%s: %s" % (type(ex).__name__, ex)
         try:
-            append_log(ctl, dict(e, reason="change failed (%s): nothing was changed" % why))
+            append_log(ctl, dict(e, cmd=cmd + "-failed", reason="change failed (%s): nothing was changed" % why))
         except OSError:
             pass
         return 2, [NC + "the change failed (%s) after its log line" % why]
