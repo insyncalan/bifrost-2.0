@@ -18,6 +18,8 @@ from bifrost import kv_ledger, merge_event as me  # noqa: E402
 from tests import kvfake_merge as fk  # noqa: E402
 import merged_to_5 as m5  # noqa: E402
 import sweep_tick  # noqa: E402
+import pr_merged_feed as feedmod  # noqa: E402
+import time  # noqa: E402
 
 HEAD = "c" * 40
 MSHA = "a" * 40
@@ -26,6 +28,23 @@ CHECKS = [["Bifrost CI", "success", 1], ["Scan", "success", 2]]
 
 def rec(**k):
     return dict({"state": "MERGED", "head_sha": HEAD, "merged_at": "2026-12-01T10:00:00Z", "merge_sha": MSHA, "repo": "insyncalan/bifrost-2.0", "checks": CHECKS}, **k)
+
+
+WINDOW_FROM = 1795000000      # about 2026-11-18, before the fixed merged_at of rec()
+
+
+def feed_of(prs, written_at=None, window_from=None):
+    """the #1032 feed object {written_at, window_from, prs: [...]} from the old per-PR test records: a record that is not MERGED (or has no state) is not in a merged feed, so it is left out"""
+    out = []
+    for key, r in (prs or {}).items():
+        if not isinstance(r, dict) or r.get("state") != "MERGED":
+            continue
+        e = {"number": r["pr"] if "pr" in r else int(key), "title": "t", "head": {"ref": "b", "sha": r.get("head_sha")}, "merged_at": r.get("merged_at"), "merge_commit": r.get("merge_sha")}
+        for k in ("repo", "checks"):
+            if k in r:
+                e[k] = r[k]
+        out.append(e)
+    return {"written_at": int(time.time()) - 60 if written_at is None else written_at, "window_from": WINDOW_FROM if window_from is None else window_from, "prs": out}
 
 
 def krow(pr=7, head=HEAD, **k):
@@ -41,11 +60,14 @@ def guarded(rows):
     return k
 
 
-def run_tool(k, prs, *flags, reads=None, raw=None):
-    """main() on a stub opener, the PR data in a temp file, the guard's Keeper data given. -> (rc, output lines)."""
+def run_tool(k, prs, *flags, reads=None, raw=None, obj=None, link=False):
+    """main() on a stub opener, the feed in a temp file (built from the old records by feed_of, or obj as given, or raw text; link = the path is a symlink to it), the guard's Keeper data given. -> (rc, output lines)."""
     with tempfile.TemporaryDirectory() as d:
         pf = os.path.join(d, "prs.json")
-        Path(pf).write_text(json.dumps(prs) if raw is None else raw)
+        Path(pf).write_text(json.dumps(feed_of(prs) if obj is None else obj) if raw is None else raw)
+        if link:
+            os.rename(pf, os.path.join(d, "real.json"))
+            os.symlink(os.path.join(d, "real.json"), pf)
         ks = os.path.join(d, "keeper.json")
         Path(ks).write_text(json.dumps({"reads": {"by_cid": reads or {}}, "closed_prs": {}}))
         buf = io.StringIO()
@@ -80,12 +102,13 @@ class MergedTo5(unittest.TestCase):
         self.assertIn(HEAD, moved[0])
 
     def test_no_evidence_means_no_move(self):
-        cases = {"no PR": (krow(pr=None), {}), "open": (krow(), {"7": rec(state="OPEN")}), "closed not merged": (krow(), {"7": rec(state="CLOSED")}), "head differs": (krow(), {"7": rec(head_sha="d" * 40)})}
-        for name, (row, prs) in cases.items():
+        # a merged feed holds only MERGED PRs: an open or closed PR is simply not in it (NOT CHECKED, rc 2); no PR and a head that differs are still refused (rc 0)
+        cases = {"no PR": (krow(pr=None), {}, 0, "refused"), "open": (krow(), {"7": rec(state="OPEN")}, 2, "not in the merged feed"), "closed not merged": (krow(), {"7": rec(state="CLOSED")}, 2, "not in the merged feed"), "head differs": (krow(), {"7": rec(head_sha="d" * 40)}, 0, "refused")}
+        for name, (row, prs, want_rc, word) in cases.items():
             k = guarded({"1": row})
             rc, out = run_tool(k, prs, "--apply", reads=APPROVE)
-            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (0, [], 2), name)
-            self.assertTrue(any("refused" in x for x in out), name)
+            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (want_rc, [], 2), name)
+            self.assertTrue(any(word in x for x in out), name)
 
     def test_an_unreadable_pr_state_is_not_checked(self):
         bad = {"error": {"7": {"error": "boom"}}, "timeout": {}, "partial": {"7": rec(merged_at=None)}}
@@ -179,7 +202,7 @@ class MergedTo5Fixes(unittest.TestCase):
             self.assertTrue(out and out[0].startswith("NOT CHECKED"), bad)
         with tempfile.TemporaryDirectory() as d:
             pf = os.path.join(d, "p.json")
-            Path(pf).write_text("{}")
+            Path(pf).write_text(json.dumps(feed_of({})))
             k = guarded({})
             k.rows = lambda: {1: krow()}
             buf = io.StringIO()
@@ -244,12 +267,14 @@ class MergedTo5Fixes(unittest.TestCase):
         k = guarded({"1": krow()})
         with tempfile.TemporaryDirectory() as d:
             pf = os.path.join(d, "p.json")
-            Path(pf).write_text('{"7": {"state": "OPEN"}, "7": ' + json.dumps(rec()) + "}")
+            e = feed_of({"7": rec()})["prs"][0]
+            Path(pf).write_text(json.dumps(dict(feed_of({}), prs=[e, e])))      # PR 7 twice in the feed
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = m5.main(["--kv", "--prs", pf, "--apply"], opener=lambda by: k)
         self.assertEqual((rc, k.bucket.updates), (2, []))
         self.assertIn("NOT CHECKED", buf.getvalue())
+        self.assertIn("repeated", buf.getvalue())
 
 
 class MergedTo5Extra(unittest.TestCase):
@@ -343,7 +368,7 @@ class MergedTo5Extra(unittest.TestCase):
         self.assertIn("ticket 1: refused: no PR on the row", out)
         k = guarded({"1": krow()})
         rc, out = run_tool(k, {"7": rec(state="OPEN")}, "--apply")
-        self.assertIn("ticket 1: refused: PR 7 is OPEN, not MERGED", out)
+        self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1: PR 7 is not in the merged feed") for x in out), out)
         rc, out = run_tool(k, {"7": rec(head_sha="d" * 40)}, "--apply")
         self.assertIn("ticket 1: refused: PR 7 merged on head %s, the row head is %s" % ("d" * 40, HEAD), out)
         k = guarded({"1": krow(pr=0)})
@@ -418,7 +443,7 @@ class MergedTo5Second(unittest.TestCase):
         k = guarded({"1": krow(pr=1)})
         rc, out = run_tool(k, {"1": rec(pr=True)}, "--apply", reads={"3": [[1, HEAD[:8], "APPROVE"]]})
         self.assertEqual((rc, k.bucket.updates), (2, []), out)
-        self.assertTrue(any("names PR True" in x for x in out), out)
+        self.assertTrue(any("number True is not a whole number" in x for x in out), out)      # the feed entry itself is bad: the whole read is NOT CHECKED
 
     def test_dry_without_a_guard_check_exits_2(self):
         k = guarded({"1": krow()})
@@ -445,9 +470,10 @@ class MergedTo5Second(unittest.TestCase):
 
     def test_duplicate_pr_key_is_refused_even_with_read_approve(self):
         k = guarded({"1": krow()})
-        rc, out = run_tool(k, None, "--apply", reads=APPROVE, raw='{"7": {"state": "OPEN"}, "7": ' + json.dumps(rec()) + "}")
+        e = feed_of({"7": rec()})["prs"][0]
+        rc, out = run_tool(k, None, "--apply", reads=APPROVE, obj=dict(feed_of({}), prs=[e, e]))
         self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), out)
-        self.assertTrue(any("duplicate key" in x for x in out), out)
+        self.assertTrue(any("repeated" in x for x in out), out)
 
     def test_stage_1_3_4_rows_with_a_merged_pr_are_not_moved(self):
         for st in (1, 3, 4):
@@ -461,6 +487,99 @@ class MergedTo5Second(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             rc = sweep_tick.main(["--apply", "--allowed", "act:x"], opener=lambda by: opened.append(by) or Stub(), out=lambda l: None, env={}, now=1000000, gather=lambda n, t: {"x": 1}, verify=lambda n, t, x: True, events={})
         self.assertEqual((rc, opened), (1, []))      # argparse refuses: --state-dir has no default (exit 1 as before)
+
+
+class MergedTo5Feed(unittest.TestCase):
+    """Row 2198 rework: the PR list is read through the #1032 feed shape and its shared reader read_list."""
+
+    def nc_feed(self, **kw):
+        k = guarded({"1": krow()})
+        rc, out = run_tool(k, None, "--apply", reads=APPROVE, **kw)
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), out)
+        self.assertTrue(out and out[0].startswith("NOT CHECKED"), out)
+        self.assertFalse(any("Traceback" in x or "MOVED" in x for x in out), out)
+        return out
+
+    def test_the_tool_uses_the_shared_reader_not_a_copy(self):
+        self.assertIs(m5.read_list, feedmod.read_list)
+        self.assertFalse(hasattr(m5, "_dup_free"))
+
+    def test_a_fresh_feed_moves_the_row_and_the_footer_names_the_feed_times(self):
+        k = guarded({"1": krow()})
+        f = feed_of({"7": rec()})
+        rc, out = run_tool(k, None, "--apply", reads=APPROVE, obj=f)
+        self.assertEqual((rc, k.bucket.row("1")["stage"]), (0, 5), out)
+        self.assertTrue(any(x.startswith("merged-to-5 apply moved=1") and "written_at=%d" % f["written_at"] in x and "window_from=%d" % f["window_from"] in x for x in out), out)
+
+    def test_a_stale_list_is_not_checked(self):
+        out = self.nc_feed(obj=feed_of({"7": rec()}, written_at=int(time.time()) - 7201))
+        self.assertTrue(any("s old" in x for x in out), out)
+
+    def test_a_list_just_inside_two_hours_is_read(self):
+        k = guarded({"1": krow()})
+        rc, out = run_tool(k, None, "--apply", reads=APPROVE, obj=feed_of({"7": rec()}, written_at=int(time.time()) - 7000))
+        self.assertEqual((rc, k.bucket.row("1")["stage"]), (0, 5), out)
+
+    def test_a_future_written_at_is_not_checked(self):
+        out = self.nc_feed(obj=feed_of({"7": rec()}, written_at=int(time.time()) + 3600))
+        self.assertTrue(any("in the future" in x for x in out), out)
+
+    def test_a_bare_array_the_old_shape_is_not_checked(self):
+        out = self.nc_feed(obj=feed_of({"7": rec()})["prs"])
+        self.assertTrue(any("not an object with prs" in x for x in out), out)
+
+    def test_the_old_per_pr_object_is_not_checked(self):
+        self.nc_feed(obj={"7": rec()})
+
+    def test_a_missing_or_non_int_window_from_is_not_checked(self):
+        f = feed_of({"7": rec()})
+        del f["window_from"]
+        out = self.nc_feed(obj=f)
+        self.assertTrue(any("window_from is missing" in x for x in out), out)
+        for bad in ("1763900000", 1.5, True, None):
+            self.nc_feed(obj=dict(feed_of({"7": rec()}), window_from=bad))
+
+    def test_a_missing_or_non_int_written_at_is_not_checked(self):
+        for bad in ("x", 1.5, True, None):
+            self.nc_feed(obj=dict(feed_of({"7": rec()}), written_at=bad))
+
+    def test_a_symlink_path_is_not_checked_and_not_followed(self):
+        out = self.nc_feed(obj=feed_of({"7": rec()}), link=True)
+        self.assertTrue(any("not a regular file" in x for x in out), out)
+
+    def test_a_pr_merged_before_window_from_is_not_checked(self):
+        k = guarded({"1": krow()})
+        late = feed_of({"7": rec()}, window_from=1796200000)      # after the 2026-12-01 merged_at
+        rc, out = run_tool(k, None, "--apply", reads=APPROVE, obj=late)
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), out)
+        self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1") and "before window_from 1796200000" in x for x in out), out)
+        self.assertFalse(any("MOVED" in x for x in out), out)
+
+    def test_a_pr_not_in_the_feed_is_not_checked(self):
+        k = guarded({"1": krow()})
+        rc, out = run_tool(k, {"8": rec()}, "--apply", reads=APPROVE)
+        self.assertEqual((rc, k.bucket.updates), (2, []), out)
+        self.assertTrue(any("PR 7 is not in the merged feed" in x for x in out), out)
+
+    def test_a_feed_entry_without_check_runs_is_not_checked(self):
+        # the #1032 writer does not write checks: the real feed alone cannot move a row
+        k = guarded({"1": krow()})
+        f = feed_of({"7": rec()})
+        del f["prs"][0]["checks"], f["prs"][0]["repo"]
+        rc, out = run_tool(k, None, "--apply", reads=APPROVE, obj=f)
+        self.assertEqual((rc, k.bucket.updates), (2, []), out)
+        self.assertTrue(any("partial or not usable" in x for x in out), out)
+
+    def test_a_feed_entry_without_repo_is_the_bifrost_repo(self):
+        k = guarded({"1": krow()})
+        f = feed_of({"7": rec()})
+        del f["prs"][0]["repo"]
+        rc, out = run_tool(k, None, "--apply", reads=APPROVE, obj=f)
+        self.assertEqual((rc, k.bucket.row("1")["stage"]), (0, 5), out)
+
+    def test_a_non_object_feed_entry_is_not_checked(self):
+        for bad in (None, 7, "x", []):
+            self.nc_feed(obj=dict(feed_of({}), prs=[bad]))
 
 
 class Stub:

@@ -3,16 +3,15 @@
 
     python3 tools/merged_to_5.py --kv --prs FILE [--apply]
 
---prs FILE is the stored PR data (a copy made by the caller, the tool never calls GitHub): a json object {"<pr number>": {"state": "MERGED"|"OPEN"|"CLOSED", "head_sha": 40 hex, "merged_at": ISO time, "merge_sha": 40 hex, "repo": "insyncalan/bifrost-2.0", "checks": [[name, conclusion, ts], ...]}}.
+--prs FILE is the merged-PR feed of row 2210 (tools/pr_merged_feed.py, the tool never calls GitHub): ONE json object {"written_at": int, "window_from": int, "prs": [{"number", "title", "head": {"ref", "sha"}, "merged_at", "merge_commit"}, ...]}. It is read ONLY through the shared reader pr_merged_feed.read_list (imported, not copied): a bare array (the old shape), a non-regular or unreadable file, a missing or non-int written_at or window_from, a written_at in the future or over 2 hours old is NOT CHECKED, rc 2, nothing written. Every entry of the feed is a MERGED PR: the head is head.sha, merge_sha is merge_commit, the repo is insyncalan/bifrost-2.0 unless the entry says another (the feed file does not carry the repo). The feed has NO check runs: an entry with no `checks` [[name, conclusion, ts], ...] list cannot show Tests and Scan and is NOT CHECKED for that row (an entry MAY carry `checks` and `repo`; today's feed writer does not, see the PR body).
+A PR not in the feed is NOT CHECKED (open, closed or merged before window_from: the feed cannot say which); an entry merged before window_from is NOT CHECKED (not provable from this window). A feed entry that is not an object, or a number repeated, makes the whole read NOT CHECKED.
 A row at stage 2 whose `pr` (row 2196 sets it) has a MERGED record on the row's own head (gh_state.head_sha, 40 lowercase hex) is moved to 5 by the ONE merge_event.kv_writer write (the guard's merge_gate checks pr, merged state, merged_at, head, Tests and Scan, and a counted READ APPROVE on that head: nothing is waived here; the table row is T42 MERGED_EXTERNAL, from 2 to 5, taken by kv_plan only with this tool's evidence flag).
-Dry by default: `WOULD MOVE` lines, nothing written; --apply writes. Lines: MOVED | WOULD MOVE ticket T: stage 2 -> 5, PR n MERGED on head <40 hex> | ticket T: refused: <reason> (no PR, open, closed not merged, head differs, hostile pr or head) | ticket T: duplicate (a row at 5 or 6 is not written again) | NOT CHECKED: <reason>.
-A PR state that is not there, not one of the three words or a MERGED record with no merged_at, merge_sha or checks is NOT CHECKED, never MERGED. A guard refusal is NOT CHECKED with the guard's words and `change for Alan`; nothing is bypassed and no guard file is edited.
+Dry by default: `WOULD MOVE` lines, nothing written; --apply writes. Lines: MOVED | WOULD MOVE ticket T: stage 2 -> 5, PR n MERGED on head <40 hex> | ticket T: refused: <reason> (no PR, head differs, hostile pr or head) | ticket T: duplicate (a row at 5 or 6 is not written again) | NOT CHECKED: <reason>.
+A MERGED record with no usable merged_at, merge_sha or checks is NOT CHECKED, never MERGED. A guard refusal is NOT CHECKED with the guard's words and `change for Alan`; nothing is bypassed and no guard file is edited.
 Exit 0 = every row moved, listed refused or duplicate; 2 = anything NOT CHECKED, the PR data or the KV not readable (nothing written then). Rows at other stages are not read.
 LIMIT: not run against the live KV (NOT CHECKED); the live guard's READ APPROVE evidence is read by the guard, not here."""
 import argparse
 import datetime
-import json
-import os
 import re
 import sys
 import time
@@ -20,11 +19,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pr_merged_feed import NotChecked as FeedNotChecked, read_list  # noqa: E402  (the shared reader of row 2210)
 from bifrost import gh_state_writer, kv_ledger, merge_event as me  # noqa: E402
-import exit_tick  # noqa: E402
 
 NAME = "merged-to-5"
-STATES = ("MERGED", "OPEN", "CLOSED")
 _HEAD = re.compile(r"\A[0-9a-f]{40}\Z")
 
 
@@ -64,7 +62,24 @@ def _last_ok(runs, name):
     return all(x[1] == "success" for x in r if gh_state_writer._ts(x[2]) == last)
 
 
-def plan_row(t, row, prs, claims=None, held=None, others=None):
+def feed_to_prs(doc):
+    """the feed object -> ({str(number): record}, window_from). Every feed entry is a MERGED PR; a non-object entry, a number that is not a whole number or a repeated number: ValueError (the whole read is NOT CHECKED)."""
+    prs = {}
+    for i, e in enumerate(doc["prs"]):
+        if not isinstance(e, dict):
+            raise ValueError("feed entry %d is not an object" % i)
+        n = e.get("number")
+        if not me._pr(n):
+            raise ValueError("feed entry %d: number %r is not a whole number from 1 to %d" % (i, n, me.PR_MAX))
+        if str(n) in prs:
+            raise ValueError("PR %d is repeated in the feed" % n)
+        hd = e.get("head") if isinstance(e.get("head"), dict) else {}
+        prs[str(n)] = {"state": "MERGED", "pr": n, "head_sha": hd.get("sha"), "merged_at": e.get("merged_at"), "merge_sha": e.get("merge_commit"),
+                       "repo": e.get("repo", gh_state_writer.BIFROST_REPO), "checks": e.get("checks")}
+    return prs, doc["window_from"]
+
+
+def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None):
     """PURE. -> ("candidate", env, line) | ("refused", None, line) | ("not_checked", None, line) | ("skip", None, None) for one KV row. claims {pr: [tickets at stage 2]}, held {pr numbers of rows at 5 or 6} and others {pr: [tickets at stage 0, 1, 3, 4]} come from run()."""
     if not isinstance(row, dict):
         return "not_checked", None, "NOT CHECKED: ticket %s: the row is not an object (%s)" % (t, type(row).__name__)
@@ -90,11 +105,10 @@ def plan_row(t, row, prs, claims=None, held=None, others=None):
     if claims and len(claims.get(pr, ())) > 1:
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s claimed by rows %s" % (t, pr, ", ".join(claims[pr]))
     rec = prs.get(str(pr))
-    state = rec.get("state") if isinstance(rec, dict) else None
-    if state not in STATES:
-        return "not_checked", None, "NOT CHECKED: ticket %s: the state of PR %s is not read (%r), never MERGED" % (t, pr, state)
-    if state != "MERGED":
-        return "refused", None, "ticket %s: refused: PR %s is %s, not MERGED" % (t, pr, state)
+    if not isinstance(rec, dict) or rec.get("state") != "MERGED":
+        return "not_checked", None, "NOT CHECKED: ticket %s: PR %s is not in the merged feed (open, closed, or merged before window_from %s: the feed cannot say which), never MERGED" % (t, pr, window_from)
+    if window_from is not None and isinstance(rec.get("merged_at"), str) and _merged_at_ok(rec["merged_at"]) and me._epoch(rec["merged_at"]) < window_from:
+        return "not_checked", None, "NOT CHECKED: ticket %s: PR %s merged before window_from %s: not provable from this feed" % (t, pr, window_from)
     g = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}
     if type(g.get("pr")) is not int or g.get("pr") != pr:
         return "not_checked", None, "NOT CHECKED: ticket %s: the row pr %s is not the gh_state pr %r" % (t, pr, g.get("pr"))
@@ -154,14 +168,14 @@ def _ties(rows):
     return claims, held, others
 
 
-def run(rows, prs, write=None, rules=None, check=None, consulted=None):
+def run(rows, prs, write=None, rules=None, check=None, consulted=None, window_from=None):
     """-> (lines, not_checked count, moved count). write None = dry (kv_plan, then check(old row, new row) -> the guard's missing items, read only); a writer = the live write, one per row."""
     rules = rules if rules is not None else me.back_move.load_rules()
     lines, nc, moved = [], 0, 0
     claims, held, others = _ties(rows)
     for t in sorted(rows, key=lambda x: (len(x), x)):
         try:
-            kind, env, line = plan_row(t, rows[t], prs, claims, held, others)
+            kind, env, line = plan_row(t, rows[t], prs, claims, held, others, window_from)
         except Exception as e:      # noqa: BLE001  (one bad row never stops the rest)
             kind, env, line = "not_checked", None, "NOT CHECKED: ticket %s: the row could not be read (%s)" % (t, type(e).__name__)
         if kind == "skip":
@@ -191,36 +205,16 @@ def run(rows, prs, write=None, rules=None, check=None, consulted=None):
     return lines, nc, moved
 
 
-def _dup_free(pairs):
-    d = {}
-    for k, v in pairs:
-        if k in d:
-            raise ValueError("duplicate key %r in the PR data" % k)
-        d[k] = v
-    return d
-
-
-def _load_prs(path):
-    """the PR file as a json object; a duplicate key, a non-object, a non-regular or too big file: ValueError/OSError (NOT CHECKED)"""
-    fd = exit_tick.open_regular(path, os.O_RDONLY)
+def _load_prs(path, now=None):
+    """the feed through the shared reader -> ({pr: record}, window_from, written_at); the reader's NotChecked and any bad entry: ValueError (NOT CHECKED)"""
     try:
-        data = b""
-        while len(data) <= exit_tick.MAX_INPUT:
-            chunk = os.read(fd, 1 << 20)
-            if not chunk:
-                break
-            data += chunk
-    finally:
-        os.close(fd)
-    if len(data) > exit_tick.MAX_INPUT:
-        raise ValueError("file too big")
-    try:
-        prs = json.loads(data.decode("utf-8"), object_pairs_hook=_dup_free)
+        doc = read_list(path, now=now)
+    except FeedNotChecked as e:
+        raise ValueError(str(e)) from None
     except RecursionError:
         raise ValueError("json nested too deep") from None
-    if not isinstance(prs, dict):
-        raise ValueError("the PR data must be a json object")
-    return prs
+    prs, wf = feed_to_prs(doc)
+    return prs, wf, doc["written_at"]
 
 
 def main(argv=None, opener=None):
@@ -240,7 +234,7 @@ def main(argv=None, opener=None):
         print("usage: --prs FILE is required", file=sys.stderr)
         return 2
     try:
-        prs = _load_prs(a.prs)
+        prs, window_from, written_at = _load_prs(a.prs)
     except (OSError, ValueError, RecursionError) as e:
         print("NOT CHECKED: PR data %s: %s (nothing written)" % (a.prs, e))
         return 2
@@ -261,13 +255,13 @@ def main(argv=None, opener=None):
                 gate["none"] = True
                 return None
             return res[1]
-        lines, nc, moved = run(rows, prs, me.kv_writer(kvl, by=NAME, cmd=NAME) if a.apply else None, check=_check if chk else None)
+        lines, nc, moved = run(rows, prs, me.kv_writer(kvl, by=NAME, cmd=NAME) if a.apply else None, check=_check if chk else None, window_from=window_from)
     except kv_ledger.NotChecked as e:
         print(str(e))
         return 2
     finally:
         kvl.close()
-    text = "\n".join(lines + ["merged-to-5 %s moved=%d not_checked=%d" % ("apply" if a.apply else "dry-run", moved, nc)] + ([] if a.apply else ["dry: nothing was written (add --apply); the guard's stage 7 check was %s" % ("NOT consulted (the opened ledger has no guard check, or the gate does not apply)" if gate["none"] else "run read only")]))
+    text = "\n".join(lines + ["merged-to-5 %s moved=%d not_checked=%d feed written_at=%d window_from=%d" % ("apply" if a.apply else "dry-run", moved, nc, written_at, window_from)] + ([] if a.apply else ["dry: nothing was written (add --apply); the guard's stage 7 check was %s" % ("NOT consulted (the opened ledger has no guard check, or the gate does not apply)" if gate["none"] else "run read only")]))
     print(text.encode("utf-8", "backslashreplace").decode("utf-8"))      # a lone surrogate in a ticket id prints as \\udXXX
     return 2 if nc or (not a.apply and gate["none"]) else 0      # a dry run the guard did not check is not trusted
 
