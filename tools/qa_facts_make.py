@@ -20,6 +20,7 @@ import json
 import os
 import re
 import stat
+import time
 import subprocess
 import sys
 import tempfile
@@ -96,7 +97,11 @@ def _server_line(word, names, ticket, head, run_id, finished_at):
     return line
 
 
-def lines_of(run_dir, ticket, pr, head):
+MAX_AGE = 24 * 3600      # Hawkeye 05:05: verdict.txt older than 24 h before `now`, or dated after `now` (60 s of clock skew allowed), is not a fresh run of this head
+SKEW = 60
+
+
+def lines_of(run_dir, ticket, pr, head, now=None):
     """-> ([test_honesty, ci (if ci_runs.json exists), server lines], True) of the run folder of PR `pr` and head; raises NotChecked when the folder or its verdict.txt is missing, unreadable, or for another ref or head8.
     The verdict is checked with the PR number (the ref of qa_run.sh), the lines carry the row number `ticket`."""
     try:
@@ -113,6 +118,11 @@ def lines_of(run_dir, ticket, pr, head):
     if word is None or stamp is None:
         raise NotChecked("verdict.txt is not a QA verdict for PR %s and head %s" % (pr, head[:8]))
     run_id, finished_at = stamp
+    last = _read(os.path.join(run_dir, "verdict.txt"), MAX_RUN_FILE).decode("utf-8", "replace").strip().splitlines()[-1]
+    if word == "PASS" and last.split(" ") != ["QA", str(pr), head[:8], "PASS"]:       # exactly `QA <pr> <head8> PASS`, one space each, nothing after (a first-word match is not a pass)
+        raise NotChecked("verdict.txt PASS line is not exactly 'QA %s %s PASS' (words after it, or other spacing)" % (pr, head[:8]))
+    if now is not None and (run_id < int(now) - MAX_AGE or run_id > int(now) + SKEW):      # now=None (the facts writer CLI, its old tests with fixed stamps): no freshness here; qa_submit, the only writer of a verdict, always passes it
+        raise NotChecked("verdict.txt is not from a run of the last %d hours (mtime %s, now %s): stale or in the future" % (MAX_AGE // 3600, run_id, int(now)))
     named = "test_honesty" in names
     code = 1 if (word == "QA_FAILED" and named) else 2 if word == "NOT_CHECKED" else 0      # a NOT_CHECKED run never lets test_honesty pass (qa_glue ignores a server "not checked" line, so this is what blocks QA_PASSED)
     try:
@@ -147,11 +157,11 @@ def _pr_head(row):
     return str(int(pr)), head
 
 
-def build_entry(ticket, row, body, runs, repo, merge_base, changed, base=None):
+def build_entry(ticket, row, body, runs, repo, merge_base, changed, base=None, now=None):
     pr, head = _pr_head(row)
     if not isinstance(body, str) or not body.strip():
         raise NotChecked("no ticket body")
-    lines, valid = lines_of(_folder(runs, pr, head), str(ticket), pr, head)
+    lines, valid = lines_of(_folder(runs, pr, head), str(ticket), pr, head, now)
     if base is None:
         try:
             base = merge_base(repo, head)

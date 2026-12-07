@@ -174,7 +174,8 @@ def run_kv(kvl, tickets, apply=False, runs=None, bodies=None, repo=None, state=N
 
 
 MAX_BODY = 65536
-CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+# every control but the newline (a ticket body is multi-line): C0 incl. CR and tab, DEL, C1 (\x80-\x9f, so NEL), line/paragraph separators, bidi marks and controls, zero-width characters, the BOM
+CONTROL = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]")
 
 
 def run_kv_runs(kvl, tickets, apply, runs, bodies, repo, state, now, merge_base, numstat, changed, gh_dir=None):
@@ -210,7 +211,11 @@ def run_kv_runs(kvl, tickets, apply, runs, bodies, repo, state, now, merge_base,
             body = bodies.get(t)
             if isinstance(body, str) and (len(body) > MAX_BODY or CONTROL.search(body)):
                 raise ValueError("the ticket body is over %d characters or has a control character" % MAX_BODY)
-            e = qa_facts_make.build_entry(t, rows[t], body, runs, repo, merge_base, changed)
+            e = qa_facts_make.build_entry(t, rows[t], body, runs, repo, merge_base, changed, now=int(time.time()) if now is None else now)
+            have = {x.get("check"): x.get("result") for x in e["order"]["lines"] if isinstance(x, dict)}
+            for chk, fname in (("test_honesty", "test_honesty.json"), ("ci", "ci_runs.json")):      # Hawkeye 05:05: a missing file or a skipped/unfinished CI is NOT CHECKED with a line, never a quiet no-move
+                if "fail" not in have.values() and have.get(chk) not in ("pass", "fail"):      # a run that already failed stays a QA_FAILED (a fail never passes anything)
+                    raise ValueError("the %s result is %s (%s missing, unreadable or without a finished run): nothing submitted" % (chk, have.get(chk, "missing"), fname))
             line, _word = qa_scope._ticket(t, e, int(time.time()) if now is None else now, merge_base, numstat)
             for s_ in qa_scope._steps(e):
                 s_["lines"].append(dict(line))

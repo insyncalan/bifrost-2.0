@@ -6,9 +6,11 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
+import time
 import unittest
 import weakref
 from unittest import mock
@@ -24,7 +26,7 @@ from bifrost import kv_ledger  # noqa: E402
 from tests import kvfake_merge as fk  # noqa: E402
 
 H, H2, BASE = "a" * 40, "b" * 40, "c" * 40
-STAMP = 1764720000
+STAMP = int(time.time()) - 100      # a run finished a moment ago: the freshness bound of qa_facts_make (24 h) is part of what is tested
 NOW = STAMP + 100
 BODY = ("## Scope in and out\n\nIn: tools/x.py, engine/tests/test_x.py\nOut: docs/y.md\n\n## Definition of done\n\n"
         "DoD-1 | AP1: the entry | engine/tests/test_x.py::Entry::test_a\n\n## Five items\n\nSize: S\nRisk: none\n")
@@ -350,6 +352,71 @@ class Verdict(Base):
         os.unlink(os.path.join(sd, "qa_submit.stop"))
         self.assertEqual(main("--apply"), 0)
         self.assertEqual(k.bucket.row("2231")["stage"], 4)
+
+
+class Strict(Base):
+    """Hawkeye 05:05: a body with CR or a Unicode line/bidi/zero-width control, a verdict line with words after PASS, a verdict.txt of 1970 or of the future, and a missing honesty or ci file
+    are all NOT CHECKED (exit 2, a NOT CHECKED line, no write, no move)"""
+
+    def one(self, bodies=None, **kw):
+        k = self.kv({"2231": row(2231, 77)})
+        code, lines = self.submit(k, ["2231"], {"2231": bodies if bodies is not None else BODY}, apply=True, state={"apply_done": []}, **kw)
+        return k, code, "\n".join(lines)
+
+    def kv(self, rows):
+        return fk.kvl(rows)
+
+    def assert_nc(self, k, code, text, why=None):
+        self.assertEqual(code, 2, text)
+        self.assertIn("NOT CHECKED: ticket 2231", text)
+        if why:
+            self.assertIn(why, text)
+        self.assertEqual((k.bucket.updates, k.bucket.row("2231")["stage"]), ([], 3))
+
+    def test_a_body_with_any_control_character_is_not_checked(self):
+        green(self.runs, 77)
+        bad = ["\r", "\r\n", "\x85", "\u2028", "\u2029", "\u202e", "\u202a", "\u2066", "\u2069", "\u200b", "\u200d", "\ufeff", "\x7f", "\x80", "\x9f", "\x00", "\x1b", "\t"]
+        for c in bad:
+            with self.subTest(c=repr(c)):
+                k, code, text = self.one(BODY + c)
+                self.assert_nc(k, code, text, "control character")
+        k, code, text = self.one(BODY.replace("\n", "\r\n"))         # a CRLF body
+        self.assert_nc(k, code, text, "control character")
+        k, code, text = self.one(BODY)                                 # the control: a body with plain newlines (the ticket body is multi-line) passes
+        self.assertEqual((code, k.bucket.row("2231")["stage"]), (0, 4), text)
+
+    def test_the_verdict_line_must_be_exactly_the_four_words(self):
+        for tail in (" NOT CHECKED", " x", " PASS", "PASS", " 1"):
+            with self.subTest(tail=repr(tail)):
+                make_run(self.runs, 77, H, "QA 77 %s PASS%s" % (H[:8], tail))
+                k, code, text = self.one()
+                self.assert_nc(k, code, text)
+        make_run(self.runs, 77, H, "QA 77 %s QA_FAILED test_honesty extra words" % H[:8])
+        k = self.kv({"2231": row(2231, 77)})
+        code, lines = self.submit(k, ["2231"], {"2231": BODY}, apply=True, state={"apply_done": []})
+        self.assertEqual(k.bucket.row("2231")["stage"], 2)            # a QA_FAILED line keeps its cause names and still fails closed
+
+    def test_a_stale_or_future_verdict_file_is_not_checked(self):
+        for mtime in (0, NOW - 86400 - 120, NOW + 3600):
+            with self.subTest(mtime=mtime):
+                d = green(self.runs, 77)
+                os.utime(os.path.join(d, "verdict.txt"), (mtime, mtime))
+                k, code, text = self.one()
+                self.assert_nc(k, code, text, "verdict.txt")
+        d = green(self.runs, 77)
+        os.utime(os.path.join(d, "verdict.txt"), (NOW - 86400 + 600, NOW - 86400 + 600))      # inside the 24 h bound: passes
+        k, code, text = self.one()
+        self.assertEqual((code, k.bucket.row("2231")["stage"]), (0, 4), text)
+
+    def test_a_missing_honesty_or_ci_file_or_a_skipped_ci_is_not_checked_with_a_line(self):
+        for name, kw in (("no honesty", {"honesty": None}), ("no ci", {"ci": None}), ("ci skipped", {"ci": [{"name": "engine", "status": "completed", "conclusion": "skipped"}]})):
+            with self.subTest(name):
+                shutil.rmtree(os.path.join(self.runs, "77-%s" % H[:8]), ignore_errors=True)
+                make_run(self.runs, 77, H, "QA 77 %s PASS" % H[:8], **kw)
+                k, code, text = self.one()
+                self.assertEqual(code, 2, text)
+                self.assertIn("NOT CHECKED", text)
+                self.assertEqual((k.bucket.updates, k.bucket.row("2231")["stage"]), ([], 3))
 
 
 if __name__ == "__main__":
