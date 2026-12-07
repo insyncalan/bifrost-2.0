@@ -1,5 +1,5 @@
 """Row 2196 (Bifrost 2.0 defect): a merged row-N PR leaves its KV row at stage 2 with pr null, so merge_tick finds nothing.
-tools/pr_link_merged.py reads a PR list (open and merged), links each MERGED PR to the row its head branch row-N names, through pr_set.kv_writer (the guard); dry by default; fail closed (rc 2, nothing written).
+tools/pr_link_merged.py reads a PR list (open and merged), links each MERGED PR to the row its TITLE names ('Row N' at the start; the branch is never read), through pr_set.kv_writer (the guard); dry by default; fail closed (rc 2, nothing written).
 Fixtures only: a fake KV bucket and fake PR lists; no network, no live KV. APs claimed: AP1 to AP6."""
 import contextlib
 import io
@@ -166,7 +166,7 @@ class Link(Base):
 
 
 def raw(n, branch_key="headRefName", ref="row-5", **extra):
-    d = {"number": n, "title": "x", "state": "MERGED", "merged_at": _iso(), branch_key: ref}
+    d = {"number": n, "title": "x", "state": "MERGED", "merged_at": _iso(), "base_ref": "main", branch_key: ref}
     d.update(extra)
     return d
 
@@ -351,7 +351,7 @@ class SecondRead(Base):
     def test_blank_head_ref_falls_back_to_headRefName(self):      # R2-3 (changed, WO-M51602 Q2): no fallback to any branch key; a blank head_ref does not matter, the title links
         for blank in ("", "  "):
             k = fk.kvl({"5": row()})
-            p = {"number": 1, "title": "x", "state": "MERGED", "merged_at": _iso(), "head": {"ref": blank}, "headRefName": "row-5"}
+            p = {"number": 1, "title": "x", "state": "MERGED", "merged_at": _iso(), "base_ref": "main", "head": {"ref": blank}, "headRefName": "row-5"}
             rc, out, err = self.run_tool(k, [p], apply=True)
             self.assertEqual((rc, k.bucket.updates), (0, []), (blank, err))
             rc, out, err = self.run_tool(k, [dict(p, title="Row 5 x")], apply=True)
@@ -566,6 +566,36 @@ class RealStateForm(Base):
             code = f.read().split('"""', 2)[2]
         for word in ("headRefName", "BRANCH_ROW", 'get("head")', 'p.get("branch")', "_ref("):
             self.assertNotIn(word, code, word)
+
+    def test_non_ascii_after_the_number_is_not_checked_end_to_end(self):      # 4 titles: Arabic-indic one, e-acute, superscript two, roman numeral one after 'Row 1': NOT CHECKED, not linked, nothing written under --apply
+        for tail in ("\u0661 x", "\u00e9", "\u00b2", "\u2160"):
+            title = "Row 1" + tail
+            k = fk.kvl({"1": row(row=1)})
+            rc, out, err = self.run_tool(k, [self.real(3, title)], apply=True)
+            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["pr"]), (0, [], None), (title, err))
+            self.assertIn("NOT CHECKED: PR 3: no Row N in the title or body, not linked", out, title)
+            self.assertNotIn("LINKED row 1 -> PR 3", out)
+
+    def test_ascii_ends_still_link_and_other_refusals_stay(self):      # 'Row 2122: x' and 'Row 1 x' link; 'Row 1.0' and 'Row 1 and 2' rc 2; 'Row 5x' and 'Rows 5' not linked rc 0
+        for title, want in (("Row 2122: x", "2122"), ("Row 1 x", "1"), ("Row 1", "1")):
+            k = fk.kvl({"2122": row(row=2122), "1": row(row=1)})
+            rc, out, err = self.run_tool(k, [self.real(3, title)], apply=True)
+            self.assertEqual((rc, k.bucket.row(want)["pr"]), (0, 3), (title, err))
+        for title in ("Row 1.0 x", "Row 1 and 2"):
+            k = fk.kvl({"1": row(row=1)})
+            rc, out, err = self.run_tool(k, [self.real(3, title)], apply=True)
+            self.assertEqual((rc, k.bucket.updates), (2, []), (title, err))
+        for title in ("Row 5x", "Rows 5"):
+            k = fk.kvl({"5": row(row=5)})
+            rc, out, err = self.run_tool(k, [self.real(3, title)], apply=True)
+            self.assertEqual((rc, k.bucket.updates), (0, []), (title, err))
+
+    def test_base_ref_not_main_is_not_linked(self):      # ruling WO-M51602 Q1: base_ref dev, missing and 'main2' are named not linked, nothing written
+        for extra in ({"base_ref": "dev"}, {"base_ref": "main2"}, {"base_ref": None}):
+            k = fk.kvl({"1": row(row=1)})
+            rc, out, err = self.run_tool(k, [self.real(3, "Row 1 x", **extra)], apply=True)
+            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["pr"]), (0, [], None), (extra, err))
+            self.assertTrue(any(l.startswith("NOT CHECKED: PR 3: base_ref") and l.endswith("not linked") for l in out), (extra, out))
 
 
 class FeedModuleAbsent(unittest.TestCase):

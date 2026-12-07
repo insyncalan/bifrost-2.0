@@ -4,7 +4,7 @@
     python3 tools/pr_link_merged.py --prs FILE [--apply]
 
 --prs FILE is the merged-PR feed of row 2210 (tools/pr_merged_feed.py): ONE json object {"written_at": int, "window_from": int, "prs": [...]}, read ONLY through the shared reader pr_merged_feed.read_list (imported, not copied). read_list refuses (NOT CHECKED rc 2, nothing written) a non-regular file or symlink, an unreadable file, a bare array, a missing or non-integer written_at / window_from, a written_at in the future or more than 2 hours old. "-" (stdin) is NOT CHECKED. Each entry is the Dum-E STATE form: {number, title, merged_at, merge_commit_sha, head_sha, base_ref (main), [body], [head_ref]}. The webhook keys (head.ref, head.sha, merge_commit, headRefName, branch) are not read. A merged PR whose merged_at is BEFORE window_from is not provable: `NOT CHECKED: PR n: row N not linked: merged before window_from`, rc 2; a missing or malformed merged_at is `merged_at not provable`, rc 2. A row named by one PR in the window and one before it is NOT CHECKED, nothing written. This tool never calls GitHub.
-ROW OF A MERGED PR (ruling WO-M51602, Q2): it comes from the TITLE, `Row N` at the START (after blanks, any case): 'Row 1626 part B2', 'Row 2122: x'. The entry body is used ONLY if the title has no Row N, and then only a `Row N` at the start of the body. The branch is NEVER the source: head_ref is display only and is never read for a row (a branch such as 1626b2-style or team-style names links nothing). N is ASCII digits, at most 18 (smallest reading: a leading zero, 'Row 05', or more than 18 digits is NOT CHECKED, not linked, rc 0; a mid-title 'Row 3' is not at the start and names nothing).
+ROW OF A MERGED PR (ruling WO-M51602, Q2): it comes from the TITLE, `Row N` at the START (after blanks, any case): 'Row 1626 part B2', 'Row 2122: x'. The entry body is used ONLY if the title has no Row N, and then only a `Row N` at the start of the body. The branch is NEVER the source: head_ref is display only and is never read for a row (a branch such as 1626b2-style or team-style names links nothing). After N comes only the end, ASCII whitespace or a colon: 'Row 1' + a non-ASCII digit, letter or sign (Arabic-indic one, e-acute, superscript two, roman one) names NO row (NOT CHECKED, not linked, rc 0), as do 'Row 5x' and 'Rows 5'. A merged PR whose base_ref is not exactly main is NOT CHECKED, not linked, rc 0. N is ASCII digits, at most 18 (smallest reading: a leading zero, 'Row 05', or more than 18 digits is NOT CHECKED, not linked, rc 0; a mid-title 'Row 3' is not at the start and names nothing).
 DECIDED: title Row N links row N (stage 2 to 4). Title without a start Row N and a body that starts with Row N links that row. NOT CHECKED (listed `NOT CHECKED: PR n: ... not linked`, rc 0, the rest still link): no Row N anywhere; N with a leading zero or over 18 digits. NOT CHECKED rc 2, NOTHING written in the run (lines on stderr naming the PR and both rows): title and body naming DIFFERENT rows; two different rows in the title ('Row 5 and Row 6', 'Row 5-6', 'Row 5 and 6', 'Row 5.5'); two merged PRs on one row (pr_link, the open-PR linker, lists that case `not linked` rc 0: this tool is stricter); a PR number on two rows; a row already linked to a different PR; the KV rows not read or not a dict; a PR list not read, not a list, or with an entry that is not a PR with a whole number; contradicting merged fields (state OPEN with merged_at, state MERGED with merged false or a blank merged_at).
 The first stdout line says how many PRs were read and how many are merged. An open or closed-unmerged PR is listed `PR n: not linked: not merged`. Dry by default: `WOULD LINK row N -> PR n` per link, nothing written. --apply writes each link with ONE pr_set.kv_writer write (the guard; the pr field only, no move). Dry and --apply list the same refusals (pinned row, PR number outside 1..99999999). Only rows at engine stage 2 to 4 are linked; a merged PR whose row is missing or at another stage is `NOT CHECKED: PR n: row N ...` and not linked (rc 0). A row already holding the same PR is `PR n: row N already linked (duplicate)` (a no-op, rc 0). Without tools/pr_merged_feed.py (ImportError) the tool says NOT CHECKED rc 2.
 rc 2 AFTER some writes: a planned link that pr_set refuses or whose write fails under --apply is `NOT CHECKED ... not linked` and rc 2; the other links still go ahead and stderr names the rows written in this run.
@@ -29,9 +29,9 @@ except ModuleNotFoundError as _e:      # row 2196 (c): tools/pr_merged_feed.py i
     FeedNotChecked, read_list, FEED_ABSENT = Exception, None, True
 import datetime  # noqa: E402
 
-ROW_START = re.compile(r"\s*row\s+([0-9]+)\b", re.I | re.A)      # 'Row N' at the START
+ROW_START = re.compile(r"\s*row\s+([0-9]+)(?=[\s:]|\Z)", re.I | re.A)      # 'Row N' at the START; the number is followed ONLY by the end, ASCII whitespace or a colon (no \\b: a non-ASCII digit or letter after it is not a boundary)
 TITLE_MORE = re.compile(r"\s*row\s+[0-9]+\s*(?:[-\u2013\u2014./,&+]\s*#?[0-9]|(?:and|or)\s+#?[0-9])", re.I | re.A)      # 'Row 5-6', 'Row 5 and 6', 'Row 5.5': a second row without the word Row
-ROW_ANY = re.compile(r"\brow\s+([0-9]+)\b", re.I | re.A)
+ROW_ANY = re.compile(r"(?<![0-9A-Za-z_])row\s+([0-9]+)", re.I | re.A)      # counts every 'Row N' in a title; no tail on purpose: it can only ADD a refusal (two rows)
 MAX_DIGITS = 18
 NAME = "pr-link-merged"
 STAGES = (2, 3, 4)
@@ -128,6 +128,8 @@ def row_of(p):
     """PURE. -> (kind, row, text): kind 'ok' (row = the row text), 'none' (no Row N), 'bad' (a Row N that is not a valid number), 'fatal' (two rows or title and body disagree). The row comes from the TITLE, else the body; never from a branch."""
     title, body = p.get("title"), p.get("body")
     tm = ROW_START.match(title) if isinstance(title, str) else None
+    if not tm and isinstance(title, str) and TITLE_MORE.match(title):      # 'Row 1.0', 'Row 5-6': a second number after the first is two rows even when the tail is not a plain end
+        return "fatal", None, "the title names two rows (%s)" % _c(title)
     bm = ROW_START.match(body) if isinstance(body, str) else None
     if tm:
         named = sorted(set(ROW_ANY.findall(title)), key=lambda s: (len(s), s))
@@ -161,6 +163,9 @@ def plan(rows, prs, window_from=None):
             continue
         if not ms:
             listed.append("PR %d: not linked: not merged" % n)
+            continue
+        if p.get("base_ref") != "main":      # ruling WO-M51602 Q1: a merged PR links only when its base_ref is exactly main
+            listed.append("NOT CHECKED: PR %d: base_ref is %s, not main, not linked" % (n, _c(repr(p.get("base_ref")))))
             continue
         kind, t, why = row_of(p)
         if kind == "fatal":
