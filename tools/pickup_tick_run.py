@@ -12,7 +12,7 @@ One run: (1) lock DIR/pickup-tick.lock (a held lock = one line, exit 0, nothing 
 (6) one run line:
     pickup-tick-run <ts Dubai> mode=<dry|live> tickets=<n> picked=<n> skipped=<n> exit=<code>
 tickets = len(rows) of the one json document pickup_path prints, picked = rows with action pick, skipped = rows with action skip; a count that cannot be read prints "-". (7) one json line in DIR/pickup-tick-runs.jsonl: {ts, mode dry|apply|stopped, rc, clean, tickets, picked, skipped}.
-clean = a dry run with exit 0 and no NOT CHECKED or REFUSED line (no gate reads it; shadow_report reads the .out run lines, not this log).
+clean = a dry run with exit 0 and a not_checked count of 0 (NOT CHECKED or REFUSED in any letter case, row 2189; no gate reads it; shadow_report reads the .out run lines, not this log). LIMIT: --apply needs no prior clean dry record (row 2132, no gate is built).
 Exit = pickup_path's exit (0 all passed, 1 a ticket failed or was skipped, 2 not checked); 2 for anything else.
 --print-cron only PRINTS two lines (a comment with the one-time mkdir and the every-5-minutes crontab line); it installs and writes nothing, and the line never carries --apply (a live run is typed into the crontab by a person).
 Files: lock, log, queue and the stop file are lstat-checked and opened with O_NONBLOCK|O_NOFOLLOW plus S_ISREG on the fd (a link, FIFO or folder is refused: NOT CHECKED, exit 2, with a run line); a run log that cannot be written is "NOT CHECKED: run log <path> not written", exit 2; the cron line starts with "timeout -k 10 600".
@@ -221,13 +221,18 @@ def log_line(a, entry):
         os.close(fd)
 
 
+def not_checked_count(text):
+    """row 2189: how many NOT CHECKED or REFUSED marks the output holds, in any letter case."""
+    return len(re.findall(r"not checked|refused", text, re.I))
+
+
 def finish(a, now, rc, text, c, out):
     """print the text, the run line, write the log line; a log that cannot be written is NOT CHECKED and exit 2, never silent."""
     mode = "apply" if a.apply else "dry"
     ts = now.strftime("%Y-%m-%d %H:%M")
     if text:
         out(text.rstrip("\n"))
-    clean = mode == "dry" and rc == 0 and not re.search(r"NOT CHECKED|REFUSED", text)
+    clean = mode == "dry" and rc == 0 and not_checked_count(text) == 0
     out("pickup-tick-run %s mode=%s tickets=%s picked=%s skipped=%s exit=%d" % (ts, "live" if a.apply else "dry", c[0], c[1], c[2], rc))
     if not log_line(a, {"ts": ts, "mode": mode, "rc": rc, "clean": clean, "tickets": c[0], "picked": c[1], "skipped": c[2]}):
         out("NOT CHECKED: run log %s not written" % os.path.join(a.state_dir, "pickup-tick-runs.jsonl"))
