@@ -8,6 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+sys.path.insert(0, HERE)
 from bifrost import entry_check, head_source as hs  # noqa: E402
 
 SHA = "ab12" * 10
@@ -133,6 +134,60 @@ class HeadSource(unittest.TestCase):
         self.assertEqual(out["rows"]["2082"]["sha"], SHA)
         self.assertEqual(out["exit"], 2)      # one row NOT CHECKED
         self.assertEqual(cli.run(["2082"], Fake({"row-2082": SHA}), REPO)["exit"], 0)
+
+
+class BuildResultsUsesHeadSource(unittest.TestCase):
+    """AP4: build_results gets the sha through as_head_reader and gives a result for a stage 2 row (no live KV, Dum-E or GitHub)."""
+    def setUp(self):
+        import test_g11_v1_n3a_build_results as n3a
+        self.n3a = n3a
+        self.b = n3a.Base("setUp")
+        self.b.setUp()
+        self.addCleanup(self.b.tearDown)
+
+    def go(self, head_reader=None, extra=()):
+        import build_results
+        rows = {"10": {"stage": 2, "stage_numbering": 2, "pr": None, "gh_state": {}}}
+        argv = ["--events", self.b.events_path, "--bodies", self.b.bodies_path, "--runs", self.b.runs] + list(extra)
+        lines = []
+        rc = build_results.main(argv, reader=lambda: (rows, []), clock=lambda: self.n3a.SINCE + 10, out=lines.append, head_reader=head_reader)
+        return rc, lines
+
+    def test_build_results_uses_the_head_source(self):
+        head = self.n3a.HEAD
+        r = Fake({"row-10": head})
+        rc, lines = self.go(hs.as_head_reader(r, REPO), self.b.write_args())
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(r.calls, [(REPO, "row-10")])
+        self.assertTrue(lines[-1].startswith("build_results tickets=1 entries=1 not_checked=0 "), lines)
+        self.assertEqual(self.b.made()["10"]["branch"], "row-10")
+        # no head from the source: that row is NOT CHECKED, no entry, no sha invented
+        rc2, lines2 = self.go(hs.as_head_reader(Fake(), REPO))
+        self.assertEqual(rc2, 2, lines2)
+        self.assertTrue(self.b.not_checked(lines2), lines2)
+        self.assertTrue(lines2[-1].startswith("build_results tickets=1 entries=0 not_checked=1 "), lines2)
+
+    def test_head_source_flag_wires_the_live_reader(self):
+        import build_results
+        seen = []
+        orig = build_results.live_head_reader
+        build_results.live_head_reader = lambda repo=None: (seen.append(1), hs.as_head_reader(Fake({"row-10": self.n3a.HEAD}), REPO))[1]
+        try:
+            rc, lines = self.go(None, ["--head-source"])
+        finally:
+            build_results.live_head_reader = orig
+        self.assertEqual(seen, [1])
+        self.assertEqual(rc, 0, lines)
+        self.assertTrue(lines[-1].startswith("build_results tickets=1 entries=1 not_checked=0 "), lines)
+        rc3, lines3 = self.go(None)       # no flag: default None, unchanged
+        self.assertEqual(rc3, 2, lines3)
+
+    def test_print_cron_carries_the_head_source_flag_only_when_asked(self):
+        import build_results
+        for flag, want in (([], False), (["--head-source"], True)):
+            lines = []
+            build_results.main(["--print-cron", "--state-dir", "/s"] + flag, out=lines.append)
+            self.assertEqual("--head-source" in lines[-1], want, lines)
 
 
 if __name__ == "__main__":

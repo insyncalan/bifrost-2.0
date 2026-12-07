@@ -15,6 +15,8 @@ Exit 0 = every entry made (or no ticket at stage 2), 2 = anything NOT CHECKED, a
 A row with a row-N branch and no pr (pr null, no head on the row) takes its head from the injected head_reader(ticket, row) (main(head_reader=...)); the KV row is never the source. The default is None: such a row is NOT CHECKED
 ("no pr or head on the row"); an unreadable head is NOT CHECKED "branch head not read: <why>". No live head source is wired here (NOT CHECKED); it is tracked in clark-plan #2143. Its results come from RUNS/row-<t>-<head8>/junit.xml (root ref row-<t>); no folder = every named test missing.
 If the row carries a branch field it must be row-<t>, else NOT CHECKED; a row with no branch field is read through the head_reader alone.
+--head-source (row 2143): the head_reader is the live head source (tools/head_source.py as_head_reader, Dum-E commit.get, read only); without the flag the default stays None. An injected head_reader wins over the flag.
+--print-cron --head-source puts the flag in the printed line.
 --write also makes the --runs folder when absent.
 LIMIT: not run against the live KV, GitHub, Dum-E or the tower crontab (NOT CHECKED)."""
 import argparse
@@ -226,6 +228,14 @@ def write_atomic(path, obj):
             except OSError:
                 pass
 
+def live_head_reader(repo=None):
+    """row 2143: the live head_reader for --head-source = head_source.as_head_reader over the tower's Dum-E (read op commit.get only). Without dume_cli.py every head is None = NOT CHECKED."""
+    import head_source as cli
+    from bifrost import head_source as hs
+    repo = repo or cli.DEFAULT_REPO
+    return hs.as_head_reader(cli.live_reader(), repo)
+
+
 def cron_lines(a):
     state = a.state_dir
     logs = a.logs_dir or os.path.join(state, "logs")
@@ -233,6 +243,8 @@ def cron_lines(a):
     q = shlex.quote
     j = lambda n: q(os.path.join(state, n))      # noqa: E731
     cmd = "%s %s --events %s --bodies %s --runs %s --history %s --out %s" % (q(a.python), q(tool), j("sweep-events.json"), j("bodies.json"), q(a.runs or DEFAULT_RUNS), j("build-history.json"), j("build-results.json"))
+    if getattr(a, "head_source", False):
+        cmd += " --head-source"
     return ["# once, by hand, before installing the line below: mkdir -p %s" % q(logs),
             "2-57/5 * * * * flock -n %s timeout -k 10 120 %s >> %s 2>&1" % (j("build-results.cron.lock"), cmd, q(os.path.join(logs, "build-results.out")))]
 
@@ -254,6 +266,7 @@ def _main(argv, reader, clock, out, head_reader=None):
         ap.add_argument("--" + f)
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--print-cron", action="store_true")
+    ap.add_argument("--head-source", action="store_true")
     try:
         a = ap.parse_args(argv)
         if a.print_cron:
@@ -270,6 +283,8 @@ def _main(argv, reader, clock, out, head_reader=None):
         for ln in cron_lines(a):
             out(ln)
         return 0
+    if a.head_source and head_reader is None:
+        head_reader = live_head_reader()
     runs = a.runs or DEFAULT_RUNS
     bad = [p for p in (a.out, a.history) if p and refused(p)]
     for p in bad:
