@@ -31,6 +31,9 @@ sys.exit(rc)
 STUB_TICK = '''import json, os, sys
 a = sys.argv[1:]
 sd = a[a.index("--state-dir") + 1]
+if os.environ.get("STUB_TICK_SLEEP"):
+    import time
+    time.sleep(float(os.environ["STUB_TICK_SLEEP"]))
 rec = {"argv": a, "quote": a[a.index("--quote") + 1], "claims": open(a[a.index("--claims") + 1]).read() if os.path.exists(a[a.index("--claims") + 1]) else None}
 with open(os.path.join(sd, "tick-ran.json"), "w") as fh:
     json.dump(rec, fh)
@@ -212,14 +215,16 @@ class Defect2159(Sandbox):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertFalse(os.path.lexists(os.path.join(inputs, "claims.json")))
 
-    @unittest.skipIf(os.geteuid() == 0, "root ignores directory permissions")
     def test_a_failed_delete_is_not_checked_and_no_tick_runs(self):
         inputs = os.path.join(self.st, "pickup-inputs")
         os.makedirs(inputs)
         open(os.path.join(inputs, "claims.json"), "w").write("{}")
-        os.chmod(inputs, 0o500)
-        self.addCleanup(os.chmod, inputs, 0o700)
-        r = self.run_script(STUB_BUILDER_RC="2", STUB_BUILDER_NOFILES="1")
+        shim = os.path.join(self.d, "shim")
+        os.makedirs(shim)
+        with open(os.path.join(shim, "find"), "w") as fh:
+            fh.write("#!/bin/sh\nexit 1\n")
+        os.chmod(os.path.join(shim, "find"), 0o755)
+        r = self.run_script(STUB_BUILDER_RC="2", STUB_BUILDER_NOFILES="1", PATH=shim + os.pathsep + os.environ["PATH"])
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("NOT CHECKED", r.stdout)
         self.assertFalse(self.tick_ran())
@@ -229,6 +234,18 @@ class Defect2159(Sandbox):
         self.assertEqual(r.returncode, 124, r.stdout + r.stderr)
         self.assertIn("NOT CHECKED", r.stdout)
         self.assertFalse(self.tick_ran())
+
+    def test_a_stale_claims_folder_is_removed_not_read_as_fresh(self):
+        inputs = os.path.join(self.st, "pickup-inputs")
+        os.makedirs(os.path.join(inputs, "claims.json"))
+        r = self.run_script(STUB_BUILDER_RC="2", STUB_BUILDER_NOFILES="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(inputs, "claims.json")))
+
+    def test_a_hung_tick_times_out_with_a_not_checked_line(self):
+        r = self.run_script(STUB_TICK_SLEEP="30", PICKUP_TIMEOUT="1")
+        self.assertEqual(r.returncode, 124, r.stdout + r.stderr)
+        self.assertIn("NOT CHECKED", r.stdout)
 
 if __name__ == "__main__":
     unittest.main()
