@@ -59,7 +59,8 @@ class Defect2213(base.Base):
         for name, text in (("deep list", "[" * 100000), ("deep object", '{"7":' + '{"a":' * 100000)):
             out, rc = cli.run(k, [self.file(text, "d-aaaaaaaa.json")], apply=False)
             self.assertEqual(rc, 2, (name, out))
-            self.assertEqual(out, ["d-aaaaaaaa.json: NOT CHECKED: facts file: RecursionError"], name)
+            self.assertEqual(len(out), 1, (name, out))      # the error name depends on the python version (RecursionError or JSONDecodeError): any one named error is a NOT CHECKED line
+            self.assertRegex(out[0], r"^d-aaaaaaaa\.json: NOT CHECKED: facts file: [A-Za-z]+Error$", (name, out))
 
     def test_a_mixed_folder_handles_existing_rows_and_skips_the_rest(self):
         for apply in (False, True):
