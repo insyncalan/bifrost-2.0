@@ -196,6 +196,19 @@ def not_left_out_of_a_cut(data):
     return (not v) if isinstance(v, bool) else None
 
 
+def branch_data(refs, ticket, pr=None, pr_conflict=False):
+    """Row 2129: -> {"branch_exists": True, "branch": "row-<ticket>"} read from `refs`, the stored Dum-E copy of the repo refs (PROPOSED shape: a dict whose keys are branch names; read once by the caller), or None = not read = NOT CHECKED. It never returns False: an absent branch is NOT CHECKED, never fail (ticket AP3, PM ruling Q2).
+    None when: the copy is not a dict, or is empty (an empty copy is not a read); the ticket is not a plain ASCII number; the key row-<ticket> is absent (the key must match exactly: git branch names are case-sensitive, "Row-1" or "row-1 " is not row-1); the key is present with a null, empty, blank or non-text sha; `pr_conflict` is True (the row names its PR twice with two numbers, or with a malformed value: the row is contradictory, not read). Present with a valid sha string = True. `pr` is the row's PR number, kept for the caller's line, it does not change the result. Pure: no file, no gh."""
+    if not isinstance(refs, dict) or not refs or pr_conflict:
+        return None
+    if not (isinstance(ticket, str) and ticket.isascii() and ticket.isdigit()):
+        return None      # not a plain number: no branch name is built from it
+    name = "row-%s" % ticket
+    if name in refs and isinstance(refs[name], str) and refs[name].strip():
+        return {"branch_exists": True, "branch": name}
+    return None      # absent, or no usable sha under the key: NOT CHECKED, never False
+
+
 def donecheck_data(ticket, comments):
     """PURE (row 2134). -> {"verdict": "pass" | "fail" | None} for the sweep's gather donecheck, or None when there is no stored copy of the comments of `ticket` (NOT CHECKED).
     `comments` = {ticket: [comment body, oldest first]}, a copy the caller read once; no gh call is made here. A done-check line is a line that starts with APPROVE-DONECHECK or NOT-COMPLETE-DONECHECK and has the bare ticket id as the FIRST token after the verb (not part of a longer word, number, decimal or id-with-dash; '#id' is not the bare form). The NEWEST such line for the ticket wins (the last comment, then the last line of it): APPROVE = "pass", NOT-COMPLETE = "fail". No such line (another ticket's id, a sha-first line) = verdict None."""
