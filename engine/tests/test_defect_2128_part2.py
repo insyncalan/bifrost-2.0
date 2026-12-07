@@ -58,6 +58,17 @@ class Part2(n3a.Base):
         rd = live.live_reader(wo=self.dir)      # no dume_cli.py there
         self.assertIsNone(build_results.live_head_reader(source=rd)("10", {}))
 
+    def test_cli_branch_builds_the_live_reader_from_head_source_and_repo(self):
+        from unittest import mock
+        calls = []
+        rd = fake_dume({"row-10": HEAD}, calls)
+        argv = ["--events", self.events_path, "--bodies", self.bodies_path, "--runs", self.runs] + self.write_args() + ["--head-source", "--repo", "x/y"]
+        lines = []
+        with mock.patch.object(live, "live_reader", return_value=rd):
+            rc = build_results.main(argv, reader=lambda: ({"10": branch_row()}, []), clock=lambda: SINCE + 10, out=lines.append)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(calls, [("x/y", "row-10")])
+
     def test_print_cron_carries_head_source_only_when_asked(self):
         base = ["--print-cron", "--state-dir", "/s"]
         a, b = [], []
