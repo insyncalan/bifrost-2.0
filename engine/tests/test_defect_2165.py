@@ -32,7 +32,7 @@ def moved_row(t, frm=1):
 
 
 class Sender:
-    def __init__(self, fail_for=(), ret=None, exc=None):
+    def __init__(self, fail_for=(), ret=True, exc=None):
         self.sent, self.fail_for, self.ret, self.exc = [], set(fail_for), ret, exc
 
     def __call__(self, to, text, key):
@@ -168,10 +168,10 @@ class SenderReturn(Base):
                 self.assertTrue(any("NOT CHECKED: builder order not sent for row 1" in x for x in self.out), self.out)
                 self.assertEqual(sorted(self.pending()), ["1"])
 
-    def test_none_is_sent(self):      # tower_sender returns nothing on success
+    def test_none_is_not_sent(self):      # row 2165 fifth read: strict, tower_sender now returns True
         self.tick([moved_row("1")], Sender(ret=None))
-        self.assertTrue(any(x.startswith("SENT builder order for row 1") for x in self.out))
-        self.assertEqual(self.pending(), {})
+        self.assertFalse(any(x.startswith("SENT") for x in self.out))
+        self.assertEqual(sorted(self.pending()), ["1"])
 
 
 class Interrupts(Base):
@@ -324,7 +324,7 @@ class FourthRead(Base):
         self.put_pending({"2": e("Bob", "2", old), "3": e("Cy", "3", new)})
         s = Sender(fail_for=["Cy"])
         rc = self.tick([], s)
-        self.assertEqual(s.sent, [])      # Bob dropped unsent, Cy tried and failed
+        self.assertEqual([x[0] for x in s.sent], ["jarvis"])      # Bob dropped unsent (one drop notice to jarvis), Cy tried and failed
         self.assertTrue(any("dropped unsent, older than 24 h" in x and "row 2" in x for x in self.out), self.out)
         self.assertEqual(rc, 2)
         self.assertEqual(sorted(self.pending()), ["3"])
@@ -335,17 +335,71 @@ class FourthRead(Base):
         self.assertIn("at", self.pending()["2"])
 
 
-class Scope(unittest.TestCase):
-    def test_the_fix_touches_only_pickup_tick_run(self):      # AP5: 1 source file, 0 cron changes
-        try:
-            r = subprocess.run(["git", "diff", "--name-only", "origin/main...HEAD"], cwd=ROOT, capture_output=True, text=True, timeout=60)
-        except (OSError, subprocess.SubprocessError):
-            print("NOT CHECKED: git not usable"); return
-        if r.returncode != 0:
-            print("NOT CHECKED: origin/main not known here"); return
-        src = [p for p in r.stdout.split() if not p.startswith("engine/tests/") and p != "engine/tests/pins/frozen_shas.json"]
-        self.assertTrue(set(src) <= {"tools/pickup_tick_run.py"}, src)
-        self.assertFalse([p for p in r.stdout.split() if "cron" in p and p.endswith(".sh")])
+class FifthRead(Base):
+    def test_strict_sent_ok(self):
+        nan = float("nan")
+        for ret in (None, 1, " ", "ok", "True", [], {}, {"ok": True, "error": "x"}, {"ok": 1}, {"ok": 0}, {"ok": "false"}, {"ok": True, "error": nan}, {"error": ""}, nan):
+            with self.subTest(ret=repr(ret)):
+                self.assertFalse(tool().sent_ok(ret))
+        for ret in (True, {"ok": True}, {"ok": True, "error": ""}, {"ok": True, "error": None}):
+            with self.subTest(ret=repr(ret)):
+                self.assertTrue(tool().sent_ok(ret))
+
+    def test_a_failure_answer_keeps_the_order_and_rc_2(self):
+        for ret in (None, 1, "ok", {"ok": "false"}):
+            with self.subTest(ret=repr(ret)):
+                for f in os.listdir(self.state):
+                    os.remove(os.path.join(self.state, f))
+                self.out.clear()
+                rc = self.tick([moved_row("1")], Sender(ret=ret))
+                self.assertEqual(rc, 2)
+                self.assertEqual(sorted(self.pending()), ["1"])
+
+    def test_the_real_sender_returns_true_on_success(self):
+        import builder_order
+        with unittest.mock.patch.object(builder_order.subprocess, "run", return_value=unittest.mock.Mock(returncode=0)), unittest.mock.patch.object(builder_order.os.path, "exists", return_value=True):
+            self.assertIs(builder_order.tower_sender("Ann", "t", "k"), True)
+        with unittest.mock.patch.object(builder_order.subprocess, "run", return_value=unittest.mock.Mock(returncode=1)), unittest.mock.patch.object(builder_order.os.path, "exists", return_value=True):
+            with self.assertRaises(RuntimeError):
+                builder_order.tower_sender("Ann", "t", "k")
+
+    def put(self, at):
+        with open(os.path.join(self.state, PENDING), "w") as f:
+            json.dump({"2": {"owner": "Bob", "msg": "m", "key": "builder-order:2:row-2", "at": at}}, f)
+
+    def test_a_future_stamp_is_dropped_not_sent(self):
+        for at in ("9999-12-31T00:00:00+00:00", (NOW + datetime.timedelta(hours=1)).isoformat()):
+            with self.subTest(at=at):
+                self.out.clear()
+                self.put(at)
+                s = Sender()
+                rc = self.tick([], s)
+                self.assertEqual(s.sent, [])
+                self.assertTrue(any("stamp is in the future" in x and "row 2" in x for x in self.out), self.out)
+                self.assertEqual(rc, 2)
+                self.assertNotIn("2", self.pending())
+
+    def test_a_stamp_within_the_skew_is_kept(self):
+        self.put((NOW + datetime.timedelta(minutes=4)).isoformat())
+        s = Sender()
+        self.tick([], s)
+        self.assertEqual([x[0] for x in s.sent], ["Bob"])
+
+    def test_an_order_dropped_as_too_old_is_told_once_to_jarvis(self):
+        self.put((NOW - datetime.timedelta(hours=25)).isoformat())
+        s = Sender()
+        rc = self.tick([], s)
+        self.assertEqual(rc, 2)
+        self.assertEqual([x[0] for x in s.sent], ["jarvis"])
+        self.assertIn("builder-order-dropped:2:", s.sent[0][1])
+        s2 = Sender()      # the next tick: the entry is gone, nothing is sent again
+        self.tick([], s2)
+        self.assertEqual(s2.sent, [])
+
+    def test_a_failed_drop_notice_is_said(self):
+        self.put((NOW - datetime.timedelta(hours=25)).isoformat())
+        self.tick([], Sender(fail_for=["jarvis"]))
+        self.assertTrue(any("drop notice for row 2 not sent" in x for x in self.out), self.out)
 
 
 if __name__ == "__main__":

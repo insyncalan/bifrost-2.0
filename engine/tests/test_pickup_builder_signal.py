@@ -34,6 +34,7 @@ class Sender:
         if to in self.fail_for:
             raise RuntimeError("send returned 1")
         self.sent.append((to, text, key))
+        return True      # row 2165 fifth read: only an exact True is a send
 
 
 class Base(unittest.TestCase):

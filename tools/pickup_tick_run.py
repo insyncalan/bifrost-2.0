@@ -17,7 +17,7 @@ Exit = pickup_path's exit (0 all passed, 1 a ticket failed or was skipped, 2 not
 --print-cron only PRINTS two lines (a comment with the one-time mkdir and the every-5-minutes crontab line); it installs and writes nothing, and the line never carries --apply (a live run is typed into the crontab by a person).
 Files: lock, log, queue and the stop file are lstat-checked and opened with O_NONBLOCK|O_NOFOLLOW plus S_ISREG on the fd (a link, FIFO or folder is refused: NOT CHECKED, exit 2, with a run line); a run log that cannot be written is "NOT CHECKED: run log <path> not written", exit 2; the cron line starts with "timeout -k 10 600".
 (8) with --plan FILE (a json {entries, shortfall} pickup plan, made by another row): after the run line, ONE digest_send.send_digest call with that plan and --digest-deadline; dry unless --apply (0 sends, the messages are printed); with --apply a sender and con are handed in by the caller or by --sender MODULE:FUNC and --outbox FILE (read only with --apply and --plan; the module is imported only then; none: NOT CHECKED; the repo ships no sender). A plan that cannot be read, or a call that fails: "NOT CHECKED: digest not sent (<reason>)", nothing sent; the exit and the log line are the pickup run's. No --plan: no digest, no new line.
-(9) row 2123, the builder signal (needs the --claims input; without it nothing is done or printed): after the run line, ONE order to the claim owner of each row that the run moved to Build (a row with action pick and a `moved` that has applied true and to 2, written and read back; a noop or a failed move sends nothing). The owner is the one lead in the --claims file; no owner, or more than one, sends nothing and prints "NOT SENT: row N has no claim owner ...". The text is the one Jarvis approved on clark-plan #2123 (tools/builder_order.py order_text): "Jarvis (pickup): row <N> '<title>' is yours at stage 2 Build. Branch <branch> in <repo> exists at <sha8>. Ticket: <ticket link>. Build now: commit on the branch, open the PR 'Row <N>: ...' citing the row and Built by: <owner>, run ci_scan first, then tell Jarvis the PR number." Dry (no --apply): nothing is sent and one line "WOULD SEND to <owner>: <text>" is printed per row with action pick. With --apply the sender is handed in by the caller, else builder_order:tower_sender (or --order-sender MODULE:FUNC). A failed send is one "NOT CHECKED: builder order not sent for row N (<reason>)" line and the tick ends exit 2 (row 2165, fourth read; the next row is still tried). A pending order older than 24 h is dropped unsent with a NOT CHECKED line (exit 2); orders that neither the pending file nor the send kept are named in a "builder orders LOST" line (exit 2). Delivery is at-least-once (see signal_builders). Row 2165: the order is kept in DIR/pickup-tick-pending-orders.json and re-sent at the next live tick until it is sent or the row leaves stage 2; a sender return of False, "ERROR...", a dict with error or ok false is a failed send (None is a send: RULING NEEDED, Jarvis's brief said "not sent"); SystemExit and KeyboardInterrupt propagate. --titles FILE is an optional json {ticket: title} (not passed to pickup_path); a row without a title there reads "(no title in the inputs)".
+(9) row 2123, the builder signal (needs the --claims input; without it nothing is done or printed): after the run line, ONE order to the claim owner of each row that the run moved to Build (a row with action pick and a `moved` that has applied true and to 2, written and read back; a noop or a failed move sends nothing). The owner is the one lead in the --claims file; no owner, or more than one, sends nothing and prints "NOT SENT: row N has no claim owner ...". The text is the one Jarvis approved on clark-plan #2123 (tools/builder_order.py order_text): "Jarvis (pickup): row <N> '<title>' is yours at stage 2 Build. Branch <branch> in <repo> exists at <sha8>. Ticket: <ticket link>. Build now: commit on the branch, open the PR 'Row <N>: ...' citing the row and Built by: <owner>, run ci_scan first, then tell Jarvis the PR number." Dry (no --apply): nothing is sent and one line "WOULD SEND to <owner>: <text>" is printed per row with action pick. With --apply the sender is handed in by the caller, else builder_order:tower_sender (or --order-sender MODULE:FUNC). A failed send is one "NOT CHECKED: builder order not sent for row N (<reason>)" line and the tick ends exit 2 (row 2165, fourth read; the next row is still tried). A pending order older than 24 h is dropped unsent with a NOT CHECKED line (exit 2); orders that neither the pending file nor the send kept are named in a "builder orders LOST" line (exit 2). Delivery is at-least-once (see signal_builders). Row 2165: the order is kept in DIR/pickup-tick-pending-orders.json and re-sent at the next live tick until it is sent or the row leaves stage 2; only an exact True, or a dict with ok exactly True and no non-empty error, is a send (fifth read; None, 1, text, NaN, {} are failures; tower_sender returns True); a pending stamp more than 5 min in the future is dropped with a NOT CHECKED line; an order dropped as older than 24 h is told once to jarvis ("SENT drop notice" or a NOT CHECKED line); SystemExit and KeyboardInterrupt propagate. --titles FILE is an optional json {ticket: title} (not passed to pickup_path); a row without a title there reads "(no title in the inputs)".
 LIMIT: not run against the live KV (NOT CHECKED here); the tower python, crontab and timezone are NOT CHECKED; the tower send call of the builder order (tools/builder_order.py) is NOT CHECKED against the live tower."""
 import argparse
 import datetime
@@ -368,16 +368,18 @@ def read_map(path):
 
 
 PENDING_MAX_AGE = datetime.timedelta(hours=24)      # row 2165 (fourth read): a pending order older than this is dropped with a NOT CHECKED line (24 h = 288 ticks at 5 min)
+FUTURE_SKEW = datetime.timedelta(minutes=5)      # row 2165 (fifth read): a pending stamp further ahead than this is bad (never aged out otherwise)
+ESCALATE_TO = "jarvis"
 PENDING = "pickup-tick-pending-orders.json"      # row 2165: in the state dir, {ticket: {owner, msg, key}} of the orders that were not sent
 
 
 def sent_ok(ret):
-    """a sender signals failure by raising, by returning False (or another falsy value except None) by returning text that starts with ERROR or a dict with a truthy error or ok False; None (tower_sender returns nothing) is a send."""
-    if ret is None:
+    """row 2165 (fifth read): strict. SENT only when the sender answers exactly True, or a dict whose "ok" is exactly True and that has no non-empty "error". Everything else (None, 1, text, NaN, {}, {"ok": 1} ...) is a failure; a sender signals failure by raising or by any other answer. The real sender (builder_order.tower_sender) returns True after a zero exit of wo.py send and raises otherwise."""
+    if ret is True:
         return True
-    if isinstance(ret, dict) and (ret.get("error") or ret.get("ok") is False):      # row 2165 (third read): a failure dict is not a send
-        return False
-    return bool(ret) and not (isinstance(ret, str) and ret.lstrip().upper().startswith("ERROR"))
+    if isinstance(ret, dict):
+        return ret.get("ok") is True and not ret.get("error")
+    return False
 
 
 def read_pending(a, out=None):
@@ -481,6 +483,7 @@ def signal_builders(a, text, out, notify, now=None):
         queue.append(t)
     if not live:
         return False
+    escalate = []      # (row, owner, key, since) of the orders dropped as too old: ONE message each to ESCALATE_TO, sent once because the entry is gone after this tick
     for t in sorted(pend):      # the age bound: an entry with no readable stamp is stamped now, an entry past the bound is dropped and said
         at = None
         try:
@@ -489,8 +492,13 @@ def signal_builders(a, text, out, notify, now=None):
             pass
         if at is None or at.tzinfo is None:
             pend[t]["at"] = stamp
+        elif t not in queue and at - now_dt > FUTURE_SKEW:      # a stamp in the future would never age out: dropped, said, not re-sent
+            out("NOT CHECKED: pending builder order for row %s to %s dropped unsent, its stamp is in the future (%s)" % (t, pend[t]["owner"], pend[t]["at"]))
+            del pend[t]
+            failed = True
         elif t not in queue and now_dt - at > PENDING_MAX_AGE:
             out("NOT CHECKED: pending builder order for row %s to %s dropped unsent, older than %d h (since %s)" % (t, pend[t]["owner"], PENDING_MAX_AGE.total_seconds() // 3600, pend[t]["at"]))
+            escalate.append((t, pend[t]["owner"], pend[t]["key"], pend[t]["at"]))
             del pend[t]
             failed = True
     order = queue + [t for t in sorted(pend) if t not in queue]      # this run's orders, then the older pending ones
@@ -499,6 +507,16 @@ def signal_builders(a, text, out, notify, now=None):
         if not write_pending(a, pend):
             first_ok = False
             out("NOT CHECKED: pending builder orders not written to %s" % os.path.join(a.state_dir, PENDING))
+        for t, o, k, since in escalate:
+            try:
+                if notify is None:
+                    notify = load_sender(a.order_sender or DEFAULT_ORDER_SENDER)
+                msg = "Pickup tick: builder order for row %s to %s was never sent in 24 h and is dropped (pending since %s). Please look." % (t, o, since)
+                if not sent_ok(notify(ESCALATE_TO, msg, "builder-order-dropped:%s:%s" % (t, k))):
+                    raise RuntimeError("sender returned a failure")
+                out("SENT drop notice for row %s to %s" % (t, ESCALATE_TO))
+            except Exception as ex:      # noqa: BLE001  (the entry is already gone: a failed notice is said, it cannot be retried)
+                out("NOT CHECKED: drop notice for row %s not sent (%s); the order is dropped and not re-sent" % (t, ex if isinstance(ex, ValueError) else type(ex).__name__))
         for t in order:
             e = pend.get(t)
             if e is None:
