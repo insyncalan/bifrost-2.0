@@ -3,9 +3,11 @@ tools/pr_link_merged.py reads a PR list (open and merged), links each MERGED PR 
 Fixtures only: a fake KV bucket and fake PR lists; no network, no live KV. APs claimed: AP1 to AP6."""
 import contextlib
 import io
+import json
 import os
 import re
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -30,12 +32,21 @@ def pr(n, ref=None, title="x", state="MERGED"):
     return {"number": n, "title": title, "state": state, "head": {"ref": ref or "main"}}
 
 
+def feed(prs, **k):
+    """the #1032 feed object around a PR list; anything that is not a list passes through unchanged"""
+    return dict({"written_at": 1, "window_from": 0, "prs": prs}, **k) if isinstance(prs, list) else prs
+
+
+def fresh_doc(prs, **k):
+    return feed(prs, **dict({"written_at": int(time.time()) - 60, "window_from": int(time.time()) - 14 * 86400}, **k))
+
+
 class Base(unittest.TestCase):
     def run_tool(self, kvl, prs, apply=False):
         out, err = io.StringIO(), io.StringIO()
         argv = ["--prs", "/nonexistent/prs.json"] + (["--apply"] if apply else [])
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = tool().main(argv, kvl=kvl, prs=prs)
+            rc = tool().main(argv, kvl=kvl, prs=feed(prs))
         return rc, out.getvalue().splitlines(), err.getvalue()
 
 
@@ -171,23 +182,18 @@ class Findings(Base):
         rc, out, err = self.run_tool(k, [pr(1, "row-5", state="OPEN")])
         self.assertTrue(any("read 1 PRs" in l and "0 merged" in l for l in out), out)
 
-    def test_len_equals_gh_default_limit_is_flagged(self):      # G3: fail closed, rc 2, nothing written
-        for n in (30, 100):
+    def test_len_equals_gh_default_limit_is_flagged(self):      # G3 (body changed, row 2196 rework): the feed is complete by its writer, so 30 and 100 entries link; the old truncation refusal is gone
+        for n in (30, 100, 31):
             k = fk.kvl({"5": row()})
             prs = [pr(1, "row-5")] + [pr(1000 + i, "main", state="OPEN") for i in range(n - 1)]
             rc, out, err = self.run_tool(k, prs, apply=True)
-            self.assertEqual((rc, k.bucket.updates), (2, []), n)
-            self.assertIn("NOT CHECKED", err)
-            self.assertIn("truncated", err)
-        k = fk.kvl({"5": row()})
-        rc, out, err = self.run_tool(k, [pr(1, "row-5")] + [pr(1000 + i, "main", state="OPEN") for i in range(30)], apply=True)      # 31 is not a limit
-        self.assertEqual(rc, 0, err)
+            self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 1), (n, err))
 
-    def test_wrapper_object_says_not_a_list(self):      # G4
+    def test_wrapper_object_says_not_a_list(self):      # G4 (body changed): an object without the feed keys is not the feed; a bare list is the old shape
         k = fk.kvl({"5": row()})
         rc, out, err = self.run_tool(k, {"prs": []}, apply=True)
         self.assertEqual(rc, 2)
-        self.assertIn("not a list", err)
+        self.assertIn("integer written_at", err)
         rc, out, err = self.run_tool(k, [dict(pr(1, "row-5"), number="1")], apply=True)
         self.assertEqual((rc, k.bucket.updates), (2, []))
 
@@ -335,17 +341,90 @@ class SecondRead(Base):
             self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 1), (blank, err))
 
     def test_prs_from_a_real_file_links(self):      # R1-4: read_prs on a good file, not only a bad one
-        import json
         import tempfile
         k = fk.kvl({"5": row()})
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "p.json")
             with open(path, "w") as f:
-                json.dump([pr(3, "row-5")], f)
+                json.dump(fresh_doc([pr(3, "row-5")]), f)
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 rc = tool().main(["--prs", path, "--apply"], kvl=k)
         self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 3), err.getvalue())
+
+
+class FeedShape(Base):
+    """Row 2196 rework: the list comes from the #1032 feed through the shared read_list (red-first: each of these failed on the old reader)."""
+
+    def go(self, content, apply=True, link=False, now_shift=0):
+        import tempfile
+        k = fk.kvl({"5": row()})
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "p.json")
+            if link:
+                real = os.path.join(d, "real.json")
+                with open(real, "w") as f:
+                    json.dump(content, f)
+                os.symlink(real, path)
+            else:
+                with open(path, "w") as f:
+                    json.dump(content, f)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = tool().main(["--prs", path] + (["--apply"] if apply else []), kvl=k)
+        return rc, out.getvalue(), err.getvalue(), k
+
+    def test_good_fresh_feed_links(self):
+        rc, out, err, k = self.go(fresh_doc([pr(3, "row-5")]))
+        self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 3), err)
+        self.assertIn("window_from", out)
+
+    def test_stale_feed_is_not_checked(self):
+        rc, out, err, k = self.go(fresh_doc([pr(3, "row-5")], written_at=int(time.time()) - 7300))
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertIn("NOT CHECKED", err)
+        self.assertIn("old", err)
+
+    def test_future_written_at_is_not_checked(self):
+        rc, out, err, k = self.go(fresh_doc([pr(3, "row-5")], written_at=int(time.time()) + 3600))
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertIn("future", err)
+
+    def test_bare_array_is_not_checked(self):
+        rc, out, err, k = self.go([pr(3, "row-5")])
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertIn("NOT CHECKED", err)
+
+    def test_missing_window_from_is_not_checked(self):
+        d = fresh_doc([pr(3, "row-5")])
+        del d["window_from"]
+        rc, out, err, k = self.go(d)
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertIn("window_from", err)
+
+    def test_symlink_path_is_not_checked(self):
+        rc, out, err, k = self.go(fresh_doc([pr(3, "row-5")]), link=True)
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertIn("not a regular file", err)
+
+    def test_pr_merged_before_window_from_is_not_linked(self):
+        now = int(time.time())
+        old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 20 * 86400))
+        d = fresh_doc([dict(pr(3, "row-5"), merged_at=old)])
+        rc, out, err, k = self.go(d)
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertIn("window_from", out)      # the refusal line is listed on stdout, rc 2
+        self.assertIn("PR 3", out)
+        ok = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 3600))
+        rc, out, err, k = self.go(fresh_doc([dict(pr(3, "row-5"), merged_at=ok)]))
+        self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 3), err)
+
+    def test_stdin_is_not_checked(self):
+        k = fk.kvl({"5": row()})
+        e = io.StringIO()
+        with contextlib.redirect_stderr(e):
+            rc = tool().main(["--prs", "-"], kvl=k)
+        self.assertEqual(rc, 2)
 
 
 if __name__ == "__main__":
