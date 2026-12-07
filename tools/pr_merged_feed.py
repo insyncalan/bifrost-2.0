@@ -9,7 +9,7 @@ Read: only Dum-E pr.list {"state": "closed", "since": window start, "max_pages":
 File: one JSON object {"written_at": int seconds, "window_from": int seconds, "prs": [{"number", "title", "head": {"ref", "sha"}, "merged_at", "merge_commit"}]} sorted by number. written_at is the time of the write, inside the file; file mtime is never read.
 Window: WINDOW_DAYS = 14. A closed PR with no merged_at, or merged before window_from, is not in the window. Every other entry of the reply counts in the window count (the source count); an entry that is not a whole PR (number a whole number from 1 to PR_MAX 99999999, the merged_to_5 limit, title text, head ref text, head sha 40 lowercase hex, merge commit 40 lowercase hex, merged_at an ISO time not in the future, number not repeated) is DROPPED and named in the run line with the dropped count, never guessed. A repeated number is dropped for every copy. written + dropped must equal the window count.
 Write: a unique temp file in the target's folder (O_CREAT|O_EXCL|O_NOFOLLOW|O_NONBLOCK, mode 0600), fsync, os.replace onto FILE. A symlink, folder, FIFO or any non-regular file at FILE or at the temp path is NOT CHECKED exit 2 without being opened. A regular temp file older than 10 minutes (a killed run) never blocks: it is removed; a younger one at the temp path is NOT CHECKED. Stale temps of this target in the folder are swept before the write.
-Shape note: this file is {written_at, window_from, prs:[...]}; tools/merged_to_5.py (row 2198) reads {"<pr number>": {state, head_sha, merged_at, merge_sha, repo, checks}}. Nothing here converts one to the other (open question, see the PR body).
+Shape note: tools/merged_to_5.py (row 2198) reads this object through read_list and turns each entry into its per-PR record (every entry is MERGED; repo is the Bifrost repo; the feed carries no check runs, so a row moves only when an entry carries `checks`, see the PR body). A key repeated in any object of the file is NOT CHECKED (read_list).
 Exit 0 = done, 2 = NOT CHECKED.
 An all-dropped window (entries of the window existed but every one was dropped) is NOT CHECKED exit 2, the old file is kept; an empty file is written only when the source itself had no PR in the window.
 LIMIT: the live Dum-E read (not run here) and the crontab are NOT CHECKED. No Dum-E allow rule is needed: pr.list is in OPEN_READS (~/wo/dume_queue.py:61), open to any requester, and a pr.list key in the allow file would refuse every other requester; this tool never edits the crontab."""
@@ -150,6 +150,16 @@ def entries_of(d, now):
     return sorted(out, key=lambda x: x["number"]), wf, dropped, counted
 
 
+def _dup_free(pairs):
+    """object_pairs_hook: a key repeated in one JSON object is NOT CHECKED (the last copy must never silently win)"""
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            raise NotChecked("duplicate key %r in the PR list" % (k,))
+        d[k] = v
+    return d
+
+
 def read_list(path, now=None, max_age=MAX_AGE):
     """the reader: -> the file's object, or NotChecked. The age is written_at INSIDE the file (mtime is never used)."""
     now = time.time() if now is None else now
@@ -159,7 +169,7 @@ def read_list(path, now=None, max_age=MAX_AGE):
             raise NotChecked("the PR list %s is not a regular file" % path)
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "r", encoding="utf-8") as fh:
-            doc = json.load(fh)
+            doc = json.load(fh, object_pairs_hook=_dup_free)
     except NotChecked:
         raise
     except (OSError, ValueError):
@@ -173,6 +183,8 @@ def read_list(path, now=None, max_age=MAX_AGE):
         raise NotChecked("window_from is missing or not an integer")
     if w > now:
         raise NotChecked("written_at is in the future")
+    if wf > w:
+        raise NotChecked("window_from %d is after written_at %d" % (wf, w))
     if now - w > max_age:
         raise NotChecked("the PR list is %d s old (over %d s)" % (now - w, max_age))
     return doc

@@ -511,6 +511,35 @@ class MergedTo5Feed(unittest.TestCase):
         self.assertEqual((rc, k.bucket.row("1")["stage"]), (0, 5), out)
         self.assertTrue(any(x.startswith("merged-to-5 apply moved=1") and "written_at=%d" % f["written_at"] in x and "window_from=%d" % f["window_from"] in x for x in out), out)
 
+    def test_a_repeated_key_in_the_feed_is_not_checked(self):
+        now = int(time.time())
+        out = self.nc_feed(raw='{"written_at":1,"written_at":%d,"window_from":%d,"prs":[]}' % (now - 5, WINDOW_FROM))
+        self.assertTrue(any("duplicate key" in x for x in out), out)
+        e = '{"number":7,"title":"t","head":{"ref":"b","sha":"%s"},"head":{"ref":"b","sha":"%s"},"merged_at":"2026-12-01T10:00:00Z","merge_commit":"%s","checks":[["Bifrost CI","success",1],["Scan","success",2]]}' % ("d" * 40, HEAD, MSHA)
+        out = self.nc_feed(raw='{"written_at":%d,"window_from":%d,"prs":[%s]}' % (now - 5, WINDOW_FROM, e))
+        self.assertTrue(any("duplicate key" in x for x in out), out)
+
+    def test_window_from_after_written_at_is_not_checked(self):
+        now = int(time.time())
+        for wf in (now + 1000, now + 1):
+            out = self.nc_feed(obj=dict(feed_of({"7": rec()}), window_from=wf))
+            self.assertTrue(any("window_from" in x for x in out), (wf, out))
+
+    def test_a_feed_the_writer_emits_has_no_checks_and_is_not_checked_not_moved(self):
+        # facts: pr_merged_feed.entries_of writes no checks, so the guard's Tests and Scan evidence is missing; the tool fails closed and waives nothing
+        now = int(time.time())
+        d = {"complete": True, "result_rows_cut": False, "count": 1, "prs": [{"number": 7, "title": "t", "head": {"ref": "b", "sha": HEAD}, "merged_at": "2026-12-01T10:00:00Z", "merge_commit_sha": MSHA}]}
+        ents, wf, _dr, _c = feedmod.entries_of(d, now)
+        self.assertEqual(len(ents), 1)
+        self.assertNotIn("checks", ents[0])
+        k = guarded({"1": krow()})
+        rc, out = run_tool(k, None, "--apply", reads=APPROVE, obj={"written_at": now - 5, "window_from": wf, "prs": ents})
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), out)
+        self.assertTrue(any("partial or not usable" in x and "checks" in x for x in out), out)
+
+    def test_the_feed_writer_doc_no_longer_says_nothing_converts(self):
+        self.assertNotIn("Nothing here converts", Path(feedmod.__file__).read_text())
+
     def test_a_stale_list_is_not_checked(self):
         out = self.nc_feed(obj=feed_of({"7": rec()}, written_at=int(time.time()) - 7201))
         self.assertTrue(any("s old" in x for x in out), out)
