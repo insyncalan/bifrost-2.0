@@ -243,7 +243,7 @@ def open_prs(src, notes, branch_prs=None):
                     notes.append("NOT CHECKED: files of PR #%s (%s) were not read (pr.diff): open-prs.json not written" % (p.get("number"), repo))
                     return None
                 files = [f.get("filename") for f in d["file_list"] if isinstance(f, dict)]
-            names = {f.get("filename") if isinstance(f, dict) else f for f in files}
+            names = [f.get("filename") if isinstance(f, dict) else f for f in files]      # a list or dict entry is no name (row 2164); a set would raise on it
             num = p.get("number")
             num = num if isinstance(num, int) and not isinstance(num, bool) else (int(num) if isinstance(num, str) and re.fullmatch(r"[0-9]{1,12}", num) else 0)      # a text number is read, never a TypeError
             cur = out.setdefault(row, {"pr": num, "files": []})
