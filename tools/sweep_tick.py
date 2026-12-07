@@ -52,7 +52,7 @@ MAX_REQUESTER = 64
 _CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
-def tickets_from_rows(rows, events=None, closed=(), now=None):
+def tickets_from_rows(rows, events=None, closed=(), now=None, info=None):
     """PURE. ({ticket: sweep ticket dict}, [NOT CHECKED line]) from {ticket: KV row}. stage = the engine stage, "4R" for sub_state rework; events = {ticket: [{event, ts}]} (none = no stage clock); entered = the row field of that name when a whole number of 0 or more; closed_by_hand = in `closed` or truthy on the row."""
     out, notes = {}, []
     for t in sorted(rows, key=lambda x: (len(x), x)):
@@ -70,9 +70,11 @@ def tickets_from_rows(rows, events=None, closed=(), now=None):
         ent = r.get("entered")
         evs = list((events or {}).get(t, []))
         if st != 0 and evs:
-            evs, why = fresh_events(t, evs, ent, now)
+            evs, why, limit = fresh_events(t, evs, ent, now)
             if why:
                 notes.append("NOT CHECKED: ticket %s: %s" % (t, why))
+            if limit and info is not None:
+                info.append(LIMIT_LINE % t)
         evs = [{"event": e["event"], "ts": e["ts"]} for e in evs]
         out[t] = {"stage": st, "events": evs, "entered": ent if isinstance(ent, int) and not isinstance(ent, bool) and ent >= 0 else None,
                   "closed_by_hand": bool(r.get("closed_by_hand")) or t in closed}
@@ -84,21 +86,33 @@ def _stamp(v):
 
 
 def fresh_events(t, evs, ent, now=None):
-    """PURE (row 2168, fail closed). (the events whose file entry is current, why or None). The file entry carries `entered` (the stage entry its ts is) and `written` (when the file was made). A marked entry (either key present) is current only when both are whole numbers of 0 up to MAX_STAMP (no bool, no NaN, no text), neither is after `now` (when given), and neither is before the row's stage entry `ent`; a row with no usable `entered` is not compared (never the row ts). One reason for the ticket, no entry kept.
-    LIMIT: an entry with neither key (a file made before this row) and a marked entry for a row with no `entered` are kept as before: the main tests of the sweep still build both (test_g11_v1_n2a_sweep_events Chain runs the real producer file against row(2) with no entered), and fail closed there (ruling WO-M50750 a) needs a new approval naming the test files (R4)."""
+    """PURE (row 2168, fail closed). (the events whose file entry is current, why or None, limit). The file entry carries `entered` (the stage entry its ts is) and `written` (when the file was made). A marked entry (either key present; events_from_file also gives a bare entry of a marked file an `entered` of None) is current only when both are whole numbers of 0 up to MAX_STAMP (no bool, no NaN, no text), neither is after `now` (when given), and neither is before the row's stage entry `ent` (never the row ts; a row with no usable `entered` is not compared). One reason for the ticket, no entry kept.
+    LIMIT (ruling WO-M51020 B): an entry with neither key in an UNMARKED file (the old producers), and also a marked entry with good stamps, for a row with no `entered`, are kept as before (the main Chain test of the producer runs the real file against a row with no entered and pins it: failing it closed is an R4 edit of main fixtures, follow-up row); limit is then True and the caller prints `entered missing: LIMIT, not a fresh/stale verdict`. That is no verdict. The row field `entered` is written by no mover yet (follow-up row): until then nothing here may go live (no sweep apply, no row 2198 flip)."""
+    limit = False
     for e in evs:
         if "entered" not in e and "written" not in e:
+            if not _stamp(ent):
+                limit = True
             continue
         en, wr = e.get("entered"), e.get("written")
         if not (_stamp(en) and _stamp(wr)):
-            return [], "the events file entry has no usable entered and written (whole numbers), no clock"
+            return [], "the events file entry has no usable entered and written (whole numbers), no clock", False
         if not _stamp(ent):
-            continue      # LIMIT below
+            limit = True      # LIMIT below
+            continue
         if now is not None and max(en, wr, ent) > now:
-            return [], "a stage entry or events file time is after now (%d), no clock" % now
+            return [], "a stage entry or events file time is after now (%d), no clock" % now, False
         if min(en, wr) < ent:
-            return [], "the events file entry is older than the row's stage entry (%d), no clock" % ent
-    return list(evs), None
+            return [], "the events file entry is older than the row's stage entry (%d), no clock" % ent, False
+    return list(evs), None, limit
+
+
+LIMIT_LINE = "ticket %s: entered missing: LIMIT, not a fresh/stale verdict"
+
+
+def limit_out(line):
+    """The LIMIT line goes to stderr, not to the tool's own output: the main tests of the sweep and of build_results compare that output line for line (R4), so it must not carry a new line."""
+    print(exit_tick.safe_line(line), file=sys.stderr)
 
 
 def pr_of(row):
@@ -509,9 +523,10 @@ def events_from_file(path):
     if not isinstance(v, list):
         return {}, ["not a json list"]
     out, bad = {}, 0
+    marked = any(isinstance(e, dict) and ("entered" in e or "written" in e) for e in v)      # row 2168: a file made by the producer that writes them
     for e in v:
         if isinstance(e, dict) and isinstance(e.get("ticket"), (str, int)) and not isinstance(e.get("ticket"), bool) and isinstance(e.get("event"), str) and isinstance(e.get("ts"), int) and not isinstance(e.get("ts"), bool) and e["ts"] >= 0:
-            out.setdefault(str(e["ticket"]).strip(), []).append(dict({"event": e["event"], "ts": e["ts"]}, **{k: e[k] for k in ("entered", "written") if k in e}))      # raw: fresh_events judges them
+            out.setdefault(str(e["ticket"]).strip(), []).append(dict({"event": e["event"], "ts": e["ts"]}, **({k: e[k] for k in ("entered", "written") if k in e} or ({"entered": None} if marked else {}))))      # raw: fresh_events judges them; a bare entry in a marked file is NOT CHECKED
         else:
             bad += 1
     return out, ["%d events skipped (each needs a ticket, an event name and a whole ts of 0 or more)" % bad] if bad else []
@@ -662,7 +677,10 @@ def _with_kv(a, kv, rc, live, gather, verify, now, out, events):
 def _sweep(a, kv, rows, live, gather, verify, now, out, events):
     failed = list(kv.failed_lines())
     t_now = int(time.time()) if now is None else now
-    tickets, notes = tickets_from_rows(rows, events, now=t_now)
+    info = []
+    tickets, notes = tickets_from_rows(rows, events, now=t_now, info=info)
+    for ln in info:
+        limit_out(ln)
     rc = 2 if failed or notes else 0
     sw = sweep_runner.load()
     raised = []

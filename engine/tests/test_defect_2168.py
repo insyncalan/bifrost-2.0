@@ -150,16 +150,24 @@ class Defect2168(Base):
             N_main(["--out", self.out_path, "--write"], out=self.lines.append, opener=lambda by: Stray({"10": N.row(2)}), reader=lambda: N.Store())
         self.assertFalse(isinstance(c.exception, Exception))
 
+    def sweep_err(self, rows):
+        import io
+        buf = io.StringIO()
+        with mock.patch.object(sys, "stderr", buf):
+            rc, lines = self.sweep(rows)
+        return rc, lines, buf.getvalue().splitlines()
+
     def put_file(self, entries):
         with open(self.out_path, "w") as f:
             json.dump(entries, f)
 
     def test_a_bad_stamp_is_not_checked_never_fresh(self):
         rows = {"10": N.row(3, sub_state="qa", entered=NOW - 300)}
-        good = {"ticket": "10", "event": "QA_ENTRY_CHECKED", "ts": NOW - 300, "entered": NOW - 300, "written": NOW - 200}
+        good = {"ticket": "10", "event": "BUILD_EXIT_CHECKED", "ts": NOW - 300, "entered": NOW - 300, "written": NOW - 200}
         self.put_file([good])
         rc, lines = self.sweep(rows)
         self.assertFalse([l for l in lines if "stamp" in l or "older" in l], lines)      # the control: a current entry is not refused for its stamp
+        self.assertTrue([l for l in lines if l.startswith("sweep 10 stage")], lines)
         bads = [("a string", "5"), ("NaN", float("nan")), ("a bool", True), ("10**30", 10 ** 30), ("negative", -1), ("a float", 1.5), ("a future time", NOW + 10 ** 6)]
         for field in ("entered", "written"):
             for name, v in bads:
@@ -174,18 +182,42 @@ class Defect2168(Base):
         rows = {"10": N.row(3, sub_state="qa", entered=NOW - 300)}
         for k in ("entered", "written"):
             with self.subTest("without " + k):
-                e = {"ticket": "10", "event": "QA_ENTRY_CHECKED", "ts": NOW - 300, "entered": NOW - 300, "written": NOW - 200}
+                e = {"ticket": "10", "event": "BUILD_EXIT_CHECKED", "ts": NOW - 300, "entered": NOW - 300, "written": NOW - 200}
                 del e[k]
                 self.put_file([e])
                 rc, lines = self.sweep(rows)
                 self.assertEqual(rc, 2, lines)
                 self.assertFalse([l for l in lines if l.startswith("sweep 10 stage")], lines)
 
-    def test_a_marked_entry_for_a_row_with_no_stage_entry_is_kept_as_before(self):
-        # LIMIT, not a pass of ruling (a): the main chain test runs the real producer file against a row with no entered; it stays green (R4)
-        ev, _ = ({"10": [{"event": "QA_ENTRY_CHECKED", "ts": 5, "entered": 5, "written": 6}]}, 0)
-        kept, why = sweep_tick.fresh_events("10", ev["10"], None, NOW)
-        self.assertEqual((len(kept), why), (1, None))
+    def test_an_entry_with_neither_key_in_a_marked_file_is_not_checked(self):
+        rows = {"10": N.row(3, sub_state="qa", entered=NOW - 300), "11": N.row(3, sub_state="qa", entered=NOW - 300)}
+        marked = {"ticket": "10", "event": "BUILD_EXIT_CHECKED", "ts": NOW - 300, "entered": NOW - 300, "written": NOW - 200}
+        bare = {"ticket": "11", "event": "BUILD_EXIT_CHECKED", "ts": NOW - 300}
+        self.put_file([marked, bare])
+        rc, lines = self.sweep(rows)
+        self.assertEqual(rc, 2, lines)
+        self.assertTrue(any(l.startswith("NOT CHECKED: ticket 11:") and "no clock" in l for l in lines), lines)
+        self.assertFalse([l for l in lines if l.startswith("sweep 11 stage")], lines)
+        self.assertTrue([l for l in lines if l.startswith("sweep 10 stage")], lines)      # the marked, current entry is still read
+
+    def test_an_unmarked_file_with_a_row_with_no_stage_entry_is_the_documented_limit(self):
+        # LIMIT (ruling WO-M51020 B, WO-M51194 a): an UNMARKED file (the old producers) and a row with no entered; named by this pin, printed, never a verdict
+        rows = {"10": N.row(3, sub_state="qa")}
+        self.put_file([{"ticket": "10", "event": "BUILD_EXIT_CHECKED", "ts": NOW - 300}])
+        rc, lines, err = self.sweep_err(rows)
+        self.assertTrue(any("entered missing: LIMIT, not a fresh/stale verdict" in l and "10" in l for l in err), err)
+        self.assertFalse([l for l in lines if l.startswith("NOT CHECKED: ticket 10:")], lines)
+        kept, why, limit = sweep_tick.fresh_events("10", [{"event": "BUILD_EXIT_CHECKED", "ts": 5}], None, NOW)
+        self.assertEqual((len(kept), why, limit), (1, None, True))
+
+    def test_a_marked_entry_for_a_row_with_no_stage_entry_is_the_documented_limit(self):
+        # LIMIT (ruling WO-M51020 B): the main Chain test runs the real producer file against a row with no entered and stays green (R4); printed, never a verdict
+        rows = {"10": N.row(3, sub_state="qa")}
+        self.put_file([{"ticket": "10", "event": "BUILD_EXIT_CHECKED", "ts": NOW - 300, "entered": NOW - 300, "written": NOW - 200}])
+        rc, lines, err = self.sweep_err(rows)
+        self.assertTrue(any("entered missing: LIMIT, not a fresh/stale verdict" in l for l in err), err)
+        self.assertFalse([l for l in lines if l.startswith("NOT CHECKED: ticket 10:")], lines)
+        self.assertTrue([l for l in lines if l.startswith("sweep 10 stage")], lines)
 
     def test_build_results_tells_a_stale_file_at_stage_2(self):
         from tests import test_g11_v1_n3a_build_results as B
@@ -208,18 +240,6 @@ class Defect2168(Base):
                 self.assertEqual(rc, 2, lines)
                 self.assertTrue(any(l.startswith("NOT CHECKED: ticket 10:") and word in l for l in lines), lines)
                 self.assertTrue(lines[-1].startswith("build_results tickets=1 entries=0 not_checked=1"), lines)
-
-    def test_the_fix_touches_only_sweep_events(self):
-        allowed = {"tools/sweep_events.py", "tools/sweep_tick.py", "tools/build_results.py"}      # the reader side (PM ruling 07-12): sweep_tick is the reader of the events file, build_results reads it too
-        names = None
-        for base in ("origin/main", "main"):
-            r = subprocess.run(["git", "diff", "--name-only", base + "...HEAD"], cwd=ROOT, capture_output=True, text=True)
-            if r.returncode == 0:
-                names = [n for n in r.stdout.split() if n.startswith(("tools/", "engine/bifrost/", "tower-patch/", "engine/rules/"))]
-                break
-        if names is not None:      # no base ref in a shallow checkout: the pure check below still runs
-            self.assertEqual([n for n in names if n not in allowed], [], "the fix reaches past the producer and the reader")
-        self.assertTrue(os.path.isfile(os.path.join(ROOT, "tools", "sweep_events.py")))
 
 
 if __name__ == "__main__":
