@@ -30,6 +30,7 @@ class Sender:
         self.calls.append((to, text, key))
         if "*" in self.bad or to in self.bad:
             raise RuntimeError("no route")
+        return True
 
     def plain(self):
         return [c for c in self.calls if not c[2].startswith("DIGEST:") and ":ESC:" not in c[2]]
@@ -175,6 +176,54 @@ class T(unittest.TestCase):
         self.assertEqual(s2.calls, [])
         self.assertTrue([x for x in lines if x.startswith("NOT CHECKED") and "NEW_FLAG" in x])
         self.assertEqual(rc, 1)
+
+    def test_only_a_known_row_owner_exact_case_is_a_recipient(self):
+        for bad in ("all", "stark", "Stark\n", " Stark", "Stark ", "STARK", "Nobody", "Stark x"):
+            s = Sender()
+            rc, lines = self.run_tick(rows={"2340": {"owner": bad}}, checks={"2340": FAILED}, sender=s)
+            self.assertEqual(s.plain(), [], repr(bad))
+            self.assertTrue([x for x in lines if x.startswith("NOT CHECKED") and "2340" in x and "owner" in x], repr(bad))
+            self.assertEqual(rc, 1)
+        s = Sender()
+        self.run_tick(rows={"2341": {"owner": "Stark"}}, checks={"2341": FAILED}, sender=s)
+        self.assertEqual([c[0] for c in s.plain()], ["Stark"])
+
+    def test_a_sender_result_that_is_not_positive_is_a_failed_send(self):
+        for res in (None, False, {"status": "error"}, 0, ""):
+            class R(Sender):
+                def __call__(self, to, text, key):
+                    Sender.__call__(self, to, text, key)
+                    return res
+            s = Sender()
+            s2 = R()
+            rc, lines = self.run_tick(rows={"2350": {"owner": "Stark"}}, checks={"2350": FAILED}, sender=s2)
+            con = sqlite3.connect(os.path.join(self.d, "outbox.db"))
+            st = con.execute("SELECT status FROM outbox WHERE kind = 'NOTIFY'").fetchall()
+            con.close()
+            self.assertEqual(st, [("pending",)], repr(res))
+            self.assertTrue([x for x in lines if "not sent" in x], repr(res))
+            self.assertEqual(rc, 2)      # the escalations to Jarvis and Wanda gave the same result
+            os.remove(os.path.join(self.d, "outbox.db"))
+        for res in (True, "sent", {"status": "sent"}):
+            class G(Sender):
+                def __call__(self, to, text, key):
+                    Sender.__call__(self, to, text, key)
+                    return res
+            self.assertEqual(self.run_tick(rows={"2351": {"owner": "Stark"}}, checks={"2351": FAILED}, sender=G())[0], 0, repr(res))
+            os.remove(os.path.join(self.d, "outbox.db"))
+
+    def test_notifier_send_treats_a_false_or_error_result_as_failed(self):
+        for res, want in ((False, False), ({"status": "error"}, False), ({"ok": False}, False), (None, True), (True, True)):
+            con = notifier.open_outbox(os.path.join(self.d, "n.db"))
+            r = notifier.notify(con, {"ticket": "9", "reason": "r", "lead": "Stark"}, NOW, lambda to, t, k, res=res: res, deadline="d")
+            con.close()
+            os.remove(os.path.join(self.d, "n.db"))
+            self.assertEqual(r["status"], "sent" if want else "failed", repr(res))
+
+    def test_the_make_it_compliant_key_text_is_the_one_of_ready_fix_tick(self):
+        import ready_fix_tick
+        src = (Path(ready_fix_tick.__file__)).read_text()
+        self.assertIn('key="%s" %% job["ticket"]' % tick.MAKE_COMPLIANT_KEY, src)
 
 
 if __name__ == "__main__":
