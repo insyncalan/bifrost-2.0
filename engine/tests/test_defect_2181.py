@@ -90,11 +90,17 @@ class QaRun(Tmp):
         rc, out, _ = self.run_qa(repo, main, pr)
         self.assertEqual(rc, 0, out)
         self.assertIn("tests: test_é ok", out)
-        # (4) a space in a name is one name, not two and no glob: unittest discover cannot import "test_a b" (not a module name), so the answer is a FAILED line naming the whole name, never a run of test_a and b
-        repo, main, pr = self.forked("eng_space", {"engine/tests/test_a.py": PASSING}, {"engine/tests/test_late.py": PASSING}, {"engine/tests/test_a b.py": PASSING})
-        rc, out, facts = self.run_qa(repo, main, pr)
-        self.assertEqual((rc, out), (1, "QA local %s QA_FAILED tests:test_a b" % pr[:8]), out)
-        self.assertEqual(sorted(f for f in os.listdir(facts) if f.endswith(".log") and f.startswith(("test_", "b"))), ["test_a b.log"])
+        # (4) a name with a space, a tab or a glob character is not run and not blamed on the PR: NOT_CHECKED rc 2 with the name in the line, no verdict on the PR and no log for it
+        for label, name, shown in (("space", "test_a b.py", "test_a b.py"), ("tab", "test_t\tab.py", "test_t\\tab.py"), ("glob", "test_*.py", "test_*.py"), ("query", "test_q?.py", "test_q?.py")):
+            repo, main, pr = self.forked("eng_" + label, {"engine/tests/test_a.py": PASSING}, {"engine/tests/test_late.py": PASSING}, {"engine/tests/" + name: PASSING})
+            rc, out, facts = self.run_qa(repo, main, pr)
+            self.assertEqual((rc, out), (2, "QA local %s NOT_CHECKED unsafe test file name: %s" % (pr[:8], shown)), label + ": " + out)
+            self.assertFalse([f for f in os.listdir(facts) if f.endswith(".log")], label)
+        # the same in clark mode
+        stub = "import sys\nprint('ran', sys.argv[1:])\n"
+        repo, main, pr = self.forked("clark_space", {"dev/run_tests.py": stub, "tests/test_a.py": PASSING}, {"tests/test_late.py": PASSING}, {"tests/test_a b.py": PASSING})
+        rc, out, _ = self.run_qa(repo, main, pr, "--clark")
+        self.assertEqual((rc, out), (2, "QA local %s NOT_CHECKED unsafe test file name: test_a b.py" % pr[:8]), out)
 
 
 class PickupCron(Tmp):
@@ -230,6 +236,21 @@ class LoadGate(Tmp):
             r = subprocess.run(["bash", LOADGATE, *argv, "--", "touch", ran], capture_output=True, text=True, env=env, timeout=10)
             self.assertEqual(r.returncode, 2, "%s: %r %r" % (argv, r.stdout, r.stderr))
             self.assertIn("usage", r.stderr)
+            self.assertFalse(os.path.exists(ran), argv)
+
+
+class LoadGateEmpty(Tmp):
+    def test_loadgate_refuses_an_empty_value_up_front(self):
+        ran = os.path.join(self.d, "ran")
+        la = os.path.join(self.d, "la")
+        with open(la, "w") as fh:
+            fh.write("0.1 0 0\n")
+        env = dict(os.environ, LOADGATE_LOADAVG=la, LOADGATE_CORES="4", LOADGATE_SLEEP="0", LOADGATE_LOG=os.path.join(self.d, "lg.log"))
+        for argv in (["-p", "", "-w", "2"], ["-p", "70", "-w", ""], ["-p", ""], ["-w", ""]):
+            r = subprocess.run(["bash", LOADGATE, *argv, "--", "touch", ran], capture_output=True, text=True, env=env, timeout=10)
+            self.assertEqual(r.returncode, 2, "%s: %r %r" % (argv, r.stdout, r.stderr))
+            self.assertIn("usage", r.stderr)
+            self.assertNotIn("integer expression", r.stderr)
             self.assertFalse(os.path.exists(ran), argv)
 
 

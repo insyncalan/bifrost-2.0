@@ -31,6 +31,12 @@ H8=${HEAD:0:8}; mkdir -p "$FACTS"; OUT=$FACTS/$REF-$H8; rm -rf -- "$OUT"; if [ -
 # row 2181: every diff is against the MERGE-BASE (a test main added after the PR branched is not the PR's change) with core.quotePath=false (a non-ASCII name stays whole); no merge-base = NOT_CHECKED
 MB=$(git -C "$DIR" merge-base "$BASE" "$HEAD" 2>/dev/null) || { echo "QA $REF $H8 NOT_CHECKED no merge-base of the base and the head"; exit 2; }
 gdiff() { git -c core.quotePath=false -C "$DIR" diff "$@"; }
+# row 2181: a changed test file whose name has whitespace or a glob character cannot be passed to the runners safely (read loops, unittest -p): NOT_CHECKED rc 2 naming the file, before any run, no verdict on the PR
+while IFS= read -r -d '' UF; do
+  UB=${UF##*/}
+  case $UB in test_*.py) case $UB in *[[:space:]]*|*"*"*|*"?"*|*"["*|*"]"*|*"\\"*)
+    UB=${UB//$'\t'/\\t}; UB=${UB//$'\n'/\\n}; echo "QA $REF $H8 NOT_CHECKED unsafe test file name: $UB"; exit 2;; esac;; esac
+done < <(gdiff -z --name-only "$MB" "$HEAD" 2>/dev/null)
 # Row 2038 (BIF-01): PR code never runs with this script's env or the box's gh login. PR_ENV = env -i + the names of QA_ENV_KEEP (the same list as PR_ENV_KEEP in tools/pre_ci.py) + a scratch HOME (no ~/.config/gh); no token name is kept.
 # The gh reads of this script (clone, checkout, Actions API) run in its own env, outside every PR code step, and nothing they return is passed into one. The load gate runs in the script's env; the PR code behind it runs under PR_ENV.
 QA_ENV_KEEP="PATH LANG LC_ALL TZ BIFROST_TRANSITIONS"
