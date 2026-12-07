@@ -556,7 +556,7 @@ class Hawkeye2203Second(Base):
 
     def test_status_footer_below_the_prompt_is_not_stale(self):
         self.assertEqual(t.judge_pane(self.FOOT + "  8/30 agents\n"), (8, "idle"))
-        for foot in ("  ⏵⏵ auto mode on · 2 shells · ↓ to manage\n", "  ⏸ plan mode on\n", "  2 shells, 1 monitor\n", "  3 agents\n", "──────────\n  ⏵⏵ auto mode on · 1 task\n  ● main\n"):
+        for foot in ("  ⏵⏵ auto mode on · 2 shells · ↓ to manage\n", "  ⏸ plan mode on\n", "  2 shells, 1 monitor\n", "  3 agents · ↓ to manage\n", "──────────\n  ⏵⏵ auto mode on · 1 task\n  ● main\n"):
             self.assertFalse(t.stale_prompt("x\n❯ \n" + foot), foot)
         self.assertEqual(t.input_line(self.FOOT), "")
 
@@ -566,6 +566,22 @@ class Hawkeye2203Second(Base):
         self.assertTrue(t.stale_prompt("x\n❯ \n  ⏵⏵ auto mode on · 2 shells\n  Ran 3 tests and all passed\n"))
         with self.assertRaises(ValueError):
             t.judge_pane("x\n❯ \n  ● main\n  8/30 agents\n")
+
+    def test_huge_integer_at_is_stale_not_a_crash(self):
+        for at in (10 ** 400, -(10 ** 400), 2 ** 63):
+            self.assertEqual(t.clean_state({"nudged": 1, "escalated": True, "at": at}, 1000000000), (0, False), at)
+            self.assertEqual(t.clean_state({"nudged": 1, "at": at}, 1e9), (0, False), at)
+        self.state.write_text('{"cap": {"nudged": 1, "at": 1' + "0" * 400 + '}}')
+        self.pane("cap", IDLE, 8)
+        rc, out = self.run_tick(live=True)
+        self.assertFalse(any("crashed" in l for l in out), out)
+
+    def test_non_ascii_or_inline_text_below_the_prompt_stays_stale(self):
+        for tail in ("错误：失败了\n", "Ошибка\n", "１２３\n", "...\n", "● \n", "✓\n", "built 3/30 agents ok\n", "run ? for shortcuts please\n",
+                     "  3 agents\n", "  ⏵ rm -rf done\n  ● deleted file\n"):
+            self.assertTrue(t.stale_prompt("x\n❯ \n" + tail + "  12/30 agents\n"), tail)
+            with self.assertRaises(ValueError, msg=tail):
+                t.judge_pane("x\n❯ \n" + tail + "  12/30 agents\n")
 
 
 if __name__ == "__main__":

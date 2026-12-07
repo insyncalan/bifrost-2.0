@@ -43,8 +43,10 @@ WO = os.path.expanduser("~/wo/pipeline/wo.py")
 COUNT_RE = re.compile(r"(?<![\w-])([0-9]{1,4})/30 agents")
 PROMPT_RE = re.compile(r"^\s*[│|]?\s*(?:[>❯])\s*(.*?)\s*[│|]?\s*$")
 _KIND = r"\d+\s+(?:shells?|monitors?|agents?|tasks?)\b"
-MODE_RE = re.compile(r"^\s*[⏵⏸⏹]+\s*\S")                  # mode line: `⏵⏵ auto mode on · 2 shells · ↓ to manage`
+MODE_RE = re.compile(r"^\s*[⏵⏸⏹]+\s*.*\b(?:mode|to manage)\b")                  # mode line: `⏵⏵ auto mode on · 2 shells · ↓ to manage`
 COUNTERS_RE = re.compile(r"^\s*%s(?:\s*[,·]\s*%s)*(?:\s*·\s*↓ to manage)?\s*$" % (_KIND, _KIND))      # `2 shells, 1 monitor`
+FOOT_RE = re.compile(r"^\s*(?:\?\s+for shortcuts)?\s*(?:[0-9]{1,4}/30 agents)?\s*$")      # the whole line is the hint and/or the count
+BORDER_RE = re.compile(r"^[\s\u2500-\u257f=_-]*$")           # box-drawing, dashes, spaces only
 PANEL_ROW_RE = re.compile(r"^\s*[●◯○◉◌]\s")               # agent rows, only after a mode line
 BUSY_MARKS = ("esc to interrupt",)
 LOGIN_MARKS = ("/login", "Not logged in", "Invalid API key")
@@ -100,6 +102,11 @@ def input_line(text):
     return None
 
 
+def _counter_line(l):
+    """A shells/monitors/tasks counter line: two or more kinds, or the `↓ to manage` tail. A bare `3 agents` is output."""
+    return bool(COUNTERS_RE.match(l)) and ("," in l or "·" in l or "to manage" in l)
+
+
 def stale_prompt(text):
     """PURE. True when a non-footer line follows the last prompt line (footer = the `N/30 agents` count line,
     `? for shortcuts`, box borders, a shells/agents/tasks counter line, a `⏵` mode line and the agent rows after it). Output after a prompt means the prompt is old."""
@@ -113,7 +120,7 @@ def stale_prompt(text):
         return False
     in_panel = False
     for l in lines[last + 1:]:
-        if COUNT_RE.search(l) or "? for shortcuts" in l or not re.search(r"[A-Za-z0-9]", l) or COUNTERS_RE.match(l):
+        if FOOT_RE.match(l) or BORDER_RE.match(l) or _counter_line(l):
             continue
         if MODE_RE.match(l):
             in_panel = True         # the mode line opens the status panel: agent rows follow it
@@ -215,7 +222,7 @@ def clean_state(entry, now):
     n = n if type(n) is int and 0 <= n <= 1000 else 0
     esc = entry.get("escalated") is True
     at = entry.get("at")
-    if type(at) is not int or not 0 <= now - at <= STALE_SECONDS:      # no usable integer `at` = stale: reset
+    if type(at) is not int or abs(at) > 2 ** 53 or not 0 <= now - at <= STALE_SECONDS:      # no usable integer `at` = stale: reset
         return 0, False
     return n, esc
 
