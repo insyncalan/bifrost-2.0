@@ -95,6 +95,28 @@ class WrongTypes(unittest.TestCase):
             self.assertEqual(pickup_path._load({"claims": p}, "claims"), {"1": ["a"]})
 
 
+class Depth(unittest.TestCase):
+    def test_the_depth_limit_is_fixed_and_independent_of_the_python(self):      # CI engine run 47736984703: a balanced 100000-deep file parses on a new python
+        with tempfile.TemporaryDirectory() as t:
+            p = os.path.join(t, "claims.json")
+            ok = "[" * pickup_path.MAX_DEPTH + "]" * pickup_path.MAX_DEPTH
+            deep = "[" * (pickup_path.MAX_DEPTH + 1) + "]" * (pickup_path.MAX_DEPTH + 1)
+            for text, good in ((ok, True), (deep, False), ('{"a": "' + "[" * 5000 + '\\"[{"}', True), ("[" * 100000 + "]" * 100000, False)):
+                with open(p, "w") as f:
+                    f.write(text)
+                if good:
+                    pickup_path._load({"claims": p}, "claims")      # brackets inside a string do not count
+                else:
+                    with self.assertRaises(ValueError) as cm:
+                        pickup_path._load({"claims": p}, "claims")
+                    self.assertIn("not checked", str(cm.exception).lower())
+
+    def test_too_deep_is_one_pass_and_pure(self):
+        self.assertFalse(pickup_path._too_deep("[" * 200))
+        self.assertTrue(pickup_path._too_deep("[" * 201))
+        self.assertFalse(pickup_path._too_deep("[" * 300 + "]" * 300 + "[" * 10, limit=300))
+
+
 class Strings(unittest.TestCase):
     def test_a_string_for_a_path_list_is_unread(self):      # AP2: 1 string, 1 NOT CHECKED, 0 character sets
         for bad in ("engine/x.py", "", 0, False, {}, "x"):

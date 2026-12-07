@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""pickup_inputs (clark-plan #2116): writes the 8 input files that tools/pickup_tick_run.py passes to tools/pickup_path.py, for the rows of the pickup queue.
+"""pickup_inputs (clark-plan #2116): writes the input files that tools/pickup_tick_run.py passes to tools/pickup_path.py, for the rows of the pickup queue.
 
     python3 tools/pickup_inputs.py --queue FILE --out DIR --claims-map FILE --checkout DIR [--clark-checkout DIR] [--sources MODULE:FUNC]
 
-Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.json bodies.json stamps.json adds.json repos.json heads.json on-main.json open-prs.json.
+Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.json bodies.json stamps.json adds.json repos.json heads.json on-main.json open-prs.json merged-prs.json.
   claims    {ticket: [lead]}      from --claims-map {ticket: lead} (the assignment; a ticket not in the map has no entry)
   deps      {ticket: [{ticket, merged}]}   from the body's `Depends on` lines; merged = the KV state of the dependency (entry_facts.kv_merged)
   files     {ticket: [paths]}     the files the body says it touches (entry_facts.touched_files: minus the paths on a line that starts `Not edited`), for the queue rows and for every row in stages 2-4
@@ -13,11 +13,14 @@ Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.
   on-main   [paths]               the files of the rows above that hold their (NEW) case on origin/main already
   repos     {ticket: Dum-E repo name} for each queued ticket ("insyncalan/bifrost-2.0" for a Bifrost title, "code" = clark otherwise; clark-plan #2117)
   heads     {repo: full 40-hex sha of origin/main in that repo's checkout} (the base of the branch order); a repo whose sha is not read is NOT CHECKED and has no entry
+  merged-prs {ticket: {"prs": [{"pr", "repo", "state": merged|open|closed|not checked, "date"}], "done_check", "split"}} for each queued ticket (clark-plan #2125): the PRs the issue (body and comments) cites, read with Dum-E pr.get;
+            cited = a pull URL https://github.com/<owner>/<repo>/pull/N only (insyncalan/clark = "code", insyncalan/bifrost-2.0; other repos ignored; no bare `PR N` / `#N` text: the repo would be a guess); counted = only a cited PR whose head branch is row-<ticket> or whose title says `Row <ticket>` / `clark-plan #<ticket>` (pr.get), else it is only mentioned. open_branch_pr = the number of an open PR whose head branch is row-<ticket> (from pr.list; key only when the whole open PR list was read), else null.
+            done_check = a comment line `APPROVE-DONECHECK ...` that names the ticket id, or `DONE-CHECK <ticket> ... COMPLETE`; split = the Five items `Split:` line names parts (not `none`). A PR state not read: state "not checked" and one NOT CHECKED line.
   open-prs  {row: {"pr": N, "files": [paths]}}   open pull requests whose branch is exactly `row-N` or whose title starts `Row N` (N = 1-9 digits, ASCII, no leading zero; any other PR is filed under an `unknown:` key and counts as a clash for every ticket), with the files of each (Dum-E pr.list, then pr.diff per PR)
 No call to gh. Reads: the KV (rows), the Dum-E store (bodies), Dum-E pr.list / pr.diff (open PRs), `git` on origin/main in the checkout of the ticket's repo (bifrost-2.0 for a title that says
 "Bifrost 2.0, Pipeline" or starts "Bifrost Defect", else clark). A fact that cannot be read is left OUT of its file and printed as one `NOT CHECKED: ...` line, exit 2, never a guess. Exit 0 = every fact read.
 --sources MODULE:FUNC: a factory that returns the readers (tests use it; the default is the live tower readers, tower python only).
-LIMIT: the live readers (KV, Dum-E store, Dum-E pr.list/pr.diff field names, a clark checkout on the tower) are NOT CHECKED here; tests use fixtures. The stamp check compares the hex with points_hash only
+LIMIT: the live readers (KV, Dum-E store, Dum-E pr.list/pr.diff/pr.get field names (the pr.get reply is read defensively: merged / state / merged_at; NOT CHECKED), a clark checkout on the tower) are NOT CHECKED here; tests use fixtures. The stamp check compares the hex with points_hash only
 (the tower's legacy hash and migrations are not read): a stamp that only the legacy hash accepts shows stale, which skips the row, never picks it."""
 import argparse
 import importlib
@@ -40,6 +43,10 @@ BIFROST_TITLE = re.compile(r"Bifrost 2\.0, Pipeline|^Bifrost Defect")
 PR_ROW = re.compile(r"[ \t]*row[ \t]+([1-9][0-9]{0,8})(?![0-9.])", re.ASCII | re.IGNORECASE)      # row 2163: a title names a row only when it STARTS `Row N`; N is 1-9 ASCII digits with no leading zero and no digit or dot after it
 BRANCH_ROW = re.compile(r"row-([1-9][0-9]{0,8})\Z", re.ASCII)      # the branch is exactly row-N (\Z: no trailing newline)
 MAX_NOTES = 10      # NOT CHECKED notes for untellable PRs; the rest is one count line
+PR_URL = re.compile(r"https://github\.com/insyncalan/(clark|bifrost-2\.0)/pull/(\d+)")
+DONE_CHECK_LINE = re.compile(r"^\s*DONE-CHECK\s+(\d+)(?=\s)(?!.*(?i:(?<![A-Za-z])(?:not|never|no|cannot|without)(?![A-Za-z])|n't))(?:.*\s)?COMPLETE\s*$")      # `DONE-CHECK <id> ... COMPLETE`; a `not` before COMPLETE never matches
+SPLIT_PARTS = re.compile(r"(?i)^(?:[2-9]|[1-9]\d+|two|three|four|five|six|seven|eight|nine|ten)(?![\w.])")      # `Split: 3 parts ...`, `Split: two pieces`; `none`, `one piece`, `n/a` are not a split
+MAX_CITED = 50      # distinct cited PRs read per ticket; the rest are NOT CHECKED
 
 
 MAX_DOC_BYTES = 8388608      # the largest stdout of the Dum-E store read that Live.doc parses (same cap as tools/sweep_comments.py)
@@ -96,6 +103,22 @@ class Live:
 
     def pr_diff(self, repo, n):
         return self.dume("pr.diff", repo, str(n), {})
+
+    def pr_state(self, repo, n):
+        """-> {"state": merged|open|closed, "merged_at": iso|None} or None (not read). The pr.get reply fields are NOT CHECKED: read defensively."""
+        d = self.dume("pr.get", repo, str(n), {})
+        if not isinstance(d, dict):
+            return None
+        pr = d.get("pr") if isinstance(d.get("pr"), dict) else d
+        at = pr.get("merged_at") if isinstance(pr.get("merged_at"), str) else None
+        hd = pr.get("head")
+        head = (hd.get("ref") if isinstance(hd, dict) else hd) if isinstance(hd, (dict, str)) else None
+        head = head if isinstance(head, str) else None
+        title = pr.get("title") if isinstance(pr.get("title"), str) else None
+        st = str(pr.get("state") or "").lower()
+        if pr.get("merged") is True or st == "merged" or at:
+            return {"state": "merged", "merged_at": at, "head": head, "title": title}
+        return {"state": st, "merged_at": None, "head": head, "title": title} if st in ("open", "closed") else None
 
     def main_file(self, checkout, path):
         return git_main_file(checkout, path)
@@ -186,8 +209,9 @@ def pr_row_of(p):
     return m.group(1) if m else None
 
 
-def open_prs(src, notes):
-    """-> {row: {"pr", "files"}} for the open PRs of both repos, or None (one NOT CHECKED line in notes) when any read is partial."""
+def open_prs(src, notes, branch_prs=None):
+    """-> {row: {"pr", "files"}} for the open PRs of both repos, or None (one NOT CHECKED line in notes) when any read is partial.
+    branch_prs (a dict, clark-plan #2125): filled with {row: PR number} for each open PR whose head branch is exactly row-<row> (the highest PR number when two)."""
     out, untold = {}, 0
     for repo in (CLARK_REPO, BIFROST_REPO):
         pl = src.pr_list(repo)
@@ -197,6 +221,12 @@ def open_prs(src, notes):
         for p in pl["prs"]:
             if not isinstance(p, dict):
                 continue
+            if isinstance(branch_prs, dict):
+                hd = p.get("head")
+                ref = hd.get("ref") if isinstance(hd, dict) else (p.get("head_ref") or p.get("branch"))
+                bm = BRANCH_ROW.match(ref) if isinstance(ref, str) else None
+                if bm and isinstance(p.get("number"), int):
+                    branch_prs[bm.group(1)] = max(branch_prs.get(bm.group(1)) or 0, p["number"])
             row = pr_row_of(p)
             if row is None:
                 row = "unknown:%s#%s" % (repo, str(p.get("number"))[:12])      # row 2163: a PR whose row cannot be told touches its files for EVERY ticket (its key is no ticket; short)
@@ -221,6 +251,51 @@ def open_prs(src, notes):
     return out
 
 
+def cited_prs(texts, repo):
+    """-> [(repo, n)] in order: pull URLs (repo from the URL) and `PR #N` / `PR N` / `pull request #N` (the ticket's own repo). A bare #N is not a PR."""
+    out = []
+    for t in texts:
+        found = [(m.start(), (CLARK_REPO if m.group(1) == "clark" else BIFROST_REPO), int(m.group(2))) for m in PR_URL.finditer(t)]
+        for _pos, r, n in sorted(found):
+            if (r, n) not in out:
+                out.append((r, n))
+    return out
+
+
+def merged_entry(t, body, comments, repo, src, notes):
+    """the merged-prs entry of ticket t (see the module doc)"""
+    prs = []
+    cited = cited_prs([body] + comments, repo)
+    if len(cited) > MAX_CITED:
+        notes.append("NOT CHECKED: %d cited PRs not read (more than %d for ticket %s)" % (len(cited) - MAX_CITED, MAX_CITED, t))
+        prs.append({"pr": cited[MAX_CITED][1], "repo": cited[MAX_CITED][0], "state": "not checked", "date": None})
+        cited = cited[:MAX_CITED]
+    for r, n in cited:
+        st = src.pr_state(r, n) if hasattr(src, "pr_state") else None
+        if not isinstance(st, dict) or st.get("state") not in ("merged", "open", "closed"):
+            notes.append("NOT CHECKED: PR state of #%s not read" % n)
+            prs.append({"pr": n, "repo": r, "state": "not checked", "date": None})
+            continue
+        head, title = st.get("head"), st.get("title")
+        if not isinstance(head, str) and not isinstance(title, str):      # the PR's own branch and title not read: cannot say it belongs to this row
+            notes.append("NOT CHECKED: PR state of #%s not read" % n)
+            prs.append({"pr": n, "repo": r, "state": "not checked", "date": None})
+            continue
+        if not (head == "row-%s" % t or (isinstance(title, str) and re.search(r"(?i)(?<![\w.#-])(?:row\s+%s|clark-plan\s+#%s)(?!\.?\w)" % (t, t), title) and not re.match(r"(?i)\s*revert\w*", title))):
+            continue      # a PR that is not this row's (branch row-N, or a title naming the row) is only mentioned: it never counts
+        at = st.get("merged_at")
+        prs.append({"pr": n, "repo": r, "state": st["state"], "date": at[:10] if st["state"] == "merged" and isinstance(at, str) and at else None})
+    lines = [ln for c in comments for ln in c.splitlines()]
+    own = re.compile(r"^\s*APPROVE-DONECHECK\s+%s(?![\w.-])" % re.escape(str(t)))      # the ticket id is the first token after the verb
+    done = any(own.match(ln) or (DONE_CHECK_LINE.match(ln) and DONE_CHECK_LINE.match(ln).group(1) == str(t)) for ln in lines)
+    split = False
+    for ln in (ready.section_lines(body) or []):
+        m = ready.FIELD.match(ln)
+        if m and m.group(1).lower() == "split" and SPLIT_PARTS.match(m.group(2).strip()):
+            split = True
+    return {"prs": prs, "done_check": done, "split": split}
+
+
 def git_main_sha(checkout):
     """-> the full 40-hex sha of origin/main in the checkout, or None (git failed or the answer is not a full sha)."""
     try:
@@ -241,7 +316,7 @@ def build(queue, cmap, src, checkouts):
     queue = [str(x) for x in queue]
     busy = sorted({b for t in queue for b, _s in ef.kv_busy(rows, t) if b not in queue})
     bodies, stamps, claims, deps, files, adds, om = {}, {}, {}, {}, {}, {}, set()
-    repos, heads = {}, {}      # #2117: the Dum-E repo of each queued ticket and the main sha of each repo (the branch order's base)
+    repos, heads, merged = {}, {}, {}      # #2117: the Dum-E repo of each queued ticket and the main sha of each repo (the branch order's base)
     for t in queue + busy:
         d = src.doc(t)
         if not isinstance(d, dict) or not isinstance(d.get("body"), str):
@@ -257,6 +332,7 @@ def build(queue, cmap, src, checkouts):
             claims[t] = [cmap[t]]
         kind = "bifrost" if BIFROST_TITLE.search(d.get("title") or "") else "clark"
         repo = BIFROST_REPO if kind == "bifrost" else CLARK_REPO
+        merged[t] = merged_entry(t, body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)], repo, src, notes)
         if repo not in heads and checkouts.get(kind):
             sha = src.main_sha(checkouts[kind]) if hasattr(src, "main_sha") else None
             if sha:
@@ -274,14 +350,18 @@ def build(queue, cmap, src, checkouts):
             continue
         adds[t] = a
         om |= o
-    prs = open_prs(src, notes)
-    out = {"claims": claims, "deps": deps, "files": files, "bodies": bodies, "stamps": stamps, "adds": adds, "on-main": sorted(om), "repos": repos, "heads": heads}
+    bprs = {}
+    prs = open_prs(src, notes, bprs)
+    if prs is not None:      # the open PR list was read whole: a ticket whose branch row-N is the head of an open PR says so (clark-plan #2125); not read: no key, the check is not run
+        for t in merged:
+            merged[t]["open_branch_pr"] = bprs.get(t)
+    out = {"claims": claims, "deps": deps, "files": files, "bodies": bodies, "stamps": stamps, "adds": adds, "on-main": sorted(om), "repos": repos, "heads": heads, "merged-prs": merged}
     if prs is not None:
         out["open-prs"] = prs
     return out, notes
 
 
-NAMES = ("claims", "deps", "files", "bodies", "stamps", "adds", "on-main", "open-prs", "repos", "heads")
+NAMES = ("claims", "deps", "files", "bodies", "stamps", "adds", "on-main", "open-prs", "repos", "heads", "merged-prs")
 
 
 def write_all(outdir, files):
