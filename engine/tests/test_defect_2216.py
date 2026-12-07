@@ -179,6 +179,54 @@ class Accept(Base):
         self.assertNotIn("clear", self.lines_for(out, "bad")[0])
         self.assertIn("flagged=1 not_checked=1 clear=1", out)
 
+    def test_an_empty_log_and_a_log_with_only_a_partial_line_are_not_checked_no_traceback(self):
+        man = self.manifest({"jobs": [job_entry("empty"), job_entry("part"), job_entry("blank")]})
+        self.put("empty-runs.jsonl", "")
+        self.put("part-runs.jsonl", '{"ts": "2026-12-07 08:')
+        self.put("blank-runs.jsonl", "\n\n  \n")
+        for j in ("empty", "part", "blank"):
+            self.waiting(j, 1)
+        rc, out = self.go(man)
+        self.assertEqual(rc, 2, out)
+        self.assertNotIn("Traceback", out)
+        for j in ("empty", "part", "blank"):
+            self.assertIn("NOT CHECKED", self.lines_for(out, j)[0])
+            self.assertNotIn("clear", self.lines_for(out, j)[0])
+        self.assertIn("not_checked=3", out)
+
+    def sweep_line(self, would_write, shadow="True", extra=""):
+        # the dry line tools/sweep_tick.py:718 prints (no ts, no writes key)
+        return "sweep tick visits=4 waiting=1 pass=0 fail=0 not_checked=0 would_write=%s shadow=%s%s" % (would_write, shadow, extra)
+
+    def test_a_sweep_tick_shadow_line_with_would_write_is_dry_with_work(self):
+        man = self.manifest({"jobs": [job_entry("sw"), job_entry("zero"), job_entry("live")]})
+        # shadow=True would_write=3 after a ts-carrying dry run that began 61 min ago
+        self.log("sw", [run_line("sw", 61, "dry"), self.sweep_line(3), self.sweep_line(2)])
+        self.log("zero", [run_line("zero", 61, "dry"), self.sweep_line(0)])
+        self.log("live", [run_line("live", 61, "apply"), self.sweep_line(0, "False")])
+        for j in ("sw", "zero", "live"):
+            self.waiting(j, 1)
+        rc, out = self.go(man)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FLAG", self.lines_for(out, "sw")[0])
+        self.assertIn("dry with 1 waiting", self.lines_for(out, "sw")[0])
+        self.assertIn("clear", self.lines_for(out, "zero")[0])
+        self.assertIn("clear", self.lines_for(out, "live")[0])
+
+    def test_a_shadow_line_with_writes_above_zero_or_a_broken_shape_is_not_dry(self):
+        man = self.manifest({"jobs": [job_entry("w"), job_entry("bad"), job_entry("nots")]})
+        self.log("w", [run_line("w", 90, "dry"), self.sweep_line(3, extra=" writes=2")])
+        self.log("bad", [run_line("bad", 90, "dry"), "sweep tick visits=4 would_write=x shadow=True"])
+        self.log("nots", [self.sweep_line(3), self.sweep_line(3)])
+        for j in ("w", "bad", "nots"):
+            self.waiting(j, 1)
+        rc, out = self.go(man)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("clear", self.lines_for(out, "w")[0])
+        self.assertIn("NOT CHECKED", self.lines_for(out, "bad")[0])
+        # shadow lines alone carry no time: the age of the dry run is NOT CHECKED, never guessed
+        self.assertIn("NOT CHECKED", self.lines_for(out, "nots")[0])
+
     def test_a_half_written_last_line_is_skipped_and_counted(self):
         man = self.manifest({"jobs": [job_entry("h")]})
         self.log("h", [run_line("h", 5)], tail='\n{"ts": "2026-12-07 08:')

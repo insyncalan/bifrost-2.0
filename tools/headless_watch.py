@@ -5,12 +5,13 @@
 
 Reads a manifest file and a logs folder, prints one line per job and one summary line, writes one JSON report (only with --report, for the tower page). It calls no sender, writes no KV, edits no cron; the only file it writes is the --report path. --now is the Dubai clock as an argument (default: the real clock).
 MANIFEST: {"jobs": [JOB, ...]}; every JOB has exactly: name (letters, digits, _ -), interval (int minutes >= 1), mode ("live"), log (a file name inside the logs folder), predicate ({"name": KEY, "file": a file name inside the logs folder}), switches (list of file names, listed in the report and NOT read or judged: what they must hold is not ruled), dry_hours (int >= 1, the hours of dry-with-work that flag; a manifest field, not a constant). A missing or extra field, a duplicate name, a non-integer interval, a name or file with a path in it = the manifest is NOT CHECKED, rc 2, no report written.
-LOG: one file per job, the lines tools/qa_tick_run.py appends: {ts "YYYY-MM-DD HH:MM" Dubai, job, mode dry|apply|stopped, rc}. No other key is read. mode apply is "live". A half-written LAST line (no newline) is skipped and counted (half_written=N). Any other line that does not parse (bad json, key, type, job of another name, ts in the future) makes THAT job NOT CHECKED. Only the last 4 MiB are read; a line over 64 KiB is bad.
+LOG: one file per job, with two kinds of line, no other key is read. (a) the lines tools/qa_tick_run.py appends: {ts "YYYY-MM-DD HH:MM" Dubai, job, mode dry|apply|stopped, rc}; mode apply is "live". (b) the dry line of tools/sweep_tick.py:718 "sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True|False": only would_write, shadow and (if present) writes are read; shadow=True with would_write >= 1 and writes absent or 0 is dry, shadow=True with would_write 0 is idle (not dry), shadow=False or writes >= 1 is live. That line has no ts and no rc: a dry run that began on such a line has an unknown age, so that job is NOT CHECKED when work waits (the age is never guessed). A half-written LAST line (no newline) is skipped and counted (half_written=N). Any other line that does not parse (bad json, key, type, job of another name, ts in the future) makes THAT job NOT CHECKED. Only the last 4 MiB are read; a line over 64 KiB is bad.
 PREDICATE: the work-waiting count is read from the file the manifest names: a json object {KEY: int >= 0} (the stand-in for the KV read count of the stage; the log has no such key). A file that cannot be read or holds anything else = that job NOT CHECKED, never "no work".
 RULES, per job (all reasons are listed on its one line):
   silent         the log file is missing, or its mtime is older than 2 intervals;
   dry-with-work  the last line is mode dry, the trailing run of dry lines began more than dry_hours hours ago, and the predicate count is 1 or more;
   exit 2         the last 3 lines all have rc 2.
+REPLAY (AP8): the tests replay SYNTHETIC qa_tick_run fixtures, not the plan-line-287 *.out logs (not read, NOT CHECKED); the plan's 8 jobs need later rows.
 NOT IN SLICE 1: stage age and manifest drift (no stage clock is written by any tool, and what a switch file must hold is not ruled), the alerting slice (a later row), the watcher-dead heartbeat.
 Exit 0 = all clear, 1 = a rule fired, 2 = anything NOT CHECKED (2 wins over 1). A report that cannot be written (a folder, a symlink, a folder not writable) is NOT CHECKED, rc 2, and the old report is left as it was (written to a temp file next to it, then renamed).
 LIMIT: not run against the real ~/wo/state, the live KV, the crontab or the tower page (NOT CHECKED)."""
@@ -143,9 +144,35 @@ def parse_clock(now, text):
         raise NotChecked("--now must be YYYY-MM-DD HH:MM (Dubai)")
 
 
+SHADOW_PREFIX = "sweep tick "
+SHADOW_KEYS = ("would_write", "shadow", "writes")
+
+
+def parse_shadow(text):
+    """the dry line tools/sweep_tick.py:718 prints: 'sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True|False'. Only would_write, shadow and (when present) writes are read; the line has no ts and no rc.
+    -> {"t": None, "mode", "rc": None}: dry = shadow=True with would_write >= 1 and writes absent or 0; idle = shadow=True, would_write 0; apply = shadow=False or writes >= 1."""
+    kv = {}
+    for tok in text.split()[2:]:
+        k, eq, v = tok.partition("=")
+        if eq and k in SHADOW_KEYS:
+            if k in kv:
+                raise ValueError("shadow line repeats " + k)
+            kv[k] = v
+    if kv.get("shadow") not in ("True", "False") or not kv.get("would_write", "x").isdigit() or not kv.get("writes", "0").isdigit():
+        raise ValueError("bad shadow line")
+    ww, wr = int(kv["would_write"]), int(kv.get("writes", "0"))
+    if kv["shadow"] == "False" or wr > 0:
+        mode = "apply"
+    else:
+        mode = "dry" if ww > 0 else "idle"
+    return {"t": None, "mode": mode, "rc": None}
+
+
 def parse_line(text, name, now):
     if len(text) > MAX_LINE:
         raise ValueError("line too long")
+    if text.startswith(SHADOW_PREFIX):
+        return parse_shadow(text)
     d = _loads(text)
     if type(d) is not dict:
         raise ValueError("not an object")
@@ -220,7 +247,9 @@ def judge(job, logs, now):
             if e["mode"] != "dry":
                 break
             start = e["t"]
-        mins = int((now - start).total_seconds() // 60)
+        if start is None and count >= 1:
+            return "not_checked", ["dry run began on a shadow line with no ts: its age is not known"], half
+        mins = int((now - start).total_seconds() // 60) if start else 0
         if count >= 1 and mins > job["dry_hours"] * 60:
             why.append("dry with %d waiting for %d min (limit %d)" % (count, mins, job["dry_hours"] * 60))
     return ("flag" if why else "clear"), why, half
