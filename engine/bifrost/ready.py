@@ -26,8 +26,8 @@ _BREAKS = {0x2028: "\n", 0x85: "\n"}      # row 2182: read as newlines
 
 
 def normalise(body):
-    """Row 2182: NFC, U+200B and U+FEFF removed, U+2028 and U+0085 read as newlines. The same text in any Unicode form gives the same result."""
-    return unicodedata.normalize("NFC", body).translate({**_INVISIBLE, **_BREAKS})
+    """Row 2182: U+200B and U+FEFF removed first, then NFC, U+2028 and U+0085 read as newlines. The same text in any Unicode form gives the same result."""
+    return unicodedata.normalize("NFC", body.translate({**_INVISIBLE, **_BREAKS}))
 
 
 def section_lines(body):

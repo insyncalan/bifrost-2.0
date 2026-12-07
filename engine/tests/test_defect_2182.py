@@ -37,6 +37,12 @@ class Five(unittest.TestCase):
         self.assertEqual(len({ready.five_items_hash(v) for v in (BODY, nfd, zw, ls)}), 1)
         self.assertTrue(ready.ready_lint(zw)[0] and ready.ready_lint(ls)[0])      # the lint still sees Size
 
+    def test_zero_width_between_base_and_combining_mark_is_stable(self):
+        split = BODY.replace("café", "cafe\u200b\u0301")
+        bom = BODY.replace("café", "cafe\ufeff\u0301")
+        self.assertEqual(ready.five_items_hash(split), H)
+        self.assertEqual(ready.five_items_hash(bom), H)
+
     def test_the_hash_change_lists_every_affected_row(self):
         stored = {"1001": BODY, "1002": BODY.replace("Size: S", "Size: S​"), "1003": unicodedata.normalize("NFD", BODY),
                   "1004": BODY.replace("Split: none\n", "Split: none "), "1005": BODY.replace("café", "cafe")}      # stub list: stage 1 to 4 rows
