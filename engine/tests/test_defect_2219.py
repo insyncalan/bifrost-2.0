@@ -230,6 +230,53 @@ class Defect2219(Base):
         self.assertIn("NOT CHECKED", out)
         self.assertEqual({k: v for k, v in self.row().items() if k != "done_check"}, base)
 
+class Defect2219Resolved(Base):
+    """The done-check call site takes the ticket the tick used (the KV pr field), never a blocked event."""
+    def merged(self, **k):
+        return dict({"event_id": "m", "name": "MERGED", "source": "github", "ticket": None, "pr": 11, "evidence": MERGE_SHA, "head_sha": H, "time": "2026-11-28T10:00:00Z", "actor": "x"}, **k)
+
+    def run_with(self, ev, extra_patch=None):
+        Path(self.sd, "merge-events.json").write_text(json.dumps([ev]))
+        self.fetch = Fake([], per_page=30)
+        self.live()
+        seen = []
+
+        def check(d, pr, t, head=None):
+            seen.append((pr, t))
+            return done_check.check_merged(d, pr, t, head=head, repo=PLAN)
+        if extra_patch:
+            with extra_patch:
+                rc, out = self.run_it(check_of=check)
+        else:
+            rc, out = self.run_it(check_of=check)
+        return seen, rc, out
+
+    def test_a_merged_event_with_no_ticket_reaches_the_done_check_with_the_kv_ticket(self):
+        seen, rc, out = self.run_with(self.merged())
+        self.assertEqual(seen, [(11, "7")])
+        self.assertEqual(self.row()["done_check"]["result"], "pass")
+
+    def test_a_blocked_event_is_never_recorded(self):
+        seen, rc, out = self.run_with(self.merged(ticket="9"))      # the event names row 9, the KV pr field row 7
+        self.assertEqual(seen, [])
+        self.assertNotIn("done_check", self.row())
+        self.assertEqual(self.sent, [])
+
+    def test_rows_that_are_not_a_mapping_skip_all_and_do_not_crash(self):
+        real = merge_tick_run.merge_tick.resolve_tickets
+        calls = []
+
+        def second_raises(events, rows):
+            calls.append(1)
+            if len(calls) == 1:
+                return real(events, rows)      # the prune sees the rows as a mapping and drops the merge
+            raise merge_tick_run.merge_tick.kv_ledger.NotChecked("NOT CHECKED: the KV rows are not a mapping (list)")
+        seen, rc, out = self.run_with(self.merged(ticket="7"), mock.patch.object(merge_tick_run.merge_tick, "resolve_tickets", second_raises))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(seen, [])
+        self.assertNotIn("done_check", self.row())
+        self.assertIn("merge-tick-run", out)
+
 
 if __name__ == "__main__":
     unittest.main()
