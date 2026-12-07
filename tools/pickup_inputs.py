@@ -141,6 +141,21 @@ def merged_of(rows, dep):
         return ef.NC + str(e)
 
 
+def body_facts(t, body, deps, files, notes, rows, want_deps=True):
+    """Row 2161: files[t] and deps[t] from the body in its real forms (entry_facts.files_status / depends_status). A Files or Depends on section that is there but unreadable leaves the row with NO entry and one NOT CHECKED note: the pick path then reads the fact as not checked, never as an empty list."""
+    paths, why = ef.files_status(body)
+    if why:
+        notes.append("NOT CHECKED: ticket %s: files: %s" % (t, why.replace(ef.NC, "", 1)))
+    else:
+        files[t] = paths
+    if want_deps:
+        nums, why = ef.depends_status(body)
+        if why:
+            notes.append("NOT CHECKED: ticket %s: depends: %s" % (t, why.replace(ef.NC, "", 1)))
+        else:
+            deps[t] = [{"ticket": x, "merged": merged_of(rows, x)} for x in nums]
+
+
 def adds_for(body, checkout, src):
     """-> (adds, on_main, reason): reason is a string when a main file could not be read (then adds and on_main are None)."""
     adds, onm = set(), set()
@@ -234,13 +249,12 @@ def build(queue, cmap, src, checkouts):
             continue
         body = d["body"]
         bodies[t] = body
-        files[t] = ef.touched_files(body)
+        body_facts(t, body, deps, files, notes, rows, want_deps=t in queue)
         if t not in queue:
             continue
         stamps[t] = stamp_of(body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)])
         if t in cmap:
             claims[t] = [cmap[t]]
-        deps[t] = [{"ticket": x, "merged": merged_of(rows, x)} for x in sorted({n for m in ef.depends_lines(body) for n in re.findall(r"[0-9]+", m)})]
         kind = "bifrost" if BIFROST_TITLE.search(d.get("title") or "") else "clark"
         repo = BIFROST_REPO if kind == "bifrost" else CLARK_REPO
         if repo not in heads and checkouts.get(kind):
