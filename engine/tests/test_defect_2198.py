@@ -689,6 +689,9 @@ class MergedTo5RowGate(unittest.TestCase):
         self.nc([["Tests passed", "success", 1], ["Scan", "success", 2], ["Scan", "failure", 2]], "equal-ts")
         self.nc([["Tests passed", "success", 1], ["Scan", "failure", 2], ["Scan", "success", 2]], "equal-ts")
 
+    def test_a_far_future_scan_success_cannot_mask_the_real_failed_scan(self):
+        self.nc([["Tests passed", "success", 1], ["Scan", "failure", 5], ["Scan", "success", 99999999999]], "ts")
+
     def test_the_feed_iso_pattern_has_no_backslash_d(self):
         # read only: tools/pr_merged_feed.py belongs to #1032 (its [0-9] fix); this pins that the merge kept it
         lines = [l for l in Path(ROOT, "tools", "pr_merged_feed.py").read_text().splitlines() if l.startswith("ISO = re.compile(")]

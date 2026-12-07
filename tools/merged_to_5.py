@@ -64,7 +64,7 @@ def _last_ok(runs, name):
 
 def _row_gate(g, head):
     """ROW-level gate (row 2198, read point 1): the row's own gh_state.checks must hold a usable Tests success ('Tests passed', or the bifrost repo's 'Bifrost CI') AND a usable Scan success for the row head. -> None when usable, else the reason text.
-    Per name the LAST run by ts (not list order) counts; runs at the last ts that differ in conclusion are a tie, not usable; a ts that cannot be read is not usable. A run that names another head (4th item) or a checks object whose head_sha is not the row head is not for this head. The guard (ledger_guard.stage7_check) reads only Tests, so Scan is held here."""
+    Per name the LAST run by ts (not list order) counts; runs at the last ts that differ in conclusion are a tie, not usable; a ts that cannot be read, or is more than a day ahead of now, is not usable. A run that names another head (4th item) or a checks object whose head_sha is not the row head is not for this head. The guard (ledger_guard.stage7_check) reads only Tests, so Scan is held here."""
     ck = g.get("checks")
     if not isinstance(ck, dict) or not isinstance(ck.get("runs"), list):
         return "the row has no gh_state.checks runs (Tests and Scan not recorded)"
@@ -77,7 +77,7 @@ def _row_gate(g, head):
         mine = [r for r in runs if r[0] in names and (len(r) < 4 or r[3] == head)]
         if not mine:
             return "no %s run recorded on the row head %s" % (label, head)
-        tss = [gh_state_writer._ts(r[2]) for r in mine]
+        tss = [gh_state_writer._ts(r[2]) if _ts_ok(r[2]) else None for r in mine]
         if any(t is None for t in tss):
             return "a %s run has a ts that cannot be read" % label
         last = max(tss)
