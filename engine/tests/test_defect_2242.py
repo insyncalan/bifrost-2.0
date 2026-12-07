@@ -89,6 +89,18 @@ class Defect2242(unittest.TestCase):
                 self.bad(sha, typ, pr=7)
         self.ok("12345678", pr=7)
 
+    def test_a_junk_sha_is_not_checked_whatever_the_board_card_says(self):
+        # the validation does not depend on the board planning a move to Merged: a card already at 5 Merged (or beyond) still lists a junk present sha
+        for status in ("5 Merged", "6 Released", "4 In Review", "no such status"):
+            for pr in (7, None):
+                for sha, typ in JUNK:
+                    with self.subTest(status=status, pr=pr, sha=repr(sha)):
+                        rc, out = self.run_tick({"1": krow(stage=5, sub=None, pr=pr, gh_state={"pr": pr, "merge_sha": sha})}, status=status)
+                        self.assertEqual(rc, 2, out)
+                        self.assertIn(bad_line("1", typ), out)
+        rc, out = self.run_tick({"1": krow(stage=5, sub=None, pr=None)}, status="5 Merged")
+        self.assertEqual(rc, 0, out)      # a record row with no sha and a card already at Merged stays clean
+
     def test_a_junk_sha_on_a_record_row_is_not_checked(self):
         for sha, typ in JUNK:
             with self.subTest(sha=repr(sha)):
