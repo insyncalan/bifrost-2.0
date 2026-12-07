@@ -599,6 +599,11 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
         out("sweep-tick busy: another run holds the lock, nothing done")
         return 0
     try:
+        if a.allowed is not None and not a.apply:      # row 2198: the list is checked in a dry run too, so a typo shows before --apply
+            _, why = allowed_of(a.allowed)
+            if why:
+                out("NOT CHECKED: %s (dry run, nothing done)" % why)
+                return 2
         if a.apply and not kill:      # the state file is read or created only now: kill switch read, lock held
             a.allowed_set, why = allowed_of(a.allowed)      # row 2198: live needs an explicit ALLOWED list; none is implied
             if why and state_usable(a.state):      # a state file that is itself refused keeps its own line and exit code

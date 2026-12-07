@@ -10,14 +10,17 @@ A PR state that is not there, not one of the three words or a MERGED record with
 Exit 0 = every row moved, listed refused or duplicate; 2 = anything NOT CHECKED, the PR data or the KV not readable (nothing written then). Rows at other stages are not read.
 LIMIT: not run against the live KV (NOT CHECKED); the live guard's READ APPROVE evidence is read by the guard, not here."""
 import argparse
+import datetime
 import json
+import os
 import re
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import kv_ledger, merge_event as me  # noqa: E402
+from bifrost import gh_state_writer, kv_ledger, merge_event as me  # noqa: E402
 import exit_tick  # noqa: E402
 
 NAME = "merged-to-5"
@@ -29,8 +32,29 @@ def _head(x):
     return x if isinstance(x, str) and _HEAD.match(x) else None
 
 
-def plan_row(t, row, prs):
-    """PURE. -> ("candidate", env, line) | ("refused", None, line) | ("not_checked", None, line) | ("skip", None, None) for one KV row."""
+def _checks_ok(ck):
+    """a non-empty list of [name, conclusion, ts] (name and conclusion text, ts text or a whole number)"""
+    return isinstance(ck, list) and bool(ck) and all(isinstance(r, (list, tuple)) and len(r) == 3 and isinstance(r[0], str) and isinstance(r[1], str) and (isinstance(r[2], str) or (isinstance(r[2], int) and not isinstance(r[2], bool))) for r in ck)
+
+
+def _merged_at_ok(t):
+    """ISO time WITH a timezone, from year 2000, not more than a day ahead of now"""
+    try:
+        d = datetime.datetime.fromisoformat(t)
+        return d.tzinfo is not None and d.year >= 2000 and d.timestamp() <= time.time() + 86400
+    except Exception:      # noqa: BLE001
+        return False
+
+
+def _last_ok(runs, name):
+    r = [x for x in runs if x[0] == name]
+    return bool(r) and r[-1][1] == "success"
+
+
+def plan_row(t, row, prs, claims=None, held=None):
+    """PURE. -> ("candidate", env, line) | ("refused", None, line) | ("not_checked", None, line) | ("skip", None, None) for one KV row. claims {pr: [tickets at stage 2]} and held {pr numbers of rows at 5 or 6} come from run()."""
+    if not isinstance(row, dict):
+        return "not_checked", None, "NOT CHECKED: ticket %s: the row is not an object (%s)" % (t, type(row).__name__)
     try:
         st = kv_ledger.row_engine_stage(row, t)[0]
     except kv_ledger.NotChecked as e:
@@ -46,6 +70,10 @@ def plan_row(t, row, prs):
         return "refused", None, "ticket %s: refused: no PR on the row" % t
     if not me._pr(pr):
         return "refused", None, "ticket %s: refused: the row pr %r is not a whole number from 1 to %d" % (t, pr, me.PR_MAX)
+    if held and pr in held:
+        return "not_checked", None, "NOT CHECKED: ticket %s: PR %s is already held by a row at stage 5 or 6" % (t, pr)
+    if claims and len(claims.get(pr, ())) > 1:
+        return "not_checked", None, "NOT CHECKED: ticket %s: PR %s claimed by rows %s" % (t, pr, ", ".join(claims[pr]))
     rec = prs.get(str(pr))
     state = rec.get("state") if isinstance(rec, dict) else None
     if state not in STATES:
@@ -53,6 +81,10 @@ def plan_row(t, row, prs):
     if state != "MERGED":
         return "refused", None, "ticket %s: refused: PR %s is %s, not MERGED" % (t, pr, state)
     g = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}
+    if type(g.get("pr")) is not int or g.get("pr") != pr:
+        return "not_checked", None, "NOT CHECKED: ticket %s: the row pr %s is not the gh_state pr %r" % (t, pr, g.get("pr"))
+    if "pr" in rec and rec["pr"] != pr:
+        return "not_checked", None, "NOT CHECKED: ticket %s: the record under PR %s names PR %r" % (t, pr, rec["pr"])
     rowhead, prhead = _head(g.get("head_sha")), _head(rec.get("head_sha"))
     if rowhead is None:
         return "refused", None, "ticket %s: refused: the row head %r is not 40 lowercase hex" % (t, g.get("head_sha"))
@@ -60,17 +92,22 @@ def plan_row(t, row, prs):
         return "refused", None, "ticket %s: refused: the head %r of PR %s is not 40 lowercase hex" % (t, rec.get("head_sha"), pr)
     if rowhead != prhead:
         return "refused", None, "ticket %s: refused: PR %s merged on head %s, the row head is %s" % (t, pr, prhead, rowhead)
-    ts = me._epoch(rec.get("merged_at")) if isinstance(rec.get("merged_at"), str) else None
+    repo = rec.get("repo")
+    if repo != gh_state_writer.BIFROST_REPO or ("repo" in g and g["repo"] != repo):
+        return "not_checked", None, "NOT CHECKED: ticket %s: the repo of PR %s (%r) is not %s or not the row repo (%r)" % (t, pr, repo, gh_state_writer.BIFROST_REPO, g.get("repo"))
+    ts = me._epoch(rec.get("merged_at")) if isinstance(rec.get("merged_at"), str) and _merged_at_ok(rec["merged_at"]) else None
     sha = me._sha40(rec.get("merge_sha"))
     ck = rec.get("checks")
-    if ts is None or sha is None or not (isinstance(ck, list) and ck):
-        return "not_checked", None, "NOT CHECKED: ticket %s: the MERGED record of PR %s is partial (merged_at, merge_sha or checks not read)" % (t, pr)
+    if ts is None or sha is None or not _checks_ok(ck):
+        return "not_checked", None, "NOT CHECKED: ticket %s: the MERGED record of PR %s is partial or not usable (merged_at with a timezone, merge_sha or checks [name, conclusion, ts] not read)" % (t, pr)
+    runs, _why = gh_state_writer._ordered_checks(ck)
+    if runs is None or not _last_ok(runs, gh_state_writer.BIFROST_CHECK) or not _last_ok(runs, "Scan"):
+        return "not_checked", None, "NOT CHECKED: ticket %s: PR %s needs the last '%s' and the last 'Scan' run to be success" % (t, pr, gh_state_writer.BIFROST_CHECK)
     ev = {"pr": pr, "sha": sha, "merged_by": NAME, "ts": ts, "outside_pipeline": False, "title": None, "ticket": t,
           "merged_at": rec["merged_at"], "head_sha": prhead, "merge_sha": sha, "checks": ck}
     env = me.build_envelope(ev, {"ticket": t}, t)
     env["event"]["merged_pr_evidence"] = True
-    if isinstance(rec.get("repo"), str):      # "insyncalan/bifrost-2.0" makes gh_state_writer record the Bifrost CI run as the Tests input (the guard then needs Scan too); any other text is the clark default
-        env["event"]["gh_state_facts"]["repo"] = rec["repo"]
+    env["event"]["gh_state_facts"]["repo"] = repo      # the Bifrost CI run becomes the Tests input
     return "candidate", env, "stage 2 -> 5, PR %s MERGED on head %s" % (pr, prhead)
 
 
@@ -78,12 +115,31 @@ def _words(e):
     return "%s: %s" % (type(e).__name__, str(e)[:300])
 
 
-def run(rows, prs, write=None, rules=None):
-    """-> (lines, not_checked count, moved count). write None = dry (kv_plan only); a writer = the live write, one per row."""
+def _ties(rows):
+    """-> ({pr: [tickets at stage 2]}, {pr of rows at stage 5 or 6})"""
+    claims, held = {}, set()
+    for t in sorted(rows, key=lambda x: (len(x), x)):
+        r = rows[t]
+        if not isinstance(r, dict) or not me._pr(r.get("pr")):
+            continue
+        try:
+            st = kv_ledger.row_engine_stage(r, t)[0]
+        except kv_ledger.NotChecked:
+            continue
+        if st == 2:
+            claims.setdefault(r["pr"], []).append(str(t))
+        elif st in (5, 6):
+            held.add(r["pr"])
+    return claims, held
+
+
+def run(rows, prs, write=None, rules=None, check=None):
+    """-> (lines, not_checked count, moved count). write None = dry (kv_plan, then check(old row, new row) -> the guard's missing items, read only); a writer = the live write, one per row."""
     rules = rules if rules is not None else me.back_move.load_rules()
     lines, nc, moved = [], 0, 0
+    claims, held = _ties(rows)
     for t in sorted(rows, key=lambda x: (len(x), x)):
-        kind, env, line = plan_row(t, rows[t], prs)
+        kind, env, line = plan_row(t, rows[t], prs, claims, held)
         if kind == "skip":
             continue
         if kind != "candidate":
@@ -94,6 +150,9 @@ def run(rows, prs, write=None, rules=None):
             if write is None:
                 new, _ = me.kv_plan(rows[t], env, rules)
                 out = {"applied": new is not None}
+                miss = check(rows[t], new) if check is not None and new is not None else None
+                if miss:
+                    raise kv_ledger.NotChecked("dry: the guard would refuse: %s" % "; ".join(str(m) for m in miss))
             else:
                 out = write(env)
         except Exception as e:      # noqa: BLE001  (a refusal is listed, the rest go on)
@@ -106,6 +165,38 @@ def run(rows, prs, write=None, rules=None):
         moved += 1
         lines.append("%s ticket %s: %s" % ("MOVED" if write is not None else "WOULD MOVE", t, line))
     return lines, nc, moved
+
+
+def _dup_free(pairs):
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            raise ValueError("duplicate key %r in the PR data" % k)
+        d[k] = v
+    return d
+
+
+def _load_prs(path):
+    """the PR file as a json object; a duplicate key, a non-object, a non-regular or too big file: ValueError/OSError (NOT CHECKED)"""
+    fd = exit_tick.open_regular(path, os.O_RDONLY)
+    try:
+        data = b""
+        while len(data) <= exit_tick.MAX_INPUT:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            data += chunk
+    finally:
+        os.close(fd)
+    if len(data) > exit_tick.MAX_INPUT:
+        raise ValueError("file too big")
+    try:
+        prs = json.loads(data.decode("utf-8"), object_pairs_hook=_dup_free)
+    except RecursionError:
+        raise ValueError("json nested too deep") from None
+    if not isinstance(prs, dict):
+        raise ValueError("the PR data must be a json object")
+    return prs
 
 
 def main(argv=None, opener=None):
@@ -125,9 +216,7 @@ def main(argv=None, opener=None):
         print("usage: --prs FILE is required", file=sys.stderr)
         return 2
     try:
-        prs = exit_tick._load(a.prs)
-        if not isinstance(prs, dict):
-            raise ValueError("the PR data must be a json object")
+        prs = _load_prs(a.prs)
     except (OSError, ValueError, RecursionError) as e:
         print("NOT CHECKED: PR data %s: %s (nothing written)" % (a.prs, e))
         return 2
@@ -135,13 +224,19 @@ def main(argv=None, opener=None):
     if kvl is None:
         return 2
     try:
-        lines, nc, moved = run(kvl.rows(), prs, me.kv_writer(kvl, by=NAME, cmd=NAME) if a.apply else None)
+        rows = kvl.rows()
+        if not isinstance(rows, dict) or not all(isinstance(k, str) for k in rows):
+            print("NOT CHECKED: the KV rows are not an object keyed by ticket text (nothing written)")
+            return 2
+        chk = getattr(kvl.guard, "stage7_check", None)      # the guard's own read-only gate, for the dry run only
+        lines, nc, moved = run(rows, prs, me.kv_writer(kvl, by=NAME, cmd=NAME) if a.apply else None, check=(lambda old, new: chk(old, new, by=NAME)[1]) if chk else None)
     except kv_ledger.NotChecked as e:
         print(str(e))
         return 2
     finally:
         kvl.close()
-    print("\n".join(lines + ["merged-to-5 %s moved=%d not_checked=%d" % ("apply" if a.apply else "dry-run", moved, nc)] + ([] if a.apply else ["dry: nothing was written (add --apply)"])))
+    text = "\n".join(lines + ["merged-to-5 %s moved=%d not_checked=%d" % ("apply" if a.apply else "dry-run", moved, nc)] + ([] if a.apply else ["dry: nothing was written (add --apply); the guard's stage 7 check was %s" % ("run read only" if chk else "NOT consulted (the opened ledger has no guard check)")]))
+    print(text.encode("utf-8", "backslashreplace").decode("utf-8"))      # a lone surrogate in a ticket id prints as \\udXXX
     return 2 if nc else 0
 
 

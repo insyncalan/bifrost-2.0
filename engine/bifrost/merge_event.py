@@ -224,8 +224,8 @@ MERGE_STEP = "merged"      # engine 5; plan_move writes KV 7 on a numbering-1 ro
 
 
 def merge_allowed(rules, stage, hand, evidence=False):
-    """PURE. True when the transition table has a MERGED row to 5 from engine `stage` (T26 from 4; T27 from 1, 2, 3 only for a hand merge), or, only when `evidence` is True (row 2198: the merged PR on the row's exact head), the MERGED_EXTERNAL row (T42, from 2: merged PR to 5, no body_hash)."""
-    return any(r["event"] == "MERGED" and r["to"] == "5" and str(stage) in r["from"] and (not r["effect"].get("outside_pipeline") or hand) for r in rules["rows"]) or evidence is True and any(r["event"] == EXTERNAL and r["to"] == "5" and str(stage) in r["from"] for r in rules["rows"])
+    """PURE. True when the transition table has a MERGED row to 5 from engine `stage` (T26 from 4; T27 from 1, 2, 3 only for a hand merge), or, only when `evidence` is True (row 2198: the merged PR on the row's exact head), the MERGED_EXTERNAL row (T42: merged PR to 5, no body_hash; taken from engine stage 2 ONLY, though the table row lists more stages)."""
+    return any(r["event"] == "MERGED" and r["to"] == "5" and str(stage) in r["from"] and (not r["effect"].get("outside_pipeline") or hand) for r in rules["rows"]) or evidence is True and str(stage) == "2" and any(r["event"] == EXTERNAL and r["to"] == "5" and str(stage) in r["from"] for r in rules["rows"])
 
 
 def _merged_at(ts):
@@ -273,7 +273,14 @@ def kv_plan(row, env, rules):
     mk = marker_of(row)
     if mk is not None and same_identity(mk, ident):
         return None, ["already recorded: no change"]              # a row sent back after this very merge (the marker is never cleared): the old event is not written again
-    if not merge_allowed(rules, st, ev.get("hand_merge") is True, ev.get("merged_pr_evidence") is True):
+    flag = ev.get("merged_pr_evidence")
+    if flag and flag is not True:
+        raise kv_ledger.NotChecked("ticket %s: merged_pr_evidence %r is not True" % (t, flag))
+    if flag is True:                                              # row 2198: the merged PR must be on the row's own head, both 40 lowercase hex
+        eh, rh = (ev.get("gh_state_facts") or {}).get("head_sha"), (row.get("gh_state") or {}).get("head_sha") if isinstance(row.get("gh_state"), dict) else None
+        if not (_text(eh) and _SHA40.match(eh)) or not (_text(rh) and _SHA40.match(rh)) or eh != rh:
+            raise kv_ledger.NotChecked("ticket %s: the merged PR head %r is not the row head %r (or one is not 40 lowercase hex)" % (t, eh, rh))
+    if not merge_allowed(rules, st, ev.get("hand_merge") is True, flag is True):
         raise kv_ledger.NotChecked("ticket %s: the transition table has no MERGED row from engine stage %s%s" % (t, st, " for a queued merge" if st in (1, 2, 3) else ""))
     mv = kv_ledger.plan_move(row, t, MERGE_STEP)                  # numbering 2: NotChecked, kept
     new = mv["new"]
@@ -295,7 +302,7 @@ def kv_writer(kvl, by="merge-event", cmd="merge-event", rules=None):
         new, notes = kv_plan(row, env, rules)
         if new is None:
             return {"applied": False, "rev": None, "notes": notes}
-        r = kvl._run(kvl.guard.write(kvl.b, str(env["ticket"]), new, by=by, cmd=cmd, mode="update", last=rev, old=row, reason="merge of PR %s (%s)" % (env["event"].get("pr"), env["event"].get("sha")), log_path=kvl.log_path))
+        r = kvl._run(kvl.guard.write(kvl.b, str(env["ticket"]), new, by=by, cmd=cmd, mode="update", last=rev, old=row, reason="merge of PR %s (%s)%s" % (env["event"].get("pr"), env["event"].get("sha"), " on head %s" % str((env["event"].get("gh_state_facts") or {}).get("head_sha"))[:8] if env["event"].get("merged_pr_evidence") is True else ""), log_path=kvl.log_path))
         return {"applied": True, "rev": r, "notes": notes}
     return write
 
