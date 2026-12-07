@@ -127,6 +127,47 @@ class Defect2201(Base):
         self.assertEqual(len(lines), 1, r.stdout)
         self.assertIn("rc=2", lines[0])
 
+class FailOpen2201(Base):
+    """a row or a document the run cannot read is NOT CHECKED rc 2, never rc 0 and never a traceback"""
+
+    def setUp(self):
+        super().setUp()
+        self.queue2 = self.queue
+
+    def _doc(self, rows):
+        return json.dumps({"head": "a" * 40, "queue_lines": [], "not_checked_reads": [], "rows": rows}, indent=1)
+
+    def _bad(self, answer, apply=False):
+        rc = self.tick(answer, apply=apply)
+        self.assertEqual(rc, 2, self.lines)
+        self.assertEqual(len(self.nc()), 1, self.lines)
+
+    def test_no_rows_or_fewer_rows_than_the_queue_is_not_checked(self):
+        self._bad((0, self._doc([])))
+        self._bad((0, self._doc([{"ticket": "1", "action": "pick"}])))      # 2 tickets in the queue, 1 row
+
+    def test_a_row_with_no_action_an_error_or_an_upper_case_skip_with_not_checked_is_not_checked(self):
+        for row in ({"ticket": "2", "skipped": "NOT CHECKED: x"}, {"ticket": "2", "action": "SKIP", "skipped": "NOT CHECKED: x"},
+                    {"ticket": "2", "action": "error", "skipped": "NOT CHECKED: x"}, {"ticket": "2", "action": "error"}, {"ticket": "2"}):
+            self._bad((0, self._doc([{"ticket": "1", "action": "pick"}, row])))
+
+    def test_an_empty_held_reason_and_an_unreadable_claim_are_not_checked(self):
+        for why in ("held: ", "held:", "stopped: claim is unreadable"):
+            self._bad((0, self._doc([{"ticket": "1", "action": "pick"}, {"ticket": "2", "action": "skip", "skipped": why}])))
+
+    def test_a_malformed_queue_skipped_or_check_is_not_checked_never_a_traceback(self):
+        for extra in ({"queue_skipped": "oops"}, {"queue_skipped": 7}, {"queue_skipped": {"a": 1}}, {"check": "x"}, {"check": ["x"]},
+                      {"queue_skipped": [{"failing": "x"}]}, {"check": {"failing": 5}}):
+            row = dict({"ticket": "2", "action": "skip", "skipped": "not picked: no free slot"}, **extra)
+            self._bad((0, self._doc([{"ticket": "1", "action": "pick"}, row])))
+
+    def test_a_mixed_run_stays_2_and_a_fully_decided_run_stays_0(self):
+        slot = {"ticket": "2", "action": "skip", "skipped": "not picked: no free slot (limit 8)"}
+        self._bad((0, self._doc([slot, {"ticket": "3", "action": "skip", "skipped": "NOT CHECKED: x"}])))
+        self._bad((1, self._doc([{"ticket": "1", "action": "pick"}, slot, {"ticket": "3", "action": "skip", "skipped": "held: "}])))
+        rc = self.tick((0, self._doc([{"ticket": "1", "action": "pick"}, slot])))
+        self.assertEqual((rc, self.nc()), (0, []))
+
 
 if __name__ == "__main__":
     unittest.main()
