@@ -70,6 +70,8 @@ def read_junit(runs, pr, head, name=None):
     try:
         st = os.lstat(folder)
     except FileNotFoundError:
+        if not os.path.isdir(runs):      # a wrong or absent --runs is NOT CHECKED, never "no test ran" (Hawkeye, #995)
+            raise Cannot("the QA runs folder %s does not exist" % runs) from None
         raise NoRunFolder("no junit.xml in the QA run folder %s" % name) from None
     except OSError as e:
         raise Cannot("junit file %s: the run folder cannot be read (%s)" % (JUNIT, type(e).__name__)) from None
@@ -308,6 +310,11 @@ def _main(argv, reader, clock, out, head_reader=None):
         out("NOT CHECKED: an input file was not read (%s: %s)" % (type(e).__name__, e))
         out(NO_COUNTS)
         return 2
+    if a.write:
+        try:
+            os.makedirs(runs, mode=0o700, exist_ok=True)      # --write makes the facts folder first, so an absent --runs on the first run is not read as a wrong path
+        except OSError:
+            pass      # the write below says NOT CHECKED
     entries, log, nc = {}, dict(old), 0
     for t in list(log):
         if t not in tickets:

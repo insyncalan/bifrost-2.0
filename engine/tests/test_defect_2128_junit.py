@@ -49,6 +49,20 @@ class ReadJunitHostile(unittest.TestCase):
         self.check(None, {"ref": "row-10", "dir": "row-10-%s" % HEAD[:8]})
 
 
+class AbsentRunsDir(unittest.TestCase):
+    def test_an_absent_runs_dir_is_cannot_not_no_run_folder(self):      # Hawkeye 06:31: a wrong --runs path is NOT CHECKED, not 'no test ran'
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            gone = os.path.join(d, "nope")
+            for ref in ("row-10", n3a.PR):
+                with self.assertRaises(build_results.Cannot) as cm:
+                    build_results.read_junit(gone, ref, HEAD)
+                self.assertNotIsInstance(cm.exception, build_results.NoRunFolder)
+                self.assertIn("does not exist", str(cm.exception))
+            with self.assertRaises(build_results.NoRunFolder):      # the runs dir exists, the run folder does not: still no run
+                build_results.read_junit(d, "row-10", HEAD)
+
+
 class BuildResultsHostile(n3a.Base):
     def put(self, data, ref, pr):
         folder = os.path.join(self.runs, "%s-%s" % (ref, HEAD[:8]))

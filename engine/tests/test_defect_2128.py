@@ -76,11 +76,21 @@ class Defect2128(n3a.Base):
         for hours, stops in ((4, 0), (5, 1)):
             self.go(self.write_args(), rows=rows, now=SINCE + hours * HOUR + 10)
             lines = []
-            rc = build_progress_tick.main(["--results", self.out_path], reader=lambda: (rows, []), out=lines.append)
+            rc = build_progress_tick.main(["--results", self.out_path, "--bundle-dir", os.path.join(os.path.dirname(self.out_path), "state")], reader=lambda: (rows, []), out=lines.append)      # row 2136: a stop needs --bundle-dir (dry run: nothing written)
             self.assertEqual(rc, 0, lines)
             self.assertEqual(len([l for l in lines if l.startswith("would write: ticket 10 BUILD_STOPPED")]), stops, lines)
             if stops:
                 self.assertIn("would write: ticket 10 BUILD_STOPPED hour 5", lines)
+
+    def test_a_wrong_runs_dir_is_not_checked_and_write_makes_it(self):      # Hawkeye 06:31 (row 2128 on #995)
+        import shutil
+        shutil.rmtree(self.runs)
+        rc, lines = self.go([])      # no --write: an absent --runs is NOT CHECKED, not 'no test ran'
+        self.assertEqual(rc, 2, lines)
+        self.assertTrue(any(l.startswith("NOT CHECKED: ticket 10:") and "runs folder" in l for l in lines), lines)
+        rc, lines = self.go(self.write_args())      # --write makes the facts folder first: the first run reads 'no run' as before
+        self.assertTrue(os.path.isdir(self.runs), lines)
+        self.assertFalse(any("runs folder" in l for l in lines), lines)
 
     def test_an_unreadable_head_is_not_checked(self):
         def raises(t, r):
