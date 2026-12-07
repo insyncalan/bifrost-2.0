@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(ROOT, "engine"))
 import pickup_inputs as pi  # noqa: E402
 from bifrost import points_hash as ph  # noqa: E402
 
-NAMES = ("claims", "deps", "files", "bodies", "stamps", "adds", "on-main", "open-prs", "repos", "heads")
+NAMES = ("claims", "deps", "files", "bodies", "stamps", "adds", "on-main", "open-prs", "repos", "heads", "merged-prs")
 FIVE = "## Five items\nSize: S\nSplit: none\nRisk: none\nTest cases:\n%s"
 CASE = "1. it works (NEW) | test: engine/tests/test_new.py::test_a\n"
 
@@ -164,7 +164,7 @@ class Inputs(Tmp):
         with mock.patch("subprocess.run", side_effect=AssertionError("a subprocess was started")):
             files, notes = pi.build(["10", "11"], {}, Src(), {"bifrost": self.d, "clark": self.d})
         self.assertEqual(notes, [])
-        self.assertEqual(len(files), 10)
+        self.assertEqual(len(files), 11)      # #2125: and merged-prs.json
 
     def test_an_unreadable_fact_is_left_out_and_said_not_checked(self):
         docs = {k: v for k, v in DOCS.items() if k != "11"}
