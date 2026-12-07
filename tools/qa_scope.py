@@ -41,6 +41,7 @@ SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 HEADING = re.compile(r"##[ \t]+scope in and out[ \t]*\Z", re.I)
 STOP = ("Facts", "Out:", "Rule used")
 CUT = re.compile(r"\. (?=[A-Z])")
+OUT = re.compile(r"(?<![\w/.-])[-*\s]*\*{0,2}Out(?: of scope)?:")      # any Out marker: Out:, **Out:**, - Out:, Out of scope:, inline "; Out:"
 class NotChecked(Exception):
     pass
 class TooLarge(NotChecked):
@@ -113,7 +114,7 @@ def body_in_text(body):
         if not ln.strip() or ln.startswith(STOP):
             break
         text.append(ln)
-    return CUT.split(" ".join(text), 1)[0]
+    return CUT.split(OUT.split(" ".join(text), 1)[0], 1)[0]
 def _clean(tok):
     return tok.strip().strip("()[]<>\"'").strip("`").rstrip(".,;:").strip()
 def in_paths(body):

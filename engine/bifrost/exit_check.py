@@ -59,6 +59,18 @@ def tests_changed(repo, base, head):
     return sorted(out)
 
 
+def base_is_merge_base(repo, base, head):
+    """AP1 (row 2180): fetch origin, then base must be `git merge-base origin/main head`, else RuntimeError ("not checked: ..."). A repo with no `origin/main` ref at all (no remote: a stub or a mirror) is not compared (LIMIT)."""
+    base, head = _ref(base), _ref(head)
+    if _git(repo, "remote", "get-url", "origin", ok=(0, 2, 128))[0] == 0:
+        _git(repo, "fetch", "-q", "origin")
+    if _git(repo, "rev-parse", "--verify", "-q", "origin/main", ok=(0, 1))[0] != 0:
+        return
+    want = _git(repo, "merge-base", "origin/main", head)[1]
+    if _git(repo, "rev-parse", base)[1] != want:
+        raise RuntimeError("not checked: base_sha is not the merge-base of origin/main and the head (stale base)")
+
+
 def exit_check(f):
     """f: ticket, head, ready_for_qa {head, pr, ticket}, named_tests, tests_in_change, tests_changed, pre_ci {head, result}, scan {head, result}.
     -> {"result": "pass" | "fail", "failing": [{"check", "why"}], "head", "pr", "actor", "time"}: the last four echo the done signal (the PR, the head, who gave it and when);
@@ -126,9 +138,10 @@ def main(argv=None):
         if not isinstance(f, dict):
             raise ValueError("the facts file must hold a JSON object")
         if repo:
+            base_is_merge_base(repo, f.get("base_sha"), f.get("head"))
             f = dict(f, tests_changed=tests_changed(repo, f.get("base_sha"), f.get("head")))
         got = exit_check(f)
-    except (ValueError, IndexError, OSError, RuntimeError, subprocess.SubprocessError) as e:
+    except (ValueError, IndexError, OSError, RuntimeError, subprocess.SubprocessError, AttributeError, TypeError, KeyError, RecursionError) as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         return 2
     print(json.dumps(got, sort_keys=True))

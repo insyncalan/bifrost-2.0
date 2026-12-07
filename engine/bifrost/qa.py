@@ -14,9 +14,9 @@ ALWAYS = ("test_honesty", "scope", "ci")
 SIZES = ("S", "M", "L")
 RISKS = ("none", "visible UI", "data", "security")
 BAND_S, BAND_M = 399, 800
-UI = {"html", "css", "js", "jsx"}
+UI = {"html", "css", "js", "jsx", "tsx", "vue", "svelte", "htm", "scss"}
 DATA = {"ledger", "db"}
-SECURITY = {"auth", "secrets"}
+SECURITY = {"auth", "secrets", "oauth", "password"}
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 
 

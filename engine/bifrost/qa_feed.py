@@ -97,8 +97,13 @@ def need_of(ticket, row, f, numstat, merge_base=None):
     if not _hex40(base):
         raise Cannot("no merge-base of origin/main and the head")
     try:
-        lines, paths = parse_numstat(numstat(repo, base, head))
+        text = numstat(repo, base, head)
+        lines, paths = parse_numstat(text)
+        if not paths:
+            raise Cannot("empty diff")
         made = qa.required(declared, qa.computed(lines, paths))
+        if any(ln.startswith("-\t-\t") for ln in (text.split("\0") if "\0" in text else text.splitlines())):      # a binary file ('-' '-') counts 0 lines but is a change that needs the read
+            made["read"] = True
     except Cannot:
         raise
     except Exception as e:
