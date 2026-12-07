@@ -5,12 +5,13 @@
     python3 tools/pr_list_feed.py --out FILE --check-fresh [--max-age 7200] [--emit-array ARR]   exit 0 only when the written_at INSIDE FILE is at most --max-age seconds old; --emit-array also writes the bare list of PRs (what pr_link reads) to ARR
     python3 tools/pr_list_feed.py --print-cron --state-dir DIR [--checkout DIR]   print the cron line, install nothing
 
-Read: only Dum-E pr.list {"state": "open", "max_pages": 10} (the path tools/pickup_inputs.py uses); no gh call, no token. The reply counts only when it says complete True and result_rows_cut False, `count` is a whole number equal to the entries read, and every entry is a PR with a whole number (no repeats) and a text head.ref. Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old list stays.
+Read: only Dum-E pr.list {"state": "open", "max_pages": 10} (the path tools/pickup_inputs.py uses); no gh call, no token. The reply counts only when BOTH keys are present and say complete True and result_rows_cut False (a missing key is not complete), `count` is a whole number equal to the entries read, and every entry is a PR with a whole number 1..99999999 (no repeats; 0, True, 7.0, '7', nan, 10**30 are refused and named) and a text head.ref. A reader that raises is NOT CHECKED too. Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old list stays.
 The file is one object {"written_at": <integer epoch seconds>, "prs": [...]}; each entry of prs is {"number", "title", "head": {"ref"}} (what pr_link reads), sorted by number. pr_link itself reads a bare list, so --emit-array hands it the prs list.
 Write: a unique temp file in the target's folder (opened O_CREAT|O_EXCL|O_NOFOLLOW, mode 0600), fsync, os.replace onto FILE. A symlink, a folder or any non-regular file at FILE, or a temp that cannot be created exclusively, is NOT CHECKED exit 2 (nothing is followed). A temp left by a killed run has another name and never blocks the next run.
 --check-fresh reads the age from the top-level written_at in FILE only; the file mtime is never read. Older than --max-age (default 7200 s = 2 hours), in the future, missing, not a regular file, not an object, or a written_at that is missing, empty, None, a bool, not a whole number or in the future = NOT CHECKED exit 2.
 Exit 0 = done, 2 = NOT CHECKED. Merged PRs are NOT in the list (see the PR body: pr_link links every entry it is given, so a merged PR in this file would be linked).
-LIMIT: the live Dum-E read (requester pr_list_feed needs a Dum-E allow rule for pr.list on insyncalan/bifrost-2.0; not run) and the crontab are NOT CHECKED here; this tool never edits the crontab."""
+pr.list is in Dum-E's OPEN_READS (~/wo/dume_queue.py), so the requester pr_list_feed needs no allow key.
+LIMIT: the live Dum-E read (not run) and the crontab are NOT CHECKED here; this tool never edits the crontab."""
 import argparse
 import json
 import os
@@ -28,6 +29,7 @@ REQUESTER = "pr_list_feed"
 MAX_AGE = 7200
 NC = "NOT CHECKED: "
 MAX_BYTES = 8 * 1024 * 1024
+MAX_NUMBER = 99999999
 
 
 class NotChecked(Exception):
@@ -56,11 +58,19 @@ def _whole(n):
     return isinstance(n, int) and not isinstance(n, bool) and n > 0
 
 
+def _pr_number(n):
+    return _whole(n) and n <= MAX_NUMBER
+
+
 def entries_of(d):
     """-> the list to write; raises NotChecked when the read is not whole."""
     why = gh_facts.pr_list_why(d, d) if isinstance(d, dict) else "the open PR list was not read"
     if why:
         raise NotChecked(why)
+    if d.get("complete") is not True:               # own strict check: a missing key is not complete (same rule as pr_merged_feed, row 2210)
+        raise NotChecked("the open PR list does not say complete true (complete=%r)" % (d.get("complete"),))
+    if d.get("result_rows_cut") is not False:
+        raise NotChecked("the open PR list does not say result_rows_cut false (result_rows_cut=%r)" % (d.get("result_rows_cut"),))
     prs, cnt = d["prs"], d.get("count")
     if not (isinstance(cnt, int) and not isinstance(cnt, bool)) or cnt != len(prs):
         raise NotChecked("the open PR list was not read in full (count %s, entries %d)" % (cnt, len(prs)))
@@ -68,8 +78,8 @@ def entries_of(d):
     for i, p in enumerate(prs):
         hd = p.get("head") if isinstance(p, dict) else None
         ref = hd.get("ref") if isinstance(hd, dict) else None
-        if not (isinstance(p, dict) and _whole(p.get("number")) and isinstance(ref, str) and isinstance(p.get("title", ""), str)):
-            raise NotChecked("entry %d of the open PR list is not a PR with a number, a title and a head branch" % i)
+        if not (isinstance(p, dict) and _pr_number(p.get("number")) and isinstance(ref, str) and isinstance(p.get("title", ""), str)):
+            raise NotChecked("entry %d of the open PR list is not a PR with a whole number 1..%d (number %s), a title and a head branch" % (i, MAX_NUMBER, repr(p.get("number") if isinstance(p, dict) else None)[:40]))
         if p["number"] in seen or p.get("state", "open") != "open":
             raise NotChecked("entry %d of the open PR list repeats a number or is not open" % i)
         seen.add(p["number"])
@@ -193,7 +203,10 @@ def main(argv=None, reader=None, tmp_name=_tmp_name):
         print(("fresh: written %d s ago" % v) if ok else NC + v, file=None if ok else sys.stderr)
         return 0 if ok else 2
     try:
-        d = (reader or live_reader())(a.repo)
+        try:
+            d = (reader or live_reader())(a.repo)
+        except Exception as e:                      # a TimeoutError or any other raise is NOT CHECKED, never a traceback
+            raise NotChecked("the open PR list read failed (%s)" % type(e).__name__)
         prs = entries_of(d)
         text = json.dumps({"written_at": int(time.time()), "prs": prs}, indent=1, sort_keys=True) + "\n"
         write_whole(a.out, text, tmp_name)

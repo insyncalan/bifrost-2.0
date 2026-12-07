@@ -321,5 +321,61 @@ class AP5(Base):
             self.assertNotRegex(text, r"crontab\s+-|/var/spool/cron|/etc/cron", rel)      # no line that edits a crontab
 
 
+class AP7(Base):
+    def test_a_reply_without_the_complete_keys_is_not_checked_and_keeps_the_old_list(self):
+        old = self.seed()
+        for name, res in {"no keys": {"prs": [], "count": 0},
+                          "no result_rows_cut": {"prs": [], "count": 0, "complete": True},
+                          "no complete": {"prs": [], "count": 0, "result_rows_cut": False},
+                          "complete 1": dict(good(1), complete=1),
+                          "cut None": dict(good(1), result_rows_cut=None)}.items():
+            rc, o, e = self.run_feed(lambda repo, res=res: res)
+            self.assertEqual(rc, 2, name)
+            self.assertIn("NOT CHECKED", e, name)
+            with open(self.out) as fh:
+                self.assertEqual(fh.read(), old, name)
+
+    def test_a_bad_number_is_not_checked_and_named(self):
+        for bad in (10 ** 30, 100000000, 0, True, 7.0, "7", float("nan"), -3):
+            res = good(1, 2)
+            res["prs"][1]["number"] = bad
+            old = self.seed()
+            rc, o, e = self.run_feed(lambda repo, res=res: res)
+            self.assertEqual(rc, 2, repr(bad))
+            self.assertIn("NOT CHECKED", e, repr(bad))
+            self.assertIn("entry 1", e, repr(bad))
+            with open(self.out) as fh:
+                self.assertEqual(fh.read(), old, repr(bad))
+        rc, o, e = self.run_feed(lambda repo: good(1, 99999999))
+        self.assertEqual(rc, 0)
+
+    def test_a_reader_that_raises_is_not_checked(self):
+        old = self.seed()
+        for exc in (TimeoutError("t"), OSError("o"), ValueError("v")):
+            def rd(repo, exc=exc):
+                raise exc
+            rc, o, e = self.run_feed(rd)
+            self.assertEqual(rc, 2, type(exc).__name__)
+            self.assertIn("NOT CHECKED", e)
+            self.assertNotIn("Traceback", e)
+            with open(self.out) as fh:
+                self.assertEqual(fh.read(), old)
+
+    def test_no_text_says_an_allow_rule_is_needed_and_the_docs_name_the_merged_job(self):
+        with open(DOC) as fh:
+            doc = fh.read()
+        with open(os.path.join(ROOT, "tools", "pr_list_feed.py")) as fh:
+            src = fh.read()
+        for name, text in (("doc", doc), ("tool", src)):
+            self.assertNotIn("needs a Dum-E allow rule", text, name)
+            self.assertNotIn("needs an allow rule", text, name)
+        self.assertIn("OPEN_READS", doc)
+        self.assertIn("pr_merged_feed", doc)             # the merged list comes from row 2210 (PR 1032)
+
+    def test_the_state_writers_allow_list_names_the_feeder(self):
+        with open(os.path.join(HERE, "test_g11_row_state_stores.py")) as fh:
+            self.assertIn('"tools/pr_list_feed.py":', fh.read())
+
+
 if __name__ == "__main__":
     unittest.main()

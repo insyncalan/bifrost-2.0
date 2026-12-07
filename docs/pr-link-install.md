@@ -4,13 +4,13 @@
 
 ## What one run does
 
-1. Feeder: ONE Dum-E `pr.list` read (state open, max_pages 10; no gh call, no token). A read that is failed, not complete, cut, or whose `count` is not the number of entries is `NOT CHECKED`, exit 2, and nothing is written: the old list stays.
+1. Feeder: ONE Dum-E `pr.list` read (state open, max_pages 10; no gh call, no token). A read that is failed, raises, lacks the `complete` or `result_rows_cut` key, is not complete, cut, or whose `count` is not the number of entries is `NOT CHECKED`, exit 2, and nothing is written: the old list stays.
 2. The list is written through a unique temp file (O_CREAT, O_EXCL, O_NOFOLLOW, 0600), fsync, then renamed over `prs.json`. A symlink or folder at the target, or a temp that cannot be made exclusively, is `NOT CHECKED` exit 2. A temp left by a killed run has another name and never blocks the next run.
 3. Age check: the `written_at` inside the list file (a top-level key, integer epoch seconds). The file time (mtime) is never read, so touching or copying the file does not make an old list fresh. Older than 2 hours (7200 s), in the future, or a `written_at` that is missing, empty, None, true/false, not a whole number or an unreadable file is `NOT CHECKED`, the run ends with rc 2 and `pr_link` is never started.
 4. `pr_link --prs ARRAY`, dry. `pr_link` reads a bare list, so the age check also writes the `prs` list of the file into a private temp file in `pr-link/` (removed at the end of the run) and that is the file `pr_link` gets. It gets `--apply` only when the apply flag file is a regular file (a folder, a symlink or no file is dry).
 5. One line is appended to `cron.log` per run: `<UTC time> mode=<dry|apply> feed=<rc> fresh=<rc> link=<rc|skipped> rc=<rc>`. A failed feeder alone (feed=2) does not stop the run while the old list is under 2 hours old.
 
-The list holds open PRs only (decided on the ticket): merged PRs are not in the list. `pr_link` links every entry it is given, so a merged PR in that file would be linked.
+The list holds open PRs only (decided on the ticket): merged PRs are not in the list. `pr_link` links every entry it is given, so a merged PR in that file would be linked. Merged PRs come from the separate feed `tools/pr_merged_feed.py` (row 2210, PR #1032); row 2196 reads that merged list. This feed does not link anything: it only writes the open list.
 
 ## Files (default state dir `$HOME/wo/state/bifrost-ticks-main`)
 
@@ -32,7 +32,7 @@ The line never carries the apply flag; going live is the file `STATE/pr-link/app
 
 ## Before the first run
 
-The Dum-E requester `pr_list_feed` needs an allow rule for `pr.list` on `insyncalan/bifrost-2.0` (the long repo name; as tools/pickup_inputs.py). Not checked: whether it exists.
+`pr.list` is in Dum-E's `OPEN_READS` (`~/wo/dume_queue.py`), so the requester `pr_list_feed` needs no allow rule (adding a `pr.list` key would refuse other requesters). Use the long repo name `insyncalan/bifrost-2.0`. Not checked: a live read.
 
 ## Removal
 
