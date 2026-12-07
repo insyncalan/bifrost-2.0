@@ -359,6 +359,31 @@ class ZeroTests(Scratch):
         self.assertEqual(a[3]["body"], "PRE-CI %s pass" % self.head[:8])
         self.assertEqual(gh_facts.pre_ci_record(s.comments, self.head, [LOGIN]), "pass")
 
+    def test_without_post_the_printed_json_is_the_old_shape_and_with_post_the_count_reaches_the_writer(self):
+        """AP1: the stdout JSON line without --post is byte-identical to 6283c5a2 (why '' for a pass); the count lives outside the printed step"""
+        gate = self.fake_gate("..F\nRan 3 tests in 0.1s\n\nOK")
+        os.makedirs(os.path.join(self.repo, "engine", "tests"), exist_ok=True)
+        fp = self.facts_file()
+        def go(argv, send=None):
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(pre_ci, "git", return_value=self.head), \
+                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                parts = [pre_ci.test_step(gate, self.repo, ["x"], "t") for _ in range(2)]
+                st = {"scan": {"result": "pass", "why": ""}, "named": pre_ci._fold(parts), "affected": pre_ci._fold(parts[:1])}
+                with mock.patch.object(pre_ci, "steps", return_value=(st, "1 file changed")):
+                    rc = pre_ci.main([fp, "--repo", self.repo, "--no-gate"] + argv, **({} if send is None else {"send": send}))
+            return rc, out.getvalue()
+        rc, out = go([])
+        self.assertEqual(rc, 0)
+        j = json.loads(out.strip().splitlines()[-1])
+        self.assertEqual(j["steps"]["named"], {"result": "pass", "why": ""})
+        self.assertEqual(j["steps"]["affected"], {"result": "pass", "why": ""})
+        s = Store()
+        rc, out = go(["--post", "12"], s)
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out.strip().splitlines()[-1])["steps"]["named"], {"result": "pass", "why": ""})
+        self.assertIn("ran 3 tests", s.calls[0][1]["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

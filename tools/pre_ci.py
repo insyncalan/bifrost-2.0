@@ -224,7 +224,11 @@ def _fold(parts):
         hit = [p for p in parts if p["result"] == want]
         if hit:
             return step(want, "; ".join(p["why"] for p in hit))
-    return step("pass", "; ".join(p["why"] for p in parts if p["why"]))      # the run counts ride along
+    ran = "; ".join(p["why"] for p in parts if p["why"].startswith("ran "))
+    r = step("pass", "; ".join(p["why"] for p in parts if p["why"] and not p["why"].startswith("ran ")))
+    if ran:
+        r["_ran"] = ran      # the run counts ride along to the writer reason only; never printed (AP1: same JSON line as before)
+    return r
 
 
 def main(argv=None, send=None):
@@ -275,7 +279,7 @@ def _main(argv, send=None):
         print("NOT CHECKED: a step result is not pass, fail or not_checked; nothing was posted", file=sys.stderr)
         return 2
     res = "fail" if any(v["result"] == "fail" for v in s.values()) else "not_checked" if any(v["result"] == "not_checked" for v in s.values()) else "pass"
-    print(json.dumps({"head": facts["head"], "base": facts["base_sha"], "result": res, "steps": dict(s), "pr_size": size}, sort_keys=True))
+    print(json.dumps({"head": facts["head"], "base": facts["base_sha"], "result": res, "steps": {k: {a: b for a, b in v.items() if a != "_ran"} for k, v in s.items()}, "pr_size": size}, sort_keys=True))
     for k, v in s.items():
         if v["result"] == "fail":
             print(f"FAIL {k}")
@@ -288,7 +292,7 @@ def _main(argv, send=None):
                 sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
                 import dume_client      # same import as board_apply.live_client
                 send = dume_client.send
-            note = "; ".join("%s %s" % (k, s[k]["why"]) for k in ("named", "affected") if k in s and str(s[k].get("why", "")).startswith("ran "))
+            note = "; ".join("%s %s" % (k, s[k].get("_ran") or s[k]["why"]) for k in ("named", "affected") if k in s and str(s[k].get("_ran") or s[k].get("why", "")).startswith("ran "))
             post_record(send, post, facts["head"], res, note)
         except (ValueError, RuntimeError, ImportError) as e:
             print(f"NOT CHECKED: the record was not written: {e}", file=sys.stderr)
