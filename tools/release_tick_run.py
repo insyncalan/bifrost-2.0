@@ -14,9 +14,11 @@ LIMIT: not run against the live KV (NOT CHECKED here); the tower python, crontab
 import argparse
 import datetime
 import fcntl
+import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 
@@ -25,6 +27,11 @@ CHECKOUT = os.path.dirname(HERE)
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 CRON_MINUTE = 20
 TIMEOUT = 600
+MAX_AGE_S = 48 * 3600      # a cut read time or a cut file older than this is stale (row 2185)
+SKEW_S = 300               # a read time more than this far ahead of now is not a read time
+MAX_CUT_BYTES = 1024 * 1024
+WHEN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2})")
+SUMMARY = re.compile(r"release_cut kv (applied|dry-run|rc-check) .*\bwrites=[0-9]+\b.*")      # the tick's one summary line, anchored at the start of a line
 
 
 def real_run(argv, timeout, env):
@@ -53,9 +60,79 @@ def tick_argv(a, apply):
     return argv + (["--apply", "--send", os.path.join(sd, "release-send.jsonl")] if apply else [])
 
 
+def load_cut(path):
+    """-> (the cut dict or None, why it is refused or None). None with no why: not readable or not json (the tick says so itself). A FIFO or a device is never opened for a read that can block."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return None, None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None, None
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            raw = f.read(MAX_CUT_BYTES + 1)
+    except OSError:
+        return None, None
+    finally:
+        os.close(fd)
+    if len(raw) > MAX_CUT_BYTES:
+        return None, "the cut file is over %d bytes" % MAX_CUT_BYTES      # fail closed (row 2185)
+    try:
+        c = json.loads(raw.decode("utf-8"))
+    except RecursionError:
+        return None, "the cut file json is nested too deep"
+    except ValueError:
+        return None, None
+    return (c, None) if isinstance(c, dict) else (None, "the cut file json is not an object")
+
+
+def read_cut(path):
+    """-> the cut dict, None when the file is not a readable regular file of json object."""
+    return load_cut(path)[0]
+
+
+def stale_why(path, now):
+    """-> why the cut is not fresh (a string) or None. Only an apply run asks. A skipped cut needs no read time (the tick says the same)."""
+    c, why = load_cut(path)
+    if why:
+        return why
+    if c is None:
+        return None      # unreadable or not json: the tick says so itself
+    if c.get("skipped") is True:
+        return None      # a skipped cut needs no read time
+    when = c.get("when")
+    if not (isinstance(when, str) and WHEN.fullmatch(when)):
+        return "the cut read time (when) is not a full ISO time with a zone"
+    try:
+        t = datetime.datetime.fromisoformat(when.replace("Z", "+00:00"))
+    except ValueError:
+        return "the cut read time (when) is not a real ISO time"
+    if t.tzinfo is None:
+        return "the cut read time (when) has no zone"
+    age = now.timestamp() - t.timestamp()
+    if age > MAX_AGE_S:
+        return "the cut read time (when) is %d h old (the limit is %d h)" % (age // 3600, MAX_AGE_S // 3600)
+    if age < -SKEW_S:
+        return "the cut read time (when) is in the future"
+    try:
+        fage = now.timestamp() - os.stat(path).st_mtime
+    except OSError:
+        return "the cut file cannot be stat-ed"
+    if fage > MAX_AGE_S:
+        return "the cut file is %d h old (the limit is %d h)" % (fage // 3600, MAX_AGE_S // 3600)
+    return None
+
+
+def summary(text):
+    """-> the tick's LAST summary line, or None. Whole line, anchored at its start: a forged text in another line does not count."""
+    found = [ln for ln in text.splitlines() if SUMMARY.fullmatch(ln)]
+    return found[-1] if found else None
+
+
 def run_line(now, apply, rc, text):
-    w, k = re.search(r"\bwrites=([0-9]+)", text), re.search(r"\bkv_not_checked=([0-9]+)", text)
-    n = re.search(r"(?<![a-z_])not_checked=([0-9]+)", text)
+    sm = summary(text) or ("" if apply else text)      # an apply run needs the tick's own summary line (a forged line elsewhere does not count); a dry text without one is read whole, as before
+    w, k = re.search(r"\bwrites=([0-9]+)", sm), re.search(r"\bkv_not_checked=([0-9]+)", sm)
+    n = re.search(r"(?<![a-z_])not_checked=([0-9]+)", sm)
     clean = "-"
     if not apply:
         ok = rc == 0 and w and k and w.group(1) == "0" and k.group(1) == "0" and n and n.group(1) == "0" and "NOT CHECKED" not in text
@@ -97,10 +174,18 @@ def main(argv=None, run=None, now=None, out=print):
 
 def _run(a, run, now, out):
     apply = os.path.exists(os.path.join(a.state_dir, "release-tick.apply"))
+    cut = os.path.join(a.state_dir, "cut.json")
     try:
-        open(os.path.join(a.state_dir, "cut.json")).close()
+        if not stat.S_ISREG(os.stat(cut).st_mode):
+            raise OSError("not a regular file")
+        open(cut).close()
     except OSError:
         out("not run: the cut file is not readable")
+        out(run_line(now, apply, 2, ""))
+        return 2
+    why = stale_why(cut, now) if apply else None
+    if why:
+        out("NOT CHECKED: %s: nothing started" % why)
         out(run_line(now, apply, 2, ""))
         return 2
     try:
@@ -112,6 +197,9 @@ def _run(a, run, now, out):
     if text:
         out(text.rstrip("\n"))
     rc = rc if rc in (0, 1, 2) else 2
+    if apply and rc != 2 and summary(text or "") is None:
+        out("NOT CHECKED: the apply run printed no summary line (release_cut kv ... writes=N): not decided")
+        rc = 2
     out(run_line(now, apply, rc, text or ""))
     return rc
 

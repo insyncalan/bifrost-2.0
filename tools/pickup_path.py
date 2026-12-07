@@ -42,13 +42,136 @@ INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", 
 TESTNAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)\s*$", re.I)
 
 
+NULL_FILE = "null"      # what _load gives for an open-prs file whose content is JSON null: a non-map, so shape() marks it unread
+
+
+MAX_DEPTH = 200      # row 2164: a JSON input nested deeper than this is NOT CHECKED, on any python (newer pythons parse a 100000-deep file without a RecursionError)
+
+
+def _too_deep(text, limit=MAX_DEPTH):
+    """PURE. True when the JSON text nests [ or { deeper than `limit` outside strings. One linear pass, no recursion."""
+    depth, in_str, esc = 0, False, False
+    for ch in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "[{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif ch in "]}":
+            depth -= 1
+    return False
+
+
+class TooDeep(ValueError):
+    """row 2175: one input is nested deeper than MAX_DEPTH (or the parser ran out of room): that input only is NOT CHECKED."""
+
+
+class TooDeepInput(str):
+    """row 2175: what load_inputs puts in the place of an input that is too deep: a non-map, so shape() says it is unread (its own NOT CHECKED line) and the other inputs are still read."""
+
+
 def _load(inputs, key):
     p = (inputs or {}).get(key)
     if not p:
         return None
     with open(p, encoding="utf-8") as fh:
-        got = json.load(fh)
-    return [] if got is None and key == "merged_prs" else got      # a given merged-prs file that holds null is given, not absent
+        try:
+            text = fh.read()
+            if _too_deep(text):
+                raise TooDeep("nested deeper than %d" % MAX_DEPTH)
+            v = json.loads(text)
+        except (RecursionError, MemoryError, TooDeep) as e:      # row 2175: a depth hit is its own error, so one input can be unread without stopping the others
+            raise TooDeep("not checked: input file %s (%s) is nested deeper than %d or too large (%s)" % (key, p, MAX_DEPTH, type(e).__name__))
+        except ValueError as e:      # ValueError = JSONDecodeError, UnicodeDecodeError or the depth limit above: one NOT CHECKED line for every unreadable file
+            raise ValueError("not checked: input file %s (%s) is not valid JSON, too deeply nested (over %d) or too large (%s)" % (key, p, MAX_DEPTH, type(e).__name__))
+    if v is None and key == "merged_prs":
+        return []      # a given merged-prs file that holds null is given, not absent
+    return NULL_FILE if v is None and key == "open_prs" else v      # a PRESENT open-prs file that says null is unread (nothing moves under --apply), not "no file"
+
+
+def load_inputs(inputs):
+    """row 2175: every input read; one nested deeper than MAX_DEPTH is a TooDeepInput marker (NOT CHECKED for that input only, nothing is moved on it), any other unreadable file is still the one NOT CHECKED abort."""
+    out = {}
+    for k in INPUTS:
+        try:
+            out[k] = _load(inputs, k)
+        except TooDeep as e:
+            log.warning("%s", e)
+            out[k] = TooDeepInput("nested deeper than %d" % MAX_DEPTH)
+    return out
+
+
+def _strs(v):
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def _scalars(v):      # a claim entry: a list whose items are no list/dict; a non-text item (5, true) goes on to the owner gate, which says `owner is not a name` as on main
+    return isinstance(v, list) and not any(isinstance(x, (list, dict)) for x in v)
+
+
+def _deps_ok(v):
+    return isinstance(v, list) and all(isinstance(x, dict) and isinstance(x.get("ticket"), (str, int)) and not isinstance(x.get("ticket"), bool) for x in v)
+
+
+def _open_ok(v):
+    return isinstance(v, dict) and _strs(v.get("files")) and not isinstance(v.get("pr"), (list, dict, bool))
+
+
+UNREAD_HASH = "unread: the ready_hash entry is not text"
+
+
+# per-ticket inputs: key -> (the type test of one entry, the words for the NOT CHECKED line)
+SHAPES = {"claims": (_scalars, "a list of owner names"), "deps": (_deps_ok, "a list of {ticket, merged}"), "files": (_strs, "a list of paths"), "bodies": (lambda v: isinstance(v, str), "text"),
+          "ready_hash": (lambda v: isinstance(v, str), "text"), "stamps": (lambda v: isinstance(v, str), "text"), "adds": (_strs, "a list of paths"), "repos": (lambda v: isinstance(v, str), "text")}
+
+
+def _deep_line(k, v):
+    return "NOT CHECKED: input %s is nested deeper than %d: not read" % (k.replace("_", "-"), MAX_DEPTH) if isinstance(v, TooDeepInput) else None
+
+
+def shape(data):
+    """Row 2164. PURE. -> (clean data, lines, open_unread). A whole input of the wrong type (queue, on_main, a map that is not a map) is None (unread); a wrong-type ENTRY of a per-ticket input is dropped, so the fact it feeds is
+    unread (None, 'not checked' in the entry check) for that ticket only. lines = one `NOT CHECKED: input X, ticket T: ...` per dropped entry or file. open_unread: the open-prs fact is present but not wholly readable (--apply moves nothing then)."""
+    clean, lines, open_unread = dict(data), [], False
+    for k, (ok, what) in SHAPES.items():
+        v = data.get(k)
+        if v is None:
+            continue
+        if not isinstance(v, dict):
+            clean[k] = None
+            lines.append(_deep_line(k, v) or "NOT CHECKED: input %s is not a map of ticket to %s: not read" % (k.replace("_", "-"), what))
+            continue
+        clean[k] = {t: (e if ok(e) else UNREAD_HASH) if k == "ready_hash" else e for t, e in v.items() if ok(e) or k == "ready_hash"}      # an unread ready hash is a text that matches no hash: the row SKIPS, never picks (main skipped it)
+        lines += ["NOT CHECKED: input %s, ticket %s: not %s: not read" % (k.replace("_", "-"), t, what) for t, e in v.items() if not ok(e)]
+    q = data.get("queue")
+    if q is not None and not (isinstance(q, list) and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in q)):
+        clean["queue"] = None
+        lines.append(_deep_line("queue", q) or "NOT CHECKED: input queue is not a list of tickets: not read")
+    om = data.get("on_main")
+    if om is not None and not _strs(om):
+        clean["on_main"] = None
+        lines.append(_deep_line("on_main", om) or "NOT CHECKED: input on-main is not a list of paths: not read")
+    op = data.get("open_prs")
+    if op is None:
+        open_unread = True      # missing: NOT CHECKED, nothing moves under --apply (the rows already carry NC_OPEN_PRS; a dry run is unchanged)
+    else:
+        if not isinstance(op, dict):
+            clean["open_prs"], open_unread = None, True
+            lines.append(_deep_line("open_prs", op) or "NOT CHECKED: input open-prs is not a map of row to {pr, files}: not read")
+        else:
+            clean["open_prs"] = {t: e for t, e in op.items() if _open_ok(e)}
+            bad = [t for t, e in op.items() if not _open_ok(e)]
+            open_unread = bool(bad)
+            lines += ["NOT CHECKED: input open-prs, row %s: not {pr, files} with a list of paths: not read" % t for t in bad]
+    return clean, lines, open_unread
 
 
 def _get(m, t):
@@ -235,13 +358,20 @@ def kv_pickup(quote, actor="relay", when=None, pr=None, now=None):
     return {"by": "Jarvis", "quote": quote, "actor": actor, "time": when or datetime.datetime.fromtimestamp(now, DUBAI).strftime("%d-%m-%Y %H:%M"), "pr": pr}
 
 
-def _settled(row):
+def _own_unread(data, t):
+    """row 2187: True when an input file that was read has NO entry for ticket t although it should have one (files, deps or bodies: pickup_inputs.py leaves an unreadable Files/Depends section or a missing stored copy out of the file and prints one NOT CHECKED line for that row)."""
+    return any(isinstance(data.get(k), dict) and str(t) not in {str(x) for x in data[k]} for k in ("files", "deps", "bodies"))
+
+
+def _settled(row, own_unread=False):
     """True when a planned row leaves the queue walk of the tickets behind it: it passed its entry check (picked, or refused for the slot limit) or at least one gate other than queue_order truly failed
     (a why that does not start 'not checked: '). A row with only unread gates, a KV key that failed to read or no KV row stays in the walk: the top behind it is NOT CHECKED, never a pass."""
     check = row.get("check")
     if check is None:
         return row.get("stage") is not None      # not at stage 1 (resume, past stage 1): not waiting in the queue; no row at all: unread, stays
     if check.get("result") == "pass":
+        return True
+    if own_unread and row.get("action") == "skip":      # row 2187: its OWN facts are unreadable: it is skipped alone, the rows behind it are still decided
         return True
     return any(x.get("check") != "queue_order" and not str(x.get("why", "")).lower().startswith("not checked: ") for x in check.get("failing") or [])
 
@@ -250,14 +380,19 @@ def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stoppe
     """PURE (plain dicts in, plain dicts out; no store, no write): rows = {ticket: KV row dict}, data = the loaded input files. -> one result row per ticket in queue order
     (stage, facts, check, action pick/resume/skip, skipped, resumed, head, and the dry-run note when apply is False). A failed, skipped or not checked ticket never blocks the next; a not checked one stays in the queue walk of the tickets behind it (see _settled)."""
     out_rows, passed, npick = [], [], 0
+    data, shape_lines, open_unread = shape(data)      # row 2164: a wrong-type input is unread for its ticket, never an abort of the whole run
     for t in kv_plan.order(tickets, data.get("queue"), stopped):
         if held and t in held:      # a held row (controls live): skipped, no move, no order; it leaves the queue walk so the row behind it is not blocked
             out_rows.append({"ticket": t, "stage": kv_plan.row_stage(rows.get(t))[0], "action": "skip", "skipped": "held: " + held[t]})
             passed.append(t)
             continue
         row = one_kv(rows, t, head, pickup, data, tuple(passed), frozenset(str(x) for x in failed))
-        if _settled(row):
+        if _settled(row, _own_unread(data, t)):
             passed.append(t)
+        if shape_lines:
+            row["not_checked"] = list(row.get("not_checked") or []) + shape_lines
+        if open_unread and apply and row["action"] == "pick":      # row 2164 AP3: no move while the open-prs fact is unread
+            row["action"], row["skipped"] = "skip", "NOT CHECKED: the open-prs input is not wholly readable: the row is not moved"
         if row["action"] == "pick" and kv_plan.over_limit(npick, limit):
             row["action"], row["skipped"] = "skip", "not picked: no free slot (limit %s)" % limit
         elif row["action"] == "pick":
@@ -279,7 +414,7 @@ def check_inputs(tickets, head):
         raise ValueError("head %r is not a full 40-hex sha" % str(head)[:60])
 
 
-def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, controls=None, gate_writer=True):
+def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, controls=None, gate_writer=True, commit_reader=None, ancestor_reader=None):
     """I/O wrapper: the one read is kvl.rows() (keys it could not read come back as NOT CHECKED lines), then kv_run. mover defaults to the guarded KVLedger.move."""
     check_inputs(tickets, head)
     rows = kvl.rows()
@@ -287,7 +422,7 @@ def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None,
         mover = lambda t, step, cmd, reason, fields=None: kvl.move(t, step, cmd=cmd, reason=reason, apply=True, fields=fields)      # noqa: E731
     if gate_writer is True:      # #2121: the gate results of the move are left on the row through the guarded writer
         gate_writer = lambda t, results: gate_results.write_gate_results(kvl, t, results, by="pickup-path", cmd="pickup-path", reason="gate results of the pickup move", apply=True)      # noqa: E731
-    return kv_run(rows, kv_ledger_failed(kvl), tickets, head, quote, inputs, actor, when, pr, now, apply, client, mover, limit, failed=tuple(getattr(kvl, "failed", None) or ()), controls=controls, gate_writer=gate_writer or None)
+    return kv_run(rows, kv_ledger_failed(kvl), tickets, head, quote, inputs, actor, when, pr, now, apply, client, mover, limit, failed=tuple(getattr(kvl, "failed", None) or ()), controls=controls, gate_writer=gate_writer or None, commit_reader=commit_reader, ancestor_reader=ancestor_reader)
 
 
 def leave_results(gate_writer, row, status, branch, repo):
@@ -322,12 +457,12 @@ def leave_fail_results(gate_writer, row):
         log.warning("gate results for %s: %s", row["ticket"], row["gate_results_note"])
 
 
-def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, failed=(), controls=None, gate_writer=None):
+def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, failed=(), controls=None, gate_writer=None, commit_reader=None, ancestor_reader=None):
     """The --kv path. mover(ticket, engine step, cmd, reason) does the one guarded move (default: KVLedger.move with apply=True); tests pass a recording one. rows = {ticket: row} as read; the decision is kv_decide (pure). apply False (default): nothing is written. apply True: for a ticket that passes the entry check, ONE guarded stage move 1 -> 2 (KVLedger.move, the one thing the
     sqlite mode records as events: PICKUP_REQUESTED + BUILD_ENTRY_CHECKED), then the branch order through `client` (as in the sqlite mode; None = NOT DONE). A ticket at stage 2 with an entry_head in its row
     gets the branch order only. A failed, skipped or not checked ticket is listed with its reason and the next one goes on."""
     pickup = kv_pickup(quote, actor, when, pr, now)
-    data = {k: _load(inputs, k) for k in INPUTS}
+    data = load_inputs(inputs)
     held, clines = ctl_mod.hold_view(controls, rows, tickets)      # live: the held rows are skipped; shadow: only the WOULD HOLD lines
     out_rows = kv_decide(rows, tickets, head, pickup, data, apply, limit, failed=failed, **({"held": held} if held else {}))
     for ln in clines:
@@ -341,6 +476,7 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
     ulines = unread_lines(out_rows)
     for ln in ulines:
         log.warning(ln)
+    stuck = []
     if apply:
         for row in out_rows:
             t, branch = row["ticket"], "row-%s" % row["ticket"]
@@ -373,10 +509,23 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
                     row["moved"] = {"from": mv["frm"], "to": mv["to"], "applied": mv["applied"], "rev": mv["rev"]}
                     leave_results(gate_writer, row, (res or {}).get("status"), branch, repo)
                 else:
+                    nc = entry_head_unchecked(commit_reader, repo, bh)      # row 2171 AP1: the sha must be a commit of the TARGET repo before any order
+                    if nc:
+                        row["action"], row["skipped"] = "skip", nc
+                        log.warning("skipped %s: %s", t, nc)
+                        continue
                     res = order_ref(client, branch, bh, repo)
                     leave_results(gate_writer, row, (res or {}).get("status"), branch, repo)
                     if (res or {}).get("status") in ("done", "noop"):
                         row["branch"] = branch
+                    elif (res or {}).get("status") == "conflict" and commit_reader is not None:      # row 2171 AP2: adopt the branch that is already there, or one NOT CHECKED line
+                        nc = adopt_conflict(commit_reader, ancestor_reader, repo, branch, bh, (data.get("heads") or {}).get(repo))
+                        if nc:
+                            row["action"], row["skipped"] = "skip", nc
+                            stuck.append(t)
+                            log.warning("skipped %s: %s", t, nc)
+                        else:
+                            row["branch"] = branch
                     else:
                         row["note"] = not_done(client, branch, res, repo, bh, True)
             except Exception as e:      # NotChecked or a refusal of the guard: this ticket only
@@ -384,7 +533,7 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
                 row["skipped"] = "%s: the move was not written: %s%s" % ("NOT CHECKED" if isinstance(e, kv_ledger.NotChecked) else "REFUSED", str(e)[:200],
                                                                         "; the branch %s WAS created" % branch if row.get("branch_ordered") else "")
                 log.warning("skipped %s: %s", t, row["skipped"])
-    return {"head": head, "submitted": bool(apply), "applied": bool(apply), "rows": out_rows, "skipped": ["skipped %s: %s" % (r["ticket"], r["skipped"]) for r in out_rows if r["action"] == "skip" and r.get("skipped")], "queue_lines": qlines, "unread_skipped": len(ulines), "unread_lines": ulines, "not_checked_reads": nc_reads, **({"control_lines": clines} if clines else {})}
+    return {"head": head, "submitted": bool(apply), "applied": bool(apply), "rows": out_rows, "skipped": ["skipped %s: %s" % (r["ticket"], r["skipped"]) for r in out_rows if r["action"] == "skip" and r.get("skipped")], "queue_lines": qlines, "unread_skipped": len(ulines), "unread_lines": ulines, "not_checked_reads": nc_reads, **({"control_lines": clines} if clines else {}), **({"stuck_lines": ["stuck rows: " + ", ".join(stuck)]} if stuck else {})}
 
 
 HEX40 = re.compile(r"[0-9a-f]{40}")
@@ -394,8 +543,8 @@ def branch_target(ticket, row, head, data):
     """-> (repo, base sha) for the branch order of one ticket. Without the --repos input: (None, head or the stage-2 entry head), the old one-repo path. With it (#2117): the repo of the ticket and
     the main sha of THAT repo from --heads; a ticket with no repo or no full sha is ValueError (said NOT CHECKED, nothing ordered). A resumed row keeps the entry head saved in its KV row."""
     repos = data.get("repos")
-    if repos is None:
-        return None, (row["head"] if row["action"] == "resume" else head)
+    if repos is None:      # row 2171 AP3: no default repo; a run without the repos input orders nothing
+        raise ValueError("no repos input: the target repo of ticket %s is not known, nothing is ordered (no default repo)" % ticket)
     repo = repos.get(str(ticket)) if isinstance(repos, dict) else None
     if not (isinstance(repo, str) and repo.strip()):
         raise ValueError("no repo for ticket %s in the repos input" % ticket)
@@ -405,6 +554,44 @@ def branch_target(ticket, row, head, data):
     if not (isinstance(sha, str) and HEX40.fullmatch(sha)):
         raise ValueError("no full main sha for repo %s in the heads input (ticket %s)" % (repo, ticket))
     return repo, sha
+
+
+def entry_head_unchecked(commit_reader, repo, sha):
+    """row 2171 AP1: None when sha is a commit of `repo` (commit_reader(repo, ref) -> the Dum-E reply of commit.get; None reader = no check, the old path), else the one NOT CHECKED line naming repo and sha."""
+    if commit_reader is None:
+        return None
+    try:
+        res = commit_reader(repo, sha)
+    except Exception as e:
+        return "NOT CHECKED: entry_head %s in %s was not read (%s): no order was sent" % (sha, repo, type(e).__name__)
+    d = res.get("detail") if isinstance(res, dict) else None
+    if isinstance(res, dict) and res.get("status") == "done" and isinstance(d, dict) and d.get("sha") == sha:
+        return None
+    return "NOT CHECKED: entry_head %s is not a commit of %s (Dum-E answered %r): no order was sent" % (sha, repo, res.get("status") if isinstance(res, dict) else None)
+
+
+def adopt_conflict(commit_reader, ancestor_reader, repo, branch, entry_head, main_sha):
+    """row 2171 AP2: a conflict on a resume order. None = adopt (the branch head equals entry_head, or ancestor_reader(repo, main_sha, head) says it descends from main); else the one NOT CHECKED line."""
+    try:
+        res = commit_reader(repo, branch)
+        d = res.get("detail") if isinstance(res, dict) else None
+        bhead = d.get("sha") if res.get("status") == "done" and isinstance(d, dict) else None
+    except Exception:
+        bhead = None
+    if not (isinstance(bhead, str) and HEX40.fullmatch(bhead)):
+        return "NOT CHECKED: Dum-E answered conflict for %s in %s and its head was not read: a person decides" % (branch, repo)
+    if bhead == entry_head:
+        return None
+    desc = None
+    if callable(ancestor_reader) and isinstance(main_sha, str):
+        try:
+            desc = ancestor_reader(repo, main_sha, bhead)
+        except Exception:
+            desc = None
+    if desc is True:
+        return None
+    return "NOT CHECKED: Dum-E answered conflict for %s in %s: head %s is not entry_head %s and %s: a person decides" % (
+        branch, repo, bhead[:8], entry_head[:8], "does not descend from main" if desc is False else "its descent from main was not read")
 
 
 KEY_BAD = re.compile(r"[^A-Za-z0-9\-_.:]")
@@ -425,7 +612,7 @@ def request_key(repo, branch, sha):
 
 
 def order_ref(client, branch, sha, repo):
-    """the one git.ref.create order (None client = not wired). repo None = the client's default repo (the old path)."""
+    """the one git.ref.create order (None client = not wired). repo None = the client's default repo (kept for the sqlite mode; the --kv path no longer gets here without a repo, row 2171)."""
     if client is None:
         return None
     payload, key = {"ref": "refs/heads/" + branch, "sha": sha}, "pickup:%s:%s" % (branch, sha[:12])
@@ -526,6 +713,20 @@ def _kinds(con, ticket):
     return [r[0] for r in con.execute("SELECT kind FROM event_log WHERE ticket = ? ORDER BY seq", (ticket,))]
 
 
+def _dume_readers():
+    """row 2171: the Dum-E READ side of the resume check: (commit_reader(repo, ref) through commit.get, ancestor_reader None: Dum-E has no compare op, so a conflict is adopted only when the branch head equals entry_head).
+    When dume_client cannot be imported the reader raises, so a resume is NOT CHECKED (never unchecked)."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine" / "tower"))
+        import dume_client
+        from bifrost import head_source
+        return head_source.dume_reader(dume_client.send, requester="pickup_path"), None
+    except Exception as e:
+        def unreadable(repo, ref, _e=e):
+            raise RuntimeError("Dum-E reader not available: %s" % type(_e).__name__)
+        return unreadable, None
+
+
 def _dume_client():
     """The Dum-E write side (engine/tower/dume_client.py). No switch gate: the branch order runs on a pass under --submit. None only when the client cannot be imported (NOT DONE, no direct gh)."""
     try:
@@ -542,7 +743,7 @@ def run(path, tickets, head, quote, inputs, submit=False, now=None, client=None,
     if not (isinstance(quote, str) and quote.strip()):
         raise ValueError("not checked: --quote is required (the pickup words and time, as relayed)")
     pickup = {"by": "Jarvis", "quote": quote, "actor": actor, "time": when or datetime.datetime.fromtimestamp(now, DUBAI).strftime("%d-%m-%Y %H:%M"), "pr": pr}
-    data = {k: _load(inputs, k) for k in INPUTS}
+    data = load_inputs(inputs)
 
     def go(p, apply):
         con = db.migrate(db.connect(p))
@@ -558,6 +759,28 @@ def run(path, tickets, head, quote, inputs, submit=False, now=None, client=None,
             shutil.copyfile(path, copy)
             rows = go(copy, False)
     return {"head": head, "submitted": bool(submit), "rows": rows, "queue_lines": queue_lines(rows), "unread_skipped": len(unread_lines(rows)), "unread_lines": unread_lines(rows)}
+
+
+def moves_made(out):
+    """row 2175. The moves a result already holds, one text per move (ticket and stage move); never raises."""
+    try:
+        if "applied" in out:      # --kv: a row's `moved` is the one guarded write
+            return ["ticket %s: stage %s -> %s%s" % (r.get("ticket"), r["moved"].get("from"), r["moved"].get("to"), "" if r["moved"].get("applied") else " (not applied)") for r in out.get("rows") or [] if isinstance(r.get("moved"), dict)]
+        return ["ticket %s: pickup written, stage %s" % (r.get("ticket"), r.get("stage")) for r in out.get("rows") or []] if out.get("submitted") else []
+    except Exception:      # noqa: BLE001  (an unreadable result is said so, never "no moves")
+        return None
+
+
+def emit(out):
+    """row 2175. Print the result as JSON; True when printed. A print error (RecursionError on a deep result, TypeError ...) prints ONE NOT CHECKED line that lists the moves already made, and the caller exits 2."""
+    try:
+        text = json.dumps(out, indent=1, sort_keys=True)
+    except (RecursionError, MemoryError, ValueError, TypeError) as e:
+        mv = moves_made(out)
+        print("NOT CHECKED: the result could not be printed (%s); moves already made: %s" % (type(e).__name__, "NOT CHECKED which" if mv is None else "; ".join(mv) if mv else "no moves"))
+        return False
+    print(text)
+    return True
 
 
 def main_kv(a):
@@ -579,13 +802,15 @@ def main_kv(a):
         return 2
     try:
         head = a.head or subprocess.run(["git", "-C", a.repo, "rev-parse", "origin/main"], capture_output=True, text=True, check=True).stdout.strip()
-        out = run_kv(kvl, a.tickets, head, a.quote, {k: getattr(a, k) for k in INPUTS}, actor=a.actor, when=a.when, apply=a.apply, client=_dume_client() if a.apply else None, controls=ctl)
+        out = run_kv(kvl, a.tickets, head, a.quote, {k: getattr(a, k) for k in INPUTS}, actor=a.actor, when=a.when, apply=a.apply, client=_dume_client() if a.apply else None, controls=ctl,
+                     **dict(zip(("commit_reader", "ancestor_reader"), _dume_readers() if a.apply else (None, None))))
     except (OSError, ValueError, kv_ledger.NotChecked, EngineError, subprocess.CalledProcessError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
     finally:
         kvl.close()
-    print(json.dumps(out, indent=1, sort_keys=True))
+    if not emit(out):
+        return 2
     return kv_exit(out)
 
 
@@ -616,7 +841,8 @@ def main(argv=None):
     except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict, subprocess.CalledProcessError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
-    print(json.dumps(out, indent=1, sort_keys=True))
+    if not emit(out):
+        return 2
     return 0 if all((r.get("check", {}).get("result") == "pass" or "resumed" in r or r.get("skipped") == "done") and "NOT DONE" not in r.get("note", "") for r in out["rows"]) else 1
 
 

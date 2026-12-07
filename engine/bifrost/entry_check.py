@@ -5,7 +5,10 @@ Checks: (1) the pickup came from Alan or from a logged Jarvis relay that quotes 
 A fact that was not gathered fails its check as "not checked": never a pass. A failing check (2)(3)(4)(5)(6) gives reason "blocked", a clash (4) gives "clash" (the two reasons row T05 takes; clash wins).
 
     python3 -m bifrost.entry_check <facts.json>      exit 0 pass, 1 fail, 2 could not run; prints {"result", "reason", "failing", ...} as JSON"""
+import bisect
+import heapq
 import json
+import posixpath
 import re
 import sys
 
@@ -16,6 +19,189 @@ except ImportError:      # run as a script: python3 engine/bifrost/entry_check.p
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 NC = "not checked: "
+HUNKS = "; hunks NOT CHECKED: whole-file compare, the stored diff is not read"      # the open-PR side of a pair (follow-up row 2243 reads the changed hunks)
+
+
+MAX_ENTRY = 4096      # a file entry longer than this is a bad entry (NOT CHECKED), never parsed (row 2205 round 4)
+MAX_SEGMENTS = 256      # more path segments than this: a bad entry
+SPEC_KEYNAME = re.compile(r"[\w.\-]{1,200}")
+SPEC_HEAD = re.compile(r"[\w.\-][\w.\-/]*")      # one character class, no nested quantifier: linear
+SPACE = re.compile(r"\s")
+DIGITS = "0123456789"
+
+
+def _esc(v, n=60):
+    """A value for an output line: escaped (no control character survives) and capped."""
+    t = repr(v) if not isinstance(v, str) else v.encode("unicode_escape").decode("ascii")
+    return t if len(t) <= n else t[:n] + "..."
+
+
+CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def norm_path(p):
+    """-> (path, why). The ONE path normaliser (row 2205): '//' and '/./' collapsed, '..' resolved lexically (posixpath.normpath), a leading './' dropped; case is left alone.
+    why is set (path None) for a path that is empty, has a control character, is absolute or escapes the repo ('..' left after normalising): a bad entry, never compared."""
+    if not isinstance(p, str) or not p:
+        return None, "a file entry with an empty path"
+    if CTRL.search(p):
+        return None, "the path %s has a control character" % _esc(p)
+    if p.startswith("/"):
+        return None, "the path %s is absolute" % _esc(p)
+    n = posixpath.normpath(p)
+    if n == "." or not n:
+        return None, "a file entry with an empty path"
+    if n == ".." or n.startswith("../"):
+        return None, "the path %s escapes the repo" % _esc(p)
+    return n, None
+
+
+def _spec(e):
+    path, scope, why = _spec0(e)
+    if isinstance(path, str):
+        path, nwhy = norm_path(path)
+        if nwhy:
+            return None, "bad", nwhy
+    return path, scope, why
+
+
+def _plain_path(head):
+    """True when `head` (no ':' in it) is a path as the entry forms write it: not empty, no white space ('//', a leading or trailing '/' are for norm_path to judge). A linear scan."""
+    return bool(head) and not SPACE.search(head)
+
+
+def _num(t):
+    return 1 <= len(t) <= 9 and all(c in DIGITS for c in t)
+
+
+def _spec0(e):
+    """-> (path, scope, why). scope None = the whole file; ("lines", a, b); ("key", k). why is set (scope "bad") when the entry cannot be read: the pair is then a clash, NOT CHECKED (row 2205).
+    Parsed WITHOUT backtracking regexes (round 4: a nested quantifier hung on a long path): split at the first ':', check the pieces by scan; an entry over MAX_ENTRY characters or MAX_SEGMENTS segments is bad."""
+    if not isinstance(e, str) or not e:
+        return None, "bad", "a file entry that is not a non-empty text (%s)" % _esc(e)
+    if len(e) > MAX_ENTRY or e.count("/") >= MAX_SEGMENTS:
+        return None, "bad", "the file entry %s is too long to read (over %d characters or %d segments)" % (_esc(e, 40), MAX_ENTRY, MAX_SEGMENTS)
+    if ":" not in e and e.isprintable() and e == e.strip():
+        return e, None, None      # a bare path (a glob stands for its directory) is the whole file
+    head, _sep, rest = e.partition(":")
+    if _plain_path(head):
+        if rest.startswith(":"):
+            if SPEC_KEYNAME.fullmatch(rest[1:]):
+                return head, ("key", rest[1:]), None
+        else:
+            parts = rest.split("-")
+            if len(parts) <= 2 and all(_num(t) for t in parts):
+                a, b = int(parts[0]), int(parts[-1])
+                if a < 1 or b < a:
+                    return head, "bad", "the line range %s-%s is not a range" % (a, b)
+                return head, ("lines", a, b), None
+    return (head if SPEC_HEAD.fullmatch(head) else None), "bad", "the file entry %s has no readable line range or key" % _esc(e)
+
+
+MAX_ENTRIES = 5000      # row 2205 (round 5): more entries than this on one side are not compared (NOT CHECKED clash)
+MAX_PAIRS = 200000      # overlapping line-range pairs / pathless notes listed per file before the file is NOT CHECKED
+
+
+def _group(specs):
+    """-> (ok, bad, none): ok {path: [whole, {(a, b)}, {key}]} for readable entries; bad {path: {why}}; none {why} for a bad entry with no path. One linear pass."""
+    ok, bad, none = {}, {}, set()
+    for p, sc, w in specs:
+        if sc == "bad":
+            if p is None:
+                none.add(w)
+            else:
+                bad.setdefault(p, set()).add(w)
+            continue
+        g = ok.setdefault(p, [False, set(), set()])
+        if sc is None:
+            g[0] = True
+        elif sc[0] == "lines":
+            g[1].add((sc[1], sc[2]))
+        else:
+            g[2].add(sc[1])
+    return ok, bad, none
+
+
+def _ok_pairs(ga, gb, texts, notes):
+    """The readable-entry pairs of one file, without the a x b loop: -> True when some pair gives a clash line (texts/notes are filled). Sweep for line ranges, prefix tests for keys."""
+    found = False
+    if ga[0] or gb[0]:
+        found = True      # a whole-file entry clashes with every readable entry of the other row
+    la, lb, ka, kb = ga[1], gb[1], ga[2], gb[2]
+    if (la and kb) or (ka and lb):
+        notes.add(NC + "a line range and a key of the same file cannot be compared")
+    ev = sorted([(s, e, 0) for s, e in la] + [(s, e, 1) for s, e in lb])
+    act = ([], [])      # heaps of (end) per side
+    n = 0
+    for s, e, side in ev:
+        other = act[1 - side]
+        while other and other[0] < s:
+            heapq.heappop(other)
+        n += len(other)
+        if n > MAX_PAIRS:
+            notes.add(NC + "too many overlapping line ranges to list (over %d pairs)" % MAX_PAIRS)
+            break
+        for oe in other:
+            texts.add("lines %s-%s" % (s, min(e, oe)))
+            found = True
+        heapq.heappush(act[side], e)
+    for k in ka & kb:
+        texts.add("key " + _esc(k))
+        found = True
+    for x, y in ((ka, sorted(kb)), (kb, sorted(ka))):
+        for k in x:
+            i = bisect.bisect_left(y, k + ".")
+            if i < len(y) and y[i].startswith(k + "."):
+                texts.add("key " + _esc(k))
+                found = True
+    return found
+
+
+def _same(a, b):
+    return a == b or a.startswith(b + ".") or b.startswith(a + ".")
+
+
+def scope_clash(mine, theirs, unreadable=None, whole_theirs=False):
+    """mine, theirs: lists of file entries (`path`, `path:A-B`, `path:A`, `path::key`). -> list of (text, not_checked): one per shared file, naming the file and the overlap. A bare path is the whole file and clashes with every entry on it;
+    an entry that cannot be read (no range, a bad range, not text, a file in `unreadable` {path: why}) clashes with every entry of the other row on its file (one with no path: with every entry) and is NOT CHECKED. Pure, read-only."""
+    junk = unreadable is not None and not isinstance(unreadable, dict)      # a fact that is not a record is never silently ignored: NOT CHECKED
+    unreadable = unreadable if isinstance(unreadable, dict) else {}
+    mine, theirs = (mine if isinstance(mine, list) else []), (theirs if isinstance(theirs, list) else [])
+    if len(mine) > MAX_ENTRIES or len(theirs) > MAX_ENTRIES:
+        return [(NC + "too many entries: %d and %d, over %d on one side" % (len(mine), len(theirs), MAX_ENTRIES), True)]
+    a = [_spec(e) for e in mine]
+    b = [_spec(e) for e in theirs]
+    if whole_theirs:      # row 2205: the other row's hunks are not read, so each of its files is the whole file (a bad entry stays bad)
+        b = [(pb, None if sb != "bad" else "bad", wb) for pb, sb, wb in b]
+    out = {}
+    side_a, side_b = _group(a), _group(b)
+    paths = set(side_a[0]) | set(side_a[1]) | set(side_b[0]) | set(side_b[1])
+    if (len(side_a[2]) * len(side_b[0].keys() | side_b[1].keys()) > MAX_PAIRS) or (len(side_b[2]) * len(side_a[0].keys() | side_a[1].keys()) > MAX_PAIRS):
+        return [(NC + "too many entries without a path to compare", True)]
+    if side_a[2] and side_b[2]:      # a pathless entry on both sides: the pair is on the file "?"
+        out[("?", True)] = {NC + w for w in side_a[2]}
+    for path in paths:
+        ok_a, bad_a, none_a = side_a[0].get(path), side_a[1].get(path, ()), side_a[2]
+        ok_b, bad_b, none_b = side_b[0].get(path), side_b[1].get(path, ()), side_b[2]
+        notes, texts, has_text = set(), set(), False
+        if ok_b or bad_b:
+            notes.update(NC + w for w in none_a)
+        if ok_b or bad_b or none_b:
+            notes.update(NC + w for w in bad_a)
+        if ok_a:
+            notes.update(NC + w for w in list(bad_b) + list(none_b) if w)
+        if ok_a and ok_b:
+            if junk:
+                notes.add(NC + "the unreadable-files fact was not a record")
+            elif path in unreadable:
+                notes.add(NC + "the file could not be read: " + _esc(unreadable[path]))
+            else:
+                has_text = _ok_pairs(ok_a, ok_b, texts, notes)
+        if notes:
+            out[(path, True)] = notes if (path, True) not in out else out[(path, True)] | notes
+        if has_text:
+            out[(path, False)] = texts
+    return [(_esc(p, 120) + ((": " + "; ".join(sorted(x for x in v if x))) if any(v) else ""), nc) for (p, nc), v in sorted(out.items())]
 
 
 def _unread_clash(r, unread):
@@ -167,17 +353,27 @@ def entry_check(f, _queue_gate=True, head_reader=None):
     if not isinstance(files, list) or not isinstance(busy, list):
         no("file_clash", NC + "the ticket's files or the tickets in stages 2-4 were not read")
     else:
-        mine = set(files)
+        set(files)      # a file entry that is a list or a dict stays a could-not-run (rc 2), as before row 2205 (test_the_command_exit_codes pins it)
+        unread = f.get("files_unreadable")
+        nc = []
+
+        def add(label, theirs, cap=None):
+            got = scope_clash(files, theirs, unread, whole_theirs=bool(cap))
+            if cap:
+                got = got[:cap]
+            if got:
+                clash.append("%s (%s%s)" % (label, "; ".join(t for t, _n in got), HUNKS if cap else ""))
+                nc.extend(n for _t, n in got)
         for b in busy:
-            if isinstance(b, dict) and str(b.get("ticket")) != str(f.get("ticket")) and mine & set(b.get("files") or []):
-                clash.append("%s (%s)" % (b.get("ticket"), ", ".join(sorted(mine & set(b["files"])))))
+            if isinstance(b, dict) and str(b.get("ticket")) != str(f.get("ticket")):
+                add(_esc(b.get("ticket")), b.get("files") or [])
         opr = f.get("open_pr_files")
         if isinstance(opr, dict):      # open pull requests of other rows, whatever their stage; the ticket's own is not compared with itself
             for row_, o in sorted(opr.items(), key=lambda kv: str(kv[0])):
-                if str(row_) != str(f.get("ticket")) and isinstance(o, dict) and mine & set(o.get("files") or []):
-                    clash.append("%s open pull request #%s (%s)" % (row_, o.get("pr"), ", ".join(sorted(mine & set(o["files"]))[:3])))
+                if str(row_) != str(f.get("ticket")) and isinstance(o, dict):
+                    add("%s open pull request #%s" % (_esc(row_), _esc(o.get("pr"))), o.get("files") or [], 3)
         if clash:
-            no("file_clash", "same files as: " + "; ".join(clash))
+            no("file_clash", (NC + "the lines or keys could not all be read, so it counts as a clash: " if any(nc) else "") + "same files as: " + "; ".join(clash))
     owners = (f.get("claim") or {}).get("owners") if isinstance(f.get("claim"), dict) else None
     if not isinstance(owners, list):
         no("claim", NC + "the claim was not read")

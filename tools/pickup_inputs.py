@@ -42,6 +42,8 @@ NEWCASE = re.compile(r"\(NEW\)\s*\|\s*test\s*:\s*([\w.\-]+(?:/[\w.\-]+)+\.\w+)(?
 BIFROST_TITLE = re.compile(r"Bifrost 2\.0, Pipeline|^Bifrost Defect")
 PR_ROW = re.compile(r"[ \t]*row[ \t]+([1-9][0-9]{0,8})(?![0-9.])", re.ASCII | re.IGNORECASE)      # row 2163: a title names a row only when it STARTS `Row N`; N is 1-9 ASCII digits with no leading zero and no digit or dot after it
 BRANCH_ROW = re.compile(r"row-([1-9][0-9]{0,8})\Z", re.ASCII)      # the branch is exactly row-N (\Z: no trailing newline)
+LEAD0_BRANCH = re.compile(r"row-(0[0-9]{1,8})\Z", re.ASCII)      # row 2187: row-02182 is a key with a leading zero: refused with a note that names it
+LEAD0_TITLE = re.compile(r"[ \t]*row[ \t]+(0[0-9]{1,8})(?![0-9.])", re.ASCII | re.IGNORECASE)
 MAX_NOTES = 10      # NOT CHECKED notes for untellable PRs; the rest is one count line
 PR_URL = re.compile(r"https://github\.com/insyncalan/(clark|bifrost-2\.0)/pull/(\d+)")
 DONE_CHECK_LINE = re.compile(r"^\s*DONE-CHECK\s+(\d+)(?=\s)(?!.*(?i:(?<![A-Za-z])(?:not|never|no|cannot|without)(?![A-Za-z])|n't))(?:.*\s)?COMPLETE\s*$")      # `DONE-CHECK <id> ... COMPLETE`; a `not` before COMPLETE never matches
@@ -78,10 +80,13 @@ class Live:
             return None
         try:
             r = subprocess.run([sys.executable, store, "get", str(t)], capture_output=True, text=True, timeout=120)
+            # NO PIPE LIMIT: capture_output buffers all output, so the cap bounds parsing, not memory; the streamed read (Popen, read(limit+1)) is a separate row (ruled in 2147)
+            if r.returncode != 0 or not isinstance(r.stdout, str):      # #2158: a failed read or a non-text stdout is not a document
+                return None
             if len(r.stdout.encode()) > MAX_DOC_BYTES:      # UTF-8 bytes of the text-mode stdout; over the cap is not parsed (NOT CHECKED for every caller)
                 return None
             d = json.loads(r.stdout)
-        except (OSError, subprocess.SubprocessError, ValueError):
+        except (OSError, subprocess.SubprocessError, ValueError, RecursionError, MemoryError):      # #2158: hostile input gives None for this ticket, never aborts the run
             return None
         return d if isinstance(d, dict) else None
 
@@ -209,6 +214,16 @@ def pr_row_of(p):
     return m.group(1) if m else None
 
 
+def lead_zero_key(p):
+    """row 2187: the key (as written, e.g. 02182) when the branch is row-0N or the title starts `Row 0N`, else None."""
+    head = p.get("head")
+    ref = head.get("ref") if isinstance(head, dict) else (p.get("head_ref") or p.get("branch"))
+    m = LEAD0_BRANCH.match(ref) if isinstance(ref, str) else None
+    if not m and isinstance(p.get("title"), str):
+        m = LEAD0_TITLE.match(p["title"])
+    return m.group(1) if m else None
+
+
 def open_prs(src, notes, branch_prs=None):
     """-> {row: {"pr", "files"}} for the open PRs of both repos, or None (one NOT CHECKED line in notes) when any read is partial.
     branch_prs (a dict, clark-plan #2125): filled with {row: PR number} for each open PR whose head branch is exactly row-<row> (the highest PR number when two)."""
@@ -232,7 +247,11 @@ def open_prs(src, notes, branch_prs=None):
                 row = "unknown:%s#%s" % (repo, str(p.get("number"))[:12])      # row 2163: a PR whose row cannot be told touches its files for EVERY ticket (its key is no ticket; short)
                 untold += 1
                 if untold <= MAX_NOTES:
-                    notes.append("NOT CHECKED: PR #%s of %s names no row (branch not row-N, title not `Row N`): counted as a clash for every ticket" % (str(p.get("number"))[:12], repo))
+                    z = lead_zero_key(p)
+                    if z:
+                        notes.append("NOT CHECKED: PR #%s of %s names row %s with a leading zero: refused, counted as a clash for every ticket" % (str(p.get("number"))[:12], repo, z))
+                    else:
+                        notes.append("NOT CHECKED: PR #%s of %s names no row (branch not row-N, title not `Row N`): counted as a clash for every ticket" % (str(p.get("number"))[:12], repo))
             files = p.get("files")
             if not isinstance(files, list):
                 d = src.pr_diff(repo, p.get("number"))
@@ -240,14 +259,14 @@ def open_prs(src, notes, branch_prs=None):
                     notes.append("NOT CHECKED: files of PR #%s (%s) were not read (pr.diff): open-prs.json not written" % (p.get("number"), repo))
                     return None
                 files = [f.get("filename") for f in d["file_list"] if isinstance(f, dict)]
-            names = {f.get("filename") if isinstance(f, dict) else f for f in files}
+            names = [f.get("filename") if isinstance(f, dict) else f for f in files]      # a list or dict entry is no name (row 2164); a set would raise on it
             num = p.get("number")
             num = num if isinstance(num, int) and not isinstance(num, bool) else (int(num) if isinstance(num, str) and re.fullmatch(r"[0-9]{1,12}", num) else 0)      # a text number is read, never a TypeError
             cur = out.setdefault(row, {"pr": num, "files": []})
             cur["pr"] = max(cur["pr"] or 0, num)
             cur["files"] = sorted(set(cur["files"]) | {n for n in names if isinstance(n, str)})
-    if untold > MAX_NOTES:
-        notes.append("NOT CHECKED: and %d more open PR(s) name no row: each counted as a clash for every ticket" % (untold - MAX_NOTES))
+    if untold:      # row 2187 AP3: the count line is always printed (the per-PR notes stay capped at MAX_NOTES)
+        notes.append("NOT CHECKED: %d open PR(s) name no row%s: each counted as a clash for every ticket" % (untold, (" (%d more than the %d named above)" % (untold - MAX_NOTES, MAX_NOTES)) if untold > MAX_NOTES else ""))
     return out
 
 
