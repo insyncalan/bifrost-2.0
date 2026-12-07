@@ -470,5 +470,39 @@ class DryRo(unittest.TestCase):
         self.assertFalse(os.path.exists(self.db))
 
 
+class PollerFull(unittest.TestCase):
+    """Point 5: a FULL window (300 events) with no next page and a saved last_id older than every id seen is a gap too."""
+    def full(self, n=300, top=2000):
+        items = [opened(top - i, 50) for i in range(n)]
+        return lambda repo, etag, page, per=None: {"status": 200, "items": items[(page - 1) * 30:page * 30], "next_page": page + 1 if page * 30 < n else None, "etag": "e"}
+
+    def test_a_300_list_with_no_next_page_that_does_not_reach_last_id_is_a_gap(self):
+        got, state = [], {"last_id": 5, "etag": "old"}
+        r = poller.poll_once(self.full(), PLAN, state, got.append)
+        self.assertEqual((r["status"], got, state), ("gap", [], {"last_id": 5, "etag": "old"}))
+        self.assertEqual((r["old_id"], r["newest_id"], r["oldest_id"]), (5, 2000, 1701))
+
+    def test_shorter_lists_and_reached_ids_stay_ok(self):
+        for n, last in ((299, 5), (1, 5), (300, 1701), (300, 1850)):
+            with self.subTest(n=n, last=last):
+                got, state = [], {"last_id": last, "etag": "old"}
+                r = poller.poll_once(self.full(n), PLAN, state, got.append)
+                self.assertEqual(r["status"], "ok")
+
+    def test_the_full_window_gap_is_named_on_the_kv_apply_path_rc_2(self):
+        for path in ("apply", "live"):
+            with self.subTest(path=path):
+                r = Rework("test_the_reset_line_never_prints_a_backwards_range")
+                r.setUp()
+                self.addCleanup(r.doCleanups)
+                items = [opened(2000 - i, 50 + i) for i in range(300)]
+                fetch = lambda repo, etag, page, per=None: {"status": 200, "items": items[(page - 1) * 30:page * 30], "next_page": page + 1 if page * 30 < 300 else None, "etag": "e"}
+                rc, out, err = r.run_path(path, fetch=fetch, state={"last_id": 5, "etag": "old"})
+                self.assertEqual(rc, 2, out)
+                self.assertTrue([l for l in out.splitlines() if l.startswith("NOT CHECKED: events.list gap: last_id 5 ")], out)
+                self.assertEqual(json.loads(r.raw()), {"last_id": 5, "etag": "old"})
+                self.assertEqual((r.store, r.kvl.guard.calls), ({}, []))
+
+
 if __name__ == "__main__":
     unittest.main()

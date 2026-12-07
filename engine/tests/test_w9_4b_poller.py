@@ -175,11 +175,17 @@ class Poller(unittest.TestCase):
             poll_events.dume_fetch("poller")("insyncalan/clark-plan", 'W/"a/b"', 1)
         self.assertRegex(sent[0], poller.KEY_OK)
 
+    def test_a_full_window_that_holds_the_saved_last_id_stays_ok(self):      # R4 row 2237 (Romanoff 12:49): the one new test next to the edited line
+        events = [ev(1000 - n, "WatchEvent", {}) for n in range(300)]
+        fake = Fake(events, per_page=30)
+        r = poller.poll_once(fake, PLAN, {"last_id": 800}, Collector(plan_repo=PLAN).ingest)
+        self.assertEqual((len(fake.calls), r["status"], r["new"]), (7, "ok", 200))      # ids 1000..801 are new, 800 is inside the window (reached on page 7: the read stops there): nothing lost
+
     def test_ten_pages_of_thirty_are_read_and_an_eleventh_is_not(self):
         events = [ev(1000 - n, "WatchEvent", {}) for n in range(300)]
         fake = Fake(events, per_page=30)
         r = poller.poll_once(fake, PLAN, {"last_id": 1}, Collector(plan_repo=PLAN).ingest)
-        self.assertEqual((len(fake.calls), r["status"], r["new"]), (10, "ok", 300))      # the window ended on page 10: all of it read
+        self.assertEqual((len(fake.calls), r["status"], r["new"]), (10, "gap", 0))      # R4 row 2237 (Romanoff 12:49): a FULL 300 window with no next page whose ids never reach the saved last_id 1 may have lost older events: a gap, nothing handed on (was ok, 300)
         fake = Fake(events + [ev(5000 - n, "WatchEvent", {}) for n in range(30)], per_page=30)
         r = poller.poll_once(fake, PLAN, {"last_id": 1}, Collector(plan_repo=PLAN).ingest)
         self.assertEqual((len(fake.calls), r["status"]), (10, "gap"))      # more pages exist than the limit: a gap, said so
