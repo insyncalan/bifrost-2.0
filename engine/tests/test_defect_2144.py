@@ -215,18 +215,27 @@ class Defect2144(unittest.TestCase):
         old = '{"99": ["old"]}\n'
         with open(self.out, "w") as f:
             f.write(old)
-        big = "x" * (5 * 1024 * 1024)
-        rc, lines = run({"11": row(5), "12": row(5)}, Dume({"11": doc(big), "12": doc(big)}), self.out, "--write")
+        # row 2160: each entry is capped on its own (1 MiB) first; ten entries of 1000 KiB are each under it but sum to over 9 MiB,
+        # so the largest are omitted (ties by ticket number) until the file fits under 8 MiB
+        mid = "x" * (1000 * 1024)
+        tickets = [str(n) for n in range(11, 21)]
+        rc, lines = run({t: row(5) for t in tickets}, Dume({t: doc(mid) for t in tickets}), self.out, "--write")
         self.assertEqual(rc, 2, lines[-3:])
-        self.assertEqual(slurp(self.out), old)
-        self.assertEqual(len([x for x in lines if "over %d bytes, nothing written" % MAX_BYTES in x]), 1)
-        self.assertIn("written=-", lines[-1])
+        omitted = [x for x in lines if x.startswith("NOT CHECKED: ticket ") and "over the cap, omitted" in x]
+        self.assertEqual(len(omitted), 2, lines)
+        self.assertIn("ticket 11:", omitted[0])
+        self.assertIn("ticket 12:", omitted[1])
+        self.assertIn("written=" + self.out, lines[-1])
+        self.assertEqual(sorted(json.loads(slurp(self.out))), sorted(tickets[2:]))
+        self.assertLessEqual(os.lstat(self.out).st_size, MAX_BYTES)
         self.assertEqual(os.listdir(self.tmp.name), ["issue-comments.json"])
-        small = "x" * (MAX_BYTES - 1024)
-        rc, lines = run({"11": row(5)}, Dume({"11": doc(small)}), self.out, "--write")
+        small = "x" * (1023 * 1024)      # just under the per-ticket cap; eight of them are just under 8 MiB
+        eight = [str(n) for n in range(11, 19)]
+        rc, lines = run({t: row(5) for t in eight}, Dume({t: doc(small) for t in eight}), self.out, "--write")
         self.assertEqual(rc, 0, lines[-3:])
         self.assertLessEqual(os.lstat(self.out).st_size, MAX_BYTES)
-        self.assertEqual(json.loads(slurp(self.out)), {"11": [small]})
+        self.assertGreater(os.lstat(self.out).st_size, MAX_BYTES - 64 * 1024)
+        self.assertEqual(json.loads(slurp(self.out)), {t: [small] for t in eight})
 
     def test_cron_timeout_stays_300(self):
         """The cron kill time stays 300 s (healthy read 0.37 s per row measured); a kill leaves the old file"""
