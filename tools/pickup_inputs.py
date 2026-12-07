@@ -253,19 +253,14 @@ def open_prs(src, notes, branch_prs=None):
 
 
 REPO_LINE = re.compile(r"^Repo:[ \t]*([^\r\n]*?)[ \t\r]*$", re.M)      # row 2169: one body line, anchored at the line start, ASCII; trailing spaces, tabs and CR are dropped; any other text before `Repo:` or a lookalike letter is not a Repo line
-FENCE = re.compile(r"^[ \t]*```", re.M)      # row 2169: a line that opens or closes a fenced code block
+FENCE = re.compile(r"^[ \t]*(```|~~~)", re.M)      # row 2169: a fence-marker line: any length, any indent, any info string
 
 
 def outside_fences(body):
-    """row 2169: the body without its fenced code blocks (a fence that never closes: the rest is inside)."""
-    out, inside = [], False
-    for ln in body.split("\n"):
-        if FENCE.match(ln):
-            inside = not inside
-            continue
-        if not inside:
-            out.append(ln)
-    return "\n".join(out)
+    """row 2169: fail closed, no toggle state: only the body text BEFORE the first fence-marker line (``` or ~~~).
+    Repo lines after the first fence marker are ignored, so the Repo line must come first."""
+    m = FENCE.search(body)
+    return body if m is None else body[:m.start()]
 
 
 REPO_VALUES = {"clark": CLARK_REPO, "bifrost-2.0": BIFROST_REPO}

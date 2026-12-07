@@ -68,14 +68,38 @@ class Defect2169(unittest.TestCase):
     def test_repo_line_inside_a_fence_does_not_count(self):
         self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\nRepo: clark\n```\n"))
 
-    def test_fenced_repo_line_plus_a_real_one_gives_the_real_one(self):
-        d = doc(title="Row 1", body=BODY + "\n```\nRepo: bifrost-2.0\n```\nRepo: clark\n")
-        self.assertEqual(self.one(d)[0], {"1": pi.CLARK_REPO})
+    def test_fenced_repo_line_plus_a_real_one_after_it_is_not_checked(self):
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\nRepo: bifrost-2.0\n```\nRepo: clark\n"))
 
     def test_an_unclosed_fence_holds_the_rest(self):
         self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\nRepo: clark\n"))
         d = doc(title="Row 1", body="Repo: clark\n" + BODY + "\n```\nRepo: clark\n")
         self.assertEqual(self.one(d)[0], {"1": pi.CLARK_REPO})      # the real line before the fence counts once
+
+    def test_tilde_fence_alone_is_not_checked(self):
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n~~~\nRepo: clark\n~~~\n"))
+
+    def test_four_backtick_block_holding_a_three_backtick_line(self):
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n````\n```\nRepo: clark\n````\n"))
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n````\n```\n````\nRepo: clark\n"))
+
+    def test_indented_fence_marker_counts(self):
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n    ```\nRepo: clark\n    ```\n"))
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n  ~~~\nRepo: clark\n"))
+
+    def test_tab_and_info_string_fence_marker_counts(self):
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n\t```python\nRepo: clark\n```\n"))
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n~~~ text\nRepo: clark\n~~~\n"))
+
+    def test_repo_line_before_a_fence_gives_the_repo(self):
+        d = doc(title="Row 1", body="Repo: clark\n" + BODY + "\n```\ncode\n```\n")
+        self.assertEqual(self.one(d)[0], {"1": pi.CLARK_REPO})
+
+    def test_repo_line_after_a_closed_fence_is_not_checked(self):
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\ncode\n```\nRepo: clark\n"))
+
+    def test_two_repo_lines_before_a_fence_is_not_checked(self):
+        self.assertNotChecked(doc(title="Row 1", body="Repo: clark\nRepo: clark\n" + BODY + "\n```\ncode\n```\n"), "2 Repo lines")
 
     def test_build_refuses_a_repo_not_allowed_at_the_write_to_repos(self):
         old = pi.repo_of
