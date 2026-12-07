@@ -10,7 +10,7 @@ Causes (each one message per ticket, recipient and Dubai day, so a second run th
   daily digest        live only: notifier.digest to Jarvis (the last day's escalations and no-lead flags; an empty day sends nothing).
 --rows {ticket: KV row} (the live KV read is NOT CHECKED here: a tower job writes these files). A failed send leaves the note pending (tried again by the next run with the same input) and goes to Jarvis and Wanda through notifier.notify.
 DRY is the default: one `would send to NAME: text` line per message, nothing is opened, written or sent. LIVE needs --send, --requester and --outbox; the sender is the wo.py sender of ready_fix_tick unless one is injected. No switch is turned on and no cron is installed by this file.
-Hostile input: a KV owner that is not (ASCII lower case match, no strip) one of OWNERS, a ticket that is not 1-9 ASCII digits, a file that is not the expected shape or not a regular file: NOT CHECKED, no send to it. Long texts are cut and control characters are blanked.
+Hostile input: a KV owner that is not (ASCII lower case match, no strip) one of OWNERS (stored in lower case, sent under the capitalised name), a ticket that is not 1-9 ASCII digits, a file that is not the expected shape or not a regular file: NOT CHECKED, no send to it. Long texts are cut, control characters are blanked, and backtick, $, backslash and @ are removed from every text taken from the files (the text reaches a shell and a chat: no command, no mention).
 LIMIT: a crash between the pending-row write and the send is retried by the next run (a double send is possible, a message is never lost). A sender result that is not positive (None, False, an error dict) counts as failed.
 Exit 0 ran and nothing NOT CHECKED, 1 something NOT CHECKED or a send is pending (escalated), 2 usage / live refused / the outbox cannot be written / a send AND its escalation both failed."""
 import argparse
@@ -33,8 +33,10 @@ DIGEST_TO = "Jarvis"
 _TICKET = re.compile(r"[0-9]{1,9}")
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,30}")
 # The row owners (design-v2.0.md, the `owner` field: the sessions that start a row). A KV owner is a recipient only when it matches one of these in ASCII lower case (no strip); the message goes to the name written here.
-OWNERS = ("Cap", "Banner", "Stark", "Hawkeye", "Lang", "Parker", "Wanda", "Jarvis", "Romanoff", "Friday", "Thor", "Vision")
+OWNERS = ("cap", "banner", "stark", "hawkeye", "lang", "parker", "wanda", "jarvis", "romanoff", "friday", "thor", "vision")
+DISPLAY = {n: n.capitalize() for n in OWNERS}      # the name the sender gets
 MAX = 300
+_SHELL = re.compile(r"[`$\\@]")      # backtick and $ run commands, backslash escapes, @ mentions everyone
 MAKE_COMPLIANT_KEY = "make-it-compliant-%s"     # the same text as ready_fix_tick.py:242 (its tests pin it, so it is not shared from there): one dedupe key per ticket and day in both ticks
 
 
@@ -43,7 +45,7 @@ def _nc(why):
 
 
 def _clean(x):
-    return sweep_flags._clean(x)[:MAX]
+    return _SHELL.sub("", sweep_flags._clean(x)[:MAX]).strip()
 
 
 def positive(send):
@@ -107,8 +109,7 @@ def owner_of(rows, ticket):
     o = row.get("owner")
     if not isinstance(o, str) or not o.strip():
         return None, "the KV row has no owner"
-    known = {n.lower(): n for n in OWNERS}      # matched in ASCII lower case (ruling 07-12 12:17), sent under the roster name
-    return (known[o.lower()], None) if o.isascii() and o.lower() in known else (None, "the KV owner is not a known row owner")
+    return (DISPLAY[o.lower()], None) if o.isascii() and o.lower() in DISPLAY else (None, "the KV owner is not a known row owner")
 
 
 def messages(rows, checks, jobs, events, flags, nc):

@@ -195,6 +195,31 @@ class T(unittest.TestCase):
             self.assertEqual([c[0] for c in s.plain()], ["Stark"], repr(o))
             os.remove(os.path.join(self.d, "outbox.db"))
 
+    def test_the_twelve_owner_names_are_stored_in_lower_case_and_sent_capitalised(self):
+        self.assertEqual(len(tick.OWNERS), 12)
+        self.assertEqual(list(tick.OWNERS), [n.lower() for n in tick.OWNERS])
+        for n in tick.OWNERS:
+            s = Sender()
+            self.run_tick(rows={"2344": {"owner": n.upper()}}, checks={"2344": FAILED}, sender=s)
+            self.assertEqual([c[0] for c in s.plain()], [n.capitalize()], n)
+            os.remove(os.path.join(self.d, "outbox.db"))
+
+    def test_text_from_the_kv_has_no_backtick_dollar_backslash_or_mention(self):
+        hostile = "a`id`: @all $(id) x\\y"
+        chk = {"result": "fail", "failing": [{"check": hostile, "why": hostile}]}
+        s = Sender()
+        self.run_tick(rows={"2345": {"owner": "Stark"}}, checks={"2345": chk}, sender=s)
+        self.assertEqual(len(s.plain()), 1)
+        for ch in "`$\\@":
+            self.assertNotIn(ch, s.plain()[0][1], repr(ch))
+        self.assertIn("aid", s.plain()[0][1])
+        s = Sender()
+        self.run_tick(rows={"2346": {"owner": "Stark"}}, checks={"2346": {"result": "fail", "reason": hostile}}, jobs=[{"ticket": "2346", "codes": [hostile]}], sender=s)
+        self.assertTrue(s.plain())
+        for c in s.plain():
+            for ch in "`$\\@":
+                self.assertNotIn(ch, c[1], repr(ch))
+
     def test_a_non_text_check_or_why_never_prints_as_None(self):
         for chk in ({"result": "fail", "failing": [{"check": 5, "why": None}]}, {"result": "fail", "failing": None, "reason": None}, {"result": "fail", "failing": [{"check": None}]}):
             s = Sender()
