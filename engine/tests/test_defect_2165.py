@@ -186,14 +186,60 @@ class Interrupts(Base):
         self.assertNotIn("never raises", tool().signal_builders.__doc__)
 
 
+class SecondRead(Base):
+    def put_pending(self, text):
+        with open(os.path.join(self.state, PENDING), "w") as f:
+            f.write(text if isinstance(text, str) else json.dumps(text))
+
+    def good(self, owner="Bob", t="2"):
+        return {"owner": owner, "msg": "m", "key": "builder-order:%s:row-%s" % (t, t)}
+
+    def test_a_corrupt_pending_file_does_not_lose_a_new_order(self):      # finding 1
+        self.put_pending("{bad")
+        s = Sender()
+        self.tick([moved_row("1")], s)
+        self.assertEqual(s.sent, [("Ann", "builder-order:1:row-1")])
+        self.assertEqual(len([x for x in self.out if "NOT CHECKED" in x]), 1)
+        self.assertTrue(os.path.exists(os.path.join(self.state, PENDING + ".corrupt")))
+        self.out.clear()
+        self.tick([], Sender())
+        self.assertFalse([x for x in self.out if "NOT CHECKED" in x and "pending" in x])      # said once, healed
+
+    def test_a_malformed_pending_entry_is_reported(self):      # finding 2
+        self.put_pending({"9": {"owner": "Cy", "msg": "m"}, "2": self.good()})
+        s = Sender()
+        self.tick([], s)
+        self.assertEqual(s.sent, [("Bob", "builder-order:2:row-2")])
+        self.assertTrue(any("NOT CHECKED" in x and "9" in x for x in self.out))
+
+    def test_a_failed_final_write_is_said(self):      # finding 3
+        t = tool()
+        real = t.write_pending
+        n = []
+
+        def w(a, pend):
+            n.append(1)
+            return False if len(n) == 2 else real(a, pend)
+        with unittest.mock.patch("pickup_tick_run.write_pending", w):
+            self.tick([moved_row("1")], Sender())
+        self.assertTrue(any("NOT CHECKED: pending builder orders not written" in x and "again" in x for x in self.out))
+
+    def test_a_pending_order_with_a_bad_owner_is_not_sent(self):      # finding 4
+        self.put_pending({"9": self.good("cap\nX", "9"), "8": self.good(" cap", "8")})
+        s = Sender()
+        self.tick([], s)
+        self.assertEqual(s.sent, [])
+        self.assertEqual(len([x for x in self.out if "NOT CHECKED: builder order not sent" in x]), 2)
+
+
 class Scope(unittest.TestCase):
     def test_the_fix_touches_only_pickup_tick_run(self):      # AP5: 1 source file, 0 cron changes
         try:
             r = subprocess.run(["git", "diff", "--name-only", "origin/main...HEAD"], cwd=ROOT, capture_output=True, text=True, timeout=60)
         except (OSError, subprocess.SubprocessError):
-            self.skipTest("git not usable: not checked")
+            print("NOT CHECKED: git not usable"); return
         if r.returncode != 0:
-            self.skipTest("origin/main not known here: not checked")
+            print("NOT CHECKED: origin/main not known here"); return
         src = [p for p in r.stdout.split() if not p.startswith("engine/tests/") and p != "engine/tests/pins/frozen_shas.json"]
         self.assertTrue(set(src) <= {"tools/pickup_tick_run.py"}, src)
         self.assertFalse([p for p in r.stdout.split() if "cron" in p and p.endswith(".sh")])

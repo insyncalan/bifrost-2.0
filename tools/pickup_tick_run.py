@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """pickup_tick_run (row 1925): one scheduled run of tools/pickup_path.py --kv, dry first, then one logged live command.
 
-    python3 tools/pickup_tick_run.py --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--claims FILE] [--deps FILE] [--files FILE] [--bodies FILE] [--ready-hash FILE] [--stamps FILE] [--adds FILE] [--on-main FILE] [--open-prs FILE] [--repos FILE] [--heads FILE] [--plan FILE --digest-deadline TEXT [--sender MODULE:FUNC --outbox FILE]] [--titles FILE] [--apply]
+    python3 tools/pickup_tick_run.py --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--claims FILE] [--deps FILE] [--files FILE] [--bodies FILE] [--ready-hash FILE] [--stamps FILE] [--adds FILE] [--on-main FILE] [--open-prs FILE] [--repos FILE] [--heads FILE] [--merged-prs FILE] [--plan FILE --digest-deadline TEXT [--sender MODULE:FUNC --outbox FILE]] [--titles FILE] [--apply]
     python3 tools/pickup_tick_run.py --print-cron --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--logs-dir DIR] [--plan FILE --digest-deadline TEXT [--sender MODULE:FUNC --outbox FILE]] [input files]
 
 One run: (1) lock DIR/pickup-tick.lock (a held lock = one line, exit 0, nothing started, no log line); (2) the stop file DIR/pickup-tick.stop: present = one line, a json line with mode "stopped", exit 0, nothing started, for a dry and a live run;
@@ -39,7 +39,7 @@ DEFAULT_ORDER_SENDER = "builder_order:tower_sender"      # tools/builder_order.p
 QUEUE_READ_MAX = 1048576
 CRON_TIMEOUT = "timeout -k 10 600"      # the cron line kills a stuck run: TERM at 600 s, KILL 10 s later
 SENDER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*")      # one module path, one name (used with fullmatch)
-INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs", "repos", "heads")      # the pickup_path input flags, in its order
+INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs", "repos", "heads", "merged_prs")      # the pickup_path input flags, in its order
 
 
 class NotRegular(OSError):
@@ -377,21 +377,32 @@ def sent_ok(ret):
     return bool(ret) and not (isinstance(ret, str) and ret.lstrip().upper().startswith("ERROR"))
 
 
-def read_pending(a):
-    """-> {ticket: {owner, msg, key}} from the pending-orders file; {} when there is none; raises ValueError when it cannot be read."""
+def read_pending(a, out=None):
+    """-> {ticket: {owner, msg, key}} from the pending-orders file; {} when there is none; raises ValueError when it cannot be read.
+    Row 2165 (second read): a file that is not a json object is set aside as PENDING.corrupt with one NOT CHECKED line (the run goes on with no old orders, so a new order is not lost); an entry that is malformed is dropped with a NOT CHECKED line naming its row."""
     try:
         data, _ = read_tail(os.path.join(a.state_dir, PENDING), QUEUE_READ_MAX + 1)
     except FileNotFoundError:
         return {}
     except OSError as e:
         raise ValueError("pending orders not readable: %s" % type(e).__name__)
+    path = os.path.join(a.state_dir, PENDING)
     try:
         v = json.loads(data.decode("utf-8"))
+        if not isinstance(v, dict):
+            raise ValueError("not an object")
     except (ValueError, RecursionError):
-        raise ValueError("pending orders not readable: not json")
-    if not isinstance(v, dict):
-        raise ValueError("pending orders not readable: not an object")
-    return {k: e for k, e in v.items() if isinstance(e, dict) and all(isinstance(e.get(f), str) for f in ("owner", "msg", "key"))}
+        try:
+            os.replace(path, path + ".corrupt")
+        except OSError:
+            raise ValueError("pending orders not readable: not json")
+        if out:
+            out("NOT CHECKED: pending orders file was not a json object, set aside as %s.corrupt; its orders are not re-sent" % path)
+        return {}
+    good = {k: e for k, e in v.items() if isinstance(e, dict) and all(isinstance(e.get(f), str) for f in ("owner", "msg", "key"))}
+    if out and len(good) != len(v):
+        out("NOT CHECKED: pending orders dropped as malformed for rows: %s" % ", ".join(sorted(str(k)[:40] for k in v if k not in good)))
+    return good
 
 
 def write_pending(a, pend):
@@ -431,7 +442,7 @@ def signal_builders(a, text, out, notify):
         rows, head = pickup_rows(text)
         live = a.apply
         todo = [r for r in rows if r.get("action") == "pick" and (not live or (isinstance(r.get("moved"), dict) and r["moved"].get("applied") is True and str(r["moved"].get("to")) == "2"))]
-        pend = read_pending(a) if live else {}
+        pend = read_pending(a, out) if live else {}
         if not todo and not pend:
             return
         claims, repos, heads, titles = (read_map(a.claims), read_map(a.repos), read_map(a.heads), read_map(a.titles)) if todo else ({}, {}, {}, {})
@@ -469,6 +480,9 @@ def signal_builders(a, text, out, notify):
             if e is None:
                 continue
             try:
+                o = e["owner"]
+                if not (o and o.isprintable() and not any(ch.isspace() for ch in o)):      # the same shape as a new order's owner: no whitespace or control character
+                    raise ValueError("owner not valid")
                 if notify is None:
                     notify = load_sender(a.order_sender or DEFAULT_ORDER_SENDER)
                 if not sent_ok(notify(e["owner"], e["msg"], e["key"])):
@@ -478,7 +492,8 @@ def signal_builders(a, text, out, notify):
             except Exception as ex:      # noqa: BLE001  (a failed send is NOT CHECKED, never silent, never stops the tick; the order stays pending)
                 out("NOT CHECKED: builder order not sent for row %s (%s)" % (t, ex if isinstance(ex, ValueError) else type(ex).__name__))
     finally:      # a send removes its order from the file; an interrupt leaves what was not sent pending
-        write_pending(a, pend)
+        if not write_pending(a, pend):
+            out("NOT CHECKED: pending builder orders not written to %s after the sends; a sent order may be sent again at the next tick" % os.path.join(a.state_dir, PENDING))
 
 
 def _run(a, run, now, out, hooks=(None, None, None, None)):

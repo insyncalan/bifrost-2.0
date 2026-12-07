@@ -20,6 +20,20 @@ TOOL = os.path.join(ROOT, "tools", "sweep_comments.py")
 MAX_BYTES = 8 * 1024 * 1024
 
 
+def contract_verdict(ticket, comments):
+    """The documented rule of row 2134's donecheck_data: the NEWEST line starting APPROVE- or NOT-COMPLETE-DONECHECK that carries the ticket id as its own number wins; no key = None (NOT CHECKED)."""
+    if ticket not in comments:
+        return None
+    pat = re.compile(r"^\s*(APPROVE|NOT-COMPLETE)-DONECHECK\b.*(?<![\w#-])" + re.escape(ticket) + r"(?!\w)")
+    verdict = None
+    for body in comments[ticket]:
+        for ln in body.splitlines():
+            m = pat.match(ln)
+            if m:
+                verdict = "pass" if m.group(1) == "APPROVE" else "fail"
+    return verdict
+
+
 def tool():
     return importlib.import_module("sweep_comments")
 
@@ -152,9 +166,9 @@ class Defect2144(unittest.TestCase):
         self.assertIn("written=-", lines[-1])
 
     def test_sweep_reads_the_written_file_for_a_stage_5_row(self):
-        """AP5: the file the tool writes is what the sweep's done-check reader takes for a stage 5 row (the reader is row 2134's donecheck_data once it is on main; the file contract is checked either way)."""
-        rd = Dume({"21": doc("note", "APPROVE-DONECHECK 21 deadbeef"), "22": doc("NOT-COMPLETE-DONECHECK 22 deadbeef")})
-        rc, lines = run({"21": row(5), "22": row(5)}, rd, self.out, "--write")
+        """AP5: the file the tool writes is what the sweep's done-check reader takes for a stage 5 row (the reader is row 2134's donecheck_data)."""
+        rd = Dume({"21": doc("note", "APPROVE-DONECHECK 21 deadbeef"), "22": doc("NOT-COMPLETE-DONECHECK 22 deadbeef"), "23": doc("APPROVE-DONECHECK 230 deadbeef")})
+        rc, lines = run({"21": row(5), "22": row(5), "23": row(5)}, rd, self.out, "--write")
         self.assertEqual(rc, 0, lines)
         st = os.lstat(self.out)
         self.assertTrue(stat.S_ISREG(st.st_mode) and st.st_size <= MAX_BYTES)
@@ -164,14 +178,62 @@ class Defect2144(unittest.TestCase):
             self.assertIsInstance(t, str)
             self.assertIsInstance(bodies, list)
             self.assertTrue(all(isinstance(b, str) for b in bodies))
-        from bifrost import sweep_readers
-        reader = getattr(sweep_readers, "donecheck_data", None)
-        if reader is not None:
-            self.assertEqual(reader("21", got), {"verdict": "pass"})
-            self.assertEqual(reader("22", got), {"verdict": "fail"})
-        else:
-            self.assertIn("APPROVE-DONECHECK 21", got["21"][1])      # row 2134 is not on this base: the reader is not there yet
+        self.assertEqual(len(got["21"]), 2)      # the two stored bodies, oldest first (the earlier assert, kept)
+        self.assertIn("APPROVE-DONECHECK 21", got["21"][1])      # the done-check line is in the second body (the earlier assert, kept)
+        from bifrost.sweep_readers import donecheck_data      # row 2134 is on main
+        for t, verdict in (("21", "pass"), ("22", "fail")):
+            self.assertEqual(contract_verdict(t, got), verdict)
+            self.assertEqual(donecheck_data(t, got), {"verdict": verdict})
+        self.assertEqual(contract_verdict("23", got), None)
+        self.assertEqual(donecheck_data("23", got), {"verdict": None})
+        self.assertIsNone(contract_verdict("99", got))      # no key = NOT CHECKED
+        self.assertIsNone(donecheck_data("99", got))
 
+    def test_out_that_is_a_symlink_or_fifo_is_refused(self):
+        """Symlink and FIFO --out are REFUSED rc 2, dry and --write, and nothing behind them is touched"""
+        target = os.path.join(self.tmp.name, "target.txt")
+        with open(target, "w") as f:
+            f.write("keep")
+        link = os.path.join(self.tmp.name, "link.json")
+        os.symlink(target, link)
+        fifo = os.path.join(self.tmp.name, "fifo.json")
+        os.mkfifo(fifo)
+        for p in (link, fifo):
+            for extra in ((), ("--write",)):
+                rd = Dume({"11": doc("a")})
+                rc, lines = run({"11": row(5)}, rd, p, *extra)
+                self.assertEqual(rc, 2, lines)
+                self.assertEqual(len(lines), 1, lines)
+                self.assertTrue(lines[0].startswith("REFUSED: --out "), lines)
+                self.assertEqual(rd.calls, [])      # refused before any read
+        self.assertEqual(slurp(target), "keep")
+        self.assertTrue(os.path.islink(link) and stat.S_ISFIFO(os.lstat(fifo).st_mode))
+        self.assertEqual(sorted(os.listdir(self.tmp.name)), ["fifo.json", "link.json", "target.txt"])      # no temp file
+
+    def test_file_over_8_mib_is_not_written(self):
+        """The 8 MiB cap: over it nothing is written and the old file stays; just under it is written"""
+        old = '{"99": ["old"]}\n'
+        with open(self.out, "w") as f:
+            f.write(old)
+        big = "x" * (5 * 1024 * 1024)
+        rc, lines = run({"11": row(5), "12": row(5)}, Dume({"11": doc(big), "12": doc(big)}), self.out, "--write")
+        self.assertEqual(rc, 2, lines[-3:])
+        self.assertEqual(slurp(self.out), old)
+        self.assertEqual(len([x for x in lines if "over %d bytes, nothing written" % MAX_BYTES in x]), 1)
+        self.assertIn("written=-", lines[-1])
+        self.assertEqual(os.listdir(self.tmp.name), ["issue-comments.json"])
+        small = "x" * (MAX_BYTES - 1024)
+        rc, lines = run({"11": row(5)}, Dume({"11": doc(small)}), self.out, "--write")
+        self.assertEqual(rc, 0, lines[-3:])
+        self.assertLessEqual(os.lstat(self.out).st_size, MAX_BYTES)
+        self.assertEqual(json.loads(slurp(self.out)), {"11": [small]})
+
+    def test_cron_timeout_stays_300(self):
+        """The cron kill time stays 300 s (healthy read 0.37 s per row measured); a kill leaves the old file"""
+        lines = []
+        self.assertEqual(tool().main(["--print-cron", "--state-dir", "/s"], out=lines.append), 0)
+        self.assertTrue(lines[1].startswith("41 * * * * timeout -k 10 300 flock -n "), lines)
+        self.assertEqual(tool().CRON_TIMEOUT, "timeout -k 10 300")
 
 if __name__ == "__main__":
     unittest.main()

@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import gh_facts, kv_ledger, live_gates, qa_reads, queue_label, read_record  # noqa: E402
+from bifrost import gh_facts, held_row, kv_ledger, live_gates, qa_reads, queue_label, read_record  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import exit_tick  # noqa: E402      # the one open_regular + _load: a FIFO input file is refused, never opened
 
@@ -33,7 +33,7 @@ DONE_FILE = "queue-done.json"
 
 
 def held(row):
-    return bool(row.get("hold")) or row.get("stopped") is not None or row.get("work") == "hold"
+    return bool(row.get("hold")) or held_row.stopped_or_work_hold(row)
 
 
 def candidates(rows):
