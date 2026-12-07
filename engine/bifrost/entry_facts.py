@@ -325,6 +325,7 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamp
     else:
         files, fwhy = files_status(body)
         f["files"] = fwhy or files_scoped(body)[0]
+        f["files_unreadable"] = {} if fwhy else unreadable_scopes(repo, f["files"])
         f["files_on_main"] = fwhy or {p: (hashlib.sha256(o).hexdigest() if ok_ else NC + o) for p in files for ok_, o in [_show(repo, p)]}
         deps, dwhy = depends_status(body)
         f["depends_on"] = dwhy or [{"ticket": d, "merged": kv_merged(kv, d) if kv is not None else _merged(con, d, why_db)} for d in deps]
@@ -401,6 +402,51 @@ def queue_rows(t, own, ts, repo, con, why_db, bodies, why_bodies, board, stamps,
         r["pickup"], r["head"] = own["pickup"], own["head"]
         return r
     return entry_check.collect_queue_rows(q, t, dict(own), build, passed_stage_1)
+
+
+SHOW_CAP = 4 * 1024 * 1024      # a file bigger than this at the base is unreadable for a scope check, never read whole into the check
+CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def unreadable_scopes(repo, specs):
+    """-> {path: short reason} for the entries of `specs` (files_scoped output) whose scope is a line range or a key and whose file cannot be used at the base: missing, not read (a failed git read fails closed),
+    over SHOW_CAP, a path with a control character, a range that starts past the last line, a ::key on a *.json file that is not parseable JSON with a top-level object. A whole-file entry is never read.
+    One git read per distinct path, read-only. Reasons are escaped and capped; nothing raises on hostile content."""
+    want = {}
+    for e in specs if isinstance(specs, list) else []:
+        path, scope, _why = entry_check._spec(e)
+        if isinstance(path, str) and scope not in (None, "bad"):
+            want.setdefault(path, []).append(scope)
+    out = {}
+    for path, scopes in want.items():
+        if CTRL.search(path):
+            out[entry_check._esc(path, 60)] = "the path has a control character"
+            continue
+        ok, data = _show(repo, path)
+        if not ok:
+            out[path] = entry_check._esc(data, 100) if isinstance(data, str) else "the file could not be read at the base"
+            continue
+        if len(data) > SHOW_CAP:
+            out[path] = "the file is over %d bytes" % SHOW_CAP
+            continue
+        text = data.decode("utf-8", "replace")
+        why = None
+        for sc in scopes:
+            if sc[0] == "lines" and text.count("\n") + (0 if text.endswith("\n") or not text else 1) < sc[1]:
+                why = "the file has fewer lines than the range start %d" % sc[1]
+            elif sc[0] == "key" and path.endswith(".json"):
+                try:
+                    doc = json.loads(text)
+                except (ValueError, RecursionError):
+                    why = "the JSON could not be parsed"
+                else:
+                    if not isinstance(doc, dict):
+                        why = "the JSON has no top-level keys"
+            if why:
+                break
+        if why:
+            out[path] = why
+    return out
 
 
 def _show(repo, path):

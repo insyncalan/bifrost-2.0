@@ -1,6 +1,8 @@
 """Row 2205: file_clash counts only when two rows edit the same lines, key or section of a file. Plain dicts and strings only: no git, no ledger, no live call."""
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -124,6 +126,115 @@ class Defect2205(unittest.TestCase):
         self.assertEqual(entry_facts.files_scoped("Edits `a/b.py` here")[0], ["a/b.py"])      # no scope: the whole file
         busy = entry_facts.busy_facts([("2128", 3)], {"2128": body}, "2129")
         self.assertEqual(busy[0]["files"], sorted([DOC + ":10-20", SWEEP + "::alpha", "engine/x.py"]))
+
+
+GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@x"]
+
+
+def sh(*a, cwd):
+    return subprocess.run(list(a), cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class Unreadable2205(unittest.TestCase):
+    """Round 2: gather() sets files_unreadable from a read of the file at the base, for line-range and key scopes only. Tmp git repos only."""
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        w = os.path.join(self.d, "w")
+        sh("git", "init", "-q", "-b", "main", w, cwd=self.d)
+        os.makedirs(os.path.join(w, "docs"))
+        os.makedirs(os.path.join(w, "rules"))
+        for name, data in (("docs/three.md", "a\nb\nc\n"), ("rules/ok.json", '{"alpha": 1, "beta": 2}'), ("rules/bad.json", "{not json"),
+                           ("rules/deep.json", "[" * 100000 + "]" * 100000), ("rules/list.json", "[1, 2]"), ("docs/big.md", "x\n" * 3000000),
+                           ("docs/crlf.md", "a\r\nb\r\nc"), ("docs/empty.md", "")):
+            open(os.path.join(w, name), "w").write(data)
+        sh("git", "add", ".", cwd=w)
+        sh(*GIT, "commit", "-qm", "m", cwd=w)
+        sh("git", "update-ref", "refs/remotes/origin/main", "HEAD", cwd=w)
+        self.repo = w
+
+    def un(self, specs):
+        return entry_facts.unreadable_scopes(self.repo, specs)
+
+    def gather(self, body):
+        return entry_facts.gather("2129", "t", self.repo, None, "no db", {"2129": body}, None, None, "no board")
+
+    def test_a_readable_range_or_key_is_not_listed(self):
+        self.assertEqual(self.un(["docs/three.md:1-3", "docs/three.md:2", "rules/ok.json::alpha", "docs/crlf.md:1-3"]), {})
+
+    def test_missing_file_range_past_end_and_bad_json_are_unreadable(self):
+        got = self.un(["docs/gone.md:1-2", "docs/three.md:4-9", "rules/bad.json::alpha", "rules/gone.json::alpha", "docs/empty.md:1"])
+        self.assertEqual(sorted(got), ["docs/empty.md", "docs/gone.md", "docs/three.md", "rules/bad.json", "rules/gone.json"])
+        for v in got.values():
+            self.assertIsInstance(v, str)
+            self.assertLess(len(v), 200)
+            self.assertTrue(v.isprintable())
+
+    def test_whole_file_scopes_are_never_read(self):
+        calls = []
+        orig = entry_facts._show
+        entry_facts._show = lambda repo, p: calls.append(p) or orig(repo, p)
+        try:
+            self.assertEqual(self.un(["docs/gone.md", "rules/bad.json"]), {})
+            self.assertEqual(calls, [])
+            self.un(["docs/three.md:1-2", "docs/three.md:3", "docs/three.md::k"])
+        finally:
+            entry_facts._show = orig
+        self.assertEqual(calls, ["docs/three.md"])      # one git read per distinct path
+
+    def test_hostile_content_gives_a_reason_not_a_traceback(self):
+        got = self.un(["rules/deep.json::a", "docs/big.md:1-2", "rules/list.json::a", "docs/x\x00y.md:1-2", "docs/x\ny.md:1-2"])
+        self.assertIn("rules/deep.json", got)
+        self.assertIn("rules/list.json", got)      # a ::key into a JSON array has no top-level key
+        self.assertIn("docs/big.md", got)          # over the cap: unreadable, not read whole
+        self.assertEqual(len([k for k in got if "\x00" in k or "\n" in k]), 0)      # a control character in a path is refused, never echoed raw
+        self.assertGreaterEqual(len(got), 4)
+        for k, v in got.items():
+            self.assertTrue(v.isprintable(), k)
+
+    def test_a_failed_git_read_is_unreadable(self):
+        got = entry_facts.unreadable_scopes(os.path.join(self.d, "no-repo"), ["docs/three.md:1-2"])
+        self.assertEqual(list(got), ["docs/three.md"])
+
+    def test_gather_sets_files_unreadable_for_scoped_entries_only(self):
+        f = self.gather("Files: `docs/three.md:1-2`, `docs/gone.md:1-2`, `rules/bad.json::alpha`, `docs/three.md:9-12`, `docs/whole-gone.md`\n")
+        self.assertEqual(sorted(f["files_unreadable"]), ["docs/gone.md", "docs/three.md", "rules/bad.json"])
+        f = self.gather("Files: `docs/three.md:1-2`, `rules/ok.json::alpha`\n")
+        self.assertEqual(f["files_unreadable"], {})
+
+    def test_the_gathered_fact_makes_the_clash_not_checked(self):
+        f = self.gather("Files: `docs/gone.md:1-2`\n")
+        f["busy"] = [other("2128", ["docs/gone.md:50-60"])]
+        bad, r = clash(f)
+        self.assertEqual(len(bad), 1)
+        self.assertIn("not checked", bad[0]["why"])
+        self.assertIn("docs/gone.md", bad[0]["why"])
+        f = self.gather("Files: `docs/three.md:1-2`\n")      # readable: disjoint lines still pass
+        f["busy"] = [other("2128", ["docs/three.md:3"])]
+        self.assertEqual(clash(f)[0], [])
+
+    def test_a_non_dict_files_unreadable_is_not_checked_never_ignored(self):
+        for junk in ("oops", ["docs/x.md"], 5, True):
+            bad, _ = clash(facts([DOC + ":1-5"], [other("2128", [DOC + ":9-12"])], files_unreadable=junk))
+            self.assertEqual(len(bad), 1, junk)
+            self.assertIn("not checked", bad[0]["why"])
+        bad, _ = clash(facts([DOC + ":1-5"], [other("2128", [DOC + ":9-12"])], files_unreadable=None))
+        self.assertEqual(bad, [])
+        bad, _ = clash(facts([DOC + ":1-5"], [other("2128", [DOC + ":9-12"])], files_unreadable={}))
+        self.assertEqual(bad, [])
+
+    def test_dot_slash_prefix_does_not_hide_an_overlap(self):
+        bad, _ = clash(facts(["./" + DOC + ":1-2"], [other("2128", [DOC + ":1-2"])]))
+        self.assertEqual(len(bad), 1)
+        bad, _ = clash(facts([DOC + ":1-2"], [other("2128", ["./" + DOC + ":1-2"])]))
+        self.assertEqual(len(bad), 1)
+        bad, _ = clash(facts(["./" + DOC + "::a"], [other("2128", [DOC + "::a"])]))
+        self.assertEqual(len(bad), 1)
+        bad, _ = clash(facts(["./" + DOC + ":1-2"], [other("2128", [DOC + ":5-6"])]))      # still disjoint
+        self.assertEqual(bad, [])
+        bad, _ = clash(facts(["./" + DOC + ":1-2"], [other("2128", [DOC])]))      # whole file
+        self.assertEqual(len(bad), 1)
+        bad, _ = clash(facts(["./" + DOC + ":1-2"], [other("2128", [DOC + ":5-6"])], files_unreadable={DOC: "missing"}))
+        self.assertEqual(len(bad), 1)
 
 
 if __name__ == "__main__":

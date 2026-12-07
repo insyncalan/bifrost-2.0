@@ -29,7 +29,23 @@ def _esc(v, n=60):
     return t if len(t) <= n else t[:n] + "..."
 
 
+def _np(p):
+    """A path without leading ./ (the same file spelled ./docs/x.md and docs/x.md is one file; case is left alone)."""
+    while p.startswith("./"):
+        p = p[2:]
+    return p
+
+
 def _spec(e):
+    path, scope, why = _spec0(e)
+    if isinstance(path, str):
+        path = _np(path)
+        if not path:
+            return None, "bad", "a file entry with an empty path"
+    return path, scope, why
+
+
+def _spec0(e):
     """-> (path, scope, why). scope None = the whole file; ("lines", a, b); ("key", k). why is set (scope "bad") when the entry cannot be read: the pair is then a clash, NOT CHECKED (row 2205)."""
     if not isinstance(e, str) or not e:
         return None, "bad", "a file entry that is not a non-empty text (%s)" % _esc(e)
@@ -55,6 +71,7 @@ def _same(a, b):
 def scope_clash(mine, theirs, unreadable=None):
     """mine, theirs: lists of file entries (`path`, `path:A-B`, `path:A`, `path::key`). -> list of (text, not_checked): one per shared file, naming the file and the overlap. A bare path is the whole file and clashes with every entry on it;
     an entry that cannot be read (no range, a bad range, not text, a file in `unreadable` {path: why}) clashes with every entry of the other row on its file (one with no path: with every entry) and is NOT CHECKED. Pure, read-only."""
+    junk = unreadable is not None and not isinstance(unreadable, dict)      # a fact that is not a record is never silently ignored: NOT CHECKED
     unreadable = unreadable if isinstance(unreadable, dict) else {}
     a = [_spec(e) for e in (mine if isinstance(mine, list) else [])]
     b = [_spec(e) for e in (theirs if isinstance(theirs, list) else [])]
@@ -67,6 +84,8 @@ def scope_clash(mine, theirs, unreadable=None):
             note = None
             if sa == "bad" or sb == "bad":
                 note = wa or wb
+            elif junk:
+                note = "the unreadable-files fact was not a record"
             elif path in unreadable:
                 note = "the file could not be read: " + _esc(unreadable[path])
             elif sa is None or sb is None:
