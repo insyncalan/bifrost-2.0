@@ -1,0 +1,51 @@
+# Merged PR list: feeder and cron wrapper, install and operate (row 2210)
+
+`tools/pr_merged_feed.py` writes the merged PR list of the last 14 days for the merged-PR linker (row 2196). `tools/pr_merged_cron.sh` runs the feeder, checks the list's own `written_at`, then runs the linker. This page turns nothing live: the cron line is installed by Wanda only, and the PR installs nothing and edits no crontab.
+
+## First thing Wanda does after the merge
+
+1. Install the cron line (below). No Dum-E allow rule is needed (see below).
+2. Create the live flag file: `echo live > STATE/pr-merged/apply` (a regular file with content). Without it every run is dry. This is the step that lets row 2196 go live; the dry default is the safety switch, not the end state.
+
+## Dum-E requester (no allow rule needed)
+
+The feeder asks Dum-E as requester `pr_merged_feed`. No allow rule is needed: the READ op `pr.list` is in `OPEN_READS` (`~/wo/dume_queue.py:61`), open to any requester. Do not add a `pr.list` key to the allow file: an entry there would refuse every other requester. The repo is `insyncalan/bifrost-2.0` (the long repo name, as tools/pickup_inputs.py). The call is `pr.list {"state": "closed", "since": <window start minus 1 h>, "max_pages": 10}`; no gh call, no token. A refusal (not allowed) is `NOT CHECKED`, rc 2, with the refusal text, and the old file is kept. A refusal is therefore a Dum-E fault, not a missing rule.
+
+## What one run does
+
+1. Feeder: ONE Dum-E read. A read that is refused, failed, not complete, cut, or whose `count` is not the number of entries is `NOT CHECKED`, exit 2, nothing written. So is a window where entries existed but every one was dropped (the old file is kept); an empty file is written only when the source had no PR in the window.
+2. Entries merged within 14 days (`WINDOW_DAYS`) are kept; an entry missing number, head ref, title, merged_at, merge commit or head sha (40 lowercase hex), or with a malformed value (non-integer number, merged_at in the future, repeated number), is dropped and named in the run line with the dropped count.
+3. The file is one JSON object: `written_at` (integer seconds), `window_from` (integer seconds) and `prs`. It is written through a unique temp file (O_CREAT, O_EXCL, O_NOFOLLOW, O_NONBLOCK, 0600), fsync, then renamed. A symlink, folder or FIFO at the target or temp is `NOT CHECKED` exit 2 without hanging. A regular temp older than 10 minutes (a killed run) is removed and never blocks.
+4. Age check: `written_at` inside the file (never file mtime). Missing, not an integer, a bool, in the future or older than 2 hours (7200 s) is `NOT CHECKED`, rc 2, and the linker is not started.
+5. The linker runs as `pr_merged_link.py --merged LIST` (dry) and gets `--apply` only when the flag file is a regular, non-empty file; a folder, a symlink, an empty file or no file is dry. The linker's name and flags are row 2196's: if `tools/pr_merged_link.py` is not there the log says `link=absent`.
+6. One line per run is appended to `cron.log`: `<UTC time> mode=<dry|apply> feed=<rc> fresh=<rc> link=<rc|skipped|absent> rc=<rc>`.
+
+   The wrapper masks a failed feed by design: when the feeder exits 2 but the old list's `written_at` is under 2 hours old, the age check passes, the linker runs on the old list and the run's rc is 0. The line then ends with `note=feed-failed-old-list-kept-under-2h` (feed=2 fresh=0). A failed feed is hidden from the exit code for up to 2 hours; read `cron.log` for the note. After 2 hours the age check fails and rc is 2.
+
+## Files (default state dir `$HOME/wo/state/bifrost-ticks-main`)
+
+- `pr-merged/merged.json` the list
+- `pr-merged/apply` the live flag file (`pr-merged/apply`): create with content to go live, remove to go dry
+- `pr-merged/cron.log` one line per run
+
+Environment overrides: `PR_MERGED_STATE`, `PR_MERGED_CHECKOUT`, `PR_MERGED_PYTHON`, `PR_MERGED_FEEDER`, `PR_MERGED_TOOL`.
+
+## Shape for the consumer (open)
+
+The list is `{written_at, window_from, prs:[{number, title, head:{ref, sha}, merged_at, merge_commit}]}`. `tools/merged_to_5.py` (row 2198) reads `{"<pr number>": {state, head_sha, merged_at, merge_sha, repo, checks}}`. This feed does not convert: pr.list has no check runs, so `checks` cannot be filled. Decision for the PM, see the PR body.
+
+## Print the cron line (for Wanda to install)
+
+    python3 tools/pr_merged_feed.py --print-cron --state-dir STATE [--checkout DIR]
+
+It prints 2 lines and writes nothing: a `mkdir -p` comment and the cron line (Wanda picks the minute):
+
+    */10 * * * * flock -n STATE/cron-merged.lock timeout -k 10 300 bash CHECKOUT/tools/pr_merged_cron.sh >> STATE/cron-merged.out 2>&1
+
+## Removal
+
+Delete the cron line. The files stay; remove them by hand if wanted.
+
+## NOT CHECKED
+
+The live Dum-E read and its reply layout for closed PRs of this repo (merged_at, merge_commit_sha, head.sha fields), the crontab, the tower python and state paths, row 2196's linker interface.
