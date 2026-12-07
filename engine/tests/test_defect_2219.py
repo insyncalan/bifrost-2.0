@@ -367,9 +367,6 @@ class Defect2219Hawkeye(Base):
         self.assertEqual(self.pend().read_text(), before)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class Defect2219DefaultOn(Base):
     """Wanda 15:25 (R4 YES): a tick run WITHOUT --no-done-check executes the done-check (dry and live); only the flag turns it off."""
@@ -421,3 +418,6 @@ class Defect2219DefaultOn(Base):
             p = Path(self.sd, n)
             if p.exists():
                 p.unlink()
+
+if __name__ == "__main__":
+    unittest.main()
