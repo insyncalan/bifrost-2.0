@@ -9,7 +9,7 @@ Written atomically: a temp file in the same folder, fsync, os.replace; a failed 
 Sources (each unreadable one is a NOT CHECKED line in the file and rc 2, never an empty list that looks clean; the file is still written with what was read):
   outbox: --outbox, the notifier outbox file opened read only (sqlite mode=ro). One line per row of the Dubai day (created_ts) whose kind is NOTIFY_ESCALATION or NOTIFY_NOLEAD, or whose send failed (status 'failed', or 'pending' with attempts above 0: the notifier leaves a failed send pending, notifier._send). A row counts once. The line shows ticket, kind and the reason of its payload; a payload that is not a JSON object with a text reason is a NOT CHECKED line.
   KV: kv_ledger.cli_open('daily-digest') -> rows() (read only; the object is asked for rows(), failed_lines(), close() only). The stage-entry time is the row field `entered` (row 2207); ts is not used.
-  sweep.json: --sweep, default engine/rules/sweep.json. The rung hour of a stage is the LAST whole-number rung hour of that stage in the file; a row is stuck when its time in the stage is over it (more than, exactly the hour is not). A stage with no whole-number rung hour (0, 1, 5, 6) has no limit: its rows are counted in one info line, never guessed. A row with no whole-number `entered` (or one in the future) is NOT CHECKED with the reason. A row with closed_by_hand set is on the sweep skip list and is left out.
+  sweep.json: --sweep, default engine/rules/sweep.json. The rung hour of a stage is the LAST whole-number rung hour of that stage in the file; a row is stuck when its time in the stage is over it (more than, exactly the hour is not). A stage with no whole-number rung hour (0, 1) or a terminal stage (5 Merged, 6 Released, even though sweep.json has a rung at hour 0 for 5) or a limit of 0 has no limit: its rows are counted in one info line, never guessed. A row with no whole-number `entered` (or one in the future) is NOT CHECKED with the reason. A row with closed_by_hand set is on the sweep skip list and is left out.
 Hostile text (a newline, a heading, a control character, 100000 characters) is escaped to one printable line and cut at 200 characters; every listed line starts with '- ', so no hostile text starts a line as its own heading.
 Exit 0 = every source read and the file written; 2 = anything NOT CHECKED, a failed write, a refused --out or a usage error. Never a traceback.
 NOT CHECKED: the live KV, the tower python and the real outbox (tests use stubs and temp folders). No cron line: Wanda installs it."""
@@ -34,6 +34,7 @@ MAX_FILE = 8 * 1024 * 1024
 MAX_ITEMS = 5000
 CUT = 200
 KV_BY = "daily-digest"
+TERMINAL_STAGES = frozenset(k for k, v in kv_ledger.STAGE_NAMES_KV.items() if v in ("Merged", "Released"))      # a Merged or Released row is done: never stuck
 ESC_KINDS = ("NOTIFY_ESCALATION", "NOTIFY_NOLEAD")
 DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 _CTRL = re.compile("[\x00-\x1f\x7f-\x9f  ]")
@@ -165,7 +166,7 @@ def stuck_rows(rows, hours, now):
         if r.get("closed_by_hand"):
             continue
         lim = hours.get(str(st))
-        if lim is None:
+        if lim is None or st in TERMINAL_STAGES or lim <= 0:      # sweep.json gives Merged one rung at hour 0 (a check, not a limit)
             unrated += 1
             continue
         ent = r.get("entered")

@@ -345,6 +345,32 @@ class Test2228(Base):
         self.assertEqual(self.run_dd(extra=["--day", "2026-13-40"]), 2)
         self.assertEqual(self.run_dd(extra=["--day", "../x"]), 2)
 
+    def test_a_merged_or_released_row_is_never_stuck_with_the_real_sweep_json(self):
+        real = os.path.join(ROOT, "engine", "rules", "sweep.json")
+        hours, bad = dd().load_rung_hours(real)
+        self.assertEqual(bad, [])
+        self.assertEqual(hours.get("5"), 0)        # the real file gives Merged a limit of 0: that is the trap
+        make_outbox(self.outbox, [])
+        old = NOW - 500 * 3600
+        rows = {"1": row(5, old), "2": row(6, old), "3": row(5, NOW - 1),
+                "4": row(5, old - 1), "5": row(2, NOW - 7 * 3600)}
+        self.assertEqual(self.run_dd(rows=rows, extra=["--sweep", real]), 0)
+        text = self.day_file()
+        stuck = [l for l in text.split("## Stuck rows")[1].split("## Count")[0].split("\n") if l.startswith("- ticket")]
+        self.assertEqual(len(stuck), 1, text)
+        self.assertIn("ticket 5 ", stuck[0])
+        self.assertIn("count: escalations=0 stuck=1 not_checked=0", text)
+        self.assertIn("4 rows at a stage with no rung hour", text)
+        # the stage 0 clock is the only one sweep_runner takes from `entered`: stages 2 to 4 here lean on row 2207 (open) writing it on every move
+
+    def test_a_terminal_stage_is_never_stuck_even_when_a_file_gives_it_hours(self):
+        hours = {"5": 3, "6": 3, "2": 5}
+        lines, unrated, bad = dd().stuck_rows({"1": row(5, NOW - 99 * 3600), "2": row(6, NOW - 99 * 3600), "3": row(2, NOW - 99 * 3600)}, hours, NOW)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("ticket 3 ", lines[0])
+        self.assertEqual(unrated, 2)
+        self.assertEqual(bad, [])
+
 
 if __name__ == "__main__":
     unittest.main()
