@@ -80,10 +80,10 @@ class Poller(unittest.TestCase):
             r = poller.poll_once(lambda *a, b=bad: b, PLAN, state, col.ingest)
             self.assertEqual((r["status"], state), ("not_checked", {"etag": "e0", "last_id": 50}))
 
-    def test_pages_that_do_not_reach_the_last_event_seen_are_a_gap_and_the_items_are_still_handed_on(self):
+    def test_pages_that_do_not_reach_the_last_event_seen_are_a_gap_and_nothing_is_handed_on_and_the_cursor_is_kept(self):
         col, state, fake = Collector(plan_repo=PLAN), {"etag": None, "last_id": 5}, Fake(EVENTS, per_page=2)
         r = poller.poll_once(fake, PLAN, state, col.ingest, max_pages=1)
-        self.assertEqual((r["status"], r["new"], state["last_id"]), ("gap", 2, 103))
+        self.assertEqual((r["status"], r["new"], state["last_id"]), ("gap", 0, 5))      # row 2237: a named stop, not moved
 
     def test_a_malformed_mapped_event_is_listed_by_the_collector_not_raised(self):
         col, state = Collector(plan_repo=PLAN), {}

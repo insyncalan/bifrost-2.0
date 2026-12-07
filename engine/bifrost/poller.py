@@ -2,8 +2,8 @@
 turns each new event into the webhook-shaped item the Collector takes ({"event", "delivery", "payload"}) and hands it to `ingest` (Collector.ingest). Collector and ledger are unchanged.
 Pure: `fetch` and `ingest` are given; no network, no clock, no file here. State is a dict {"etag", "last_id"} the caller keeps; it moves ONLY after every new item of the poll was handed on, so a failed poll is
 re-read, never lost. DELIVERY IS AT-LEAST-ONCE: the caller hands the events on FIRST and saves the state AFTER, so a crash between the two repeats events, never loses them (the Collector and the ledger drop an event id they already have).
-Result of poll_once: {"status": "ok"|"unchanged"|"primed"|"gap"|"not_checked", "new", "mapped", "skipped": [(type, id)], "why"}. not_checked = the read failed or a page was not readable: state unchanged, never "no change".
-gap = more pages existed than MAX_PAGES and the last event seen was not reached: events may be missed (a list that ENDS without it is ok: all that exists was read; a 200 with no items is unchanged) (the daily drift check catches them); the items read are still handed on.
+Result of poll_once: {"status": "ok"|"unchanged"|"primed"|"gap"|"reset"|"refused"|"not_checked", "new", "mapped", "skipped": [(type, id)], "why"}. not_checked = the read failed or a page was not readable: state unchanged, never "no change".
+gap (row 2237) = more pages existed than MAX_PAGES and the last event seen was not reached: events may be missed (a list that ENDS without it is ok: all that exists was read; a 200 with no items is unchanged). A gap is a NAMED STOP: nothing is handed on, the state is NOT moved (old last_id and etag kept), the result carries old_id, newest_id and oldest_id; the same gap comes back every run until ONE explicit poll_once(..., reset=True): that moves last_id to newest_id (and the etag), hands nothing on, status "reset". reset=True when there is no gap is status "refused", nothing handed on, state not moved. A saved last_id that is not a plain non-negative int below 10**15 (a bool, a string, a negative, a huge number) is not_checked.
 MAPPED (PullRequestEvent, IssuesEvent, ReleaseEvent, PushEvent): the sender is the event's actor, the repository its repo name, created_at stands in for pushed_at. NOT MAPPED, listed in `skipped`: any other type. An event whose repo is not the repo argument is counted in `other_repo` and not handed on.
 413: a too-large reply is a dict with status 413 OR the real client's failure shape {status "failed", detail {error "... page too large ..."}} (case-insensitive; no numeric 413 exists in the real client: tools/poll_events.dume_fetch hands that failure on as status 413). It is asked again at per_page 10, then 5, then 1 (fetch gets per_page as a 4th argument ONLY after a 413); restart page (N-1)*old/new+1; a 413 at per_page 1 = not_checked, nothing handed on.
 Real reply seen 28-11 (first real run, tower): detail {status 200, etag, poll_interval 60, items: 30 raw events, next_page 2}; events.list returns 30 per page, a page over 600000 bytes is a failed read (not_checked). Still NOT CHECKED against a real reply (tests use fixtures written from the documented Events API shapes; the first real events.list call is the check): (1) check_run is not an Events API type, so CI_RESULT does not come from here
@@ -12,6 +12,7 @@ Real reply seen 28-11 (first real run, tower): detail {status 200, etag, poll_in
 import hashlib
 import re
 
+MAX_CURSOR = 10 ** 15      # a saved last_id above this is not an event id (real ids are about 10 digits)
 MAX_PAGES = 10      # 10 pages of 30 events = the Events API window of 300
 PAGE_SIZE = 30      # the events.list default per_page; a poll that never gets a 413 never sends per_page
 LADDER = (30, 10, 5, 1)      # after a 413 (page over 600000 bytes) the same events are asked again at the next size down
@@ -59,12 +60,12 @@ def map_event(ev):
     return None
 
 
-def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES, prime=True):
+def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES, prime=True, reset=False):
     """One poll. fetch(repo, etag, page) -> the reply dict or None (a failed read); ingest(item) is called for each new item, oldest first.
     PRIME (default): a first poll with no last_id hands nothing on; it only records the newest id and the etag (status "primed") so history is not replayed; start from an id with state[\"last_id\"] = N, or prime=False."""
     etag, last = state.get("etag"), state.get("last_id")
-    if last is not None and not isinstance(last, int):
-        return _res("not_checked", why="the saved last_id is not a number")
+    if last is not None and (type(last) is not int or not 0 <= last <= MAX_CURSOR):
+        return _res("not_checked", why="the saved last_id is not a plain number (a bool, text, a negative or a huge value)")
     page, got, first_etag, reached, truncated = 1, [], None, False, False
     per = PAGE_SIZE      # the size in use; it only goes down, and only after a 413, for the rest of the poll
     while page and page <= max_pages * PAGE_SIZE // per:      # the window is max_pages x 30 EVENTS, so a smaller page size gets more pages
@@ -96,6 +97,14 @@ def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES, prime=True):
         nxt = r.get("next_page")
         page = nxt if isinstance(nxt, int) and not isinstance(nxt, bool) and nxt > page else 0
         truncated = bool(page) and page > max_pages * PAGE_SIZE // per
+    gap = last is not None and not reached and truncated and bool(got)
+    if gap:      # a NAMED stop: nothing handed on, the cursor and etag are kept unless this call is the one explicit reset
+        ids = [_num(i["id"]) for i in got]
+        if reset:
+            state["etag"], state["last_id"] = first_etag, max(ids)
+        return _res("reset" if reset else "gap", why="last_id %d is not in the last %d events" % (last, max_pages * PAGE_SIZE), old_id=last, newest_id=max(ids), oldest_id=min(ids))
+    if reset:
+        return _res("refused", why="--reset-cursor given but there is no gap")
     if last is None and prime:
         ids = [_num(i["id"]) for i in got]
         state["etag"] = first_etag
@@ -119,8 +128,8 @@ def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES, prime=True):
         state["last_id"] = new[-1][0]
     if last is not None and not got:
         return _res("unchanged")      # a 200 with no items: nothing new
-    return _res("gap" if (last is not None and not reached and truncated) else "ok", new=len(new), mapped=mapped, skipped=skipped, other_repo=other)
+    return _res("ok", new=len(new), mapped=mapped, skipped=skipped, other_repo=other)
 
 
-def _res(status, new=0, mapped=0, skipped=(), why="", other_repo=0):
-    return {"status": status, "new": new, "mapped": mapped, "skipped": list(skipped), "why": why, "other_repo": other_repo}
+def _res(status, new=0, mapped=0, skipped=(), why="", other_repo=0, old_id=None, newest_id=None, oldest_id=None):
+    return {"status": status, "new": new, "mapped": mapped, "skipped": list(skipped), "why": why, "other_repo": other_repo, "old_id": old_id, "newest_id": newest_id, "oldest_id": oldest_id}
