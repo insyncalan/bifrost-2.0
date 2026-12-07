@@ -1,0 +1,7 @@
+{
+ "jobs": {
+  "qa_tick": {"expect_mode": "live", "dry_max_min": 60, "silent_max_min": 90, "stage_max_min": 240},
+  "read_tick": {"expect_mode": "live", "dry_max_min": 60, "silent_max_min": 90, "stage_max_min": 240},
+  "reentry_tick": {"expect_mode": "live", "dry_max_min": 60, "silent_max_min": 90, "stage_max_min": 240}
+ }
+}
