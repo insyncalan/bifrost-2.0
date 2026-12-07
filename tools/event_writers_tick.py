@@ -105,6 +105,10 @@ def due_events(rows, evs, written, now, hours, nc=None):
                 nc.append("NOT CHECKED: ticket %s: the ENGINE_EVENTS stream holds no stage move, a due event cannot be told" % t)
             continue
         mine = [e for e in evs if e["ticket"] == t]
+        if evs and stage in (2, 3) and not any(e["to"] == stage for e in mine):      # row 2193 item 10: a row at Build or QA with no move-in event of its own
+            if nc is not None:
+                nc.append("NOT CHECKED: ticket %s: no move into stage %d on the ENGINE_EVENTS stream, a due event cannot be told" % (t, stage))
+            continue
         if stage == 2:
             start, fails = None, []
             for e in mine:

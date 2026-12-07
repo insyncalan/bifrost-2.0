@@ -144,6 +144,10 @@ class Tick(unittest.TestCase):
         self.assertTrue(any(x.startswith("NOT CHECKED") and T_QA in x for x in out), out)
         rc, out = self.run_main(Store([]), {})      # no row, nothing could be due: unchanged
         self.assertEqual((rc, out), (0, ["event_writers_tick live=0 round_limit=0 qa_timeout=0 not_written=0"]))
+        # item 10: a row at QA whose own ticket has no move-in event while the stream holds another ticket's events
+        rc, out = self.run_main(Store([ev("999", None, 1, 900, 1), ev("999", 1, 2, 1000, 2)]), {T_QA: ROWS[T_QA]})
+        self.assertEqual(rc, 2, out)
+        self.assertTrue(any(x.startswith("NOT CHECKED") and T_QA in x for x in out), out)
         # an append that returns False is not counted and is said
         events = [ev(T_QA, None, 1, 900, 1), ev(T_QA, 1, 2, 1000, 2), ev(T_QA, 2, 3, 2000, 3)]
         store = Store(events)
