@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -107,7 +108,7 @@ class PickupCron(Tmp):
         with open(self.py, "w") as fh:      # the interpreter stub: the builder writes one fresh file and exits INPUTS_RC; the tick prints TICK RAN and lists what it was given
             fh.write('#!/bin/bash\ncase "$1" in\n'
                      '  *pickup_inputs.py) shift; while [ $# -gt 0 ]; do [ "$1" = --out ] && O=$2; shift; done; mkdir -p "$O"; echo fresh > "$O/claims.json"; exit "${INPUTS_RC:-0}";;\n'
-                     '  *pickup_tick_run.py) echo "TICK RAN"; ls "$PICKUP_STATE/pickup-inputs"; exit 0;;\nesac\n')
+                     '  *pickup_tick_run.py) [ -n "$TICK_SLEEP" ] && exec sleep "$TICK_SLEEP"; echo "TICK RAN"; ls "$PICKUP_STATE/pickup-inputs"; exit 0;;\nesac\n')
         os.chmod(self.py, 0o755)
         self.inputs = os.path.join(self.st, "pickup-inputs")
         os.makedirs(self.inputs)
@@ -212,6 +213,55 @@ class LoadGate(Tmp):
             self.assertEqual(r.returncode, 2, "%s: %r %r" % (argv, r.stdout, r.stderr))
             self.assertNotIn("x", r.stdout)
             self.assertIn("usage", r.stderr)
+
+    def test_loadgate_refuses_a_bad_load_reading_and_a_bad_number(self):
+        ran = os.path.join(self.d, "ran")
+        for reading in ("abc 0 0", "nan 0 0", "-5 0 0", "", "inf 0 0"):       # a reading that is not a number >= 0 must refuse (rc 2), never run the command
+            la = os.path.join(self.d, "la")
+            with open(la, "w") as fh:
+                fh.write(reading + "\n")
+            env = dict(os.environ, LOADGATE_LOADAVG=la, LOADGATE_CORES="4", LOADGATE_SLEEP="0", LOADGATE_LOG=os.path.join(self.d, "lg.log"))
+            r = subprocess.run(["bash", LOADGATE, "-p", "70", "-w", "2", "--", "sh", "-c", "touch " + ran], capture_output=True, text=True, env=env, timeout=20)
+            self.assertEqual(r.returncode, 2, "%r: %r %r" % (reading, r.stdout, r.stderr))
+            self.assertFalse(os.path.exists(ran), reading)
+            self.assertIn("NOT CHECKED", r.stderr)
+        env = dict(os.environ, LOADGATE_CORES="4", LOADGATE_SLEEP="0", LOADGATE_LOG=os.path.join(self.d, "lg.log"))
+        for argv in (["-w", "x"], ["-w", "-5"], ["-w", "1.5"], ["-p", "x"], ["-p", "-1"]):     # a non-numeric -w or -p is a usage error, not an endless wait
+            r = subprocess.run(["bash", LOADGATE, *argv, "--", "touch", ran], capture_output=True, text=True, env=env, timeout=10)
+            self.assertEqual(r.returncode, 2, "%s: %r %r" % (argv, r.stdout, r.stderr))
+            self.assertIn("usage", r.stderr)
+            self.assertFalse(os.path.exists(ran), argv)
+
+
+class PickupCronGuards(PickupCron):
+    def test_pickup_cron_does_not_start_while_the_lock_is_held(self):
+        lock = os.path.join(self.st, "pickup-cron.lock")
+        holder = subprocess.Popen(["flock", "-n", lock, "sleep", "20"])
+        self.addCleanup(holder.kill)
+        for _ in range(50):
+            if os.path.exists(lock):
+                break
+            time.sleep(0.1)
+        time.sleep(0.5)
+        r = self.run_cron(0)
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("TICK RAN", r.stdout)
+        self.assertIn("NOT CHECKED", r.stdout)
+
+    def test_pickup_cron_is_killed_at_its_timeout(self):
+        env = dict(os.environ, PICKUP_STATE=self.st, PICKUP_CHECKOUT=self.ck, PICKUP_PYTHON=self.py, PICKUP_QUOTE="test words 07-12 10:00", PICKUP_TIMEOUT="2", TICK_SLEEP="60")
+        env.pop("PICKUP_CLARK_CHECKOUT", None)
+        env.pop("PICKUP_INPUTS_EXTRA", None)
+        t0 = time.time()
+        r = subprocess.run(["bash", PICKUP_CRON], capture_output=True, text=True, env=env, timeout=40)
+        self.assertEqual(r.returncode, 124, r.stdout + r.stderr)
+        self.assertLess(time.time() - t0, 30)
+
+    def test_pickup_cron_stops_on_an_unset_variable(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("HOME", "PICKUP_STATE", "PICKUP_QUOTE")}
+        r = subprocess.run(["bash", PICKUP_CRON], capture_output=True, text=True, env=env, timeout=30)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unbound variable", r.stderr)
 
 
 if __name__ == "__main__":

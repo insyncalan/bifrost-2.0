@@ -6,10 +6,13 @@
 # Test hooks: LOADGATE_LOADAVG (file read instead of /proc/loadavg), LOADGATE_CORES, LOADGATE_LOG, LOADGATE_SLEEP.
 P=80; W=1800
 while [ $# -gt 0 ]; do case "$1" in -p) [ $# -ge 2 ] && [ "$2" != -- ] || { echo "loadgate.sh: -p needs a value" >&2; echo "usage: loadgate.sh [-p pct] [-w secs] -- cmd..." >&2; exit 2; }; P=$2; shift 2;; -w) [ $# -ge 2 ] && [ "$2" != -- ] || { echo "loadgate.sh: -w needs a value" >&2; echo "usage: loadgate.sh [-p pct] [-w secs] -- cmd..." >&2; exit 2; }; W=$2; shift 2;; --) shift; break;; *) break;; esac; done
+case $P$W in *[!0-9]*|"") echo "loadgate.sh: -p and -w need whole numbers >= 0" >&2; echo "usage: loadgate.sh [-p pct] [-w secs] -- cmd..." >&2; exit 2;; esac
 [ $# -gt 0 ] || { echo "usage: loadgate.sh [-p pct] [-w secs] -- cmd..." >&2; exit 2; }
 CORES=${LOADGATE_CORES:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
 LA=${LOADGATE_LOADAVG:-/proc/loadavg}
-pct() { awk -v c="$CORES" '{printf "%d", $1*100/c}' "$LA" 2>/dev/null || uptime | awk -v c="$CORES" '{gsub(",","",$(NF-2)); printf "%d", $(NF-2)*100/c}'; }
+# a reading that is not a number >= 0 is NOT CHECKED (rc 2): the command never runs on it
+okn() { case $1 in ""|*[!0-9]*) echo "loadgate: NOT CHECKED: the load reading is not a number >= 0" >&2; exit 2;; esac; }
+pct() { awk -v c="$CORES" '{ if ($1 !~ /^[0-9]+(\.[0-9]+)?$/) print "BAD"; else printf "%d", $1*100/c }' "$LA" 2>/dev/null || uptime | awk -v c="$CORES" '{gsub(",","",$(NF-2)); printf "%d", $(NF-2)*100/c}'; }
 LOG=${LOADGATE_LOG:-$HOME/wo/state/loadgate.log}; mkdir -p "$(dirname "$LOG")"
 # Real elapsed time, not the difference of two whole-second reads (a second rollover right after the start
 # made -w 1 end after ~0.02 s). Without fractional seconds (macOS date) one whole second of margin is added.
@@ -17,8 +20,8 @@ now() { local t; t=$(date +%s.%N 2>/dev/null); case "$t" in *[!0-9.]*|"") t=$(da
 elapsed_ge() { awk -v a="$T0" -v b="$1" -v w="$2" 'BEGIN{ if (a !~ /\./ && w > 0) w += 1; exit !(b - a >= w) }'; }
 T0=$(now); WAITED=0
 while :; do
-  N=$(pct)
-  if [ "$N" -lt "$P" ]; then sleep "${LOADGATE_SLEEP:-$((RANDOM % 6))}"; [ "$(pct)" -lt "$P" ] && break; fi
+  N=$(pct); okn "$N"
+  if [ "$N" -lt "$P" ]; then sleep "${LOADGATE_SLEEP:-$((RANDOM % 6))}"; N2=$(pct); okn "$N2"; [ "$N2" -lt "$P" ] && break; fi
   NOW=$(now); WAITED=$(awk -v a="$T0" -v b="$NOW" 'BEGIN{printf "%d", b - a}')
   if elapsed_ge "$NOW" "$W"; then
     if [ "${LOADGATE_RELEASE:-}" = "1" ]; then
@@ -29,5 +32,5 @@ while :; do
   fi
   sleep "${LOADGATE_SLEEP:-$((10 + RANDOM % 11))}"
 done
-[ "$WAITED" -gt 0 ] && echo "$(date '+%F %T') waited ${WAITED}s, start at $(pct)% (limit $P): $*" >> "$LOG"
+[ "$WAITED" -gt 0 ] && echo "$(date '+%F %T') waited ${WAITED}s, start at ${N2:-$N}% (limit $P): $*" >> "$LOG"
 exec "$@"
