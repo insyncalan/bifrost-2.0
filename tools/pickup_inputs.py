@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 from bifrost import entry_facts as ef, kv_ledger, points_hash as ph, ready, review_stamp as rs  # noqa: E402
 
 BIFROST_REPO, CLARK_REPO = "insyncalan/bifrost-2.0", "code"      # the repo names Dum-E accepts (probed by Jarvis 06-12 18:46 as requester pickup_inputs: the short "bifrost-2.0" is refused "not allowed", the long form works for pr.list and pr.diff; "code" = clark)
+ALLOWED_REPOS = (BIFROST_REPO, CLARK_REPO)      # row 2169: the only two names repos.json may hold
 REQUESTER = "pickup_inputs"
 SOURCES_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*")
 NEWCASE = re.compile(r"\(NEW\)\s*\|\s*test\s*:\s*([\w.\-]+(?:/[\w.\-]+)+\.\w+)(?:::([\w:]+))?", re.I)
@@ -251,6 +252,24 @@ def open_prs(src, notes, branch_prs=None):
     return out
 
 
+def repo_of(d):
+    """row 2169: -> (repo, None) from a KNOWN rule, or (None, why). No default repo. Rules (Romanoff PM 07-12): the Bifrost title prefix, the Bifrost 2.0 label, an explicit repos field (a str holding an allowed name).
+    An empty or missing title is NOT CHECKED. ASSUMPTION (not told): the doc keys `labels` (list of str or {"name"}) and `repos` are not in the Live.doc shape probed so far; read here as such."""
+    title = d.get("title")
+    if not isinstance(title, str) or not title.strip():
+        return None, "the title is empty or missing"
+    explicit = d.get("repos")
+    if explicit is not None:
+        if isinstance(explicit, str) and explicit in ALLOWED_REPOS:
+            return explicit, None
+        return None, "the repos field %r is not an allowed repo name" % (str(explicit)[:60],)
+    labels = d.get("labels") if isinstance(d.get("labels"), list) else []
+    names = {(x.get("name") if isinstance(x, dict) else x) for x in labels}
+    if BIFROST_TITLE.search(title) or "Bifrost 2.0" in names:
+        return BIFROST_REPO, None
+    return None, "the title has no Bifrost prefix, no Bifrost 2.0 label, no repos field"
+
+
 def cited_prs(texts, repo):
     """-> [(repo, n)] in order: pull URLs (repo from the URL) and `PR #N` / `PR N` / `pull request #N` (the ticket's own repo). A bare #N is not a PR."""
     out = []
@@ -330,8 +349,11 @@ def build(queue, cmap, src, checkouts):
         stamps[t] = stamp_of(body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)])
         if t in cmap:
             claims[t] = [cmap[t]]
-        kind = "bifrost" if BIFROST_TITLE.search(d.get("title") or "") else "clark"
-        repo = BIFROST_REPO if kind == "bifrost" else CLARK_REPO
+        repo, why = repo_of(d)
+        if repo is None:      # row 2169: no default repo; nothing is read or ordered for this row
+            notes.append("NOT CHECKED: ticket %s: no known rule tells the repo (%s): no repos entry, no ref, no order" % (t, why))
+            continue
+        kind = "bifrost" if repo == BIFROST_REPO else "clark"
         merged[t] = merged_entry(t, body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)], repo, src, notes)
         if repo not in heads and checkouts.get(kind):
             sha = src.main_sha(checkouts[kind]) if hasattr(src, "main_sha") else None
