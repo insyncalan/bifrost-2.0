@@ -14,6 +14,7 @@ import fcntl
 import json
 import os
 import stat
+import subprocess
 import sys
 import time
 
@@ -186,12 +187,12 @@ def _print_plan(res, out):
         out("closed_by_hand: ticket %s (%s) for the closed log, not written" % (c["ticket"], c["actor"]))
 
 
-def main_kv(a, out, fetch=None, send=None, clock=time.time):
+def main_kv(a, out, fetch=None, send=None, clock=time.time, store_reader=None):
     if a.apply and a.events:
         print("NOT CHECKED: --apply is not built for --kv", file=sys.stderr)      # --apply polls GitHub itself; a caller's events file is dry only
         return 2
     if a.apply and a.live_flag:
-        return main_kv_live(a, out, fetch, send, clock)
+        return main_kv_live(a, out, fetch, send, clock, store_reader)
     if a.apply:
         return main_kv_apply(a, out, fetch, send, clock)
     try:
@@ -286,14 +287,56 @@ def labels_of(res, ticket):
         data = box.get("_data") if isinstance(box, dict) else None
         d = data.get(str(ticket)) if isinstance(data, dict) else None
         if isinstance(d, dict) and isinstance(d.get("labels"), list):
-            names = []
-            for x in d["labels"]:
-                n = x.get("name") if isinstance(x, dict) else x
-                if not isinstance(n, str):
-                    return None
-                names.append(n)
-            return names
+            return _names_in(d["labels"])
     return None
+
+
+MAX_DOC_BYTES = 8388608      # the largest stdout of the store read that is parsed (same cap as tools/pickup_inputs.py)
+STORE_SLACK = 1      # fetched_at is whole seconds (same slack as tools/ready_fix_tick.py)
+
+
+def default_store_reader(ticket):
+    """I/O. -> the stored ISSUEBODY copy of the ticket (dict) from `dume_store.py get N` (the tower python needs the nats module), or None. Hostile or failed reads are None, never a raise."""
+    store = os.path.join(os.environ.get("BIFROST_WO") or os.path.expanduser("~/wo"), "dume_store.py")
+    if not os.path.isfile(store):
+        return None
+    try:
+        r = subprocess.run([sys.executable, store, "get", str(ticket)], capture_output=True, text=True, timeout=120)
+        if r.returncode != 0 or not isinstance(r.stdout, str) or len(r.stdout.encode()) > MAX_DOC_BYTES:
+            return None
+        d = json.loads(r.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError, RecursionError, MemoryError):
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def _names_in(labels):
+    names = []
+    if not isinstance(labels, list):
+        return None
+    for x in labels:
+        n = x.get("name") if isinstance(x, dict) else x
+        if not isinstance(n, str):
+            return None
+        names.append(n)
+    return names
+
+
+def stored_labels(doc, ticket, started):
+    """PURE. The label names of a stored copy, or None: it must be a dict whose row is the ticket (str compare, ASCII digits only), whose labels are a list of str or {name: str}, and, when it has fetched_at, one that is a number not before `started` (the time the request was sent, minus STORE_SLACK; the rule of tools/ready_fix_tick.py)."""
+    if not isinstance(doc, dict):
+        return None
+    row = doc.get("row")
+    if isinstance(row, bool) or not isinstance(row, (int, str)):
+        return None
+    r = str(row)
+    if not (r.isascii() and r.isdigit() and r == str(ticket)):
+        return None
+    if "fetched_at" in doc:
+        at = doc["fetched_at"]
+        if isinstance(at, bool) or not isinstance(at, (int, float)) or at < started - STORE_SLACK:
+            return None
+    return _names_in(doc.get("labels"))
 
 
 def checked_fetch(fetch, bad):
@@ -330,7 +373,7 @@ def append_merge_events(path, events):
     return len(new)
 
 
-def main_kv_live(a, out, fetch, send, clock):
+def main_kv_live(a, out, fetch, send, clock, store_reader=None):
     """Row 2209: --kv --apply --live-flag FILE. Exit 0 ok / dry, 1 REFUSED, 2 NOT CHECKED."""
     if not a.state_file:
         out("NOT CHECKED: --apply needs --state-file")
@@ -370,7 +413,7 @@ def main_kv_live(a, out, fetch, send, clock):
         if kvl is None:
             return 2
         try:
-            return _live_open(a, out, fetch, send, clock, kvl, state, floor)
+            return _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader)
         finally:
             _close(kvl)
     except Exception as e:      # noqa: BLE001
@@ -380,12 +423,13 @@ def main_kv_live(a, out, fetch, send, clock):
         lock.close()
 
 
-def _live_open(a, out, fetch, send, clock, kvl, state, floor):
+def _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader=None):
     if send is None:
         sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
         import dume_client
         send = dume_client.send
     get_send = _GetOnly(send)
+    read_store = store_reader or default_store_reader
     repo = a.repo or a.plan_repo
     got, bad = [], []
     col = Collector(emit=got.append, plan_repo=a.plan_repo)
@@ -420,15 +464,23 @@ def _live_open(a, out, fetch, send, clock, kvl, state, floor):
         if int(t) < floor:
             skipped.append("ticket %s below floor %d" % (t, floor))
             continue
+        started = clock()
         try:
             reply = get_send("issue.get", a.plan_repo, str(t), {}, a.requester, poller.dume_key("intake-get", a.plan_repo, t, now), "feed live: the title and labels of a new ticket", wait=90)
         except Exception as e:      # noqa: BLE001
             nc.append("NOT CHECKED: ticket %s: issue.get raised %s" % (t, type(e).__name__))
             transient = True
             continue
-        names = labels_of(reply, t)
+        names = None
+        if isinstance(reply, dict) and reply.get("status") in kv_intake.OK:      # the real consumer POPS _data: the labels are in the stored ISSUEBODY copy
+            try:
+                names = stored_labels(read_store(t), t, started)
+            except Exception:      # noqa: BLE001  (an injected reader that raises is an unreadable store)
+                names = None
         if names is None:
-            nc.append("NOT CHECKED: ticket %s: issue.get gave no readable labels" % t)
+            names = labels_of(reply, t)
+        if names is None:
+            nc.append("NOT CHECKED: ticket %s: issue.get gave no readable labels (reply _data or a fresh stored copy)" % t)
             transient = True
             continue
         if LABEL not in names:
@@ -581,7 +633,7 @@ def _apply_open(a, out, fetch, send, clock, kvl, state):
     return 2 if lines else 0
 
 
-def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None, send=None):
+def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None, send=None, store_reader=None):
     ap = argparse.ArgumentParser(description="W9-4e: one feed run")
     for a in ("--repo", "--db", "--state-file", "--lock-file", "--run-log"):
         ap.add_argument(a)      # required without --kv (checked below)
@@ -600,7 +652,7 @@ def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None, send=N
     if rc is not None:
         return rc
     if a.kv:
-        return main_kv(a, out, fetch, send, clock)
+        return main_kv(a, out, fetch, send, clock, store_reader)
     if a.apply or a.events:
         ap.error("--apply and --events are for --kv")
     for k in ("repo", "db", "state_file", "lock_file", "run_log"):

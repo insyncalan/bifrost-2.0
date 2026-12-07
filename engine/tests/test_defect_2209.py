@@ -1,9 +1,12 @@
 """Row 2209: feed_events --kv --apply --live-flag FILE, the live intake with an explicit allow-list (a FLOOR, the label Bifrost 2.0, merged PRs of the code repo).
 Fakes only (the recording guard, stub KVLedger, fake events.list and Dum-E send of test_g11_feed_intake); tmp dirs; nothing live, no network."""
+import contextlib
+import io
 import json
 import os
 import re
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -38,6 +41,22 @@ class Live(base.Env):
         self.flag = os.path.join(self.d.name, "live.flag")
         self.merge_file = os.path.join(self.d.name, "merge-events.json")
         self.labels = {}      # ticket text -> label names the fake issue.get gives
+        self.stored = {}      # ticket text -> the stored copy the stub store reader gives (default: unreadable); never the real dume_store.py, never NATS
+        self.reads = []
+        self.store_reader = self._read_store
+
+    def _read_store(self, t):
+        self.reads.append(str(t))
+        v = self.stored.get(str(t))
+        if isinstance(v, Exception):
+            raise v
+        return v
+
+    def run_main(self, args, fetch=None, send=None):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = fe.main(args, fetch=fetch, send=send, store_reader=self.store_reader)
+        return rc, out.getvalue(), err.getvalue()
 
     def set_flag(self, text="live\n"):
         with open(self.flag, "w") as f:
@@ -164,6 +183,123 @@ class Tests(Live):
         rc, out, err = self.run_live([merged_pr(2, 32, repo="someone/else")], extra=("--repo", "someone/else", "--merge-events", self.merge_file))
         self.assertFalse(os.path.exists(self.merge_file))
         self.assertIn("is not on the source set", out)
+
+
+
+def popped_send(test, op, repo, target, *a, **k):
+    """issue.get as the real consumer sends it: _data popped, only the summary row (title) is left."""
+    test.ops.append(op)
+    return {"status": "done", "detail": {"rows": [{"row": int(target), "title": "Title of %s" % target, "comments": 0, "body_sha": "abc"}]}}
+
+
+def stored_doc(t, labels=("Bifrost 2.0",), **kw):
+    d = {"row": int(t), "repo": PLAN, "title": "Title of %s" % t, "state": "open", "labels": list(labels), "body": "x", "comments": [], "fetched_at": time.time() + 60, "body_sha": "abc"}
+    d.update(kw)
+    return d
+
+
+class StoredLabels(Live):
+    def go(self, t=12, **kw):
+        self.set_flag()
+        return self.run_live([opened(2, t)], send=lambda *a, **k: popped_send(self, *a, **k), **kw)
+
+    def test_labels_from_the_stored_copy_only_write_the_stage_0_row(self):
+        self.stored["12"] = stored_doc(12)
+        rc, out, err = self.go()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.store["12"]["stage"], 0)
+        self.assertEqual(self.reads, ["12"])
+        self.assertEqual(self.store["12"]["title"], "Title of 12")
+
+    def test_stored_labels_may_be_name_dicts(self):
+        self.stored["12"] = stored_doc(12, labels=[{"name": "Bifrost 2.0"}])
+        rc, out, err = self.go()
+        self.assertEqual((rc, sorted(self.store)), (0, ["12"]), out + err)
+
+    def test_stored_copy_of_another_row_is_not_checked(self):
+        self.stored["12"] = stored_doc(13)
+        rc, out, err = self.go()
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.store, {})
+        self.assertIn("NOT CHECKED: ticket 12", out)
+
+    def test_row_must_be_ascii_digits_equal_to_the_ticket(self):
+        for bad in ("012", "1\u0662", " 12", True, None, 12.0, [12]):
+            with self.subTest(row=bad):
+                self.store.clear()
+                self.stored["12"] = stored_doc(12, row=bad)
+                rc, out, err = self.go()
+                self.assertEqual((rc, self.store), (2, {}), out + err)
+
+    def test_stale_fetched_at_is_not_checked(self):
+        self.stored["12"] = stored_doc(12, fetched_at=time.time() - 3600)
+        rc, out, err = self.go()
+        self.assertEqual((rc, self.store), (2, {}), out + err)
+
+    def test_non_numeric_fetched_at_is_not_checked(self):
+        self.stored["12"] = stored_doc(12, fetched_at="soon")
+        rc, out, err = self.go()
+        self.assertEqual((rc, self.store), (2, {}), out + err)
+
+    def test_no_fetched_at_needs_only_the_row(self):
+        d = stored_doc(12)
+        del d["fetched_at"]
+        self.stored["12"] = d
+        rc, out, err = self.go()
+        self.assertEqual((rc, sorted(self.store)), (0, ["12"]), out + err)
+
+    def test_stored_labels_without_the_label_are_skipped_and_named(self):
+        self.stored["12"] = stored_doc(12, labels=["bug", "Bifrost 2.0 later"])
+        rc, out, err = self.go()
+        self.assertEqual((rc, self.store), (0, {}), out + err)
+        self.assertIn("ticket 12 not labelled Bifrost 2.0", out)
+
+    def test_unreadable_store_is_not_checked_and_writes_nothing(self):
+        for v in (None, "text", [], {"row": 12}, {"row": 12, "labels": [1]}, {"row": 12, "labels": "Bifrost 2.0"}, RuntimeError("boom")):
+            with self.subTest(v=v):
+                self.stored["12"] = v
+                rc, out, err = self.go()
+                self.assertEqual((rc, self.store, self.kvl.guard.calls), (2, {}, []), out + err)
+                self.assertIn("NOT CHECKED: ticket 12", out)
+
+    def test_data_path_still_works_when_the_store_is_unreadable(self):
+        self.set_flag()
+        rc, out, err = self.run_live([opened(2, 12)])      # the Live.send reply carries _data labels; the store gives None
+        self.assertEqual((rc, sorted(self.store)), (0, ["12"]), out + err)
+        self.assertEqual(self.reads, ["12"])
+
+    def test_failed_issue_get_does_not_read_the_store(self):
+        self.set_flag()
+        rc, out, err = self.run_live([opened(2, 12)], send=lambda op, *a, **k: {"status": "error"})
+        self.assertEqual((rc, self.reads), (2, []), out + err)
+
+
+class DefaultReader(unittest.TestCase):
+    def test_hostile_store_output_is_none(self):
+        import subprocess
+        def run(r):
+            with mock.patch.object(fe.os.path, "isfile", return_value=True), mock.patch.object(fe.subprocess, "run", side_effect=r if isinstance(r, Exception) else None, return_value=None if isinstance(r, Exception) else r):
+                return fe.default_store_reader(12)
+        ok = lambda out, rc=0: mock.Mock(returncode=rc, stdout=out)
+        self.assertEqual(run(ok('{"row": 12}')), {"row": 12})
+        self.assertIsNone(run(ok('{"row": 12}', rc=1)))
+        self.assertIsNone(run(ok(b'{"row": 12}')))
+        self.assertIsNone(run(ok("not json")))
+        self.assertIsNone(run(ok("[1]")))
+        self.assertIsNone(run(ok("[" * 100000)))
+        self.assertIsNone(run(ok(" " * (fe.MAX_DOC_BYTES + 1))))
+        self.assertIsNone(run(subprocess.TimeoutExpired("x", 120)))
+        self.assertIsNone(run(OSError("x")))
+
+    def test_uses_sys_executable_get_and_timeout(self):
+        with mock.patch.object(fe.os.path, "isfile", return_value=True), mock.patch.object(fe.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="{}")) as m:
+            fe.default_store_reader(12)
+        args, kw = m.call_args
+        self.assertEqual((args[0][0], args[0][2:], kw["timeout"]), (sys.executable, ["get", "12"], 120))
+
+    def test_missing_store_file_is_none(self):
+        with mock.patch.dict(os.environ, {"BIFROST_WO": "/nonexistent-wo"}):
+            self.assertIsNone(fe.default_store_reader(12))
 
 
 if __name__ == "__main__":
