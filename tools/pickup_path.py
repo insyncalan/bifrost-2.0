@@ -613,17 +613,23 @@ def _kinds(con, ticket):
     return [r[0] for r in con.execute("SELECT kind FROM event_log WHERE ticket = ? ORDER BY seq", (ticket,))]
 
 
-def _dume_head_reader(repos, default_repo="code"):
-    """Row 2145: the head_reader(ticket, row) of entry_check over Dum-E commit.get (read only, engine/bifrost/head_source.py). repos = the --repos input ({ticket: repo}) or None.
-    None only when the Dum-E client cannot be imported (the entry check then says NOT CHECKED for a row with a branch)."""
+def _dume_head_reader(repos, default_repo="code", client=None):
+    """Row 2145: the head_reader(ticket, row) of entry_check over Dum-E commit.get (read only, engine/bifrost/head_source.py as_head_reader, one per ticket repo). repos = the --repos input ({ticket: repo}) or None; client = a dume_client.send-shaped callable (default: the live one).
+    None only when the Dum-E client cannot be imported (the entry check then says NOT CHECKED for a row with a branch). The default repo is an assumption to confirm."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine" / "tower"))
-        import dume_client
         from bifrost import head_source
+        if client is None:
+            import dume_client
+            client = dume_client.send
     except Exception:
         return None
-    reader = head_source.dume_reader(dume_client.send)
-    return lambda ticket, row=None: head_source.read_head(str(ticket), reader, (repos or {}).get(str(ticket), default_repo) if isinstance(repos, dict) else default_repo)["sha"]
+    reader = head_source.dume_reader(client)
+
+    def head_reader(ticket, row=None):
+        repo = repos.get(str(ticket), default_repo) if isinstance(repos, dict) else default_repo
+        return head_source.as_head_reader(reader, repo)(ticket, row)
+    return head_reader
 
 
 def _dume_client():
@@ -712,7 +718,7 @@ def main(argv=None):
         return 2
     try:
         head = a.head or subprocess.run(["git", "-C", a.repo, "rev-parse", "origin/main"], capture_output=True, text=True, check=True).stdout.strip()
-        out = run(a.db, a.tickets, head, a.quote, {k: getattr(a, k) for k in INPUTS}, submit=a.submit, client=_dume_client() if a.submit else None, actor=a.actor, when=a.when)
+        out = run(a.db, a.tickets, head, a.quote, {k: getattr(a, k) for k in INPUTS}, submit=a.submit, client=_dume_client() if a.submit else None, actor=a.actor, when=a.when, head_reader=_dume_head_reader(_load({"repos": a.repos}, "repos")))
     except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict, subprocess.CalledProcessError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2

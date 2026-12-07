@@ -50,9 +50,38 @@ class HeadReaderIsPassed(unittest.TestCase):
         for fn in (pickup_path.kv_run, pickup_path.run_kv, pickup_path.run, pickup_path.one, pickup_path.one_kv):
             self.assertIn("head_reader", inspect.signature(fn).parameters, fn.__name__)
 
-    def test_dume_head_reader_is_a_callable_or_none(self):
-        r = pickup_path._dume_head_reader({"7": "bifrost-2.0"})
-        self.assertTrue(r is None or callable(r))
+    def test_sqlite_one_passes_the_head_reader_to_entry_check(self):
+        seen = []
+
+        def spy(f, *a, **k):
+            seen.append(k.get("head_reader"))
+            raise RuntimeError("stop")
+        with mock.patch.object(entry_check, "entry_check", spy), mock.patch.object(pickup_path, "stage_of", return_value=1), \
+                mock.patch.object(pickup_path, "gather", return_value={}), mock.patch.object(pickup_path, "_sub"):
+            with self.assertRaises(RuntimeError):
+                pickup_path.one(None, "1", HEAD, PICKUP, {}, 0, False, None, head_reader=reader)
+        self.assertEqual(seen, [reader])
+
+    def test_dume_head_reader_reads_the_repo_of_the_ticket(self):
+        calls = []
+
+        def client(op, repo, branch, payload, requester, key, wait=0):
+            calls.append((op, repo, branch))
+            return {"status": "done", "detail": {"sha": "d" * 40}}
+        r = pickup_path._dume_head_reader({"7": "bifrost-2.0"}, client=client)
+        self.assertEqual(r("7"), "d" * 40)
+        self.assertEqual(r("8"), "d" * 40)
+        self.assertEqual([c[1] for c in calls], ["bifrost-2.0", "code"])
+        self.assertEqual(calls[0][0], "commit.get")
+
+    def test_dume_head_reader_none_on_a_non_done_answer(self):
+        r = pickup_path._dume_head_reader(None, client=lambda *a, **k: {"status": "failed"})
+        self.assertIsNone(r("7"))
+
+    def test_sqlite_main_passes_a_reader(self):
+        with mock.patch.object(pickup_path, "run", return_value={"rows": []}) as run_, mock.patch.object(pickup_path, "_dume_head_reader", return_value=reader):
+            pickup_path.main(["1", "--db", "x.db", "--head", "a" * 40, "--quote", "go"])
+        self.assertIs(run_.call_args.kwargs.get("head_reader"), reader)
 
 
 if __name__ == "__main__":
