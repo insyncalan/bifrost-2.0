@@ -71,9 +71,10 @@ class QueueRows(unittest.TestCase):
     def test_an_unreadable_row_is_not_checked_and_stops_the_walk(self):
         json.dump({"1232": CLEAN}, open(self.bodies, "w"))      # no body for 1230: nothing of it can be read
         f = self.go("1232", ["1230", "1231", "1232"])
-        self.assertEqual([r["ticket"] for r in f["queue_rows"]], ["1230", "1231"])      # row 2200: 1230 is skipped, the walk goes on to 1231 (passes)
+        self.assertEqual([r["ticket"] for r in f["queue_rows"]], ["1230", "1231", "1232"])      # row 2200: 1230 and 1231 have no body: both skipped, the walk ends at the ticket 1232
         got = ec.entry_check(f)
-        self.assertEqual([u["ticket"] for u in got["unread_skipped"]], ["1230"])
+        self.assertEqual([u["ticket"] for u in got["unread_skipped"]], ["1230", "1231"])
+        self.assertTrue(any(x.startswith(ec.NC + "queue row 1230 skipped") for x in got["not_checked_lines"]), got["not_checked_lines"])      # the skipped row is named
 
     def test_a_row_past_stage_1_is_not_a_queue_row(self):
         f = self.go("1232", ["9", "1230", "1232"])      # 9 is in stage 2

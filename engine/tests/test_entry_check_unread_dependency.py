@@ -39,6 +39,7 @@ class Queue(unittest.TestCase):
         got = e.entry_check(facts(ticket="1420", queue_rows=rows))
         self.assertEqual((why(got, "queue_order"), got["skipped"]), ([], []))      # row 2200: 1418 is skipped (named in unread_skipped), 1420 is the top
         self.assertEqual([u["ticket"] for u in got["unread_skipped"]], ["1418"])
+        self.assertTrue(any(x.startswith(e.NC + "queue row 1418 skipped") for x in got["not_checked_lines"]), got["not_checked_lines"])      # the skipped row is named
 
     def test_a_row_with_a_real_failure_and_an_unread_dependency_is_skipped(self):
         rows = [row("1418", depends_on=[{"ticket": "1701", "merged": False}, UNREAD]), row("1420")]
@@ -69,6 +70,7 @@ class Facts(unittest.TestCase):
         got = e.entry_check(dict(f, pickup={"by": "Alan"}, claim={"owners": ["cap"]}))
         self.assertEqual((why(got, "queue_order"), got["skipped"]), ([], []))      # row 2200: 1230 is skipped, never picked
         self.assertEqual([u["ticket"] for u in got["unread_skipped"]], ["1230"])
+        self.assertTrue(any(x.startswith(e.NC + "queue row 1230 skipped") for x in got["not_checked_lines"]), got["not_checked_lines"])      # the skipped row is named
 
 
 class Kv(unittest.TestCase):
