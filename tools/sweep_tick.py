@@ -103,11 +103,12 @@ def build_results_of(path):
     return v, None
 
 
-def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None, run=None, queue_read=None, refs=None):
+def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None, run=None, queue_read=None, refs=None, comments=None):
     """The real gather of a shadow run: -> gather(name, ticket) reading ONLY the KV rows (no GitHub, no file, no write). Returns exactly the facts the existing rungs read that a row holds:
     intake_check = intake_check.kv_decide for the ticket (flags, not_checked); branch_exists = sweep_readers.branch_data of `refs` (the stored Dum-E copy of the repo refs, read once by the caller: a json object whose keys are branch names; PROPOSED shape, row 2129) for the branch "row-<ticket>": there = True; not there = None = NOT CHECKED, never False (ticket AP3, PM ruling Q2); no copy, one that is not an object, or an empty one (an empty copy is not a read) = None too. A row that names its PR twice with two numbers, or with a malformed value, is None too (contradictory row). No gh call.
     build_progress = sweep_readers.build_data of the entry of `build_results` ({ticket: entry}, read once by the caller; None = no file) for the ticket; checks = sweep_readers.checks_data of the row (gh_state.head_sha and row["qa"]).
     merge_queue = sweep_readers.queue_data of a FRESH `kv.get(ticket)` plus pr_of; queued/queue_reason = sweep_readers.queue_state of `queue_read(pr)` (an injected reader of the stored Dum-E checks copy of the PR head; None or a failing reader = NOT CHECKED, never not queued); cut = sweep_readers.cut_data of the `cut` object (the --cut file, read once by the caller), the row and `repo`, git only through in_tag.check_tag with `run`, at most one call per ticket.
+    donecheck = sweep_readers.donecheck_data of the stored `comments` ({ticket: [comment bodies]}, read once by the caller from --comments; no gh call); no stored copy of the ticket = None.
     Anything else is None = not read = NOT CHECKED. A line per gathered ticket is appended to `facts`."""
     def gather(name, t):
         if name == "intake_check":
@@ -163,6 +164,11 @@ def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None
                 if seen[t] is not None:
                     facts.append("sweep gather %s cut tag=%s in_tag=%s" % (t, seen[t]["tag"], "yes" if seen[t]["in_tag"] else "no"))
             return seen[t]
+        if name == "donecheck":
+            data = sweep_readers.donecheck_data(t, comments)
+            if data is not None:
+                facts.append("sweep gather %s donecheck verdict=%s" % (t, data["verdict"] or "none"))
+            return data
         return None
     seen = {}
     return gather
@@ -183,6 +189,8 @@ def default_verify(name, t, data):
         return sweep_readers.left_stage(data)
     if name == "not_left_out_of_a_cut":
         return sweep_readers.not_left_out_of_a_cut(data)
+    if name == "done_check_passes":
+        return sweep_readers.donecheck_verdict(data)
     return None
 
 
@@ -505,6 +513,7 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     ap.add_argument("--events", help="a json list of {ticket, event, ts}: the stage clocks (made by the caller)")
     ap.add_argument("--build-results", help="--build-results FILE: the named-test results of the Build tickets (default STATE/build-results.json)")
     ap.add_argument("--refs", help="--refs FILE: the stored Dum-E copy of the repo refs, a json object keyed by branch name (default STATE/branch-refs.json); branch_exists reads row-<ticket> in it")
+    ap.add_argument("--comments", help="--comments FILE: the stored issue comments, a json object {ticket: [comment body, ...]} (default STATE/issue-comments.json; never in the cron line)")
     ap.add_argument("--cut", help="--cut FILE: the cut file of tools/cut_run.py (a stage 5 ticket is read against it)")
     ap.add_argument("--repo", help="--repo DIR: the git checkout that holds the cut tag")
     ap.add_argument("--verbose", action="store_true", help="print every ticket line (default: the first %d of each kind, then a count)" % SHOW)
@@ -658,8 +667,24 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
         except (OSError, ValueError, RecursionError, MemoryError) as e:
             out(exit_tick.safe_line("NOT CHECKED: --cut %s: %s: %s" % (a.cut, type(e).__name__, e)))
             rc = 2
+    cmts = None
+    if gather is None:      # the stored comments are read once per run, only for the default gather
+        cpath = a.comments or os.path.join(a.state_dir, "issue-comments.json")
+        try:
+            cmts = exit_tick._load(cpath)
+            if not isinstance(cmts, dict):
+                raise ValueError("not a json object")
+        except FileNotFoundError:
+            cmts = None      # not there: its own line, and the donecheck rung is NOT CHECKED per ticket
+            out(exit_tick.safe_line("NOT CHECKED: --comments %s: missing" % cpath))
+            if a.comments:      # a file a person named and that is not there: exit 2; the default path missing (nothing writes it yet) is the line only, so the hourly dry run is not an error
+                rc = 2
+        except (OSError, ValueError, RecursionError, MemoryError) as e:
+            cmts = None
+            out(exit_tick.safe_line("NOT CHECKED: --comments %s: %s: %s" % (cpath, type(e).__name__, e)))
+            rc = 2
     recorded = {}
-    g = recording(gather or default_gather(rows, facts, bres, kv=kv, cut=cutobj, repo=a.repo, refs=refs), recorded)
+    g = recording(gather or default_gather(rows, facts, bres, kv=kv, cut=cutobj, repo=a.repo, refs=refs, comments=cmts), recorded)
     v = verify or default_verify
     wr = None
     if live:

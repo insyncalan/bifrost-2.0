@@ -207,3 +207,29 @@ def branch_data(refs, ticket, pr=None, pr_conflict=False):
     if name in refs and isinstance(refs[name], str) and refs[name].strip():
         return {"branch_exists": True, "branch": name}
     return None      # absent, or no usable sha under the key: NOT CHECKED, never False
+
+
+def donecheck_data(ticket, comments):
+    """PURE (row 2134). -> {"verdict": "pass" | "fail" | None} for the sweep's gather donecheck, or None when there is no stored copy of the comments of `ticket` (NOT CHECKED).
+    `comments` = {ticket: [comment body, oldest first]}, a copy the caller read once; no gh call is made here. A done-check line is a line that starts with APPROVE-DONECHECK or NOT-COMPLETE-DONECHECK and has the bare ticket id as the FIRST token after the verb (not part of a longer word, number, decimal or id-with-dash; '#id' is not the bare form). The NEWEST such line for the ticket wins (the last comment, then the last line of it): APPROVE = "pass", NOT-COMPLETE = "fail". No such line (another ticket's id, a sha-first line) = verdict None."""
+    if not isinstance(comments, dict) or not isinstance(ticket, str) or not ticket.strip() or ticket not in comments:
+        return None
+    bodies = comments[ticket]
+    if not isinstance(bodies, list):
+        return None
+    pat = re.compile(r"^\s*(APPROVE|NOT-COMPLETE)-DONECHECK\s+" + re.escape(ticket) + r"(?![\w.-])")
+    verdict = None
+    for body in bodies:
+        if not isinstance(body, str):
+            continue
+        for line in body.splitlines():
+            m = pat.match(line)
+            if m:
+                verdict = "pass" if m.group(1) == "APPROVE" else "fail"
+    return {"verdict": verdict}
+
+
+def donecheck_verdict(data):
+    """PURE. Verdict of verify `done_check_passes`: True for "pass", False for "fail", None otherwise."""
+    v = data.get("verdict") if isinstance(data, dict) else None
+    return True if v == "pass" else False if v == "fail" else None

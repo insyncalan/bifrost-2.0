@@ -25,7 +25,7 @@ def dry(r):
 
 class HoldSkip(unittest.TestCase):
     def test_a_held_stage_0_row_is_not_moved_live(self):
-        for hold in (True, "waiting for Jarvis", 1):
+        for hold in (True, "waiting for the owner", 1):
             r = rig(verdict=CURRENT)
             with_row(r, hold=hold)
             rc, out = apply(r)
@@ -69,6 +69,12 @@ class HoldSkip(unittest.TestCase):
         self.assertEqual(sorted(tickets), ["8"])
         self.assertEqual(nc, [])
         self.assertEqual(skipped, ["7"])
+
+    def test_a_held_stage_1_row_is_still_gathered_the_skip_is_stage_0_only(self):
+        row = {"stage": 1, "stage_numbering": 2, "owner": "a", "hold": True}
+        skipped = []
+        tickets, nc = tick.gather({"7": row}, lambda t: {"body": "b"}, None, skipped)
+        self.assertEqual((sorted(tickets), nc, skipped), (["7"], [], []))
 
 
 if __name__ == "__main__":
