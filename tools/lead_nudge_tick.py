@@ -12,6 +12,9 @@ The ONLY tmux calls (argv list, no shell): `capture-pane -p -t S` (before every 
 After 2 consecutive nudged ticks with the lead not recovered: ONE message to jarvis by wo.py (`send --from wanda --lead jarvis --no-gh`), then silence until recovery (no rows owed, or count >= 15 and the pane not idle).
 Dry is the default: it prints what it would type or send and writes nothing (no pane write, no message, no log, no state). --live is explicit. --log is appended one line per lead per tick; --state is a JSON file written whole;
 both must be regular files (a symlink or folder = NOT CHECKED, nothing written).
+Targets are sent in the exact form `=NAME:` (no tmux prefix match). Two leads on one session = REFUSED. A failed type or an Enter that finds the text not alone on the last input line is NOT CHECKED for that lead (text may be left typed: no clearing call is allowed); the others go on.
+After the escalation nothing more is typed until recovery. A busy or failed tick restarts the nudged count; a gap over 90 minutes restarts it; a bad stored value resets that lead only; --live without a writable --state turns escalation off (NOT CHECKED).
+LIMIT: a pane in copy mode, a count quoted in the scrollback and two overlapping runs are not detected (no other tmux call allowed; no lock): run it from one cron line under flock.
 Exit 0 = every lead checked, 2 = anything NOT CHECKED or a bad argument. LIMIT: not run against a real pane, the live KV or wo.py (NOT CHECKED)."""
 import argparse
 import json
@@ -33,6 +36,7 @@ FLOOR, MAX_AGENTS = 15, 30
 STAGES = (1, 2, 3, 4)
 MAX_ROWS = 20
 ESCALATE_AFTER = 2
+STALE_SECONDS = 5400            # a tick gap over 90 minutes breaks "consecutive": the nudged count restarts
 KV_USER = "lead-nudge"
 WO = os.path.expanduser("~/wo/pipeline/wo.py")
 COUNT_RE = re.compile(r"(?<![\w-])([0-9]{1,4})/30 agents")
@@ -40,11 +44,22 @@ PROMPT_RE = re.compile(r"^\s*[│|]?\s*(?:[>❯])\s*(.*?)\s*[│|]?\s*$")
 BUSY_MARKS = ("esc to interrupt",)
 LOGIN_MARKS = ("/login", "Not logged in", "Invalid API key")
 TEXT = "Start parallel workflows now: one row per agent, at least 15 agents. Rows owed: %s."
+SESSION_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}(?::[A-Za-z0-9_.-]{1,32})?")
 SUMMARY = "lead-nudge leads=%s not_checked=%s"
 
 
+class NudgeFailed(Exception):
+    pass
+
+
+def target(sess):
+    """tmux -t value in the EXACT-name form (`=cap:`), so tmux never prefix-matches cap-old for cap."""
+    name, _, rest = sess.partition(":")
+    return "=%s:%s" % (name, rest)
+
+
 def read_pane(tmux, sess):
-    r = subprocess.run([tmux, "capture-pane", "-p", "-t", sess], capture_output=True, timeout=30)
+    r = subprocess.run([tmux, "capture-pane", "-p", "-t", target(sess)], capture_output=True, timeout=30)
     if r.returncode != 0:
         raise OSError("capture-pane returned %s" % r.returncode)
     return r.stdout.decode("utf-8", "replace")
@@ -62,19 +77,27 @@ def judge_pane(text):
         raise ValueError("count %d is not 0..%d" % (count, MAX_AGENTS))
     if any(m in text for m in BUSY_MARKS):
         return count, "busy"
+    got = input_line(text)
+    if got is None:
+        raise ValueError("the pane shows no known prompt shape and no busy mark")
+    return count, ("idle" if got == "" else "typing")
+
+
+def input_line(text):
+    """PURE. The text on the last prompt line among the final 8 non-empty lines, or None."""
     lines = [l for l in text.splitlines() if l.strip()][-8:]
     for l in reversed(lines):
         m = PROMPT_RE.match(l)
         if m:
-            return count, ("idle" if m.group(1) == "" else "typing")
-    raise ValueError("the pane shows no known prompt shape and no busy mark")
+            return m.group(1)
+    return None
 
 
 def rows_owed(rows, builder):
     """PURE. KV rows -> sorted ticket numbers (digit strings) at stage 1..4 owned by builder."""
     got = []
     for t, r in rows.items():
-        if not (isinstance(t, str) and t.isascii() and t.isdigit() and len(t) <= 7 and isinstance(r, dict)):
+        if not (isinstance(t, str) and t.isascii() and t.isdigit() and len(t) <= 7 and t == str(int(t)) and int(t) >= 1 and isinstance(r, dict)):
             continue
         own = r.get("owner")
         if not (isinstance(own, str) and own.strip().lower() == builder):
@@ -84,24 +107,28 @@ def rows_owed(rows, builder):
                 got.append(t)
         except kv_ledger.NotChecked:
             continue
-    return sorted(got, key=int)[:MAX_ROWS]
+    return sorted(got, key=int)
 
 
 def nudge_text(tickets):
     if not tickets or not all(t.isascii() and t.isdigit() for t in tickets):
         raise ValueError("a nudge names ticket digits only")
-    return TEXT % ", ".join(tickets)
+    shown = ", ".join(tickets[:MAX_ROWS])
+    if len(tickets) > MAX_ROWS:
+        shown += " (+%d more)" % (len(tickets) - MAX_ROWS)
+    return TEXT % shown
 
 
 def type_nudge(tmux, sess, text):
     """screen first: capture, type only on an idle empty prompt; capture again, Enter only when the text sits on the input line. Returns '' or a reason it did not."""
     if judge_pane(read_pane(tmux, sess))[1] != "idle":
         return "pane no longer idle, nothing typed"
-    subprocess.run([tmux, "send-keys", "-t", sess, "-l", text], check=True, timeout=30)
-    after = read_pane(tmux, sess)
-    if text[:30] not in after:
-        return "typed text not seen on the input line, Enter not sent"
-    subprocess.run([tmux, "send-keys", "-t", sess, "Enter"], check=True, timeout=30)
+    subprocess.run([tmux, "send-keys", "-t", target(sess), "-l", text], check=True, timeout=30)
+    got = input_line(read_pane(tmux, sess))
+    # the LAST prompt line must start with the nudge and hold nothing before it (an old echo in the scrollback or a human's half-typed words do not pass; a wrapped line is a prefix of the text)
+    if got is None or len(got) < 30 or not text.startswith(got):
+        raise NudgeFailed("typed text not seen alone on the input line, Enter not sent, text may be left typed")
+    subprocess.run([tmux, "send-keys", "-t", target(sess), "Enter"], check=True, timeout=30)
     return ""
 
 
@@ -109,7 +136,7 @@ def send_jarvis(wo, text):
     if not os.path.exists(wo):
         raise RuntimeError("wo.py missing")
     r = subprocess.run(["python3", wo, "send", "--from", "wanda", "--lead", "jarvis", "--no-gh", text[:900]], cwd=os.path.dirname(wo), capture_output=True, timeout=60)
-    if r.returncode != 0:
+    if r.returncode != 0 or b"NOT SENT" in (r.stdout or b""):
         raise RuntimeError("send returned %s" % r.returncode)
 
 
@@ -121,9 +148,26 @@ def load_state(path):
         got = exit_tick._load(path)
     except FileNotFoundError:
         return {}
+    except ValueError:
+        if os.path.isfile(path) and not os.path.islink(path) and os.path.getsize(path) == 0:
+            return {}      # a kill mid-write leaves an empty file: no state, not a stuck run
+        raise
     if not isinstance(got, dict):
         raise ValueError("state file is not a json object")
     return got
+
+
+def clean_state(entry, now):
+    """PURE. One lead's stored state -> (nudged int >= 0, escalated bool). Anything odd = 0, False for that lead only; a tick gap over STALE_SECONDS restarts it."""
+    if not isinstance(entry, dict):
+        return 0, False
+    n = entry.get("nudged")
+    n = n if type(n) is int and 0 <= n <= 1000 else 0
+    esc = entry.get("escalated") is True
+    at = entry.get("at")
+    if type(at) in (int, float) and not 0 <= now - at <= STALE_SECONDS:
+        return 0, False
+    return n, esc
 
 
 def write_whole(path, data, flags):
@@ -167,12 +211,27 @@ def _main(argv, reader, out, clock):
     leads = dict(LEADS)
     for item in a.lead:
         name, _, sess = item.partition("=")
-        if name not in LEADS or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", sess):
+        if name not in LEADS or not SESSION_RE.fullmatch(sess):
             out("REFUSED: --lead %r: NAME must be one of %s and SESSION a plain tmux target" % (item[:80], "/".join(LEADS)))
             return 2
         leads[name] = sess
+    if len(set(leads.values())) != len(leads):
+        out("REFUSED: two leads on one tmux session, one nudge per pane per tick")
+        return 2
     live = a.live
     nc = 0
+    can_escalate = True
+    if live and not a.state:
+        nc += 1
+        can_escalate = False
+        out("NOT CHECKED: --live without --state, escalation to jarvis is off")
+    elif live:
+        try:
+            os.close(exit_tick.open_regular(a.state, os.O_WRONLY | os.O_CREAT, 0o600))
+        except (OSError, ValueError) as e:
+            nc += 1
+            can_escalate = False
+            out("NOT CHECKED: state file not writable (%s), escalation to jarvis is off" % type(e).__name__)
     try:
         state = load_state(a.state)
     except (OSError, ValueError, RecursionError) as e:
@@ -187,7 +246,8 @@ def _main(argv, reader, out, clock):
         out("NOT CHECKED: KV not read (%s), no lead nudged" % type(e).__name__)
         out(SUMMARY % (len(leads), len(leads)))
         return 2
-    stamp = time.strftime("%m-%d %H:%M", time.localtime(clock()))
+    now = clock()
+    stamp = time.strftime("%m-%d %H:%M", time.localtime(now))
     lines, new_state = [], dict(state)
     for lead, sess in leads.items():
         try:
@@ -197,25 +257,34 @@ def _main(argv, reader, out, clock):
             lines.append("%s lead=%s agents=? owed=? nudged=no NOT CHECKED: %s" % (stamp, lead, str(e)[:120] if isinstance(e, ValueError) else "pane unreadable (%s)" % type(e).__name__))
             continue
         owed = rows_owed(rows, lead)
+        n0, esc0 = clean_state(state.get(lead), now)
         want = bool(owed) and (count < FLOOR or pane == "idle")
-        why, nudged = "", False
+        why, nudged, entry = "", False, None
         if not want:
-            new_state[lead] = {"nudged": 0, "escalated": False}
+            entry = (0, False)
             why = "no rows owed" if not owed else "count %d at or above %d and pane %s" % (count, FLOOR, pane)
         elif pane != "idle":
+            entry = (0, esc0)       # a busy tick is not a nudged tick: "consecutive" restarts
             why = "busy: pane %s, nothing typed" % pane
+        elif esc0:
+            entry = (n0, True)
+            why = "escalated to jarvis already, nothing typed until recovery"
         else:
             text = nudge_text(owed)
             if not live:
                 why = "would type: " + text
             else:
-                bad = type_nudge(a.tmux, sess, text)
+                try:
+                    bad = type_nudge(a.tmux, sess, text)
+                except (NudgeFailed, ValueError, OSError, subprocess.SubprocessError) as e:
+                    nc += 1
+                    bad = "NOT CHECKED: nudge failed (%s)%s" % (type(e).__name__, ": " + str(e)[:100] if isinstance(e, NudgeFailed) else ", text may be left on the input line")
                 nudged, why = (not bad), (bad or "typed")
+                if bad:
+                    entry = (0, esc0)
         if nudged:
-            st = state.get(lead) if isinstance(state.get(lead), dict) else {}
-            n = int(st.get("nudged", 0) or 0) + 1
-            esc = bool(st.get("escalated"))
-            if n >= ESCALATE_AFTER and not esc:
+            n, esc = n0 + 1, esc0
+            if n >= ESCALATE_AFTER and not esc and can_escalate:
                 msg = "Lead %s still under the floor or idle after %d nudged ticks: agents %d, rows owed %s. Not woken." % (lead, n, count, ", ".join(owed))
                 try:
                     send_jarvis(a.wo, msg)
@@ -223,11 +292,11 @@ def _main(argv, reader, out, clock):
                 except Exception as e:      # noqa: BLE001
                     nc += 1
                     why += "; NOT CHECKED: escalation not sent (%s)" % type(e).__name__
-            new_state[lead] = {"nudged": n, "escalated": esc}
-        elif want and not live:
-            st = state.get(lead) if isinstance(state.get(lead), dict) else {}
-            if int(st.get("nudged", 0) or 0) + 1 >= ESCALATE_AFTER and not st.get("escalated"):
-                why += "; would send jarvis one message"
+            entry = (n, esc)
+        elif want and not live and pane == "idle" and not esc0 and n0 + 1 >= ESCALATE_AFTER:
+            why += "; would send jarvis one message"
+        if entry is not None:
+            new_state[lead] = {"nudged": entry[0], "escalated": entry[1], "at": int(now)}
         lines.append("%s lead=%s agents=%d owed=%s nudged=%s %s" % (stamp, lead, count, ",".join(owed) or "-", "yes" if nudged else "no", why))
     for l in lines:
         out(l)

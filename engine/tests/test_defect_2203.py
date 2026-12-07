@@ -18,15 +18,32 @@ import os, sys
 d = os.environ["STUB_DIR"]
 a = sys.argv[1:]
 open(os.path.join(d, "tmux.log"), "a").write(repr(a) + "\\n")
+tg = a[a.index("-t") + 1].lstrip("=") if "-t" in a else ""
+tg = tg[:-1] if tg.endswith(":") else tg
+sess = tg.split(":")[0]
+def has(name):
+    return os.path.exists(os.path.join(d, name + "-" + sess))
 if a[0] == "capture-pane":
-    p = os.path.join(d, "pane-" + a[a.index("-t") + 1] + ".txt")
-    if not os.path.exists(p):
+    p = os.path.join(d, "pane-" + tg + ".txt")
+    n = os.path.join(d, "caps-" + sess)
+    k = int(open(n).read()) + 1 if os.path.exists(n) else 1
+    open(n, "w").write(str(k))
+    flip = os.path.join(d, "flip-" + sess)       # file "N:text": from capture N on, show text
+    if os.path.exists(flip):
+        at, _, txt = open(flip).read().partition(":")
+        if k >= int(at):
+            sys.stdout.write(txt)
+            sys.exit(0)
+    if not os.path.exists(p) or (has("capfail") and k >= 2):
         sys.exit(1)
     sys.stdout.write(open(p).read())
-elif a[0] == "send-keys" and "-l" in a:
-    p = os.path.join(d, "pane-" + a[a.index("-t") + 1] + ".txt")
-    txt = open(p).read().replace("\\u276f ", "\\u276f " + a[-1], 1)
-    open(p, "w").write(txt)
+elif a[0] == "send-keys":
+    if has("sendfail") and (a[-1] == "Enter" or has("sendfail-all")):
+        sys.exit(1)
+    if "-l" in a and not has("drop"):
+        p = os.path.join(d, "pane-" + tg + ".txt")
+        txt = open(p).read().replace("\\u276f ", "\\u276f " + a[-1], 1)
+        open(p, "w").write(txt)
 """
 STUB_WO = """import os, sys
 open(os.path.join(os.environ["STUB_DIR"], "wo.log"), "a").write(repr(sys.argv[1:]) + "\\n")
@@ -86,7 +103,7 @@ class T2203(Base):
         self.assertEqual([l for l in out if "nudged=yes" in l and ("lead=cap" in l or "lead=stark" in l or "lead=parker" in l)], [])
         self.assertTrue(any("lead=banner" in l and "agents=5" in l for l in out))          # the others are still read
         for lead in ("cap", "stark", "parker"):
-            self.assertFalse(any(c[:2] == ["send-keys", "-t"] and c[2] == lead for c in self.sends()))
+            self.assertFalse(any(c[:2] == ["send-keys", "-t"] and c[2] == t.target(lead) for c in self.sends()))
         # unreadable KV
         out2 = []
         rc = t.main(["--tmux", str(self.tmux)], reader=lambda: (_ for _ in ()).throw(RuntimeError("x")), out=out2.append)
@@ -106,7 +123,7 @@ class T2203(Base):
     def test_under_the_floor_with_rows_owed_gives_one_nudge(self):
         self.pane("cap", IDLE, 8)
         rc, out = self.run_tick(live=True)
-        self.assertEqual(self.sends(), [["send-keys", "-t", "cap", "-l", t.nudge_text(["2203", "2204"])], ["send-keys", "-t", "cap", "Enter"]])
+        self.assertEqual(self.sends(), [["send-keys", "-t", "=cap:", "-l", t.nudge_text(["2203", "2204"])], ["send-keys", "-t", "=cap:", "Enter"]])
         self.assertEqual([l for l in out if "lead=cap" in l and "nudged=yes" in l].__len__(), 1)
         self.assertEqual(len([l for l in self.log.read_text().splitlines() if "lead=cap" in l]), 1)
         # busy and half-typed panes: logged, never typed
@@ -139,7 +156,7 @@ class T2203(Base):
     def test_screen_first_capture_pane_before_every_send_keys(self):
         self.pane("cap", IDLE, 8)
         self.run_tick(live=True)
-        seq = [c[0] for c in self.calls("tmux.log") if "cap" in c]
+        seq = [c[0] for c in self.calls("tmux.log") if "=cap:" in c]
         self.assertEqual(seq[:1], ["capture-pane"])
         for i, c in enumerate(seq):
             if c == "send-keys":
@@ -154,7 +171,7 @@ class T2203(Base):
             if c[0] == "send-keys":
                 self.assertIn(c[3:], (["-l", t.nudge_text(["2203", "2204"])], ["Enter"]))
         self.assertFalse(any(c[0] in ("paste-buffer", "load-buffer") for c in self.calls("tmux.log")))
-        self.assertNotIn("stark", [c[2] for c in self.sends()])
+        self.assertNotIn("=stark:", [c[2] for c in self.sends()])
         src = Path(t.__file__).read_text()
         self.assertNotIn("shell=True", src)
         body = src.split('"""', 2)[2]
@@ -180,6 +197,7 @@ class T2203(Base):
         msgs = self.calls("wo.log")
         self.assertEqual(len(msgs), 1)
         self.assertEqual(msgs[0][:7], ["send", "--from", "wanda", "--lead", "jarvis", "--no-gh", msgs[0][6]])
+        self.assertEqual(len(self.sends()), 4)                         # tick 3 is silent: nothing typed after the escalation
         self.assertIn("cap", msgs[0][6])
         self.assertIn("2203", msgs[0][6])
         self.assertIn("8", msgs[0][6])
@@ -222,6 +240,227 @@ class T2203(Base):
         _, out = self.run_tick()
         self.assertTrue(any("would send jarvis" in l for l in out))
         self.assertEqual(self.calls("wo.log"), [])
+
+
+class Fix2203(Base):
+    """Reader fixes (commit 'Row 2203: reader fixes'): each test was red against the first commit."""
+
+    def flag(self, name, lead="cap", body="1"):
+        (self.dir / ("%s-%s" % (name, lead))).write_text(body)
+
+    def state_of(self):
+        return json.loads(self.state.read_text())
+
+    def test_enter_not_sent_when_the_typed_text_never_lands(self):
+        self.pane("cap", IDLE, 8)
+        self.flag("drop")
+        rc, out = self.run_tick(live=True)
+        self.assertEqual(rc, 2)
+        self.assertFalse(any(c[-1] == "Enter" for c in self.sends()))
+        self.assertTrue(any("lead=cap" in l and "NOT CHECKED" in l and "Enter not sent" in l and "nudged=no" in l for l in out), out)
+
+    def test_enter_not_sent_when_only_an_old_echo_is_in_the_scrollback(self):
+        self.pane("cap", "❯ " + t.nudge_text(["2203"]) + "\nanswer\n❯ \n  8/30 agents\n")
+        self.flag("drop")
+        rc, out = self.run_tick(live=True)
+        self.assertFalse(any(c[-1] == "Enter" for c in self.sends()))
+        self.assertEqual(rc, 2)
+
+    def test_enter_not_sent_when_a_human_typed_before_the_nudge(self):
+        self.pane("cap", IDLE, 8)
+        self.flag("flip", body="2:❯ half typed sentence " + t.nudge_text(["2203", "2204"]) + "\n  8/30 agents\n")
+        rc, out = self.run_tick(live=True)
+        self.assertFalse(any(c[-1] == "Enter" for c in self.sends()))
+        self.assertEqual(rc, 2)
+
+    def test_pane_that_goes_busy_between_the_captures_gets_nothing_typed(self):
+        self.pane("cap", IDLE, 8)
+        self.flag("flip", body="2:" + BUSY % 8)
+        rc, out = self.run_tick(live=True)
+        self.assertEqual(self.sends(), [])
+        self.assertTrue(any("lead=cap" in l and "no longer idle" in l for l in out), out)
+
+    def test_a_failing_send_keys_on_one_lead_keeps_the_others_logged(self):
+        for lead in ("cap", "stark", "parker", "banner"):
+            self.pane(lead, IDLE, 9)
+        self.rows["2400"] = dict(ROW, owner="stark")
+        self.flag("sendfail", "cap")
+        rc, out = self.run_tick(live=True)
+        self.assertEqual(rc, 2)
+        self.assertFalse(any("crashed" in l for l in out), out)
+        self.assertTrue(any("lead=cap" in l and "NOT CHECKED: nudge failed" in l for l in out), out)
+        self.assertTrue(any("lead=stark" in l and "nudged=yes" in l for l in out))
+        self.assertEqual(len([l for l in self.log.read_text().splitlines() if "lead=" in l]), 4)
+        self.assertEqual(self.state_of()["stark"]["nudged"], 1)
+
+    def test_a_second_capture_failing_is_that_lead_only(self):
+        self.pane("cap", IDLE, 8)
+        self.pane("stark", IDLE, 9)
+        self.flag("capfail", "cap")
+        rc, out = self.run_tick(live=True)
+        self.assertEqual(rc, 2)
+        self.assertTrue(any("lead=cap" in l and "NOT CHECKED: nudge failed (OSError)" in l for l in out), out)
+        self.assertTrue(any("lead=stark" in l and "agents=9" in l for l in out))
+
+    def test_targets_are_exact_session_names(self):
+        self.pane("cap", IDLE, 8)
+        self.run_tick(live=True)
+        for c in self.calls("tmux.log"):
+            self.assertTrue(c[c.index("-t") + 1].startswith("="), c)
+        self.assertEqual(t.target("other:1.0"), "=other:1.0")
+
+    def test_lead_override_is_used_and_bad_forms_are_refused(self):
+        self.pane("other:1.0", IDLE, 8)
+        self.run_tick(live=True, extra=["--lead", "cap=other:1.0"])
+        self.assertTrue(any(c[:3] == ["capture-pane", "-p", "-t"] and c[3] == "=other:1.0" for c in self.calls("tmux.log")))
+        for bad in ("cap=.", "cap=:", "cap=..", "cap=-x", "cap=a b", "nobody=cap", "cap=a;b", "cap="):
+            rc, out = self.run_tick(extra=["--lead", bad])
+            self.assertEqual(rc, 2, bad)
+            self.assertIn("REFUSED", out[0], bad)
+
+    def test_two_leads_on_one_session_are_refused(self):
+        self.pane("same", IDLE, 8)
+        rc, out = self.run_tick(live=True, extra=["--lead", "cap=same", "--lead", "stark=same"])
+        self.assertEqual(rc, 2)
+        self.assertIn("REFUSED", out[0])
+        self.assertEqual(self.calls("tmux.log"), [])
+
+    def test_leading_zero_and_zero_tickets_are_not_named(self):
+        rows = {k: dict(ROW) for k in ("1", "0001", "0", "12", "0012")}
+        self.assertEqual(t.rows_owed(rows, "cap"), ["1", "12"])
+        self.assertTrue(t.nudge_text(t.rows_owed(rows, "cap")).endswith("Rows owed: 1, 12."))
+
+    def test_more_than_twenty_rows_say_how_many_more(self):
+        rows = {str(n): dict(ROW) for n in range(1, 100)}
+        owed = t.rows_owed(rows, "cap")
+        self.assertEqual(owed[:3], ["1", "2", "3"])            # numeric order, not text order
+        self.assertEqual(len(owed), 99)
+        text = t.nudge_text(owed)
+        self.assertIn("(+79 more)", text)
+        self.assertLessEqual(len(text), 300)
+        self.assertEqual(t.rows_owed({"12345678": dict(ROW)}, "cap"), [])      # 8 digits skipped
+
+    def test_stage_edges_and_floor_boundary(self):
+        rows = {str(100 + s): dict(ROW, stage=s, stage_numbering=2) for s in (0, 1, 4, 5)}
+        got = t.rows_owed(rows, "cap")
+        self.assertEqual(len(got), 2)
+        self.pane("cap", BUSY, 14)
+        _, out = self.run_tick()
+        self.assertTrue(any("lead=cap" in l and "busy: pane busy" in l for l in out), out)
+        self.pane("cap", BUSY, 15)
+        _, out = self.run_tick()
+        self.assertTrue(any("lead=cap" in l and "count 15 at or above 15 and pane busy" in l for l in out), out)
+        self.pane("cap", IDLE, 14)
+        _, out = self.run_tick()
+        self.assertTrue(any("lead=cap" in l and "would type" in l for l in out))
+
+    def test_login_marks_and_the_last_count_line(self):
+        for mark in ("Not logged in", "Invalid API key", "Please run /login"):
+            self.pane("cap", mark + "\n❯ \n  5/30 agents\n")
+            _, out = self.run_tick()
+            self.assertTrue(any("lead=cap" in l and "NOT CHECKED" in l for l in out), (mark, out))
+        self.pane("cap", "quoted 9/30 agents\n❯ \n  22/30 agents\n")
+        _, out = self.run_tick()
+        self.assertTrue(any("lead=cap agents=22" in l for l in out), out)
+
+    def test_boxed_and_plain_prompts(self):
+        self.pane("cap", "answer\n│ > │\n  8/30 agents\n")
+        self.assertEqual(t.judge_pane("answer\n│ > │\n  8/30 agents\n"), (8, "idle"))
+        self.assertEqual(t.judge_pane("answer\n│ > words │\n  8/30 agents\n"), (8, "typing"))
+        self.assertEqual(t.judge_pane("> \n  8/30 agents\n"), (8, "idle"))
+
+    def test_a_crash_is_not_checked_rc_2(self):
+        orig = t.rows_owed
+        t.rows_owed = lambda *a: (_ for _ in ()).throw(KeyError("x"))
+        self.addCleanup(setattr, t, "rows_owed", orig)
+        self.pane("cap", IDLE, 8)
+        out = []
+        rc = t.main(["--tmux", str(self.tmux)], reader=lambda: (self.rows, []), out=out.append)
+        self.assertEqual(rc, 2)
+        self.assertTrue(any("crashed" in l for l in out), out)
+
+    def test_two_nudged_ticks_escalate_exactly_on_the_second(self):
+        self.pane("cap", IDLE, 8)
+        self.run_tick(live=True)
+        self.assertEqual(self.calls("wo.log"), [])
+        self.pane("cap", IDLE, 8)
+        self.run_tick(live=True)
+        self.assertEqual(len(self.calls("wo.log")), 1)
+
+    def test_a_busy_tick_between_two_nudges_does_not_escalate(self):
+        self.pane("cap", IDLE, 8)
+        self.run_tick(live=True)
+        for _ in range(2):
+            self.pane("cap", BUSY, 8)
+            self.run_tick(live=True)
+        self.pane("cap", IDLE, 8)
+        self.run_tick(live=True)
+        self.assertEqual(self.calls("wo.log"), [])
+        self.assertEqual(self.state_of()["cap"]["nudged"], 1)
+
+    def test_a_stale_state_older_than_the_tick_gap_is_reset(self):
+        self.state.write_text(json.dumps({"cap": {"nudged": 1, "escalated": False, "at": 1796612562 - 3 * 86400}}))
+        self.pane("cap", IDLE, 8)
+        self.run_tick(live=True)
+        self.assertEqual(self.calls("wo.log"), [])
+        self.assertEqual(self.state_of()["cap"]["nudged"], 1)
+
+    def test_a_corrupt_state_value_resets_that_lead_only(self):
+        for bad in ("abc", 1e999, -5, [], None, True):
+            self.state.write_text(json.dumps({"cap": {"nudged": bad, "escalated": "false"}, "stark": {"nudged": 1, "escalated": False}}).replace("Infinity", "1e999"))
+            for lead in ("cap", "stark"):
+                self.pane(lead, IDLE, 8)
+            self.rows["2300"] = dict(ROW, owner="stark")
+            rc, out = self.run_tick(live=True)
+            self.assertFalse(any("crashed" in l for l in out), (bad, out))
+            st = self.state_of()
+            self.assertEqual(st["cap"]["nudged"], 1, bad)
+            self.assertIs(st["cap"]["escalated"], False, bad)
+            self.assertEqual(st["stark"]["nudged"], 2, bad)
+            self.assertIs(st["stark"]["escalated"], True, bad)
+            (self.dir / "wo.log").unlink()
+
+    def test_an_empty_state_file_does_not_block_every_lead(self):
+        self.state.write_text("")
+        self.pane("cap", IDLE, 8)
+        rc, out = self.run_tick(live=True)
+        self.assertTrue(any("lead=cap" in l and "nudged=yes" in l for l in out), out)
+        self.assertEqual(self.state_of()["cap"]["nudged"], 1)
+
+    def test_live_without_state_says_escalation_is_off(self):
+        self.pane("cap", IDLE, 8)
+        out = []
+        rc = t.main(["--live", "--tmux", str(self.tmux), "--wo", str(self.wo)], reader=lambda: (self.rows, []), out=out.append, clock=lambda: 1796612562)
+        self.assertEqual(rc, 2)
+        self.assertTrue(any("escalation to jarvis is off" in l for l in out), out)
+
+    def test_an_unwritable_state_sends_no_escalation(self):
+        self.state.write_text(json.dumps({"cap": {"nudged": 1, "escalated": False, "at": 1796612562}}))
+        self.state.chmod(0o444)
+        self.pane("cap", IDLE, 8)
+        self.assertFalse(os.access(self.state, os.W_OK), "test needs a non-root user")
+        rc, out = self.run_tick(live=True)
+        self.assertEqual(self.calls("wo.log"), [])
+        self.assertEqual(rc, 2)
+
+    def test_no_typing_after_the_escalation_until_recovered(self):
+        for _ in range(2):
+            self.pane("cap", IDLE, 8)
+            self.run_tick(live=True)
+        before = len(self.sends())
+        self.pane("cap", IDLE, 8)
+        _, out = self.run_tick(live=True)
+        self.assertEqual(len(self.sends()), before)
+        self.assertTrue(any("lead=cap" in l and "escalated to jarvis already" in l for l in out), out)
+
+    def test_a_refused_escalation_is_not_marked_sent(self):
+        self.wo.write_text('print("NOT SENT: refused")\n')
+        for _ in range(2):
+            self.pane("cap", IDLE, 8)
+            rc, out = self.run_tick(live=True)
+        self.assertEqual(rc, 2)
+        self.assertTrue(any("escalation not sent" in l for l in out), out)
+        self.assertIs(self.state_of()["cap"]["escalated"], False)
 
 
 if __name__ == "__main__":
