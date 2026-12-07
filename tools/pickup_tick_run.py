@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """pickup_tick_run (row 1925): one scheduled run of tools/pickup_path.py --kv, dry first, then one logged live command.
 
-    python3 tools/pickup_tick_run.py --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--claims FILE] [--deps FILE] [--files FILE] [--bodies FILE] [--ready-hash FILE] [--stamps FILE] [--adds FILE] [--on-main FILE] [--open-prs FILE] [--repos FILE] [--heads FILE] [--plan FILE --digest-deadline TEXT [--sender MODULE:FUNC --outbox FILE]] [--titles FILE] [--apply]
+    python3 tools/pickup_tick_run.py --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--claims FILE] [--deps FILE] [--files FILE] [--bodies FILE] [--ready-hash FILE] [--stamps FILE] [--adds FILE] [--on-main FILE] [--open-prs FILE] [--repos FILE] [--heads FILE] [--plan FILE --digest-deadline TEXT [--sender MODULE:FUNC --outbox FILE]] [--titles FILE] [--builders FILE] [--apply]
     python3 tools/pickup_tick_run.py --print-cron --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--logs-dir DIR] [--plan FILE --digest-deadline TEXT [--sender MODULE:FUNC --outbox FILE]] [input files]
 
 One run: (1) lock DIR/pickup-tick.lock (a held lock = one line, exit 0, nothing started, no log line); (2) the stop file DIR/pickup-tick.stop: present = one line, a json line with mode "stopped", exit 0, nothing started, for a dry and a live run;
@@ -17,7 +17,7 @@ Exit = pickup_path's exit (0 all passed, 1 a ticket failed or was skipped, 2 not
 --print-cron only PRINTS two lines (a comment with the one-time mkdir and the every-5-minutes crontab line); it installs and writes nothing, and the line never carries --apply (a live run is typed into the crontab by a person).
 Files: lock, log, queue and the stop file are lstat-checked and opened with O_NONBLOCK|O_NOFOLLOW plus S_ISREG on the fd (a link, FIFO or folder is refused: NOT CHECKED, exit 2, with a run line); a run log that cannot be written is "NOT CHECKED: run log <path> not written", exit 2; the cron line starts with "timeout -k 10 600".
 (8) with --plan FILE (a json {entries, shortfall} pickup plan, made by another row): after the run line, ONE digest_send.send_digest call with that plan and --digest-deadline; dry unless --apply (0 sends, the messages are printed); with --apply a sender and con are handed in by the caller or by --sender MODULE:FUNC and --outbox FILE (read only with --apply and --plan; the module is imported only then; none: NOT CHECKED; the repo ships no sender). A plan that cannot be read, or a call that fails: "NOT CHECKED: digest not sent (<reason>)", nothing sent; the exit and the log line are the pickup run's. No --plan: no digest, no new line.
-(9) row 2123, the builder signal (needs the --claims input; without it nothing is done or printed): after the run line, ONE order to the claim owner of each row that the run moved to Build (a row with action pick and a `moved` that has applied true and to 2, written and read back; a noop or a failed move sends nothing). The owner is the one lead in the --claims file; no owner, or more than one, sends nothing and prints "NOT SENT: row N has no claim owner ...". The text is the one Jarvis approved on clark-plan #2123 (tools/builder_order.py order_text): "Jarvis (pickup): row <N> '<title>' is yours at stage 2 Build. Branch <branch> in <repo> exists at <sha8>. Ticket: <ticket link>. Build now: commit on the branch, open the PR 'Row <N>: ...' citing the row and Built by: <owner>, run ci_scan first, then tell Jarvis the PR number." Dry (no --apply): nothing is sent and one line "WOULD SEND to <owner>: <text>" is printed per row with action pick. With --apply the sender is handed in by the caller, else builder_order:tower_sender (or --order-sender MODULE:FUNC). A failed send is one "NOT CHECKED: builder order not sent for row N (<reason>)" line, nothing else changes (exit, run line and the next row are not touched). --titles FILE is an optional json {ticket: title} (not passed to pickup_path); a row without a title there reads "(no title in the inputs)".
+(9) row 2123, the builder signal (needs the --claims input; without it nothing is done or printed): after the run line, ONE order to the claim owner of each row that the run moved to Build (a row with action pick and a `moved` that has applied true and to 2, written and read back; a noop or a failed move sends nothing). The owner is the one lead in the --claims file; no owner, or more than one, sends nothing and prints "NOT SENT: row N has no claim owner ...". The text is the one Jarvis approved on clark-plan #2123 (tools/builder_order.py order_text): "Jarvis (pickup): row <N> '<title>' is yours at stage 2 Build. Branch <branch> in <repo> exists at <sha8>. Ticket: <ticket link>. Build now: commit on the branch, open the PR 'Row <N>: ...' citing the row and Built by: <owner>, run ci_scan first, then tell Jarvis the PR number." Dry (no --apply): nothing is sent and one line "WOULD SEND to <owner>: <text>" is printed per row with action pick. With --apply the sender is handed in by the caller, else builder_order:tower_sender (or --order-sender MODULE:FUNC). A failed send is one "NOT CHECKED: builder order not sent for row N (<reason>)" line, nothing else changes (exit, run line and the next row are not touched). --titles FILE is an optional json {ticket: title} (not passed to pickup_path); a row without a title there reads "(no title in the inputs)". Row 2162: the owner is never trimmed; a name with a space or a control character in it or around it, or (with --builders FILE, a json list of the lead names the tower keeps, not passed to pickup_path) a name that is not exactly in that list, sends nothing and prints "NOT CHECKED: builder order not sent for row N (claim owner is not one known lead name)"; a --builders file that cannot be read is the one NOT CHECKED line of an unreadable input. Without --builders only the shape is checked.
 LIMIT: not run against the live KV (NOT CHECKED here); the tower python, crontab and timezone are NOT CHECKED; the tower send call of the builder order (tools/builder_order.py) is NOT CHECKED against the live tower."""
 import argparse
 import datetime
@@ -121,6 +121,8 @@ def cron_lines(a):
         cmd += ["--sender", a.sender]
     if a.titles:
         cmd += ["--titles", os.path.abspath(a.titles)]
+    if a.builders:
+        cmd += ["--builders", os.path.abspath(a.builders)]
     if a.outbox:
         cmd += ["--outbox", os.path.abspath(a.outbox)]
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs_dir(a)),
@@ -175,6 +177,7 @@ def main(argv=None, run=None, now=None, out=print, digest=None, sender=None, con
     ap.add_argument("--sender", help="MODULE:FUNC, a sender(to, text, key) that a person wrote; read only with --apply and --plan; the repo ships none")
     ap.add_argument("--outbox", help="the outbox sqlite file of the digest; read only with --apply and --plan")
     ap.add_argument("--order-sender", help="MODULE:FUNC, a sender(to, text, key) for the builder order of row 2123; default builder_order:tower_sender; read only with --apply")
+    ap.add_argument("--builders", help="a json list of the lead names the tower keeps (the file builder_assign_tick reads) for the builder order of row 2162: an owner that is not exactly one of them is NOT CHECKED, nothing is sent; not passed to pickup_path")
     ap.add_argument("--titles", help="a json {ticket: title} for the builder order of row 2123; not passed to pickup_path")
     for k in INPUTS:
         ap.add_argument(flag(k), dest=k)
@@ -356,6 +359,22 @@ def read_map(path):
     return v
 
 
+def read_leads(path):
+    """-> None when no --builders file is given, else the list of lead names in it (row 2162); raises ValueError(reason) when it cannot be read or is not a list of texts."""
+    if not path:
+        return None
+    try:
+        data, _ = read_tail(path, QUEUE_READ_MAX + 1)
+        if len(data) > QUEUE_READ_MAX:
+            raise ValueError("too big")
+        v = json.loads(data.decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as e:
+        raise ValueError("%s not readable: %s" % (os.path.basename(path), type(e).__name__))
+    if not isinstance(v, list) or not v or not all(isinstance(x, str) for x in v):
+        raise ValueError("%s is not a non-empty list of names" % os.path.basename(path))
+    return v
+
+
 def signal_builders(a, text, out, notify):
     """Row 2123: one order to the claim owner of each row this run moved to Build (dry: print what would be sent). Never raises, never changes the run's exit."""
     if not a.claims:      # no claims input: the owner cannot be known, the step is not configured and prints nothing
@@ -373,6 +392,7 @@ def signal_builders(a, text, out, notify):
         if not todo:
             return
         claims, repos, heads, titles = read_map(a.claims), read_map(a.repos), read_map(a.heads), read_map(a.titles)
+        leads = read_leads(a.builders)
     except Exception as e:      # noqa: BLE001  (an input that cannot be read is NOT CHECKED, the tick goes on)
         out("NOT CHECKED: builder order not sent (%s)" % (e if isinstance(e, ValueError) else type(e).__name__))
         return
@@ -382,7 +402,10 @@ def signal_builders(a, text, out, notify):
         if not (isinstance(own, list) and len(own) == 1 and isinstance(own[0], str) and own[0].strip()):
             out("NOT SENT: row %s has no claim owner in the claims map" % t)
             continue
-        owner = own[0].strip()
+        owner = own[0]      # row 2162: never trimmed into a send; one name, no whitespace or control character, and one of the registry when it is given
+        if not (re.fullmatch(r"[^\s\x00-\x1f\x7f]+", owner) and (leads is None or owner in leads)):
+            out("NOT CHECKED: builder order not sent for row %s (claim owner is not one known lead name)" % t)
+            continue
         repo = repos.get(t) if isinstance(repos.get(t), str) and repos.get(t).strip() else "code"
         sha = heads.get(repo) if isinstance(heads.get(repo), str) else head
         msg = order_text(t, owner, titles.get(t) or "(no title in the inputs)", r.get("branch") or "row-%s" % t, repo, (sha or "-")[:8])
