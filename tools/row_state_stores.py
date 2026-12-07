@@ -9,6 +9,7 @@ the inventory lines from docs/row-state-stores.md, then a line per file that ope
 A file that is not a regular file (FIFO, folder, symlink), is over MAX_INPUT bytes, is not UTF-8 or the doc that cannot be parsed = a NOT CHECKED line, never a traceback or a hang.
 Exit 0 clean, 1 REFUSED (an inventory line breaks the rule: a cell empty, keep on a primary store, derived or keep with no rebuild source, a retire line with no owner or trigger), 2 anything NOT CHECKED."""
 import argparse
+import ast
 import os
 import re
 import sys
@@ -20,7 +21,60 @@ from exit_tick import open_regular, safe_line  # noqa: E402
 MAX_INPUT = 2 * 1024 * 1024
 SCAN_DIRS = ("engine/bifrost", "engine/tower", "engine/live_kv", "tools")
 SQLITE = re.compile(r"import sqlite3|from sqlite3|\bdb\.(?:connect|migrate)\(")
-WRITER = re.compile(r"open\([^)\n]*,\s*[\"'](?:w|a|x)b?[\"']|os\.fdopen\(|\.write_text\(")
+WRITER_TEXT = re.compile(r"open\([^)\n]*,\s*[\"'](?:w|a|x)b?[\"']|os\.fdopen\(|\.write_text\(")
+WRITE_FLAGS = {"O_WRONLY", "O_RDWR", "O_CREAT", "O_APPEND", "O_TRUNC"}
+
+
+def _names(node):
+    """-> the attribute and plain names inside an expression"""
+    return {n.attr if isinstance(n, ast.Attribute) else n.id for n in ast.walk(node) if isinstance(n, (ast.Attribute, ast.Name))}
+
+
+def os_writes(text):
+    """True when the python text calls os.replace or os.rename, or os.open with a write flag (a flag given as a name is followed to its assignments;
+    a flag expression that cannot be followed counts as a write, fail closed). Comments and strings are not code. SyntaxError/ValueError when the text does not parse (NOT CHECKED)."""
+    tree = ast.parse(text)
+    assigned = {}
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value is not None:
+            for t in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                if isinstance(t, ast.Name):
+                    assigned.setdefault(t.id, []).append(n.value)
+    for n in ast.walk(tree):
+        if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name) and n.func.value.id == "os"):
+            continue
+        if n.func.attr in ("replace", "rename"):
+            return True
+        if n.func.attr == "open":
+            flags = n.args[1] if len(n.args) > 1 else next((k.value for k in n.keywords if k.arg == "flags"), None)
+            if flags is None:
+                continue
+            seen, todo, names = set(), [flags], set()
+            while todo:
+                names |= _names(todo.pop())
+                for nm in list(names - seen):
+                    seen.add(nm)
+                    todo += assigned.get(nm, [])
+            if names & WRITE_FLAGS:
+                return True
+            if not any(x.startswith("O_") for x in names):
+                return True
+    return False
+
+
+class WriterPattern:
+    """the writer scan: the old text forms (open w/a/x, os.fdopen, write_text) or an os.open write / os.replace / os.rename in the code (row 2239)"""
+
+    @staticmethod
+    def search(text):
+        if WRITER_TEXT.search(text):
+            return True
+        if "os." not in text:
+            return False
+        return os_writes(text)
+
+
+WRITER = WriterPattern()
 TEXT = (".py", ".md", ".json", ".jsonl", ".txt", ".sh", ".yml", ".yaml", ".sql", ".js", ".mjs")
 KINDS = {"primary", "derived", "dead copy", "process state, keyed by ticket", "read-only copy of GitHub", "not row state", "NOT CHECKED"}
 VERDICTS = {"keep read-only", "retire", "convert", "not row state", "NOT CHECKED"}
@@ -58,10 +112,15 @@ def scan(root, extra=(), pattern=SQLITE, need_json=False):
     for name, path in files(root, extra):
         try:
             t = read_text(path)
-        except (OSError, ValueError, RecursionError) as e:
+        except (OSError, ValueError, RecursionError, SyntaxError, MemoryError) as e:
             nc.append("NOT CHECKED: %s: %s" % (safe_line(name), safe_line(type(e).__name__)))
             continue
-        if pattern.search(t) and (not need_json or "json" in t):
+        try:
+            hit = pattern.search(t)
+        except (ValueError, RecursionError, SyntaxError, MemoryError) as e:
+            nc.append("NOT CHECKED: %s: %s" % (safe_line(name), safe_line(type(e).__name__)))
+            continue
+        if hit and (not need_json or "json" in t):
             found.append(name)
     return sorted(found), nc
 

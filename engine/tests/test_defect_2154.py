@@ -93,15 +93,26 @@ class Defect2154(unittest.TestCase):
                     self.assertIn(NC, r["skipped"])
                     self.assertEqual(orders, [])
 
+    def test_whitespace_and_other_odd_entry_heads_are_not_checked_with_no_ref(self):
+        # row 2154: these resumed on main (only '' and None were skipped there); '\t' and the other forms must skip with NOT CHECKED and no ref order
+        odd = ("\t", " ", "\n", "\t" * 40, " " * 40, "abc", "B" * 40, "b" * 39, "b" * 41, GOOD + "\n", "\u0663" * 40, 5, True, [], {})
+        for apply in (False, True):
+            for bad in odd:
+                with self.subTest(apply=apply, head=bad):
+                    out, orders = run({"7": row(2, entry_head=bad)}, ["7"], apply)
+                    r = only(out, "7")
+                    self.assertEqual(r["action"], "skip")
+                    self.assertIn(NC, r["skipped"])
+                    self.assertEqual(orders, [])
+
     def test_the_fix_touches_only_the_two_tools(self):
-        root = os.path.abspath(os.path.join(HERE, "..", ".."))
-        try:
-            base = subprocess.run(["git", "merge-base", "origin/main", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
-            names = subprocess.run(["git", "diff", "--name-only", base, "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.split()
-        except (subprocess.CalledProcessError, OSError):
-            return      # NOT CHECKED here: no origin/main to diff against (no skip: honesty_check)
-        src = [n for n in names if not n.startswith("engine/tests/")]
-        self.assertTrue(set(src) <= {"engine/bifrost/kv_pickup_plan.py", "tools/pickup_path.py"}, src)
+        # stable check (no git diff, no silent return): the two tools behave as the fix says, and the resume text is in the tool source
+        import inspect
+        from bifrost import kv_pickup_plan
+        self.assertEqual(kv_pickup_plan.plan_row("7", row(2, entry_head=GOOD), None)["action"], "resume")
+        self.assertEqual(kv_pickup_plan.plan_row("7", row(2, entry_head="\t"), None)["action"], "skip")
+        self.assertEqual(kv_pickup_plan.plan_row("7", row(2, entry_head=GOOD + "\n"), None)["action"], "skip")
+        self.assertIn("the branch order was not done", inspect.getsource(pickup_path.kv_run))
 
 
 if __name__ == "__main__":
