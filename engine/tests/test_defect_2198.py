@@ -52,6 +52,13 @@ def krow(pr=7, head=HEAD, **k):
     return dict(r, **k)
 
 
+def krow_ck(pr=7, head=HEAD, **k):
+    """a row whose gh_state already carries the check runs the guard reads (Tests and Scan are read from the row, the #1032 feed has none)"""
+    r = krow(pr=pr, head=head, **k)
+    r["gh_state"]["checks"] = {"runs": [["Tests passed", "success", 1], ["Scan", "success", 2]]}
+    return r
+
+
 def guarded(rows):
     b = fk.Bucket(rows)
     k = kv_ledger.KVLedger(fk.ledger_guard.GuardedKV(b), fk.ledger_guard, by="t")
@@ -102,8 +109,8 @@ class MergedTo5(unittest.TestCase):
         self.assertIn(HEAD, moved[0])
 
     def test_no_evidence_means_no_move(self):
-        # a merged feed holds only MERGED PRs: an open or closed PR is simply not in it (NOT CHECKED, rc 2); no PR and a head that differs are still refused (rc 0)
-        cases = {"no PR": (krow(pr=None), {}, 0, "refused"), "open": (krow(), {"7": rec(state="OPEN")}, 2, "not in the merged feed"), "closed not merged": (krow(), {"7": rec(state="CLOSED")}, 2, "not in the merged feed"), "head differs": (krow(), {"7": rec(head_sha="d" * 40)}, 0, "refused")}
+        # a merged feed holds only MERGED PRs: an open or closed PR is simply not in it (NOT CHECKED, rc 2); no PR is listed refused and counts in nc (rc 2, point 2 of the 2198 read); a head that differs is refused (rc 0)
+        cases = {"no PR": (krow(pr=None), {}, 2, "refused"), "open": (krow(), {"7": rec(state="OPEN")}, 2, "not in the merged feed"), "closed not merged": (krow(), {"7": rec(state="CLOSED")}, 2, "not in the merged feed"), "head differs": (krow(), {"7": rec(head_sha="d" * 40)}, 0, "refused")}
         for name, (row, prs, want_rc, word) in cases.items():
             k = guarded({"1": row})
             rc, out = run_tool(k, prs, "--apply", reads=APPROVE)
@@ -190,7 +197,7 @@ class MergedTo5Fixes(unittest.TestCase):
         k = guarded({})
         k.rows = lambda: {"\ud800": krow(pr=None)}
         rc, out = run_tool(k, {})
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 2)      # a row with no PR counts in nc
         self.assertTrue(any("refused" in x for x in out))
 
     def test_main_rows_not_dict_not_checked(self):
@@ -365,7 +372,9 @@ class MergedTo5Extra(unittest.TestCase):
     def test_reason_text_pinned_in_refusals(self):
         k = guarded({"1": krow(pr=None)})
         rc, out = run_tool(k, {}, "--apply")
+        self.assertEqual(rc, 2)
         self.assertIn("ticket 1: refused: no PR on the row", out)
+        self.assertTrue(any(x.startswith("merged-to-5 apply moved=0 not_checked=1") for x in out), out)
         k = guarded({"1": krow()})
         rc, out = run_tool(k, {"7": rec(state="OPEN")}, "--apply")
         self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1: PR 7 is not in the merged feed") for x in out), out)
@@ -526,16 +535,20 @@ class MergedTo5Feed(unittest.TestCase):
             self.assertTrue(any("window_from" in x for x in out), (wf, out))
 
     def test_a_feed_the_writer_emits_has_no_checks_and_is_not_checked_not_moved(self):
-        # facts: pr_merged_feed.entries_of writes no checks, so the guard's Tests and Scan evidence is missing; the tool fails closed and waives nothing
+        # facts: pr_merged_feed.entries_of writes no checks; the tool no longer requires them (point 1 of the 2198 read): the entry goes to the guard, which reads Tests and Scan itself, and the row moves
         now = int(time.time())
         d = {"complete": True, "result_rows_cut": False, "count": 1, "prs": [{"number": 7, "title": "t", "head": {"ref": "b", "sha": HEAD}, "merged_at": "2026-12-01T10:00:00Z", "merge_commit_sha": MSHA}]}
         ents, wf, _dr, _c = feedmod.entries_of(d, now)
         self.assertEqual(len(ents), 1)
         self.assertNotIn("checks", ents[0])
-        k = guarded({"1": krow()})
+        k = guarded({"1": krow_ck()})
+        rc, out = run_tool(k, None, "--apply", reads=APPROVE, obj={"written_at": now - 5, "window_from": wf, "prs": ents})
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (0, ["1"], 5), out)
+        self.assertFalse(any("partial or not usable" in x for x in out), out)
+        k = guarded({"1": krow()})      # the row has no Tests and Scan either: the guard (not this tool) refuses
         rc, out = run_tool(k, None, "--apply", reads=APPROVE, obj={"written_at": now - 5, "window_from": wf, "prs": ents})
         self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), out)
-        self.assertTrue(any("partial or not usable" in x and "checks" in x for x in out), out)
+        self.assertTrue(any("Stage7GateRefused" in x and "Tests on PR 7" in x for x in out), out)
 
     def test_the_feed_writer_doc_no_longer_says_nothing_converts(self):
         self.assertNotIn("Nothing here converts", Path(feedmod.__file__).read_text())
@@ -591,13 +604,13 @@ class MergedTo5Feed(unittest.TestCase):
         self.assertTrue(any("PR 7 is not in the merged feed" in x for x in out), out)
 
     def test_a_feed_entry_without_check_runs_is_not_checked(self):
-        # the #1032 writer does not write checks: the real feed alone cannot move a row
-        k = guarded({"1": krow()})
+        # the #1032 writer does not write checks: an entry without them goes through to the guard and moves (point 1 of the 2198 read)
+        k = guarded({"1": krow_ck()})
         f = feed_of({"7": rec()})
         del f["prs"][0]["checks"], f["prs"][0]["repo"]
         rc, out = run_tool(k, None, "--apply", reads=APPROVE, obj=f)
-        self.assertEqual((rc, k.bucket.updates), (2, []), out)
-        self.assertTrue(any("partial or not usable" in x for x in out), out)
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (0, ["1"], 5), out)
+        self.assertFalse(any("partial or not usable" in x for x in out), out)
 
     def test_a_feed_entry_without_repo_is_the_bifrost_repo(self):
         k = guarded({"1": krow()})
@@ -609,6 +622,32 @@ class MergedTo5Feed(unittest.TestCase):
     def test_a_non_object_feed_entry_is_not_checked(self):
         for bad in (None, 7, "x", []):
             self.nc_feed(obj=dict(feed_of({}), prs=[bad]))
+
+
+class MergedTo5TwentyFour(unittest.TestCase):
+    def test_24_rows_in_one_run_count_moved_and_nc_and_rc_2(self):
+        # the reviewer's wording is only "24-row test": read as 24 rows in one run, no checks in the feed: 19 moved by their own PR, 2 rows with no PR, 1 tied pair (2 rows on one PR), 1 PR not in the merged feed (the asked 20+2+2+1 is 25 rows, so moved is 19)
+        rows, prs, reads = {}, {}, []
+        for i in range(1, 20):
+            pr = 100 + i
+            rows[str(i)] = krow_ck(pr=pr)
+            prs[str(pr)] = rec(pr=pr, merge_sha=("%02x" % i) * 20)
+            reads.append([pr, HEAD[:8], "APPROVE"])
+        rows["20"], rows["21"] = krow(pr=None), krow(pr=None)
+        rows["22"], rows["23"] = krow(pr=150), krow(pr=150)
+        prs["150"] = rec(pr=150)
+        rows["24"] = krow(pr=160)      # PR 160 is not in the merged feed
+        self.assertEqual(len(rows), 24)
+        for r in prs.values():
+            r.pop("checks")      # the #1032 feed has no checks
+        k = guarded(rows)
+        rc, out = run_tool(k, prs, "--apply", reads={"3": reads})
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(sum(x.startswith("MOVED") for x in out), 19, out)
+        self.assertTrue(any(x.startswith("merged-to-5 apply moved=19 not_checked=5 ") for x in out), out)
+        self.assertEqual(sorted(k.bucket.updates, key=int), [str(i) for i in range(1, 20)])
+        for t in ("20", "21", "22", "23", "24"):
+            self.assertEqual(k.bucket.row(t)["stage"], 2, t)
 
 
 class Stub:

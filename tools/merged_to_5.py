@@ -3,12 +3,12 @@
 
     python3 tools/merged_to_5.py --kv --prs FILE [--apply]
 
---prs FILE is the merged-PR feed of row 2210 (tools/pr_merged_feed.py, the tool never calls GitHub): ONE json object {"written_at": int, "window_from": int, "prs": [{"number", "title", "head": {"ref", "sha"}, "merged_at", "merge_commit"}, ...]}. It is read ONLY through the shared reader pr_merged_feed.read_list (imported, not copied): a bare array (the old shape), a non-regular or unreadable file, a missing or non-int written_at or window_from, a written_at in the future or over 2 hours old is NOT CHECKED, rc 2, nothing written. Every entry of the feed is a MERGED PR: the head is head.sha, merge_sha is merge_commit, the repo is insyncalan/bifrost-2.0 unless the entry says another (the feed file does not carry the repo). The feed has NO check runs: an entry with no `checks` [[name, conclusion, ts], ...] list cannot show Tests and Scan and is NOT CHECKED for that row (an entry MAY carry `checks` and `repo`; today's feed writer does not, see the PR body).
+--prs FILE is the merged-PR feed of row 2210 (tools/pr_merged_feed.py, the tool never calls GitHub): ONE json object {"written_at": int, "window_from": int, "prs": [{"number", "title", "head": {"ref", "sha"}, "merged_at", "merge_commit"}, ...]}. It is read ONLY through the shared reader pr_merged_feed.read_list (imported, not copied): a bare array (the old shape), a non-regular or unreadable file, a missing or non-int written_at or window_from, a written_at in the future or over 2 hours old is NOT CHECKED, rc 2, nothing written. Every entry of the feed is a MERGED PR: the head is head.sha, merge_sha is merge_commit, the repo is insyncalan/bifrost-2.0 unless the entry says another (the feed file does not carry the repo). The feed has NO check runs and none are required: an entry MAY carry `checks` [[name, conclusion, ts], ...] (then they are read and must show Bifrost CI and Scan success) and `repo`; without them the guard reads Tests and Scan itself.
 A PR not in the feed is NOT CHECKED (open, closed or merged before window_from: the feed cannot say which); an entry merged before window_from is NOT CHECKED (not provable from this window). A feed entry that is not an object, or a number repeated, makes the whole read NOT CHECKED.
 A row at stage 2 whose `pr` (row 2196 sets it) has a MERGED record on the row's own head (gh_state.head_sha, 40 lowercase hex) is moved to 5 by the ONE merge_event.kv_writer write (the guard's merge_gate checks pr, merged state, merged_at, head, Tests and Scan, and a counted READ APPROVE on that head: nothing is waived here; the table row is T42 MERGED_EXTERNAL, from 2 to 5, taken by kv_plan only with this tool's evidence flag).
 Dry by default: `WOULD MOVE` lines, nothing written; --apply writes. Lines: MOVED | WOULD MOVE ticket T: stage 2 -> 5, PR n MERGED on head <40 hex> | ticket T: refused: <reason> (no PR, head differs, hostile pr or head) | ticket T: duplicate (a row at 5 or 6 is not written again) | NOT CHECKED: <reason>.
-A MERGED record with no usable merged_at, merge_sha or checks is NOT CHECKED, never MERGED. A guard refusal is NOT CHECKED with the guard's words and `change for Alan`; nothing is bypassed and no guard file is edited.
-Exit 0 = every row moved, listed refused or duplicate; 2 = anything NOT CHECKED, the PR data or the KV not readable (nothing written then). Rows at other stages are not read.
+A MERGED record with no usable merged_at or merge_sha (or checks that are present but unreadable) is NOT CHECKED, never MERGED. A guard refusal is NOT CHECKED with the guard's words and `change for Alan`; nothing is bypassed and no guard file is edited.
+Exit 0 = every row moved, listed refused or duplicate; 2 = a row with no PR (counted in not_checked) or anything NOT CHECKED, the PR data or the KV not readable (nothing written then). Rows at other stages are not read.
 LIMIT: not run against the live KV (NOT CHECKED); the live guard's READ APPROVE evidence is read by the guard, not here."""
 import argparse
 import datetime
@@ -95,7 +95,7 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
     if st != 2:
         return "skip", None, None
     if pr is None:
-        return "refused", None, "ticket %s: refused: no PR on the row" % t
+        return "not_checked", None, "ticket %s: refused: no PR on the row" % t
     if not me._pr(pr):
         return "refused", None, "ticket %s: refused: the row pr %r is not a whole number from 1 to %d" % (t, pr, me.PR_MAX)
     if held and pr in held:
@@ -127,11 +127,12 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
     ts = me._epoch(rec.get("merged_at")) if isinstance(rec.get("merged_at"), str) and _merged_at_ok(rec["merged_at"]) else None
     sha = me._sha40(rec.get("merge_sha"))
     ck = rec.get("checks")
-    if ts is None or sha is None or not _checks_ok(ck):
-        return "not_checked", None, "NOT CHECKED: ticket %s: the MERGED record of PR %s is partial or not usable (merged_at with a timezone, merge_sha or checks [name, conclusion, ts] not read)" % (t, pr)
-    runs, _why = gh_state_writer._ordered_checks(ck)
-    if runs is None or not _last_ok(runs, gh_state_writer.BIFROST_CHECK) or not _last_ok(runs, "Scan"):
-        return "not_checked", None, "NOT CHECKED: ticket %s: PR %s needs the last '%s' and the last 'Scan' run to be success" % (t, pr, gh_state_writer.BIFROST_CHECK)
+    if ts is None or sha is None or (ck is not None and not _checks_ok(ck)):
+        return "not_checked", None, "NOT CHECKED: ticket %s: the MERGED record of PR %s is partial or not usable (merged_at with a timezone, merge_sha, or checks [name, conclusion, ts] when the entry carries them, not read)" % (t, pr)
+    if ck is not None:      # an entry MAY carry checks; the #1032 feed has none and the guard reads Tests and Scan itself
+        runs, _why = gh_state_writer._ordered_checks(ck)
+        if runs is None or not _last_ok(runs, gh_state_writer.BIFROST_CHECK) or not _last_ok(runs, "Scan"):
+            return "not_checked", None, "NOT CHECKED: ticket %s: PR %s needs the last '%s' and the last 'Scan' run to be success" % (t, pr, gh_state_writer.BIFROST_CHECK)
     ev = {"pr": pr, "sha": sha, "merged_by": NAME, "ts": ts, "outside_pipeline": False, "title": None, "ticket": t,
           "merged_at": rec["merged_at"], "head_sha": prhead, "merge_sha": sha, "checks": ck}
     env = me.build_envelope(ev, {"ticket": t}, t)
