@@ -166,7 +166,7 @@ class Defect2144(unittest.TestCase):
         self.assertIn("written=-", lines[-1])
 
     def test_sweep_reads_the_written_file_for_a_stage_5_row(self):
-        """AP5: the file the tool writes is what the sweep's done-check reader takes for a stage 5 row (the reader is row 2134's donecheck_data once it is on main; the file contract is checked either way)."""
+        """AP5: the file the tool writes is what the sweep's done-check reader takes for a stage 5 row (the reader is row 2134's donecheck_data)."""
         rd = Dume({"21": doc("note", "APPROVE-DONECHECK 21 deadbeef"), "22": doc("NOT-COMPLETE-DONECHECK 22 deadbeef"), "23": doc("APPROVE-DONECHECK 230 deadbeef")})
         rc, lines = run({"21": row(5), "22": row(5), "23": row(5)}, rd, self.out, "--write")
         self.assertEqual(rc, 0, lines)
@@ -178,15 +178,16 @@ class Defect2144(unittest.TestCase):
             self.assertIsInstance(t, str)
             self.assertIsInstance(bodies, list)
             self.assertTrue(all(isinstance(b, str) for b in bodies))
-        from bifrost import sweep_readers
-        reader = getattr(sweep_readers, "donecheck_data", None)      # row 2134 (PR 999); None until it is on main
-        for t, verdict in (("21", "pass"), ("22", "fail"), ("23", None)):
-            self.assertEqual(contract_verdict(t, got), verdict)      # the documented rule of donecheck_data, asserted on the real file either way
-            if reader is not None:
-                self.assertEqual(reader(t, got), {"verdict": verdict})
+        self.assertEqual(len(got["21"]), 2)      # the two stored bodies, oldest first (the earlier assert, kept)
+        self.assertIn("APPROVE-DONECHECK 21", got["21"][1])      # the done-check line is in the second body (the earlier assert, kept)
+        from bifrost.sweep_readers import donecheck_data      # row 2134 is on main
+        for t, verdict in (("21", "pass"), ("22", "fail")):
+            self.assertEqual(contract_verdict(t, got), verdict)
+            self.assertEqual(donecheck_data(t, got), {"verdict": verdict})
+        self.assertEqual(contract_verdict("23", got), None)
+        self.assertEqual(donecheck_data("23", got), {"verdict": None})
         self.assertIsNone(contract_verdict("99", got))      # no key = NOT CHECKED
-        if reader is not None:
-            self.assertIsNone(reader("99", got))
+        self.assertIsNone(donecheck_data("99", got))
 
     def test_out_that_is_a_symlink_or_fifo_is_refused(self):
         """Reader note: symlink and FIFO --out are REFUSED rc 2, dry and --write, and nothing behind them is touched"""
