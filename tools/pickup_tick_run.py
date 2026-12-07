@@ -17,7 +17,7 @@ Exit = pickup_path's exit (0 all passed, 1 a ticket failed or was skipped, 2 not
 --print-cron only PRINTS two lines (a comment with the one-time mkdir and the every-5-minutes crontab line); it installs and writes nothing, and the line never carries --apply (a live run is typed into the crontab by a person).
 Files: lock, log, queue and the stop file are lstat-checked and opened with O_NONBLOCK|O_NOFOLLOW plus S_ISREG on the fd (a link, FIFO or folder is refused: NOT CHECKED, exit 2, with a run line); a run log that cannot be written is "NOT CHECKED: run log <path> not written", exit 2; the cron line starts with "timeout -k 10 600".
 (8) with --plan FILE (a json {entries, shortfall} pickup plan, made by another row): after the run line, ONE digest_send.send_digest call with that plan and --digest-deadline; dry unless --apply (0 sends, the messages are printed); with --apply a sender and con are handed in by the caller or by --sender MODULE:FUNC and --outbox FILE (read only with --apply and --plan; the module is imported only then; none: NOT CHECKED; the repo ships no sender). A plan that cannot be read, or a call that fails: "NOT CHECKED: digest not sent (<reason>)", nothing sent; the exit and the log line are the pickup run's. No --plan: no digest, no new line.
-(9) row 2123, the builder signal (needs the --claims input; without it nothing is done or printed): after the run line, ONE order to the claim owner of each row that the run moved to Build (a row with action pick and a `moved` that has applied true and to 2, written and read back; a noop or a failed move sends nothing). The owner is the one lead in the --claims file; no owner, or more than one, sends nothing and prints "NOT SENT: row N has no claim owner ...". The text is the one Jarvis approved on clark-plan #2123 (tools/builder_order.py order_text): "Jarvis (pickup): row <N> '<title>' is yours at stage 2 Build. Branch <branch> in <repo> exists at <sha8>. Ticket: <ticket link>. Build now: commit on the branch, open the PR 'Row <N>: ...' citing the row and Built by: <owner>, run ci_scan first, then tell Jarvis the PR number." Dry (no --apply): nothing is sent and one line "WOULD SEND to <owner>: <text>" is printed per row with action pick. With --apply the sender is handed in by the caller, else builder_order:tower_sender (or --order-sender MODULE:FUNC). A failed send is one "NOT CHECKED: builder order not sent for row N (<reason>)" line, nothing else changes (exit, run line and the next row are not touched). --titles FILE is an optional json {ticket: title} (not passed to pickup_path); a row without a title there reads "(no title in the inputs)".
+(9) row 2123, the builder signal (needs the --claims input; without it nothing is done or printed): after the run line, ONE order to the claim owner of each row that the run moved to Build (a row with action pick and a `moved` that has applied true and to 2, written and read back; a noop or a failed move sends nothing). The owner is the one lead in the --claims file; no owner, or more than one, sends nothing and prints "NOT SENT: row N has no claim owner ...". The text is the one Jarvis approved on clark-plan #2123 (tools/builder_order.py order_text): "Jarvis (pickup): row <N> '<title>' is yours at stage 2 Build. Branch <branch> in <repo> exists at <sha8>. Ticket: <ticket link>. Build now: commit on the branch, open the PR 'Row <N>: ...' citing the row and Built by: <owner>, run ci_scan first, then tell Jarvis the PR number." Dry (no --apply): nothing is sent and one line "WOULD SEND to <owner>: <text>" is printed per row with action pick. With --apply the sender is handed in by the caller, else builder_order:tower_sender (or --order-sender MODULE:FUNC). A failed send is one "NOT CHECKED: builder order not sent for row N (<reason>)" line, nothing else changes (exit, run line and the next row are not touched). Row 2165: the order is kept in DIR/pickup-tick-pending-orders.json and re-sent at the next live tick until it is sent or the row leaves stage 2; a sender return of False or "ERROR..." is a failed send (None is a send); SystemExit and KeyboardInterrupt propagate. --titles FILE is an optional json {ticket: title} (not passed to pickup_path); a row without a title there reads "(no title in the inputs)".
 LIMIT: not run against the live KV (NOT CHECKED here); the tower python, crontab and timezone are NOT CHECKED; the tower send call of the builder order (tools/builder_order.py) is NOT CHECKED against the live tower."""
 import argparse
 import datetime
@@ -207,15 +207,26 @@ def main(argv=None, run=None, now=None, out=print, digest=None, sender=None, con
 
 
 def log_line(a, entry):
-    """-> True when the line was appended to the log (a plain file, no link followed)."""
+    """-> True when the whole line was appended to the log (a plain file, no link followed). Row 2165: a NaN or infinity is refused (strict json); a log whose last byte is not a newline (a fragment) is refused, never appended to; a short or failed write is cut back to the size before it, so no partial line is left."""
     try:
-        fd = open_regular(os.path.join(a.state_dir, "pickup-tick-runs.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT)
-    except OSError:
+        data = (json.dumps(entry, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+        fd = open_regular(os.path.join(a.state_dir, "pickup-tick-runs.jsonl"), os.O_RDWR | os.O_APPEND | os.O_CREAT)
+    except (OSError, ValueError, TypeError, RecursionError):
         return False
+    size = 0
     try:
-        data = (json.dumps(entry, sort_keys=True) + "\n").encode("utf-8")
-        return os.write(fd, data) == len(data)
+        size = os.fstat(fd).st_size
+        if size and os.pread(fd, 1, size - 1) != b"\n":
+            return False
+        if os.write(fd, data) == len(data):
+            return True
+        os.ftruncate(fd, size)      # a short write: remove what was written
+        return False
     except OSError:
+        try:
+            os.ftruncate(fd, size)
+        except OSError:
+            pass
         return False
     finally:
         os.close(fd)
@@ -356,8 +367,58 @@ def read_map(path):
     return v
 
 
+PENDING = "pickup-tick-pending-orders.json"      # row 2165: in the state dir, {ticket: {owner, msg, key}} of the orders that were not sent
+
+
+def sent_ok(ret):
+    """a sender signals failure by raising, by returning False (or another falsy value except None) or by returning text that starts with ERROR; None (tower_sender returns nothing) is a send."""
+    if ret is None:
+        return True
+    return bool(ret) and not (isinstance(ret, str) and ret.lstrip().upper().startswith("ERROR"))
+
+
+def read_pending(a):
+    """-> {ticket: {owner, msg, key}} from the pending-orders file; {} when there is none; raises ValueError when it cannot be read."""
+    try:
+        data, _ = read_tail(os.path.join(a.state_dir, PENDING), QUEUE_READ_MAX + 1)
+    except FileNotFoundError:
+        return {}
+    except OSError as e:
+        raise ValueError("pending orders not readable: %s" % type(e).__name__)
+    try:
+        v = json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise ValueError("pending orders not readable: not json")
+    if not isinstance(v, dict):
+        raise ValueError("pending orders not readable: not an object")
+    return {k: e for k, e in v.items() if isinstance(e, dict) and all(isinstance(e.get(f), str) for f in ("owner", "msg", "key"))}
+
+
+def write_pending(a, pend):
+    """write the pending-orders file whole (a temp file, then rename); an empty map removes the file. -> True when written."""
+    path = os.path.join(a.state_dir, PENDING)
+    try:
+        if not pend:
+            if os.path.lexists(path):
+                os.unlink(path)
+            return True
+        tmp = path + ".tmp"
+        fd = open_regular(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+        try:
+            data = json.dumps(pend, sort_keys=True).encode("utf-8")
+            if os.write(fd, data) != len(data):
+                return False
+        finally:
+            os.close(fd)
+        os.replace(tmp, path)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def signal_builders(a, text, out, notify):
-    """Row 2123: one order to the claim owner of each row this run moved to Build (dry: print what would be sent). Never raises, never changes the run's exit."""
+    """Row 2123: one order to the claim owner of each row this run moved to Build (dry: print what would be sent). Never changes the run's exit; an exception of the sender is NOT CHECKED, but SystemExit and KeyboardInterrupt propagate (row 2165: an interrupt must stop the run).
+    Row 2165: a live order is first written to DIR/pickup-tick-pending-orders.json and removed only when sent, so a failed or interrupted order is re-sent at the next live tick; it is dropped when a later run moves that row on from stage 2. A dry tick never reads or writes the file."""
     if not a.claims:      # no claims input: the owner cannot be known, the step is not configured and prints nothing
         return
     try:
@@ -370,12 +431,18 @@ def signal_builders(a, text, out, notify):
         rows, head = pickup_rows(text)
         live = a.apply
         todo = [r for r in rows if r.get("action") == "pick" and (not live or (isinstance(r.get("moved"), dict) and r["moved"].get("applied") is True and str(r["moved"].get("to")) == "2"))]
-        if not todo:
+        pend = read_pending(a) if live else {}
+        if not todo and not pend:
             return
-        claims, repos, heads, titles = read_map(a.claims), read_map(a.repos), read_map(a.heads), read_map(a.titles)
+        claims, repos, heads, titles = (read_map(a.claims), read_map(a.repos), read_map(a.heads), read_map(a.titles)) if todo else ({}, {}, {}, {})
     except Exception as e:      # noqa: BLE001  (an input that cannot be read is NOT CHECKED, the tick goes on)
         out("NOT CHECKED: builder order not sent (%s)" % (e if isinstance(e, ValueError) else type(e).__name__))
         return
+    for r in rows:      # the row left stage 2: its pending order is dropped
+        mv = r.get("moved")
+        if live and isinstance(mv, dict) and mv.get("applied") is True and str(mv.get("from")) == "2" and str(mv.get("to")) != "2":
+            pend.pop(str(r.get("ticket")), None)
+    queue = []      # the tickets of this run's new orders, first written to pending
     for r in todo:
         t = str(r.get("ticket"))
         own = claims.get(t)
@@ -389,13 +456,29 @@ def signal_builders(a, text, out, notify):
         if not live:
             out("WOULD SEND to %s: %s" % (owner, msg))
             continue
-        try:
-            if notify is None:
-                notify = load_sender(a.order_sender or DEFAULT_ORDER_SENDER)
-            notify(owner, msg, "builder-order:%s:%s" % (t, r.get("branch") or "row-%s" % t))
-            out("SENT builder order for row %s to %s" % (t, owner))
-        except Exception as e:      # noqa: BLE001  (a failed send is NOT CHECKED, never silent, never stops the tick)
-            out("NOT CHECKED: builder order not sent for row %s (%s)" % (t, e if isinstance(e, ValueError) else type(e).__name__))
+        pend[t] = {"owner": owner, "msg": msg, "key": "builder-order:%s:%s" % (t, r.get("branch") or "row-%s" % t)}
+        queue.append(t)
+    if not live:
+        return
+    order = queue + [t for t in sorted(pend) if t not in queue]      # this run's orders, then the older pending ones
+    try:
+        if not write_pending(a, pend):
+            out("NOT CHECKED: pending builder orders not written to %s" % os.path.join(a.state_dir, PENDING))
+        for t in order:
+            e = pend.get(t)
+            if e is None:
+                continue
+            try:
+                if notify is None:
+                    notify = load_sender(a.order_sender or DEFAULT_ORDER_SENDER)
+                if not sent_ok(notify(e["owner"], e["msg"], e["key"])):
+                    raise RuntimeError("sender returned a failure")
+                out("SENT builder order for row %s to %s" % (t, e["owner"]))
+                del pend[t]
+            except Exception as ex:      # noqa: BLE001  (a failed send is NOT CHECKED, never silent, never stops the tick; the order stays pending)
+                out("NOT CHECKED: builder order not sent for row %s (%s)" % (t, ex if isinstance(ex, ValueError) else type(ex).__name__))
+    finally:      # a send removes its order from the file; an interrupt leaves what was not sent pending
+        write_pending(a, pend)
 
 
 def _run(a, run, now, out, hooks=(None, None, None, None)):

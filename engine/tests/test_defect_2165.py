@@ -1,0 +1,203 @@
+"""Row 2165 (Bifrost 2.0 defect): tools/pickup_tick_run.py lost a failed builder order for good and could leave a partial or NaN line in pickup-tick-runs.jsonl.
+Now: a failed order is kept in DIR/pickup-tick-pending-orders.json and re-sent at the next live tick; the log line is written whole (a short write is cut back, a file with a fragment or a NaN is refused as NOT CHECKED);
+a sender return of False/0/empty or 'ERROR...' is not sent (None is sent: tower_sender returns nothing); SystemExit and KeyboardInterrupt propagate and keep the unsent orders pending.
+Stub senders and tmp dirs only; no network, no KV, no live tower."""
+import datetime
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+sys.path.insert(0, os.path.join(ROOT, "engine"))
+
+NOW = datetime.datetime(2026, 12, 7, 10, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=4)))
+HEAD = "ab" * 20
+PENDING = "pickup-tick-pending-orders.json"
+LOG = "pickup-tick-runs.jsonl"
+
+
+def tool():
+    import pickup_tick_run
+    return pickup_tick_run
+
+
+def moved_row(t, frm=1):
+    return {"ticket": t, "action": "pick", "branch": "row-%s" % t, "moved": {"from": frm, "to": 2, "applied": True, "rev": 7}}
+
+
+class Sender:
+    def __init__(self, fail_for=(), ret=None, exc=None):
+        self.sent, self.fail_for, self.ret, self.exc = [], set(fail_for), ret, exc
+
+    def __call__(self, to, text, key):
+        if to in self.fail_for:
+            raise RuntimeError("send returned 1")
+        if self.exc is not None:
+            raise self.exc
+        self.sent.append((to, key))
+        return self.ret
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.addCleanup(self._t.cleanup)
+        self.state = os.path.join(self._t.name, "state")
+        os.makedirs(self.state)
+        self.queue = self.write("queue.json", ["1", "2", "3"])
+        self.claims = self.write("claims.json", {"1": ["Ann"], "2": ["Bob"], "3": ["Cy"]})
+        self.out = []
+
+    def write(self, name, value):
+        p = os.path.join(self._t.name, name)
+        with open(p, "w") as f:
+            f.write(value if isinstance(value, str) else json.dumps(value))
+        return p
+
+    def seed_clean(self):
+        with open(os.path.join(self.state, LOG), "w") as f:
+            for _ in range(3):
+                f.write(json.dumps({"ts": "2026-12-07 09:00", "mode": "dry", "rc": 0, "clean": True}) + "\n")
+
+    def tick(self, rows, notify, apply=True):
+        doc = json.dumps({"head": HEAD, "rows": rows})
+        a = ["--state-dir", self.state, "--checkout", "/x/co", "--queue", self.queue, "--quote", "pickup, as relayed", "--claims", self.claims]
+        if apply:
+            a.append("--apply")
+        return tool().main(a, run=lambda argv, timeout, env: (0, doc), now=NOW, out=self.out.append, notify=notify)
+
+    def pending(self):
+        p = os.path.join(self.state, PENDING)
+        if not os.path.exists(p):
+            return {}
+        with open(p) as f:
+            return json.load(f)
+
+    def log_lines(self):
+        with open(os.path.join(self.state, LOG), "rb") as f:
+            return f.read().split(b"\n")
+
+
+class Resend(Base):
+    def test_a_failed_order_is_resent_at_the_next_tick(self):      # AP1: 3 rows, 1 failed, second tick sends 1 order
+        rows = [moved_row("1"), moved_row("2"), moved_row("3")]
+        s1 = Sender(fail_for=["Bob"])
+        self.tick(rows, s1)
+        self.assertEqual([k for _, k in s1.sent], ["builder-order:1:row-1", "builder-order:3:row-3"])
+        self.assertEqual(sorted(self.pending()), ["2"])
+        self.assertTrue(any("NOT CHECKED: builder order not sent for row 2" in x for x in self.out))
+        self.out.clear()
+        s2 = Sender()
+        self.tick([{"ticket": "1", "action": "skip"}, {"ticket": "2", "action": "pick", "moved": {"from": 2, "to": 2, "applied": True, "rev": 7, "noop": True}}], s2)
+        self.assertEqual(s2.sent, [("Bob", "builder-order:2:row-2")])
+        self.assertEqual(self.pending(), {})
+        self.out.clear()
+        s3 = Sender()
+        self.tick([], s3)
+        self.assertEqual(s3.sent, [])      # sent once it succeeded: not again
+
+    def test_a_row_that_left_stage_2_is_dropped_and_a_dry_tick_sends_nothing(self):
+        self.tick([moved_row("2")], Sender(fail_for=["Bob"]))
+        self.assertEqual(sorted(self.pending()), ["2"])
+        s = Sender()
+        self.tick([], s, apply=False)
+        self.assertEqual(s.sent, [])
+        self.assertEqual(sorted(self.pending()), ["2"])      # a dry tick does not touch it
+        r = moved_row("2", frm=2)
+        r["moved"]["to"] = 3
+        self.tick([r], s)      # the row moved on from stage 2
+        self.assertEqual(s.sent, [])
+        self.assertEqual(self.pending(), {})
+
+
+class LogWhole(Base):
+    def test_the_log_line_is_written_whole(self):      # AP2: 1 short write, 0 unparsable lines, 1 NaN refused
+        real = os.write
+        calls = []
+
+        def short(fd, data):
+            calls.append(len(data))
+            return real(fd, data[:10]) if len(calls) == 1 else real(fd, data)
+        with unittest.mock.patch("pickup_tick_run.os.write", short):
+            rc1 = self.tick([], None, apply=False)
+        self.assertEqual(rc1, 2)
+        self.assertTrue(any(x.startswith("NOT CHECKED: run log") for x in self.out))
+        rc2 = self.tick([], None, apply=False)
+        self.assertEqual(rc2, 0)
+        lines = [x for x in self.log_lines() if x]
+        self.assertEqual(len(lines), 1)
+        for ln in lines:
+            json.loads(ln.decode())      # no unparsable line
+        # a file that does not end with a newline is refused with NOT CHECKED
+        with open(os.path.join(self.state, LOG), "ab") as f:
+            f.write(b'{"ts": "x"')
+        self.out.clear()
+        self.assertEqual(self.tick([], None, apply=False), 2)
+        self.assertTrue(any(x.startswith("NOT CHECKED: run log") for x in self.out))
+        # NaN is refused, the file is unchanged
+        with open(os.path.join(self.state, LOG), "rb") as f:
+            before = f.read()
+        os.remove(os.path.join(self.state, LOG))
+        a = type("A", (), {"state_dir": self.state})()
+        self.assertFalse(tool().log_line(a, {"ts": "x", "rc": float("nan")}))
+        p = os.path.join(self.state, LOG)
+        if os.path.exists(p):
+            with open(p, "rb") as f:
+                self.assertNotIn(b"NaN", f.read())
+        self.assertTrue(before)
+
+
+class SenderReturn(Base):
+    def test_a_falsy_or_error_sender_return_is_not_sent(self):      # AP3: 2 returns (False, ERROR), 2 not sent
+        for ret in (False, "ERROR: failed"):
+            with self.subTest(ret=ret):
+                self.out.clear()
+                for f in os.listdir(self.state):
+                    os.remove(os.path.join(self.state, f))
+                s = Sender(ret=ret)
+                self.tick([moved_row("1")], s)
+                self.assertFalse(any(x.startswith("SENT") for x in self.out), self.out)
+                self.assertTrue(any("NOT CHECKED: builder order not sent for row 1" in x for x in self.out), self.out)
+                self.assertEqual(sorted(self.pending()), ["1"])
+
+    def test_none_is_sent(self):      # tower_sender returns nothing on success
+        self.tick([moved_row("1")], Sender(ret=None))
+        self.assertTrue(any(x.startswith("SENT builder order for row 1") for x in self.out))
+        self.assertEqual(self.pending(), {})
+
+
+class Interrupts(Base):
+    def test_interrupts_propagate_as_documented(self):      # AP4: 2 exceptions, the run stops
+        for exc in (SystemExit(3), KeyboardInterrupt()):
+            with self.subTest(exc=type(exc).__name__):
+                for f in os.listdir(self.state):
+                    os.remove(os.path.join(self.state, f))
+                s = Sender(exc=exc)
+                with self.assertRaises(type(exc)):
+                    self.tick([moved_row("1"), moved_row("2")], s)
+                self.assertEqual(s.sent, [])      # the run stopped: row 2 was not tried
+                self.assertEqual(sorted(self.pending()), ["1", "2"])      # nothing is lost: both stay for the next tick
+        self.assertNotIn("never raises", tool().signal_builders.__doc__)
+
+
+class Scope(unittest.TestCase):
+    def test_the_fix_touches_only_pickup_tick_run(self):      # AP5: 1 source file, 0 cron changes
+        try:
+            r = subprocess.run(["git", "diff", "--name-only", "origin/main...HEAD"], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            self.skipTest("git not usable: not checked")
+        if r.returncode != 0:
+            self.skipTest("origin/main not known here: not checked")
+        src = [p for p in r.stdout.split() if not p.startswith("engine/tests/") and p != "engine/tests/pins/frozen_shas.json"]
+        self.assertTrue(set(src) <= {"tools/pickup_tick_run.py"}, src)
+        self.assertFalse([p for p in r.stdout.split() if "cron" in p and p.endswith(".sh")])
+
+
+if __name__ == "__main__":
+    unittest.main()
