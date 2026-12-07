@@ -95,8 +95,8 @@ def sweep(rows, board, item_by_ticket, status_field, options, client, send):
         t = o["ticket"]
         g = merged[t].get("gh_state") if isinstance(merged[t].get("gh_state"), dict) else {}
         sha = g.get("merge_sha")
-        if not isinstance(sha, str) or len(sha) < 8:
-            if merged[t].get("pr") is None and g.get("pr") is None:      # a shipped record row: no PR, so no file change and no merge sha is expected; no order, not a NOT CHECKED line
+        if not isinstance(sha, str) or len(sha) < 8 or not sha.isascii() or not all(c in "0123456789abcdefABCDEF" for c in sha):      # a merge sha is 8+ hex characters; anything else is no usable sha
+            if merged[t].get("pr") is None and g.get("pr") is None and sha is None:      # a shipped record row: no PR, so no file change and no merge sha is expected (the sha is absent, None; a present sha of any other shape is odd and stays NOT CHECKED); no order, not a NOT CHECKED line
                 continue
             out["not_checked"].append("NOT CHECKED: ticket %s: no merge sha on the row (no order)" % t)
             continue
