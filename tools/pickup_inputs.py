@@ -286,7 +286,7 @@ def repo_of(d):
     title = d.get("title")
     title = title if isinstance(title, str) else ""
     labels = d.get("labels") if isinstance(d.get("labels"), list) else []
-    names = {(x.get("name") if isinstance(x, dict) else x) for x in labels}
+    names = {n for n in ((x.get("name") if isinstance(x, dict) else x) for x in labels) if isinstance(n, str)}
     bif = bool(BIFROST_TITLE.search(title)) or "Bifrost 2.0" in names
     if bif and told == CLARK_REPO:
         return None, "the title or label says bifrost-2.0 but the body says Repo: clark (the rules disagree)"

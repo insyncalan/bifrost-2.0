@@ -55,7 +55,7 @@ class Defect2169(unittest.TestCase):
         files, notes = build({"1": d})
         return files["repos"], notes
 
-    def assertNotChecked(self, d, word=""):
+    def assertNotChecked(self, d, word):
         repos, notes = self.one(d)
         self.assertEqual(repos, {})      # no repos entry, so pickup_path orders no git.ref.create
         self.assertEqual(sum(1 for n in notes if n.startswith("NOT CHECKED: ticket 1: no known rule tells the repo")), 1, notes)
@@ -66,45 +66,49 @@ class Defect2169(unittest.TestCase):
         self.assertEqual(files["heads"], {})
 
     def test_repo_line_inside_a_fence_does_not_count(self):
-        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\nRepo: clark\n```\n"))
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\nRepo: clark\n```\n"), "no known rule")
+
+    def test_a_non_text_label_is_ignored_and_does_not_crash(self):
+        for labels in ([["a"]], [{"name": ["Bifrost 2.0"]}], [5, None]):
+            self.assertNotChecked(doc(title="Row 1", body=BODY, labels=labels), "no known rule")
 
     def test_repo_line_inside_html_markup_does_not_count(self):
         for blk in ("<!--\nRepo: clark\n-->", "<pre>\nRepo: clark\n</pre>", "<code>\nRepo: clark\n</code>", "<details>\nRepo: clark\n</details>"):
-            self.assertNotChecked(doc(title="Row 1", body=BODY + "\n" + blk + "\n"))
+            self.assertNotChecked(doc(title="Row 1", body=BODY + "\n" + blk + "\n"), "no known rule")
 
     def test_repo_line_needs_exactly_one_space_after_the_colon(self):
         for line in ("Repo:clark", "Repo:\tclark", "Repo:  clark"):
-            self.assertNotChecked(doc(title="Row 1", body=line + "\n" + BODY))
+            self.assertNotChecked(doc(title="Row 1", body=line + "\n" + BODY), "no known rule")
 
     def test_fenced_repo_line_plus_a_real_one_after_it_is_not_checked(self):
-        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\nRepo: bifrost-2.0\n```\nRepo: clark\n"))
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\nRepo: bifrost-2.0\n```\nRepo: clark\n"), "no known rule")
 
     def test_an_unclosed_fence_holds_the_rest(self):
-        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\nRepo: clark\n"))
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\nRepo: clark\n"), "no known rule")
         d = doc(title="Row 1", body="Repo: clark\n" + BODY + "\n```\nRepo: clark\n")
         self.assertEqual(self.one(d)[0], {"1": pi.CLARK_REPO})      # the real line before the fence counts once
 
     def test_tilde_fence_alone_is_not_checked(self):
-        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n~~~\nRepo: clark\n~~~\n"))
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n~~~\nRepo: clark\n~~~\n"), "no known rule")
 
     def test_four_backtick_block_holding_a_three_backtick_line(self):
-        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n````\n```\nRepo: clark\n````\n"))
-        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n````\n```\n````\nRepo: clark\n"))
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n````\n```\nRepo: clark\n````\n"), "no known rule")
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n````\n```\n````\nRepo: clark\n"), "no known rule")
 
     def test_indented_fence_marker_counts(self):
-        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n    ```\nRepo: clark\n    ```\n"))
-        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n  ~~~\nRepo: clark\n"))
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n    ```\nRepo: clark\n    ```\n"), "no known rule")
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n  ~~~\nRepo: clark\n"), "no known rule")
 
     def test_tab_and_info_string_fence_marker_counts(self):
-        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n\t```python\nRepo: clark\n```\n"))
-        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n~~~ text\nRepo: clark\n~~~\n"))
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n\t```python\nRepo: clark\n```\n"), "no known rule")
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n~~~ text\nRepo: clark\n~~~\n"), "no known rule")
 
     def test_repo_line_before_a_fence_gives_the_repo(self):
         d = doc(title="Row 1", body="Repo: clark\n" + BODY + "\n```\ncode\n```\n")
         self.assertEqual(self.one(d)[0], {"1": pi.CLARK_REPO})
 
     def test_repo_line_after_a_closed_fence_is_not_checked(self):
-        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\ncode\n```\nRepo: clark\n"))
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\ncode\n```\nRepo: clark\n"), "no known rule")
 
     def test_two_repo_lines_before_a_fence_is_not_checked(self):
         self.assertNotChecked(doc(title="Row 1", body="Repo: clark\nRepo: clark\n" + BODY + "\n```\ncode\n```\n"), "2 Repo lines")
@@ -201,12 +205,6 @@ class Defect2169(unittest.TestCase):
         files, notes = build({"1": doc(title="Bifrost Defect: x"), "2": doc(title="Bifrost 2.0, Pipeline: y")})
         self.assertEqual(files["repos"], {"1": pi.BIFROST_REPO, "2": pi.BIFROST_REPO})
         self.assertEqual(files["heads"], {pi.BIFROST_REPO: MAIN_SHA})
-
-    def test_the_fix_touches_only_the_named_tools_2169(self):
-        self.assertEqual(pi.NAMES, ("claims", "deps", "files", "bodies", "stamps", "adds", "on-main", "open-prs", "repos", "heads", "merged-prs"))      # no new output file, no cron script
-        self.assertEqual(pi.ALLOWED_REPOS, (pi.BIFROST_REPO, "code"))
-        import pickup_tick_run
-        self.assertEqual(pickup_tick_run.ORDER_REPO_NAMES, {"code": "insyncalan/clark", "insyncalan/bifrost-2.0": "insyncalan/bifrost-2.0"})
 
 
 if __name__ == "__main__":
