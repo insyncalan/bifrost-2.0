@@ -202,6 +202,49 @@ class Run2206(unittest.TestCase):
                 continue      # the stream keeps one per key: the second copy is read once, the trail is the good one
             self.assertFalse(any(x.startswith("AP") and " PASS" in x for x in out) and rc == 0, (name, out))
 
+    def test_a_fail_result_on_an_event_reaches_the_judge(self):
+        # the real result field of the stream event is carried: fail with no notifier row is rc 1; fail with a sent NOTIFY to a lead is not a fail
+        bad = trail()
+        ev = json.loads(bad[3][1])
+        ev["result"] = "fail"
+        bad[3] = (bad[3][0], json.dumps(ev).encode())
+        rc, out = self.run_it(lines=bad)
+        self.assertEqual(rc, 1, out)
+        self.assertTrue(any(x.startswith("NOTIFY FAIL") for x in out), out)
+        calls = []
+        m = tool()
+        real = m.v3_acceptance.check
+        m.v3_acceptance.check = lambda *a, **k: calls.append(a) or real(*a, **k)
+        try:
+            self.run_it(lines=bad)
+        finally:
+            m.v3_acceptance.check = real
+        self.assertEqual([e["result"] for e in calls[0][1]], [None, None, None, "fail", None, None, None])
+
+    def test_an_unknown_result_is_not_checked_never_a_pass(self):
+        for val in ("FAIL", "weird", 5, ["fail"], True, "not checked"):
+            bad = trail()
+            ev = json.loads(bad[2][1])
+            ev["result"] = val
+            bad[2] = (bad[2][0], json.dumps(ev).encode())
+            rc, out = self.run_it(lines=bad)
+            self.assertEqual(rc, 2, (val, out))
+            self.assertTrue(any("NOT CHECKED" in x for x in out), (val, out))
+
+    def test_an_old_or_future_items_file_is_not_checked_rc_2(self):
+        import time
+        self.run_it()
+        p = self.paths["items"]
+        now = time.time()
+        for name, age in (("7 hours old", 7 * 3600), ("a day old", 86400), ("future", -3600)):
+            os.utime(p, (now - age, now - age))
+            rc, out = self.run_it(files={"items": p})
+            self.assertEqual(rc, 2, (name, out))
+            self.assertTrue(any("NOT CHECKED" in x and "items" in x for x in out), (name, out))
+        os.utime(p, (now - 3600, now - 3600))
+        rc, out = self.run_it(files={"items": p})
+        self.assertEqual(rc, 0, out)
+
     def test_the_change_touches_only_the_new_tool_and_its_tests(self):
         # AP6 is a static check (no git state, which would go red on later PRs): the tool imports only read-side modules, opens no file for writing, and never names the judge's rules or the guard file for editing.
         src = open(TOOL).read()
@@ -212,7 +255,7 @@ class Run2206(unittest.TestCase):
                 mods |= {a.name for a in n.names}
             elif isinstance(n, ast.ImportFrom):
                 mods |= {(n.module or "") + "." + a.name for a in n.names}
-        allowed = {"argparse", "json", "os", "re", "stat", "sys", "shadow_daily", "bifrost.board_queue", "bifrost.kv_ledger", "bifrost.stage_events", "bifrost.stage_events_store", "bifrost.v3_acceptance"}
+        allowed = {"argparse", "json", "os", "re", "stat", "sys", "time", "shadow_daily", "bifrost.board_queue", "bifrost.kv_ledger", "bifrost.stage_events", "bifrost.stage_events_store", "bifrost.v3_acceptance"}
         self.assertEqual(mods - allowed, set())
         for bad in ("O_WRONLY", "O_RDWR", "O_CREAT", "os.replace", "os.rename", "os.remove", "os.unlink", "mkstemp", "'w'", '"w"', "'a'", '"a"'):
             self.assertNotIn(bad, src)

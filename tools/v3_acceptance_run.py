@@ -13,6 +13,8 @@ Sources (nothing is written, no ledger move, no tick, no GitHub call, no Dum-E c
 Every file must be a regular file (lstat, O_NONBLOCK|O_NOFOLLOW, fstat: a FIFO cannot hang the run), at most 8 MiB, valid UTF-8 json without NaN, nested at most 100 deep. Wrong types, an unreadable input, a ticket with no KV row or no card are NOT CHECKED, never a pass. The ticket is ASCII digits.
 Output: a first line naming the ticket, one line per AP (AP1 the six moves, AP2 no person message or hand move, AP3 board Status Released and Release set; "closed" is not judged), one NOTIFY line (failures told to a lead), one verdict line.
 Exit 0 = every AP passes, 1 = an AP fails, 2 = anything NOT CHECKED or a bad argument.
+Result: the stage event's own "result" field goes to the judge as it is. Absent or null = no result recorded (ledger.py allows it; the stream's stage events do not store one today, so the NOTIFY check sees a failure only when an event carries "fail"). Anything else than "pass" or "fail" (also "not checked") is NOT CHECKED, rc 2.
+Age: --items must be at most 6 hours old by its mtime; older, or an mtime in the future, is NOT CHECKED. The board orders, notifier and messages files have no age check (a quiet day gives an old export legitimately; NOT checked here).
 LIMIT: the stored files for the board orders, the notifier events and the messages are NOT wired here: the caller gives them. The BOARD_SET key carries the ledger seq; this tool uses the KV revision (source_rev) as seq: that they are the same number is NOT CHECKED.
 LIMIT: not run against the live KV or the live stream. A pass here is evidence, not the done-check of row 2027."""
 import argparse
@@ -21,6 +23,7 @@ import os
 import re
 import stat
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
@@ -32,6 +35,8 @@ MAX_INPUT = 8 * 1024 * 1024
 MAX_DEPTH = 100
 RENUMBER_ACTOR = "stage-renumber"
 NC = "NOT CHECKED"
+MAX_AGE = 6 * 3600      # --items: a board file older than this is not fresh (no neighbouring tool has an age limit: the default is 6 hours)
+RESULTS = ("pass", "fail")      # a stage event result the judge can read; absent or null = no result recorded
 
 
 class NotChecked(Exception):
@@ -74,13 +79,14 @@ def too_deep(v):
     return False
 
 
-def load(label, path):
-    """-> the json of a regular file. Raises NotChecked(line)."""
+def load(label, path, max_age=None, now=None):
+    """-> the json of a regular file. With max_age (seconds), a file whose mtime is older than that, or in the future, raises NotChecked. Raises NotChecked(line)."""
     if not path:
         raise NotChecked("%s: %s: no file given" % (NC, label))
     try:
         fd = open_regular(path)
         try:
+            mtime = os.fstat(fd).st_mtime
             data = b""
             while len(data) <= MAX_INPUT:
                 chunk = os.read(fd, 1 << 20)
@@ -89,6 +95,12 @@ def load(label, path):
                 data += chunk
         finally:
             os.close(fd)
+        if max_age is not None:
+            age = (time.time() if now is None else now) - mtime
+            if age < 0:
+                raise NotChecked("%s: %s: the file time is in the future" % (NC, label))
+            if age > max_age:
+                raise NotChecked("%s: %s: the file is %d hours old, over the %d hour limit" % (NC, label, age // 3600, max_age // 3600))
     except OSError:
         raise NotChecked("%s: %s: the file could not be read" % (NC, label)) from None
     if len(data) > MAX_INPUT:
@@ -126,7 +138,10 @@ def ledger_events(ticket, events, row):
             continue
         n = 1 if first is not None and i < first else row_n
         st = engine_stage(e.get("to"), n)
-        out.append({"ticket": ticket, "seq": e.get("source_rev"), "kind": "stage", "stage": e.get("to") if st is None else st, "source": e.get("actor"), "role": e.get("role"), "result": None})
+        res = e.get("result")
+        if res is not None and not (isinstance(res, str) and res in RESULTS):
+            raise NotChecked("%s: an event has a result the judge cannot read" % NC)
+        out.append({"ticket": ticket, "seq": e.get("source_rev"), "kind": "stage", "stage": e.get("to") if st is None else st, "source": e.get("actor"), "role": e.get("role"), "result": res})
     return out
 
 
@@ -163,7 +178,7 @@ def aps(res, card):
     return out
 
 
-def main(argv=None, out=print, opener=None, reader=None):
+def main(argv=None, out=print, opener=None, reader=None, now=None):
     raw, out = out, (lambda x: raw(safe_line(x)))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("ticket")
@@ -177,13 +192,13 @@ def main(argv=None, out=print, opener=None, reader=None):
         out("REFUSED: the ticket must be ASCII digits")
         return 2
     try:
-        return _run(a, out, opener or kv_ledger.cli_open, reader)
+        return _run(a, out, opener or kv_ledger.cli_open, reader, now)
     except Exception as e:      # noqa: BLE001  never a traceback
         out("%s: v3_acceptance_run could not finish (%s)" % (NC, type(e).__name__))
         return 2
 
 
-def _run(a, out, opener, reader):
+def _run(a, out, opener, reader, now=None):
     t = a.ticket
     try:
         kv = opener("v3-acceptance-run")
@@ -215,7 +230,7 @@ def _run(a, out, opener, reader):
         return 2
     try:
         evs = ledger_events(t, events, rows[t])
-        card = card_of(load("board items", a.items), t)
+        card = card_of(load("board items", a.items, MAX_AGE, now), t)
         inputs = [load(label, p) for label, p in (("board orders", a.board_orders), ("notifier events", a.notifier), ("messages", a.messages))]
     except NotChecked as e:
         out(str(e))
