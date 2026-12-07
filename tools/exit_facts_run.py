@@ -15,6 +15,7 @@ import fcntl
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 
@@ -22,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = "insyncalan/bifrost-2.0"
 COLLECT_TIMEOUT, FACTS_TIMEOUT = 600, 300
 GH_FILE = re.compile(r"([^/]+)-[0-9a-f]{8}\.json\Z")      # the name tools/gh_facts_collect.py gives a facts file (same as exit_facts.GH_FILE)
+TICKET = re.compile(r"[0-9]+\Z")      # a ticket is all ASCII digits; anything else is never passed to dume_store
 
 
 def store_reader(wo):
@@ -31,7 +33,9 @@ def store_reader(wo):
         return None
 
     def read_body(t):
-        r = subprocess.run([sys.executable, store, "get", str(t)], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        r = subprocess.run([sys.executable, store, "get", "--", str(t)], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise ValueError("dume_store exit %s" % r.returncode)
         d = json.loads(r.stdout)
         if not isinstance(d, dict) or not isinstance(d.get("body"), str):
             raise ValueError("no body in the stored document")
@@ -64,7 +68,16 @@ def main(argv=None, run=None, out=print, home=None, read_body=None):
     if os.path.lexists(os.path.join(a.state_dir, "exit-facts.stop")):
         out("exit facts run: stopped (exit-facts.stop), nothing done")
         return 0
-    lock = open(os.path.join(a.state_dir, "exit-facts-run.lock"), "a")
+    for flag, v in (("--bodies", a.bodies), ("--mirror", a.mirror)):
+        if v is not None and v == "":
+            out("REFUSED: %s is empty" % flag)
+            return 2
+    try:      # never through a link, never a folder: O_NOFOLLOW, and a folder fails O_WRONLY
+        fd = os.open(os.path.join(a.state_dir, "exit-facts-run.lock"), os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o644)
+    except OSError as e:
+        out("NOT CHECKED: exit facts run: the lock file cannot be opened (%s), nothing done" % type(e).__name__)
+        return 2
+    lock = os.fdopen(fd, "a")
     try:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -104,23 +117,52 @@ def _bodies(a, gh_dir, read_body, out):
     bodies = {}
     for t in sorted(tickets):
         try:
+            if not TICKET.match(t):
+                raise ValueError("not a ticket number")
             b = read_body(t)
             if not isinstance(b, str):
                 raise ValueError("not text")
+            if not b.strip():
+                raise ValueError("blank body")
             bodies[t] = b
         except Exception as e:      # noqa: BLE001
             out("NOT CHECKED: %s: ticket body not read (%s)" % (t, type(e).__name__))
     if a.apply:
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(bodies, f)
-        os.replace(tmp, path)
+        tmp = path + ".tmp"      # fixed name; anything already there (file, link, folder) is NOT CHECKED and left alone; our own temp is removed when the write fails
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        except OSError as e:
+            out("NOT CHECKED: exit-bodies.json not written: the temp file cannot be created (%s)" % type(e).__name__)
+            return None
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(bodies, f)
+            os.replace(tmp, path)
+        except OSError as e:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            out("NOT CHECKED: exit-bodies.json not written (%s)" % type(e).__name__)
+            return None
     return path
 
 
 def _run(a, run, out, home, read_body=None):
     wo = a.wo_dir or os.path.join(home, "wo")
-    if not a.bodies and read_body is None:
+    if a.bodies is None:
+        bp = os.path.join(a.state_dir, "exit-bodies.json")
+        try:
+            st = os.lstat(bp)
+        except FileNotFoundError:
+            st = None
+        except OSError as e:
+            out("NOT CHECKED: exit-bodies.json cannot be examined (%s), nothing run" % type(e).__name__)
+            return 2
+        if st is not None and not stat.S_ISREG(st.st_mode):
+            out("NOT CHECKED: %s is not a regular file (a link or a folder), nothing run" % bp)
+            return 2
+    if a.bodies is None and read_body is None:
         read_body = store_reader(wo)
         if read_body is None:
             out("NOT CHECKED: no ticket reader (no %s), nothing run" % os.path.join(wo, "dume_store.py"))
@@ -138,7 +180,10 @@ def _run(a, run, out, home, read_body=None):
         return 2
     if c == 1:
         out("NOT CHECKED: exit facts run: collector exit 1 (some open PR not checked); exit_facts runs on the files already in %s, which may be stale" % gh_dir)
-    bodies = a.bodies or _bodies(a, gh_dir, read_body, out)
+    bodies = a.bodies if a.bodies is not None else _bodies(a, gh_dir, read_body, out)
+    if bodies is None:
+        out("NOT CHECKED: exit facts run: no bodies file, exit_facts not run, the old file stays")
+        return 2
     cmd = [sys.executable, os.path.join(HERE, "exit_facts.py"), "--gh-facts", gh_dir, "--bodies", bodies, "--runlog", a.runlog, "--db", a.db,
            "--out", os.path.join(a.state_dir, "exit-facts.json")] + (["--mirror", a.mirror] if a.mirror else []) + w
     c, why = _call(run, cmd, FACTS_TIMEOUT, env, out)
