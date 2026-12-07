@@ -15,6 +15,7 @@ both must be regular files (a symlink or folder = NOT CHECKED, nothing written).
 Targets are sent in the exact form `=NAME:` (no tmux prefix match). Two leads on one session = REFUSED. A failed type or an Enter that finds the text not alone on the last input line is NOT CHECKED for that lead (text may be left typed: no clearing call is allowed); the others go on.
 After the escalation nothing more is typed until recovery. A busy or failed tick restarts the nudged count; a gap over 90 minutes restarts it; a bad stored value resets that lead only; --live without a writable --state turns escalation off (NOT CHECKED).
 LIMIT: a pane in copy mode, a count quoted in the scrollback and two overlapping runs are not detected (no other tmux call allowed; no lock): run it from one cron line under flock.
+A KV row of the builder with no `stage_numbering` 2 (or a bad stage) is named in the lead's run line and counts as NOT CHECKED (rc 2); a state entry with no integer `at` is stale (reset). Status footer lines below the prompt (a `⏵` mode line, shells/agents/tasks counters, agent rows after the mode line, box borders) do not make the prompt stale.
 Exit 0 = every lead checked, 2 = anything NOT CHECKED or a bad argument. LIMIT: not run against a real pane, the live KV or wo.py (NOT CHECKED)."""
 import argparse
 import json
@@ -41,6 +42,10 @@ KV_USER = "lead-nudge"
 WO = os.path.expanduser("~/wo/pipeline/wo.py")
 COUNT_RE = re.compile(r"(?<![\w-])([0-9]{1,4})/30 agents")
 PROMPT_RE = re.compile(r"^\s*[│|]?\s*(?:[>❯])\s*(.*?)\s*[│|]?\s*$")
+_KIND = r"\d+\s+(?:shells?|monitors?|agents?|tasks?)\b"
+MODE_RE = re.compile(r"^\s*[⏵⏸⏹]+\s*\S")                  # mode line: `⏵⏵ auto mode on · 2 shells · ↓ to manage`
+COUNTERS_RE = re.compile(r"^\s*%s(?:\s*[,·]\s*%s)*(?:\s*·\s*↓ to manage)?\s*$" % (_KIND, _KIND))      # `2 shells, 1 monitor`
+PANEL_ROW_RE = re.compile(r"^\s*[●◯○◉◌]\s")               # agent rows, only after a mode line
 BUSY_MARKS = ("esc to interrupt",)
 LOGIN_MARKS = ("/login", "Not logged in", "Invalid API key")
 TEXT = "Start parallel workflows now: one row per agent, at least 15 agents. Rows owed: %s."
@@ -97,7 +102,7 @@ def input_line(text):
 
 def stale_prompt(text):
     """PURE. True when a non-footer line follows the last prompt line (footer = the `N/30 agents` count line,
-    `? for shortcuts`, box borders). Output after a prompt means the prompt is old."""
+    `? for shortcuts`, box borders, a shells/agents/tasks counter line, a `⏵` mode line and the agent rows after it). Output after a prompt means the prompt is old."""
     lines = [l for l in text.splitlines() if l.strip()]
     last = None
     for i in range(len(lines) - 1, -1, -1):
@@ -106,11 +111,36 @@ def stale_prompt(text):
             break
     if last is None:
         return False
+    in_panel = False
     for l in lines[last + 1:]:
-        if COUNT_RE.search(l) or "? for shortcuts" in l or not re.search(r"[A-Za-z0-9]", l):
+        if COUNT_RE.search(l) or "? for shortcuts" in l or not re.search(r"[A-Za-z0-9]", l) or COUNTERS_RE.match(l):
+            continue
+        if MODE_RE.match(l):
+            in_panel = True         # the mode line opens the status panel: agent rows follow it
+            continue
+        if in_panel and PANEL_ROW_RE.match(l):
             continue
         return True
     return False
+
+
+def _owned(rows, builder):
+    for t, r in rows.items():
+        if isinstance(t, str) and t.isascii() and t.isdigit() and len(t) <= 7 and t == str(int(t)) and int(t) >= 1 and isinstance(r, dict):
+            own = r.get("owner")
+            if isinstance(own, str) and own.strip().lower() == builder:
+                yield t, r
+
+
+def rows_unjudged(rows, builder):
+    """PURE. Sorted ticket numbers owned by builder whose stage the KV cannot give (no stage_numbering 2, bad stage): NOT CHECKED, never skipped silently."""
+    got = []
+    for t, r in _owned(rows, builder):
+        try:
+            kv_ledger.engine_view(r)
+        except kv_ledger.NotChecked:
+            got.append(t)
+    return sorted(got, key=int)
 
 
 def rows_owed(rows, builder):
@@ -185,7 +215,7 @@ def clean_state(entry, now):
     n = n if type(n) is int and 0 <= n <= 1000 else 0
     esc = entry.get("escalated") is True
     at = entry.get("at")
-    if type(at) in (int, float) and not 0 <= now - at <= STALE_SECONDS:
+    if type(at) is not int or not 0 <= now - at <= STALE_SECONDS:      # no usable integer `at` = stale: reset
         return 0, False
     return n, esc
 
@@ -277,6 +307,9 @@ def _main(argv, reader, out, clock):
             lines.append("%s lead=%s agents=? owed=? nudged=no NOT CHECKED: %s" % (stamp, lead, str(e)[:120] if isinstance(e, ValueError) else "pane unreadable (%s)" % type(e).__name__))
             continue
         owed = rows_owed(rows, lead)
+        unj = rows_unjudged(rows, lead)
+        if unj:
+            nc += 1
         n0, esc0 = clean_state(state.get(lead), now)
         want = bool(owed) and (count < FLOOR or pane == "idle")
         why, nudged, entry = "", False, None
@@ -324,6 +357,8 @@ def _main(argv, reader, out, clock):
                 except (OSError, ValueError) as e:
                     nc += 1
                     out("NOT CHECKED: state not written (%s)" % type(e).__name__)
+        if unj:
+            why += "; NOT CHECKED: %d row(s) not judged (no stage_numbering 2 or bad stage): %s" % (len(unj), ",".join(unj[:MAX_ROWS]) + (" (+%d more)" % (len(unj) - MAX_ROWS) if len(unj) > MAX_ROWS else ""))
         lines.append("%s lead=%s agents=%d owed=%s nudged=%s %s" % (stamp, lead, count, ",".join(owed) or "-", "yes" if nudged else "no", why))
     for l in lines:
         out(l)

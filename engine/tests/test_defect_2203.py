@@ -236,7 +236,7 @@ class T2203(Base):
         self.assertFalse(self.log.exists() or self.state.exists())
         self.assertTrue(any("would type:" in l for l in out))
         # a second dry tick after a stored nudge count of 1 says it would send, and sends nothing
-        self.state.write_text(json.dumps({"cap": {"nudged": 1, "escalated": False}}))
+        self.state.write_text(json.dumps({"cap": {"nudged": 1, "escalated": False, "at": 1796612562}}))
         _, out = self.run_tick()
         self.assertTrue(any("would send jarvis" in l for l in out))
         self.assertEqual(self.calls("wo.log"), [])
@@ -407,7 +407,7 @@ class Fix2203(Base):
 
     def test_a_corrupt_state_value_resets_that_lead_only(self):
         for bad in ("abc", 1e999, -5, [], None, True):
-            self.state.write_text(json.dumps({"cap": {"nudged": bad, "escalated": "false"}, "stark": {"nudged": 1, "escalated": False}}).replace("Infinity", "1e999"))
+            self.state.write_text(json.dumps({"cap": {"nudged": bad, "escalated": "false"}, "stark": {"nudged": 1, "escalated": False, "at": 1796612562}}).replace("Infinity", "1e999"))
             for lead in ("cap", "stark"):
                 self.pane(lead, IDLE, 8)
             self.rows["2300"] = dict(ROW, owner="stark")
@@ -511,6 +511,61 @@ class Hawkeye2203(Base):
     def test_footer_lines_after_the_prompt_still_read_as_idle(self):
         self.assertEqual(t.judge_pane(IDLE % 8), (8, "idle"))
         self.assertEqual(t.judge_pane("x\n│ > \n  8/30 agents\n"), (8, "idle"))
+
+
+class Hawkeye2203Second(Base):
+    """Hawkeye CHANGES at cc32bb81, points 4, 5 and the real footer shape (synthetic lines only)."""
+
+    def state_of(self):
+        return json.loads(self.state.read_text())
+
+    FOOT = "x\n❯ \n  ⏵⏵ auto mode on · 2 shells · ↓ to manage\n\n  ● main\n  ◯ helper-one   Running checks   5m 40s · ↓ 10.0k tokens\n  ◯ helper-two   ▰▰▱▱  1/2 · 4m\n"
+
+    def test_a_state_entry_without_a_usable_integer_at_is_stale_and_reset(self):
+        for bad in ({}, {"at": None}, {"at": "1796612562"}, {"at": 1796612562.0}, {"at": True}, {"at": []}):
+            self.state.write_text(json.dumps({"cap": dict({"nudged": 1, "escalated": True}, **bad)}))
+            self.pane("cap", IDLE, 8)
+            (self.dir / "wo.log").unlink(missing_ok=True)
+            self.run_tick(live=True)
+            self.assertEqual(self.calls("wo.log"), [], bad)
+            self.assertEqual(self.state_of()["cap"], {"nudged": 1, "escalated": False, "at": 1796612562}, bad)
+        self.assertEqual(t.clean_state({"nudged": 1, "escalated": True}, 1796612562), (0, False))
+        self.assertEqual(t.clean_state({"nudged": 1, "escalated": True, "at": 1796612562}, 1796612562), (1, True))
+
+    def test_rows_without_stage_numbering_2_are_counted_named_and_rc_2(self):
+        rows = dict(self.rows, **{"2500": {"stage": 2, "owner": "cap"}, "2501": dict(ROW, stage_numbering=1), "2502": dict(ROW, stage=9)})
+        self.pane("cap", IDLE, 8)
+        rc, out = self.run_tick(rows=rows)
+        self.assertEqual(rc, 2)
+        line = [l for l in out if "lead=cap" in l][0]
+        self.assertIn("NOT CHECKED: 3 row(s) not judged", line)
+        for tk in ("2500", "2501", "2502"):
+            self.assertIn(tk, line)
+        self.assertIn("would type", line)            # the judged rows are still read
+        self.assertEqual(t.rows_unjudged(rows, "cap"), ["2500", "2501", "2502"])
+        self.assertEqual(t.rows_unjudged(rows, "stark"), [])
+        rc, out = self.run_tick()
+        self.assertEqual(out[0].count("not judged"), 0, out)
+        self.assertEqual(out[-1], "lead-nudge leads=4 not_checked=3")      # the 3 unreadable panes of the stub, no row-judging NOT CHECKED
+
+    def test_a_row_of_another_builder_without_numbering_does_not_taint_this_lead(self):
+        rows = dict(self.rows, **{"2600": {"stage": 2, "owner": "stark"}})
+        self.pane("cap", IDLE, 8)
+        _, out = self.run_tick(rows=rows)
+        self.assertFalse(any("lead=cap" in l and "not judged" in l for l in out), out)
+
+    def test_status_footer_below_the_prompt_is_not_stale(self):
+        self.assertEqual(t.judge_pane(self.FOOT + "  8/30 agents\n"), (8, "idle"))
+        for foot in ("  ⏵⏵ auto mode on · 2 shells · ↓ to manage\n", "  ⏸ plan mode on\n", "  2 shells, 1 monitor\n", "  3 agents\n", "──────────\n  ⏵⏵ auto mode on · 1 task\n  ● main\n"):
+            self.assertFalse(t.stale_prompt("x\n❯ \n" + foot), foot)
+        self.assertEqual(t.input_line(self.FOOT), "")
+
+    def test_real_output_lines_below_the_prompt_stay_stale(self):
+        for out_line in ("  Ran 3 tests and all passed\n", "  ● main\n", "  ◯ helper-one   Running checks\n", "  I have 2 shells open now\n", "  ⎿ tool result line\n"):
+            self.assertTrue(t.stale_prompt("x\n❯ \n" + out_line), out_line)
+        self.assertTrue(t.stale_prompt("x\n❯ \n  ⏵⏵ auto mode on · 2 shells\n  Ran 3 tests and all passed\n"))
+        with self.assertRaises(ValueError):
+            t.judge_pane("x\n❯ \n  ● main\n  8/30 agents\n")
 
 
 if __name__ == "__main__":
