@@ -42,13 +42,110 @@ INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", 
 TESTNAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)\s*$", re.I)
 
 
+NULL_FILE = "null"      # what _load gives for an open-prs file whose content is JSON null: a non-map, so shape() marks it unread
+
+
+MAX_DEPTH = 200      # row 2164: a JSON input nested deeper than this is NOT CHECKED, on any python (newer pythons parse a 100000-deep file without a RecursionError)
+
+
+def _too_deep(text, limit=MAX_DEPTH):
+    """PURE. True when the JSON text nests [ or { deeper than `limit` outside strings. One linear pass, no recursion."""
+    depth, in_str, esc = 0, False, False
+    for ch in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "[{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif ch in "]}":
+            depth -= 1
+    return False
+
+
 def _load(inputs, key):
     p = (inputs or {}).get(key)
     if not p:
         return None
     with open(p, encoding="utf-8") as fh:
-        got = json.load(fh)
-    return [] if got is None and key == "merged_prs" else got      # a given merged-prs file that holds null is given, not absent
+        try:
+            text = fh.read()
+            if _too_deep(text):
+                raise ValueError("nested deeper than %d" % MAX_DEPTH)
+            v = json.loads(text)
+        except (RecursionError, MemoryError, ValueError) as e:      # ValueError = JSONDecodeError, UnicodeDecodeError or the depth limit above: one NOT CHECKED line for every unreadable file
+            raise ValueError("not checked: input file %s (%s) is not valid JSON, too deeply nested (over %d) or too large (%s)" % (key, p, MAX_DEPTH, type(e).__name__))
+    if v is None and key == "merged_prs":
+        return []      # a given merged-prs file that holds null is given, not absent
+    return NULL_FILE if v is None and key == "open_prs" else v      # a PRESENT open-prs file that says null is unread (nothing moves under --apply), not "no file"
+
+
+def _strs(v):
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def _scalars(v):      # a claim entry: a list whose items are no list/dict; a non-text item (5, true) goes on to the owner gate, which says `owner is not a name` as on main
+    return isinstance(v, list) and not any(isinstance(x, (list, dict)) for x in v)
+
+
+def _deps_ok(v):
+    return isinstance(v, list) and all(isinstance(x, dict) and isinstance(x.get("ticket"), (str, int)) and not isinstance(x.get("ticket"), bool) for x in v)
+
+
+def _open_ok(v):
+    return isinstance(v, dict) and _strs(v.get("files")) and not isinstance(v.get("pr"), (list, dict, bool))
+
+
+UNREAD_HASH = "unread: the ready_hash entry is not text"
+
+
+# per-ticket inputs: key -> (the type test of one entry, the words for the NOT CHECKED line)
+SHAPES = {"claims": (_scalars, "a list of owner names"), "deps": (_deps_ok, "a list of {ticket, merged}"), "files": (_strs, "a list of paths"), "bodies": (lambda v: isinstance(v, str), "text"),
+          "ready_hash": (lambda v: isinstance(v, str), "text"), "stamps": (lambda v: isinstance(v, str), "text"), "adds": (_strs, "a list of paths"), "repos": (lambda v: isinstance(v, str), "text")}
+
+
+def shape(data):
+    """Row 2164. PURE. -> (clean data, lines, open_unread). A whole input of the wrong type (queue, on_main, a map that is not a map) is None (unread); a wrong-type ENTRY of a per-ticket input is dropped, so the fact it feeds is
+    unread (None, 'not checked' in the entry check) for that ticket only. lines = one `NOT CHECKED: input X, ticket T: ...` per dropped entry or file. open_unread: the open-prs fact is present but not wholly readable (--apply moves nothing then)."""
+    clean, lines, open_unread = dict(data), [], False
+    for k, (ok, what) in SHAPES.items():
+        v = data.get(k)
+        if v is None:
+            continue
+        if not isinstance(v, dict):
+            clean[k] = None
+            lines.append("NOT CHECKED: input %s is not a map of ticket to %s: not read" % (k.replace("_", "-"), what))
+            continue
+        clean[k] = {t: (e if ok(e) else UNREAD_HASH) if k == "ready_hash" else e for t, e in v.items() if ok(e) or k == "ready_hash"}      # an unread ready hash is a text that matches no hash: the row SKIPS, never picks (main skipped it)
+        lines += ["NOT CHECKED: input %s, ticket %s: not %s: not read" % (k.replace("_", "-"), t, what) for t, e in v.items() if not ok(e)]
+    q = data.get("queue")
+    if q is not None and not (isinstance(q, list) and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in q)):
+        clean["queue"] = None
+        lines.append("NOT CHECKED: input queue is not a list of tickets: not read")
+    om = data.get("on_main")
+    if om is not None and not _strs(om):
+        clean["on_main"] = None
+        lines.append("NOT CHECKED: input on-main is not a list of paths: not read")
+    op = data.get("open_prs")
+    if op is None:
+        open_unread = True      # missing: NOT CHECKED, nothing moves under --apply (the rows already carry NC_OPEN_PRS; a dry run is unchanged)
+    else:
+        if not isinstance(op, dict):
+            clean["open_prs"], open_unread = None, True
+            lines.append("NOT CHECKED: input open-prs is not a map of row to {pr, files}: not read")
+        else:
+            clean["open_prs"] = {t: e for t, e in op.items() if _open_ok(e)}
+            bad = [t for t, e in op.items() if not _open_ok(e)]
+            open_unread = bool(bad)
+            lines += ["NOT CHECKED: input open-prs, row %s: not {pr, files} with a list of paths: not read" % t for t in bad]
+    return clean, lines, open_unread
 
 
 def _get(m, t):
@@ -109,14 +206,16 @@ def _hr(head_reader):
 def row_branch(ticket, kvrow):
     """Row 2146 AP1/AP2: 'row-<ticket>' only when the KV row says its branch exists, else None (branch unset: the entry check is exactly as before).
     The real field: row["gate_results"]["branch_exists"]["result"] == "pass" (written by leave_results via gate_results.pickup_results; a top-level row["branch_exists"] is not written by anything, a literal True is also read).
+    LIMIT (row 2146 F6): a KV pass written by an EARLIER pickup is stale when the row went back to stage 1 and the branch was deleted; the reader's read decides (a None from the reader = NOT CHECKED, the row is blocked).
+    The head reader is bound to ONE repo (head_source.as_head_reader(runner, repo)): wiring a reader for a multi-repo run needs one reader per repo; the fact `repo` (from --repos) is handed to it in the facts.
     Strict: a string 'true', 1, None, 'false', a fail or not_checked result = not set. The ticket must be digits only."""
     if not (isinstance(ticket, str) and re.fullmatch(r"[0-9]+", ticket) and isinstance(kvrow, dict)):
         return None
     gr = kvrow.get("gate_results")
     be = gr.get("branch_exists") if isinstance(gr, dict) else None
-    if kvrow.get("branch_exists") is True or (isinstance(be, dict) and be.get("result") == "pass"):
-        return "row-%s" % ticket
-    return None
+    if isinstance(gr, dict) and "branch_exists" in gr:      # a present gate_results entry decides (a fail / not_checked beats a top-level True)
+        return "row-%s" % ticket if isinstance(be, dict) and be.get("result") == "pass" else None
+    return "row-%s" % ticket if kvrow.get("branch_exists") is True else None      # the top-level fallback only when gate_results has no branch_exists key
 
 
 def gather(con, ticket, head, pickup, data, kv=None, _row=False, head_reader=None):
@@ -163,6 +262,9 @@ def gather(con, ticket, head, pickup, data, kv=None, _row=False, head_reader=Non
     branch = row_branch(ticket, kv["rows"].get(ticket)) if kv and head_reader is not None else None      # row 2146 (Jarvis): no reader injected (the live tick) = never set, fail-open as today; no KV (sqlite path): no branch fact
     if branch:
         facts["branch"] = branch
+        rp = _get(data.get("repos"), ticket)
+        if isinstance(rp, str):
+            facts["repo"] = rp      # row 2146 F3 (narrowest): the facts carry the ticket's repo, the reader (bound to one repo) can check it
     rows = None if _row else queue_rows(con, ticket, head, pickup, data, dict(facts), kv, head_reader)
     if rows is not None:
         facts["queue_rows"] = rows
@@ -259,6 +361,7 @@ def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stoppe
     """PURE (plain dicts in, plain dicts out; no store, no write): rows = {ticket: KV row dict}, data = the loaded input files. -> one result row per ticket in queue order
     (stage, facts, check, action pick/resume/skip, skipped, resumed, head, and the dry-run note when apply is False). A failed, skipped or not checked ticket never blocks the next; a not checked one stays in the queue walk of the tickets behind it (see _settled)."""
     out_rows, passed, npick = [], [], 0
+    data, shape_lines, open_unread = shape(data)      # row 2164: a wrong-type input is unread for its ticket, never an abort of the whole run
     for t in kv_plan.order(tickets, data.get("queue"), stopped):
         if held and t in held:      # a held row (controls live): skipped, no move, no order; it leaves the queue walk so the row behind it is not blocked
             out_rows.append({"ticket": t, "stage": kv_plan.row_stage(rows.get(t))[0], "action": "skip", "skipped": "held: " + held[t]})
@@ -267,6 +370,10 @@ def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stoppe
         row = one_kv(rows, t, head, pickup, data, tuple(passed), frozenset(str(x) for x in failed), **_hr(head_reader))
         if _settled(row):
             passed.append(t)
+        if shape_lines:
+            row["not_checked"] = list(row.get("not_checked") or []) + shape_lines
+        if open_unread and apply and row["action"] == "pick":      # row 2164 AP3: no move while the open-prs fact is unread
+            row["action"], row["skipped"] = "skip", "NOT CHECKED: the open-prs input is not wholly readable: the row is not moved"
         if row["action"] == "pick" and kv_plan.over_limit(npick, limit):
             row["action"], row["skipped"] = "skip", "not picked: no free slot (limit %s)" % limit
         elif row["action"] == "pick":

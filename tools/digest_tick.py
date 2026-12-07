@@ -92,7 +92,7 @@ def entries_of(rows, queue, facts, head_reader=None):
         except kv_ledger.NotChecked:
             ready = False
         if ready and isinstance(f, dict):
-            r = entry_check.entry_check(dict(f), **({} if head_reader is None else {"head_reader": head_reader}))
+            r = entry_check.entry_check(dict(reentry_tick.own_branch(t, f)), **({} if head_reader is None else {"head_reader": head_reader}))
             if r["result"] == "fail":
                 got.append((t, r))
     return got

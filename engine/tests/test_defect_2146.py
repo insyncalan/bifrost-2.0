@@ -47,6 +47,19 @@ def failing(row, check):
     return [x for x in row["check"]["failing"] if x["check"] == check]
 
 
+WRITERS = ("write_gate_results", "write", "submit", "mover", "move")
+
+
+def writer_calls(root):
+    """{file: {writer call name: count}} from the AST of the three tools (no git)."""
+    import ast
+    out = {}
+    for fn in ("tools/pickup_path.py", "tools/reentry_tick.py", "tools/digest_tick.py"):
+        names = [n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "") for n in ast.walk(ast.parse(Path(root, fn).read_text())) if isinstance(n, ast.Call)]
+        out[fn] = {w: names.count(w) for w in (("write_gate_results",) if fn == "tools/pickup_path.py" else WRITERS) if w in names}
+    return out
+
+
 class Ap(unittest.TestCase):
     def test_gather_sets_the_branch_when_branch_exists(self):      # AP1
         out = decide(rows(gate_results=PASS_GR), Rd())[0]
@@ -75,6 +88,7 @@ class Ap(unittest.TestCase):
             self.assertEqual(rd.calls, [])
 
     def test_gather_leaves_the_branch_unset_when_missing(self):      # AP2
+        """RULING (relayed, not in the ticket): Romanoff said YES to the safe reading, Jarvis relay 06-12 23:22, WO-M49898. The ticket text of AP2 (a missing branch is NOT CHECKED) is the REVERSE of what this asserts: branch unset = facts and check exactly as today."""
         # ticket AP2 literal reading would block all stage 1 rows; Romanoff ruled YES to the safe reading (Jarvis relay 06-12 23:22, WO-M49898); AP2 amended, test name kept. Safe reading: branch unset = facts and check exactly as today, NOT blocked.
         for r in (rows(), rows(gate_results={}), rows(gate_results={"branch_exists": {"result": "fail"}}), rows(gate_results={"branch_exists": {"result": "not_checked"}})):
             out = decide(r)[0]
@@ -151,29 +165,27 @@ class Ap(unittest.TestCase):
         import inspect
         self.assertIs(inspect.signature(pickup_path.kv_decide).parameters["apply"].default, False)      # kv_decide is dry by default
         self.assertIn(out[0]["action"], ("pick", "skip", "resume"))
-        # no new writer call in the 2146 diff of the three tools
+        # F5: git-independent (a squash or a rebase does not matter): the writer-call set of the three tools is checked on the AST below
         root = os.path.join(HERE, "..", "..")
-        diff = subprocess.run(["git", "diff", "9e257ed0", "--", "tools/pickup_path.py", "tools/reentry_tick.py", "tools/digest_tick.py"], cwd=root, capture_output=True, text=True)
-        self.assertEqual(diff.returncode, 0, diff.stderr)      # base 9e257ed0 must be in the checkout (drop this test body when 2145/2146 are squashed)
-        diff = diff.stdout
-        added = [ln[1:] for ln in diff.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
-        # when HEAD is a merge of main, lines that main itself brought (second parent of the latest merge) are not 2146's
-        theirs = set()
-        mg = subprocess.run(["git", "rev-list", "--merges", "-n1", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
-        main_side = (mg + "^2") if mg else "HEAD^2"
-        for fn in ("tools/pickup_path.py", "tools/reentry_tick.py", "tools/digest_tick.py"):
-            sp = subprocess.run(["git", "show", main_side + ":" + fn], cwd=root, capture_output=True, text=True)
-            if sp.returncode == 0:
-                theirs.update(sp.stdout.splitlines())
-        added = [ln for ln in added if ln not in theirs]
-        self.assertTrue(added)
-        for ln in added:
-            code = ln.split("#")[0]
-            for bad in (".write(", "write_gate_results(", "submit(", "mover(", ".move("):
-                self.assertNotIn(bad, code, ln)
         # AST: the 2146 source has the same writer call sites as before (write_gate_results called once)
         names = [n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "") for n in ast.walk(ast.parse(Path(root, "tools", "pickup_path.py").read_text())) if isinstance(n, ast.Call)]
         self.assertEqual(names.count("write_gate_results"), 1)
+        self.assertEqual(writer_calls(root), {"tools/pickup_path.py": {"write_gate_results": 1}, "tools/reentry_tick.py": {"move": 1}, "tools/digest_tick.py": {}})
+
+    def test_wiring_no_writer_after_squash(self):      # F5: same result on a one-commit history (no merge, no base sha needed)
+        import subprocess
+        import tempfile
+        import shutil
+        root = os.path.join(HERE, "..", "..")
+        with tempfile.TemporaryDirectory() as d:
+            for fn in ("tools/pickup_path.py", "tools/reentry_tick.py", "tools/digest_tick.py"):
+                os.makedirs(os.path.dirname(os.path.join(d, fn)), exist_ok=True)
+                shutil.copy(os.path.join(root, fn), os.path.join(d, fn))
+            env = dict(os.environ, GIT_AUTHOR_NAME="x", GIT_AUTHOR_EMAIL="x@x", GIT_COMMITTER_NAME="x", GIT_COMMITTER_EMAIL="x@x")
+            subprocess.run(["git", "init", "-q"], cwd=d, check=True)
+            subprocess.run(["git", "add", "."], cwd=d, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "squash"], cwd=d, check=True, env=env)
+            self.assertEqual(writer_calls(d), {"tools/pickup_path.py": {"write_gate_results": 1}, "tools/reentry_tick.py": {"move": 1}, "tools/digest_tick.py": {}})
 
 
 class Hostile(unittest.TestCase):
@@ -224,6 +236,73 @@ class Hostile(unittest.TestCase):
         b = decide(r, None)
         self.assertEqual(a, b)
         self.assertNotIn("branch", a[0]["facts"])
+
+
+class Findings(unittest.TestCase):
+    def test_row_branch_gate_fail_beats_top_level_true(self):      # F1
+        for res in ("fail", "not_checked", None, "x"):
+            self.assertIsNone(pickup_path.row_branch("2146", {"branch_exists": True, "gate_results": {"branch_exists": {"result": res}}}), res)
+        self.assertIsNone(pickup_path.row_branch("2146", {"branch_exists": True, "gate_results": {"branch_exists": "pass"}}))
+        self.assertEqual(pickup_path.row_branch("2146", {"branch_exists": True, "gate_results": {}}), "row-2146")      # no entry in gate_results: the top-level fallback
+        self.assertEqual(pickup_path.row_branch("2146", {"branch_exists": False, "gate_results": {"branch_exists": {"result": "pass"}}}), "row-2146")
+
+    def test_ticks_never_pass_a_branch_other_than_row_ticket(self):      # F2
+        rows5 = {"5": {"row": 5, "stage": 1, "stage_numbering": 2, "stopped": {"at": 100, "reason": "r", "by": "Stark"}}}
+        seen = []
+
+        def rd(ticket, f=None):
+            seen.append((ticket, (f or {}).get("branch")))
+            return BH
+        facts = {"5": dict(GOOD_FACTS, branch="row-9999", lint={"pass": False, "codes": ["L1"]})}
+        reentry_tick.plan(rows5, ["5"], facts, "Stark", 0, 10, head_reader=rd)
+        digest_tick.entries_of(rows5, ["5"], facts, head_reader=rd)
+        self.assertEqual(seen, [])      # the foreign branch is dropped: no branch fact, no read
+        self.assertNotIn("branch", reentry_tick.own_branch("5", facts["5"]))
+        self.assertEqual(facts["5"]["branch"], "row-9999")      # the caller's dict is not changed
+        ok = {"5": dict(GOOD_FACTS, branch="row-5")}
+        reentry_tick.plan(rows5, ["5"], ok, "Stark", 0, 10, head_reader=rd)
+        self.assertEqual(seen, [("5", "row-5")])
+
+    def test_facts_carry_the_repo_for_the_reader(self):      # F3 (narrowest: the facts carry the repo; the reader is one per repo, see row_branch docstring)
+        data = dict(DATA, repos={"1": "repo-a", "2": "repo-b"})
+        r = {"1": {"row": 1, "stage": 1, "stage_numbering": 2, "gate_results": PASS_GR}, "2": {"row": 2, "stage": 1, "stage_numbering": 2, "gate_results": PASS_GR}}
+        seen = []
+
+        def rd(ticket, f=None):
+            seen.append((ticket, f.get("repo")))
+            return BH
+        pickup_path.kv_decide(r, ["1", "2"], HEAD, PICKUP, data, head_reader=rd)
+        self.assertEqual(seen[0], ("1", "repo-a"))
+        self.assertIn(("2", "repo-b"), seen)
+        out = decide(rows(gate_results=PASS_GR), Rd())[0]      # no repos input: no repo key
+        self.assertNotIn("repo", out["facts"])
+
+    def test_queue_rows_ahead_are_never_read(self):      # F4
+        r = {"1": {"row": 1, "stage": 1, "stage_numbering": 2, "gate_results": PASS_GR}, "2": {"row": 2, "stage": 1, "stage_numbering": 2, "gate_results": PASS_GR}}
+        rd = Rd()
+        out = pickup_path.kv_decide(r, ["2"], HEAD, PICKUP, DATA, head_reader=rd)[0]
+        self.assertTrue(out["facts"].get("queue_rows"))      # row 1 is ahead of 2 and was built with the reader
+        self.assertTrue(any(x.get("branch") == "row-1" for x in out["facts"]["queue_rows"]))      # gather did set the branch on the queue row
+        self.assertEqual(rd.calls, ["2"])      # ...but only the ticket itself was read
+
+    def test_stale_pass_with_a_reader_returning_none_is_blocked(self):      # F6
+        r = rows(gate_results=PASS_GR)      # a pass left by an earlier pickup, branch since deleted
+        out = decide(r, Rd(None))[0]
+        f = failing(out, "branch_head")
+        self.assertEqual(len(f), 1)
+        self.assertTrue(f[0]["why"].startswith(entry_check.NC))
+        self.assertEqual(out["check"]["result"], "fail")
+        self.assertIn("stale", pickup_path.row_branch.__doc__)
+
+    def test_reader_head_reaches_the_result_of_the_ticks(self):      # Q2 / AP4 behaviour
+        rows5 = {"5": {"row": 5, "stage": 1, "stage_numbering": 2, "stopped": {"at": 100, "reason": "r", "by": "Stark"}}}
+        facts = {"5": dict(GOOD_FACTS, branch="row-5", lint={"pass": False, "codes": ["L1"]})}
+        ents = digest_tick.entries_of(rows5, ["5"], facts, head_reader=Rd())
+        self.assertEqual((ents[0][1]["branch_head"], ents[0][1]["head"]), (BH, BH))
+        ok = {"5": dict(GOOD_FACTS, branch="row-5")}
+        self.assertEqual(reentry_tick.plan(rows5, ["5"], ok, "Stark", 0, 10, head_reader=Rd())["enter"][0]["ticket"], "5")
+        for bad in (None, "zz", RuntimeError("x")):
+            self.assertEqual(reentry_tick.plan(rows5, ["5"], ok, "Stark", 0, 10, head_reader=Rd(bad))["enter"], [], repr(bad))
 
 
 if __name__ == "__main__":
