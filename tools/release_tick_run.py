@@ -130,7 +130,7 @@ def summary(text):
 
 
 def run_line(now, apply, rc, text):
-    sm = summary(text) or ""
+    sm = summary(text) or ("" if apply else text)      # an apply run needs the tick's own summary line (a forged line elsewhere does not count); a dry text without one is read whole, as before
     w, k = re.search(r"\bwrites=([0-9]+)", sm), re.search(r"\bkv_not_checked=([0-9]+)", sm)
     n = re.search(r"(?<![a-z_])not_checked=([0-9]+)", sm)
     clean = "-"

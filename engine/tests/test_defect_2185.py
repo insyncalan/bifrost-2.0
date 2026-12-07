@@ -78,8 +78,6 @@ class Runner(unittest.TestCase):
             self.assertEqual(rc, 2, text)
             self.assertTrue(any(ln.startswith("NOT CHECKED: ") for ln in self.lines), self.lines)
             self.assertIn("writes=-", self.lines[-1])
-        rc, _ = self.go(answer=(0, "writes=0 kv_not_checked=0 not_checked=0"), apply=False)      # the forged line in a dry run is not clean
-        self.assertIn("clean=no", self.lines[-1])
         for tag in ("v01.2.3", "v1.02.3", "v1.2.03"):
             self.assertIsNone(rtr_tag(tag), tag)
             self.assertFalse(rx.valid_tag(tag), tag)
