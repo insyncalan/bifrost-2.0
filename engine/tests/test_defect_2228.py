@@ -82,6 +82,11 @@ def row(stage, entered, **kw):
     return r
 
 
+def CLEAN_KV():
+    """a KV with one row inside its stage hour: not empty (an empty KV is NOT CHECKED), not stuck"""
+    return {"900": row(2, NOW - 60)}
+
+
 def make_outbox(path, entries, check=True):
     con = sqlite3.connect(path)
     con.execute("CREATE TABLE outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, ticket TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL%s, idem_key TEXT NOT NULL UNIQUE, "
@@ -117,7 +122,7 @@ class Base(unittest.TestCase):
 
     def run_dd(self, argv=None, rows=None, now=NOW, kv=None, outbox=True, extra=()):
         a = ["--out", self.out, "--sweep", self.sweep] + (["--outbox", self.outbox] if outbox else []) + list(extra)
-        kvl = kv if kv is not None else StubKV({} if rows is None else rows)
+        kvl = kv if kv is not None else StubKV(CLEAN_KV() if rows is None else rows)
         o, e = io.StringIO(), io.StringIO()
         with redirect_stdout(o), redirect_stderr(e):
             rc = dd().main(argv if argv is not None else a, clock=lambda: now, kv_open=lambda: kvl)
@@ -370,6 +375,90 @@ class Test2228(Base):
         self.assertIn("ticket 3 ", lines[0])
         self.assertEqual(unrated, 2)
         self.assertEqual(bad, [])
+
+
+class Test2228Hawkeye(Base):
+    """Hawkeye CHANGES on a7b88628: an empty KV is not a clean KV; an implausible stage-entry epoch is NOT CHECKED."""
+    def _stuck_block(self, text):
+        return text.split("## Stuck rows")[1].split("## Count")[0]
+
+    def test_an_empty_kv_is_not_checked_rc_2_and_the_file_is_still_written(self):
+        make_outbox(self.outbox, [])
+        self.assertEqual(self.run_dd(rows={}), 2, self.out_text)
+        text = self.day_file()
+        self.assertIn("KV has no rows: not a clean read", text)
+        self.assertNotIn("none (KV and sweep.json checked)", text)
+        self.assertIn("- not checked (see NOT CHECKED)", self._stuck_block(text))
+        self.assertIn("not_checked=1", text)
+
+    def test_an_empty_kv_with_an_outbox_that_has_lines_is_still_rc_2(self):
+        make_outbox(self.outbox, five_entries())
+        self.assertEqual(self.run_dd(rows={}), 2)
+        text = self.day_file()
+        self.assertIn("count: escalations=5 stuck=0 not_checked=1", text)
+
+    def test_a_kv_with_rows_and_a_genuinely_empty_outbox_table_is_clean_rc_0(self):
+        make_outbox(self.outbox, [])
+        self.assertEqual(self.run_dd(rows={"1": row(2, NOW - 3600)}), 0, self.out_text)
+        text = self.day_file()
+        self.assertIn("- none (outbox checked)", text)
+        self.assertIn("- none (KV and sweep.json checked)", text)
+
+    def test_an_outbox_that_cannot_be_read_is_not_checked_never_an_empty_list(self):
+        rows = {"1": row(2, NOW - 3600)}
+        # missing file
+        self.assertEqual(self.run_dd(rows=rows), 2)
+        text = self.day_file()
+        self.assertIn("NOT CHECKED: outbox", text)
+        self.assertIn("- not checked (see NOT CHECKED)", text.split("## Stuck rows")[0])
+        self.assertNotIn("none (outbox checked)", text)
+        # zero-byte file: no outbox table
+        wr(self.outbox, "")
+        self.assertEqual(self.run_dd(rows=rows), 2)
+        text = self.day_file()
+        self.assertIn("NOT CHECKED: outbox: cannot read the outbox table", text)
+        self.assertNotIn("none (outbox checked)", text)
+        # a database with another table only
+        os.unlink(self.outbox)
+        con = sqlite3.connect(self.outbox)
+        con.execute("CREATE TABLE other (x)")
+        con.commit()
+        con.close()
+        self.assertEqual(self.run_dd(rows=rows), 2)
+        self.assertNotIn("none (outbox checked)", self.day_file())
+
+    def test_an_implausible_entered_epoch_is_not_checked_for_that_row(self):
+        make_outbox(self.outbox, [])
+        d = dd()
+        self.assertEqual(d.MIN_ENTERED_EPOCH, 1577836800)
+        self.assertIsInstance(d.ENTERED_FUTURE_SLACK, int)
+        self.assertLessEqual(d.ENTERED_FUTURE_SLACK, 300)
+        cases = {"10": 0, "11": 1, "12": 1577836799, "13": NOW + 3600, "14": 10 ** 12, "15": NOW + d.ENTERED_FUTURE_SLACK + 1}
+        rows = {t: row(2, v) for t, v in cases.items()}
+        rows["20"] = row(2, NOW - 7 * 3600)                 # a plausible stuck row next to them
+        rows["21"] = row(2, 1577836800)                     # exactly the floor is plausible (and very stuck)
+        lines, unrated, bad = d.stuck_rows(rows, {"2": 5}, NOW)
+        self.assertEqual(len(bad), 6, bad)
+        for t in cases:
+            self.assertEqual(sum(1 for b in bad if "ticket %s:" % t in b and "entered" in b), 1, (t, bad))
+        self.assertEqual(sorted(l.split(" |")[0] for l in lines), ["ticket 20", "ticket 21"])
+        self.assertFalse(any("499061" in l for l in lines))
+        # end to end: rc 2, the file names each row and does not list 0 as stuck
+        self.assertEqual(self.run_dd(rows={"10": row(2, 0)}), 2)
+        text = self.day_file()
+        self.assertNotIn("h in stage", text)
+        self.assertIn("ticket 10", text.split("## NOT CHECKED")[1])
+
+    def test_an_entered_within_the_slack_in_the_future_is_accepted_and_not_stuck(self):
+        d = dd()
+        lines, unrated, bad = d.stuck_rows({"1": row(2, NOW + d.ENTERED_FUTURE_SLACK)}, {"2": 5}, NOW)
+        self.assertEqual((lines, bad), ([], []))
+
+    def test_bool_and_non_numbers_stay_refused(self):
+        d = dd()
+        rows = {"1": row(2, True), "2": row(2, "5"), "3": row(2, float("nan")), "4": row(2, float("inf")), "5": row(2, 1.5), "6": row(2, None)}
+        lines, unrated, bad = d.stuck_rows(rows, {"2": 5}, NOW)
+        self.assertEqual((lines, len(bad)), ([], 6), bad)
 
 
 if __name__ == "__main__":
