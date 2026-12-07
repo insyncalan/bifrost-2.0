@@ -63,14 +63,16 @@ class FlipTests(Base):
             orig(ctl, entry)
             seen.append(os.path.exists(f))
         controls.append_log = spy
+        f = os.path.join(self.tmp, "s", "cut.apply")
+        json.dump({}, open(f, "w"))
         try:
-            rc2, _ = run(["flip", "sweep.pause", "off", "--by", "lead", "--reason", "go", "--apply"], self.tmp)
+            rc2, _ = run(["flip", "cut.apply", "off", "--by", "lead", "--reason", "go", "--apply"], self.tmp)
         finally:
             controls.append_log = orig
         self.assertEqual((rc2, seen, os.path.exists(f)), (0, [True], False))
         ls = lines(self.tmp)
         self.assertEqual(len(ls), 2)
-        self.assertEqual((ls[1]["before"], ls[1]["after"], ls[1]["cmd"]), ("on", "off", "flip"))
+        self.assertEqual((ls[1]["before"], ls[1]["after"], ls[1]["cmd"], ls[1]["target"]), ("on", "off", "flip", "cut.apply"))
 
     def test_flip_without_by_or_reason_is_refused(self):
         bad = [["--reason", "r"], ["--by", "  ", "--reason", "r"], ["--by", "lead"], ["--by", "lead", "--reason", "   "]]
@@ -91,12 +93,13 @@ class FlipTests(Base):
         self.assertFalse(os.path.lexists(f))
         os.rmdir(os.path.join(self.tmp, "c", LOG))
         # (2) a read-only folder, with the switch file already on
+        f = os.path.join(self.tmp, "s", "cut.apply")
         json.dump({}, open(f, "w"))
         before = open(f).read()
         os.chmod(os.path.join(self.tmp, "c"), stat.S_IRUSR | stat.S_IXUSR)
         self.addCleanup(os.chmod, os.path.join(self.tmp, "c"), 0o700)
         if not os.access(os.path.join(self.tmp, "c"), os.W_OK):      # a user that ignores the mode (root) cannot show this case
-            rc, out = run(["flip", "pickup.pause", "off", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+            rc, out = run(["flip", "cut.apply", "off", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
             self.assertEqual(rc, 2)
             self.assertTrue(out[0].startswith("NOT CHECKED"), out)
             self.assertEqual(open(f).read(), before)
@@ -138,7 +141,7 @@ class FlipTests(Base):
         self.assertEqual(len(controls.FLIP_FILES), 8)
 
     def test_a_noop_flip_and_the_dry_default_change_nothing(self):
-        rc, out = run(["flip", "cut.apply", "on", "--by", "lead", "--reason", "r"], self.tmp)
+        rc, out = run(["flip", "sweep.pause", "on", "--by", "lead", "--reason", "r"], self.tmp)
         self.assertEqual((rc, len(out)), (0, 1))
         self.assertTrue(out[0].startswith("WOULD"), out)
         self.assertEqual((self.tree(), lines(self.tmp)), ([], []))
@@ -150,6 +153,81 @@ class FlipTests(Base):
         self.assertIn("noop", ls[0]["cmd"])
         self.assertEqual(ls[0]["before"], ls[0]["after"])
         self.assertEqual(self.tree(), [os.path.join(self.tmp, "c", LOG)])
+
+
+class FlipSafeSideTests(Base):
+    """Ruling 07-12 09:1x: flip goes only to the safe side (stop files ON, apply/live files OFF); the live side needs the existing evidence gate."""
+    LIVE_ON = ["controls.live", "cut.apply", "release-tick.apply", "queue-tick.send", "merge-failed.apply"]
+    STOP = ["sweep.pause", "pickup.pause", "pickup-tick.stop"]
+
+    def where(self, n):
+        return os.path.join(self.tmp, "c" if n in ("controls.live", "sweep.pause", "pickup.pause") else "s", n)
+
+    def test_creating_a_live_or_apply_file_is_refused_and_names_the_existing_command(self):
+        for n in self.LIVE_ON:
+            rc, out = run(["flip", n, "on", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+            self.assertEqual(rc, 2, n)
+            self.assertTrue(out[0].startswith("NOT CHECKED") and "switch" in out[0] and "--evidence" in out[0], out)
+            self.assertFalse(os.path.lexists(self.where(n)), n)
+        self.assertEqual(self.tree(), [])
+
+    def test_lifting_a_pause_or_stop_is_refused(self):
+        for n in self.STOP:
+            json.dump({}, open(self.where(n), "w"))
+            rc, out = run(["flip", n, "off", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+            self.assertEqual(rc, 2, n)
+            self.assertTrue(out[0].startswith("NOT CHECKED"), out)
+            self.assertTrue(os.path.exists(self.where(n)), n)
+        self.assertEqual(sorted(os.path.basename(x) for x in self.tree()), sorted(self.STOP))
+
+    def test_the_safe_side_still_works(self):
+        for n in self.STOP:
+            rc, out = run(["flip", n, "on", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+            self.assertEqual(rc, 0, out)
+            self.assertTrue(os.path.isfile(self.where(n)))
+        for n in self.LIVE_ON:
+            json.dump({}, open(self.where(n), "w"))
+            rc, out = run(["flip", n, "off", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+            self.assertEqual(rc, 0, out)
+            self.assertFalse(os.path.lexists(self.where(n)))
+
+    def test_a_non_ascii_or_odd_by_is_refused(self):
+        for by in ["\u0430lan", "al\u0430n", "a\nb", "_x", "x" * 65, "a/b", "\u200bx"]:
+            rc, out = run(["flip", "sweep.pause", "on", "--by", by, "--reason", "r", "--apply"], self.tmp)
+            self.assertEqual(rc, 2, repr(by))
+            self.assertTrue(out[0].startswith("REFUSED"), out)
+        self.assertEqual(self.tree(), [])
+        rc, out = run(["flip", "sweep.pause", "on", "--by", "alan.x-1@y", "--reason", "r", "--apply"], self.tmp)
+        self.assertEqual(rc, 0, out)
+
+    def test_the_flag_is_written_tmp_then_replaced_and_a_planted_tmp_link_is_not_followed(self):
+        outside = os.path.join(self.tmp, "outside")
+        open(outside, "w").write("keep")
+        tmp = os.path.join(self.tmp, "c", "sweep.pause.tmp.%d" % os.getpid())
+        os.symlink(outside, tmp)
+        rc, out = run(["flip", "sweep.pause", "on", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(open(outside).read(), "keep")
+        self.assertFalse(os.path.lexists(os.path.join(self.tmp, "c", "sweep.pause")))
+        os.remove(tmp)
+        calls = []
+        orig = os.replace
+        os.replace = lambda a, b: (calls.append((os.path.basename(a), os.path.basename(b))), orig(a, b))[1]
+        try:
+            rc, out = run(["flip", "sweep.pause", "on", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+        finally:
+            os.replace = orig
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0][0].startswith("sweep.pause.tmp.") and calls[0][1] == "sweep.pause", calls)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.tmp, "c"))), ["controls-log.jsonl", "sweep.pause"])
+
+    def test_a_noop_whose_log_cannot_be_written_prints_the_failure(self):
+        os.makedirs(os.path.join(self.tmp, "c", LOG))
+        rc, out = run(["flip", "cut.apply", "off", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+        self.assertEqual(rc, 2, out)
+        self.assertTrue(out[0].startswith("NOT CHECKED"), out)
+        self.assertFalse(any(x.startswith("noop") for x in out), out)
 
 
 class ArchiveTests(Base):
@@ -199,7 +277,7 @@ class ArchiveTests(Base):
             ev = os.path.join(self.tmp, "ev")
             open(ev, "w").write("a\nb\nc\n")
             rc1, o1 = run(["switch", "controls", "live", "--by", "lead", "--reason", "r", "--apply", "--evidence", ev, "--repo", ROOT], self.tmp)
-            rc2, o2 = run(["flip", "cut.apply", "on", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+            rc2, o2 = run(["flip", "sweep.pause", "on", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
         finally:
             controls.append_log = orig
         self.assertEqual((rc1, rc2), (0, 0), (o1, o2))

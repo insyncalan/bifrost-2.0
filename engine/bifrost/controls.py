@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 
 from . import regfile
 
@@ -22,6 +23,11 @@ FLIP_FILES = {
     "cut.apply": "state", "release-tick.apply": "state", "queue-tick.send": "state", "merge-failed.apply": "state",
     "pickup-tick.stop": "state",
 }
+# the safe side of flip: the stop files (pauses, the pickup stop) are ON, every apply/live/send file is OFF. A move to the other side is the live side and goes only through the existing evidence gate.
+STOP_FILES = ("sweep.pause", "pickup.pause", "pickup-tick.stop")
+LIVE_VIA = {"controls.live": "switch controls live", "cut.apply": "switch cut live", "release-tick.apply": "switch release-tick live",
+            "queue-tick.send": "switch queue-tick live", "merge-failed.apply": "switch merge-failed live"}
+BY_OK = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._@-]{0,63}\Z")
 ARCHIVE = "controls-log.test-archive.jsonl"
 NO_LIVE_FILE = ("sweep-tick", "merge-tick", "ready-driver")      # go live by a flag today; each gets its own row
 MIN_EVIDENCE = 3
@@ -36,6 +42,8 @@ def who_why(by, reason):
     for label, v in (("--by", by), ("--reason", reason)):
         if not isinstance(v, str) or not v.strip():
             return REF + "%s is missing or blank" % label
+    if not BY_OK.match(by.strip()):
+        return REF + "--by must be plain ASCII letters, digits, space, . _ @ - (1 to 64 characters)"
     return None
 
 
@@ -113,6 +121,28 @@ def hold(kvl, ctl, ticket, value, by, reason, apply, now, release=False):
     return _do(ctl, now, "release" if release else "hold", t, by, reason, cur, value, change, apply)
 
 
+PAUSE_FILES = ("sweep.pause", "pickup.pause")
+
+
+def _write_flag(base, path, obj):
+    """tmp file made with O_EXCL|O_NOFOLLOW, then renamed over the flag name: the flag is never half written and a planted link is never followed."""
+    os.makedirs(base, exist_ok=True)
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(obj, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def flip(ctl, state, name, onoff, by, reason, apply, now):
     """create (on) or remove (off) ONE named switch file; only the names of FLIP_FILES; a link in place of the file is refused."""
     if not isinstance(name, str) or name not in FLIP_FILES:
@@ -133,13 +163,15 @@ def flip(ctl, state, name, onoff, by, reason, apply, now):
         if not apply:
             return 0, ["noop: %s is already %s" % (name, onoff)]
         rc, lines = _do(ctl, now, "flip-noop", name, by, reason, state_now, onoff, lambda: None, True)
-        return rc, ["noop: %s is already %s" % (name, onoff)]
+        return (rc, ["noop: %s is already %s" % (name, onoff)]) if rc == 0 else (rc, lines)
+    if (name in STOP_FILES) == (onoff == "off"):      # a move to the live side: only through the existing evidence gate
+        via = LIVE_VIA.get(name)
+        how = "controls %s --evidence FILE (at least %d lines)" % (via, MIN_EVIDENCE) if via else "controls resume %s" % name.split(".")[0] if name in PAUSE_FILES else "no controls command lifts it"
+        return 2, [NC + "flip does not move %s to the live side (%s): use %s" % (name, onoff, how)]
 
     def change():
         if onoff == "on":
-            os.makedirs(base, exist_ok=True)
-            with open(path, "w") as f:
-                json.dump(dict(by=by.strip(), reason=reason.strip(), at=now), f)
+            _write_flag(base, path, dict(by=by.strip(), reason=reason.strip(), at=now))
         else:
             os.remove(path)
     return _do(ctl, now, "flip", name, by, reason, state_now, onoff, change, apply)
