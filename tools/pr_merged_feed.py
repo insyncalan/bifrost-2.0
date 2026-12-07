@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""pr_merged_feed (row 2210): writes the MERGED PR list of the last 14 days for the merged-PR linker (row 2196), atomically, from ONE Dum-E pr.list read.
+
+    python3 tools/pr_merged_feed.py --out FILE [--repo insyncalan/bifrost-2.0]     write the list
+    python3 tools/pr_merged_feed.py --out FILE --check-fresh [--max-age 7200]      exit 0 only when written_at INSIDE FILE is at most --max-age seconds old
+    python3 tools/pr_merged_feed.py --print-cron --state-dir DIR [--checkout DIR]  print the cron line, install nothing
+
+Read: only Dum-E pr.list {"state": "closed", "since": window start, "max_pages": 10} (the path tools/daily_cut.py uses); no gh call, no token. The reply counts only when it says complete True and result_rows_cut False and `count` equals the entries read (checked by gh_facts.pr_list_why and here). Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old file stays.
+File: one JSON object {"written_at": int seconds, "window_from": int seconds, "prs": [{"number", "title", "head": {"ref", "sha"}, "merged_at", "merge_commit"}]} sorted by number. written_at is the time of the write, inside the file; file mtime is never read.
+Window: WINDOW_DAYS = 14. A closed PR with no merged_at, or merged before window_from, is not in the window. Every other entry of the reply counts in the window count (the source count); an entry that is not a whole PR (number a whole number, title text, head ref text, head sha 40 lowercase hex, merge commit 40 lowercase hex, merged_at an ISO time not in the future, number not repeated) is DROPPED and named in the run line with the dropped count, never guessed. A repeated number is dropped for every copy. written + dropped must equal the window count.
+Write: a unique temp file in the target's folder (O_CREAT|O_EXCL|O_NOFOLLOW|O_NONBLOCK, mode 0600), fsync, os.replace onto FILE. A symlink, folder, FIFO or any non-regular file at FILE or at the temp path is NOT CHECKED exit 2 without being opened. A regular temp file older than 10 minutes (a killed run) never blocks: it is removed; a younger one at the temp path is NOT CHECKED. Stale temps of this target in the folder are swept before the write.
+Exit 0 = done, 2 = NOT CHECKED.
+LIMIT: the live Dum-E read (requester pr_merged_feed needs a Dum-E allow rule for pr.list on insyncalan/bifrost-2.0; not run) and the crontab are NOT CHECKED here; this tool never edits the crontab."""
+import argparse
+import datetime
+import json
+import os
+import re
+import shlex
+import stat
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+from bifrost import gh_facts  # noqa: E402
+
+REPO = "insyncalan/bifrost-2.0"
+REQUESTER = "pr_merged_feed"
+WINDOW_DAYS = 14
+MAX_AGE = 7200
+STALE_TMP = 600
+NC = "NOT CHECKED: "
+HEX40 = re.compile(r"[0-9a-f]{40}\Z")
+ISO = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
+
+
+class NotChecked(Exception):
+    pass
+
+
+def _whole(n):
+    return isinstance(n, int) and not isinstance(n, bool) and n > 0
+
+
+def _secs(s):
+    """ISO time text -> integer seconds, or None"""
+    if not isinstance(s, str) or not ISO.match(s):
+        return None
+    try:
+        return int(datetime.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp())
+    except ValueError:
+        return None
+
+
+def live_reader(wo=None, dume=None):
+    """-> reader(repo) -> the pr.list detail dict, or None (not read). Dum-E only, a fresh key per call. A Dum-E answer that is not done raises NotChecked with its text."""
+    wo = wo or os.environ.get("BIFROST_WO") or os.path.expanduser("~/wo")
+
+    def read(repo):
+        mod = dume
+        if mod is None:
+            if not os.path.isfile(os.path.join(wo, "dume_cli.py")):
+                return None
+            sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
+            try:
+                import dume_client as mod
+            except Exception:
+                return None
+        since = datetime.datetime.fromtimestamp(time.time() - WINDOW_DAYS * 86400 - 3600, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")   # an hour of margin: since filters on updated_at, merged_at is checked here
+        try:
+            res = mod.send("pr.list", repo, "", {"state": "closed", "since": since, "max_pages": 10}, REQUESTER, "%s:rd:pr.list:%d" % (REQUESTER, time.time_ns() // 1000), wait=90)
+        except Exception:
+            return None
+        d = (res or {}).get("detail")
+        if mod.ok(res) and isinstance(d, dict):
+            return d
+        if isinstance(res, dict) and res.get("status") not in (None, "done"):
+            raise NotChecked("Dum-E refused or failed pr.list (%s): %s" % (res.get("status"), str(d if d is not None else res.get("error", ""))[:300]))
+        return None
+    return read
+
+
+def entries_of(d, now):
+    """-> (entries sorted by number, window_from, dropped [(name, reason)], window count); raises NotChecked when the read is not whole."""
+    why = gh_facts.pr_list_why(d, d) if isinstance(d, dict) else "the closed PR list was not read"
+    if why:
+        raise NotChecked(why)
+    prs, cnt = d.get("prs"), d.get("count")
+    if not isinstance(prs, list):
+        raise NotChecked("the closed PR list is not a list")
+    if cnt is not None and (not isinstance(cnt, int) or isinstance(cnt, bool) or cnt != len(prs)):
+        raise NotChecked("the closed PR list was not read in full (count %s, entries %d)" % (cnt, len(prs)))
+    wf = int(now) - WINDOW_DAYS * 86400
+    cand, dropped, counted = [], [], 0
+    for i, p in enumerate(prs):
+        if not isinstance(p, dict):
+            counted += 1
+            dropped.append(("entry %d" % i, "not an object"))
+            continue
+        name = "#%s" % p["number"] if _whole(p.get("number")) else "entry %d (number %r)" % (i, p.get("number"))
+        ma = p.get("merged_at")
+        if ma is None:
+            continue                                            # closed, not merged
+        secs = _secs(ma)
+        if secs is not None and secs < wf:
+            continue                                            # merged before the window
+        counted += 1
+        hd = p.get("head") if isinstance(p.get("head"), dict) else {}
+        ref, hs, mc, title = hd.get("ref"), hd.get("sha"), p.get("merge_commit_sha"), p.get("title")
+        bad = None
+        if not _whole(p.get("number")):
+            bad = "number is not a whole number"
+        elif secs is None:
+            bad = "merged_at is not an ISO time"
+        elif secs > now + 300:
+            bad = "merged_at is in the future"
+        elif not isinstance(title, str):
+            bad = "title is missing"
+        elif not isinstance(ref, str) or not ref:
+            bad = "head ref is missing"
+        elif not isinstance(hs, str) or not HEX40.match(hs):
+            bad = "head sha is not 40 lowercase hex"
+        elif not isinstance(mc, str) or not HEX40.match(mc):
+            bad = "merge commit is not 40 lowercase hex"
+        if bad:
+            dropped.append((name, bad))
+        else:
+            cand.append({"number": p["number"], "title": title[:300], "head": {"ref": ref, "sha": hs}, "merged_at": ma, "merge_commit": mc})
+    seen = {}
+    for e in cand:
+        seen[e["number"]] = seen.get(e["number"], 0) + 1
+    out = []
+    for e in cand:
+        if seen[e["number"]] > 1:
+            dropped.append(("#%d" % e["number"], "number repeated"))
+        else:
+            out.append(e)
+    if len(out) + len(dropped) != counted:
+        raise NotChecked("window count mismatch (source %d, written %d, dropped %d)" % (counted, len(out), len(dropped)))
+    return sorted(out, key=lambda x: x["number"]), wf, dropped, counted
+
+
+def read_list(path, now=None, max_age=MAX_AGE):
+    """the reader: -> the file's object, or NotChecked. The age is written_at INSIDE the file (mtime is never used)."""
+    now = time.time() if now is None else now
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode):
+            raise NotChecked("the PR list %s is not a regular file" % path)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "r", encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except NotChecked:
+        raise
+    except (OSError, ValueError):
+        raise NotChecked("the PR list %s cannot be read" % path)
+    if not isinstance(doc, dict) or not isinstance(doc.get("prs"), list):
+        raise NotChecked("the PR list %s is not an object with prs" % path)
+    w, wf = doc.get("written_at"), doc.get("window_from")
+    if not isinstance(w, int) or isinstance(w, bool):
+        raise NotChecked("written_at is missing or not an integer")
+    if not isinstance(wf, int) or isinstance(wf, bool):
+        raise NotChecked("window_from is missing or not an integer")
+    if w > now:
+        raise NotChecked("written_at is in the future")
+    if now - w > max_age:
+        raise NotChecked("the PR list is %d s old (over %d s)" % (now - w, max_age))
+    return doc
+
+
+def _tmp_name(target):
+    return os.path.join(os.path.dirname(target) or ".", ".%s.%d.%s.tmp" % (os.path.basename(target), os.getpid(), os.urandom(6).hex()))
+
+
+def _stale_regular(path, now):
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and now - st.st_mtime > STALE_TMP
+
+
+def sweep(target, now=None):
+    now = time.time() if now is None else now
+    folder, base = os.path.dirname(target) or ".", os.path.basename(target)
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for n in names:
+        if n.startswith("." + base + ".") and n.endswith(".tmp") and _stale_regular(os.path.join(folder, n), now):
+            try:
+                os.unlink(os.path.join(folder, n))
+            except OSError:
+                pass
+
+
+def write_whole(target, text, tmp_name=_tmp_name):
+    """temp file (O_EXCL, O_NOFOLLOW, O_NONBLOCK), fsync, rename. NotChecked on a symlink, folder, FIFO or other non-regular target or temp."""
+    try:
+        if not stat.S_ISREG(os.lstat(target).st_mode):
+            raise NotChecked("%s is a symlink, a folder or not a regular file: nothing written" % target)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        raise NotChecked("%s cannot be checked (%s): nothing written" % (target, type(e).__name__))
+    sweep(target)
+    tmp = tmp_name(target)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        try:
+            fd = os.open(tmp, flags, 0o600)
+        except FileExistsError:
+            if not _stale_regular(tmp, time.time()):
+                raise
+            os.unlink(tmp)                                   # a regular file older than 10 minutes: a killed run
+            fd = os.open(tmp, flags, 0o600)
+    except OSError as e:
+        raise NotChecked("the temp file %s cannot be created exclusively (%s): nothing written" % (tmp, type(e).__name__))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, target)
+    except OSError as e:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise NotChecked("the list cannot be written (%s): the old list is kept" % type(e).__name__)
+
+
+def cron_lines(a):
+    ck = os.path.abspath(a.checkout or os.path.join(HERE, ".."))
+    sd = os.path.abspath(a.state_dir)
+    return ["# run once: mkdir -p %s" % shlex.quote(sd),
+            "*/10 * * * * flock -n %s timeout -k 10 300 bash %s >> %s 2>&1" % (shlex.quote(sd + "/cron-merged.lock"), shlex.quote(ck + "/tools/pr_merged_cron.sh"), shlex.quote(sd + "/cron-merged.out"))]
+
+
+def main(argv=None, reader=None, tmp_name=_tmp_name):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--out")
+    ap.add_argument("--repo", default=REPO)
+    ap.add_argument("--check-fresh", action="store_true")
+    ap.add_argument("--max-age", type=int, default=MAX_AGE)
+    ap.add_argument("--print-cron", action="store_true")
+    ap.add_argument("--state-dir")
+    ap.add_argument("--checkout")
+    a = ap.parse_args(argv)
+    if a.print_cron:
+        if not a.state_dir:
+            print(NC + "--print-cron needs --state-dir", file=sys.stderr)
+            return 2
+        for ln in cron_lines(a):
+            print(ln)
+        return 0
+    if not a.out:
+        print(NC + "--out is needed", file=sys.stderr)
+        return 2
+    if a.check_fresh:
+        try:
+            doc = read_list(a.out, max_age=a.max_age)
+        except NotChecked as e:
+            print(NC + str(e), file=sys.stderr)
+            return 2
+        print("fresh: written %d s ago" % (time.time() - doc["written_at"]))
+        return 0
+    try:
+        now = int(time.time())
+        d = (reader or live_reader())(a.repo)
+        out, wf, dropped, counted = entries_of(d, now)
+        text = json.dumps({"written_at": now, "window_from": wf, "prs": out}, indent=1, sort_keys=True) + "\n"
+        write_whole(a.out, text, tmp_name)
+    except NotChecked as e:
+        print(NC + str(e) + "; the old list is kept", file=sys.stderr)
+        return 2
+    print("wrote %d merged PRs (window %d, window_from %d) to %s; dropped %d%s" % (
+        len(out), counted, wf, a.out, len(dropped), (": " + "; ".join("%s %s" % x for x in dropped)) if dropped else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

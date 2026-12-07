@@ -1,0 +1,385 @@
+"""Row 2210 (Bifrost 2.0 defect): the merged-PR linker (row 2196) needs a list of merged PRs and nothing wrote one.
+tools/pr_merged_feed.py reads the closed PR list through Dum-E (injected reader here), keeps the merged PRs of the last 14 days and writes them atomically as one JSON object with written_at and window_from INSIDE the file; tools/pr_merged_cron.sh runs the feeder, the age check and the consumer (dry unless a flag file with content exists).
+Fixtures only: fake readers, stub scripts, temp dirs; no network, no Dum-E, no crontab, nothing under ~/wo. APs claimed by this file: AP1 to AP7 (see the PR body)."""
+import contextlib
+import datetime
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+sys.path.insert(0, os.path.join(ROOT, "engine"))
+WRAPPER = os.path.join(ROOT, "tools", "pr_merged_cron.sh")
+DOC = os.path.join(ROOT, "docs", "pr-merged-feed-install.md")
+FEEDER = os.path.join(ROOT, "tools", "pr_merged_feed.py")
+DAY = 86400
+
+
+def feed():
+    import pr_merged_feed
+    return pr_merged_feed
+
+
+def iso(t):
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def sha(n):
+    return ("%040x" % (n * 7919 + 12345))
+
+
+def pr(n, age_days=1.0, **over):
+    p = {"number": n, "title": "Row %d: t" % n, "state": "closed", "merged_at": iso(time.time() - age_days * DAY),
+         "merge_commit_sha": sha(n), "head": {"ref": "row-%d" % n, "sha": sha(n + 1)}, "extra": "x"}
+    p.update(over)
+    return p
+
+
+def good(*prs, **over):
+    prs = [pr(p) if isinstance(p, int) else p for p in prs]
+    d = {"state": "closed", "count": len(prs), "pages": 1, "complete": True, "prs": prs, "result_rows_cut": False}
+    d.update(over)
+    return d
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.addCleanup(self._t.cleanup)
+        self.d = self._t.name
+        self.out = os.path.join(self.d, "merged.json")
+
+    def run_feed(self, reader, extra=(), **kw):
+        o, e = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):
+            rc = feed().main(["--out", self.out] + list(extra), reader=reader, **kw)
+        return rc, o.getvalue(), e.getvalue()
+
+    def seed(self, text='{"old": true}\n'):
+        with open(self.out, "w") as fh:
+            fh.write(text)
+        return text
+
+    def kept(self, old):
+        with open(self.out) as fh:
+            self.assertEqual(fh.read(), old)
+
+    def data(self):
+        with open(self.out) as fh:
+            return json.load(fh)
+
+
+class AP1(Base):
+    def test_all_merged_prs_of_the_window_are_written_or_nothing(self):
+        old = self.seed()
+        short = good(1, 2, 3)
+        short["prs"] = short["prs"][:2]                          # count 3, two entries read
+        not_complete = good(1, 2, complete=False)
+        for name, res in {"short read": short, "not complete": not_complete}.items():
+            rc, o, e = self.run_feed(lambda repo, res=res: res)
+            self.assertEqual(rc, 2, name)
+            self.assertIn("NOT CHECKED", e, name)
+            self.kept(old)
+        # 1 full read: merged PRs of the last 14 days are written, an older merge and an unmerged close are not
+        t0 = int(time.time())
+        res = good(pr(9), pr(5, age_days=13.5), pr(4, age_days=20), pr(6, merged_at=None))
+        rc, o, e = self.run_feed(lambda repo: res)
+        self.assertEqual(rc, 0, e)
+        d = self.data()
+        self.assertEqual([p["number"] for p in d["prs"]], [5, 9])
+        self.assertIsInstance(d["window_from"], int)
+        self.assertTrue(t0 - 14 * DAY - 5 <= d["window_from"] <= int(time.time()) - 14 * DAY + 5)
+        self.assertEqual(d["prs"][0], {"number": 5, "title": "Row 5: t", "head": {"ref": "row-5", "sha": sha(6)},
+                                       "merged_at": res["prs"][1]["merged_at"], "merge_commit": sha(5)})
+        self.assertEqual(sorted(os.listdir(self.d)), ["merged.json"])      # no temp left behind
+
+
+class AP2(Base):
+    def test_written_at_is_inside_the_file_and_stale_is_not_checked(self):
+        F = feed()
+        now = 1_800_000_000
+        base = {"window_from": now - 14 * DAY, "prs": []}
+        for name, val in {"missing": "MISSING", "string": str(now), "float": float(now), "bool": True,
+                          "future": now + 600, "stale": now - 7201}.items():
+            doc = dict(base)
+            if val != "MISSING":
+                doc["written_at"] = val
+            with open(self.out, "w") as fh:
+                json.dump(doc, fh)
+            with self.assertRaises(F.NotChecked, msg=name):
+                F.read_list(self.out, now=now)
+        with open(self.out, "w") as fh:
+            json.dump(dict(base, written_at=now - 3600), fh)
+        self.assertEqual(F.read_list(self.out, now=now)["written_at"], now - 3600)
+        # the time is the one inside the file: a fresh mtime does not rescue a stale value, an old mtime does not hurt a fresh one
+        with open(self.out, "w") as fh:
+            json.dump(dict(base, written_at=now - 7201), fh)
+        os.utime(self.out, (now, now))
+        with self.assertRaises(F.NotChecked):
+            F.read_list(self.out, now=now)
+        with open(self.out, "w") as fh:
+            json.dump(dict(base, written_at=now - 10), fh)
+        os.utime(self.out, (1, 1))
+        self.assertEqual(F.read_list(self.out, now=now)["written_at"], now - 10)
+        # a bare array (the old shape) and a missing window_from are NOT CHECKED too
+        for doc in ([], {"written_at": now - 5, "prs": []}):
+            with open(self.out, "w") as fh:
+                json.dump(doc, fh)
+            with self.assertRaises(F.NotChecked):
+                F.read_list(self.out, now=now)
+        # the writer puts an integer written_at into the file
+        rc, o, e = self.run_feed(lambda repo: good(1))
+        self.assertEqual(rc, 0, e)
+        w = self.data()["written_at"]
+        self.assertTrue(isinstance(w, int) and not isinstance(w, bool) and abs(w - time.time()) < 60)
+
+
+class AP3(Base):
+    def test_an_incomplete_entry_is_dropped_and_named(self):
+        bad_ref = pr(12)
+        del bad_ref["head"]["ref"]
+        bad_sha = pr(13, head={"ref": "row-13"})
+        bad_title = pr(14)
+        del bad_title["title"]
+        bad_mc = pr(15, merge_commit_sha=None)
+        res = good(pr(11), bad_ref, bad_sha, bad_title, bad_mc)
+        rc, o, e = self.run_feed(lambda repo: res)
+        self.assertEqual(rc, 0, e)
+        self.assertEqual([p["number"] for p in self.data()["prs"]], [11])
+        for n in (12, 13, 14, 15):
+            self.assertIn("#%d" % n, o)
+        self.assertIn("dropped 4", o)
+        self.assertEqual(len(o.strip().splitlines()), 1)        # one run line
+
+    def test_dropped_entries_count_in_the_window_count(self):
+        # the count check: entries written + entries dropped = the source's entries of the window
+        res = good(pr(21), pr(22, merge_commit_sha=None), pr(23, age_days=40))
+        rc, o, e = self.run_feed(lambda repo: res)
+        self.assertEqual(rc, 0, e)
+        self.assertIn("window 2", o)
+
+
+class AP4(Base):
+    def test_the_write_is_atomic_and_a_failed_run_keeps_the_old_file(self):
+        victim = os.path.join(self.d, "victim.txt")
+        with open(victim, "w") as fh:
+            fh.write("keep")
+        # 1 symlink at the target
+        os.symlink(victim, self.out)
+        rc, o, e = self.run_feed(lambda repo: good(1))
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED", e)
+        with open(victim) as fh:
+            self.assertEqual(fh.read(), "keep")
+        os.unlink(self.out)
+        # 1 directory at the target
+        os.mkdir(self.out)
+        rc, o, e = self.run_feed(lambda repo: good(1))
+        self.assertEqual((rc, "NOT CHECKED" in e), (2, True))
+        os.rmdir(self.out)
+        # 1 FIFO at the target and 1 at the temp path: no hang
+        os.mkfifo(self.out)
+        rc, o, e = self.run_feed(lambda repo: good(1))
+        self.assertEqual((rc, "NOT CHECKED" in e), (2, True))
+        os.unlink(self.out)
+        fifo = os.path.join(self.d, ".merged.json.fifo.tmp")
+        os.mkfifo(fifo)
+        rc, o, e = self.run_feed(lambda repo: good(1), tmp_name=lambda target: fifo)
+        self.assertEqual((rc, "NOT CHECKED" in e), (2, True))
+        os.unlink(fifo)
+        # 1 symlink planted at the temp path
+        planted = os.path.join(self.d, ".merged.json.planted.tmp")
+        os.symlink(victim, planted)
+        rc, o, e = self.run_feed(lambda repo: good(1), tmp_name=lambda target: planted)
+        self.assertEqual((rc, "NOT CHECKED" in e), (2, True))
+        with open(victim) as fh:
+            self.assertEqual(fh.read(), "keep")
+        self.assertFalse(os.path.exists(self.out))
+        os.unlink(planted)
+        # 1 failed run (a read that is not whole) keeps the old file
+        old = self.seed()
+        rc, o, e = self.run_feed(lambda repo: None)
+        self.assertEqual(rc, 2)
+        self.kept(old)
+        # 1 stale temp (regular file, older than 10 minutes) at the temp path does not block; a young one does
+        stale = os.path.join(self.d, ".merged.json.dead.tmp")
+        with open(stale, "w") as fh:
+            fh.write("half")
+        t = time.time() - 11 * 60
+        os.utime(stale, (t, t))
+        rc, o, e = self.run_feed(lambda repo: good(3), tmp_name=lambda target: stale)
+        self.assertEqual(rc, 0, e)
+        self.assertEqual([p["number"] for p in self.data()["prs"]], [3])
+        young = os.path.join(self.d, ".merged.json.young.tmp")
+        with open(young, "w") as fh:
+            fh.write("half")
+        old = self.seed()
+        rc, o, e = self.run_feed(lambda repo: good(4), tmp_name=lambda target: young)
+        self.assertEqual((rc, "NOT CHECKED" in e), (2, True))
+        self.kept(old)
+        # a stale temp with another name is swept on the next run, a young one is left alone
+        left = os.path.join(self.d, ".merged.json.99999.dead.tmp")
+        with open(left, "w") as fh:
+            fh.write("half")
+        os.utime(left, (t, t))
+        rc, o, e = self.run_feed(lambda repo: good(5))
+        self.assertEqual(rc, 0, e)
+        self.assertFalse(os.path.exists(left))
+        self.assertTrue(os.path.exists(young))
+        with open(FEEDER) as fh:
+            src = fh.read()
+        for word in ("os.O_EXCL", "os.O_NOFOLLOW", "os.O_NONBLOCK", "os.replace"):
+            self.assertIn(word, src)
+
+
+class Wrapper(Base):
+    """a wrapper run on a scratch state dir with stub scripts in place of the feeder and the consumer"""
+    def setUp(self):
+        super().setUp()
+        self.st = os.path.join(self.d, "st")
+        os.makedirs(os.path.join(self.st, "pr-merged"))
+        self.list = os.path.join(self.st, "pr-merged", "merged.json")
+        self.flag = os.path.join(self.st, "pr-merged", "apply")
+        self.log = os.path.join(self.st, "pr-merged", "cron.log")
+        self.calls = os.path.join(self.d, "calls.txt")
+        self.tool = os.path.join(self.d, "tool_stub.py")
+        with open(self.tool, "w") as fh:
+            fh.write("import sys\nopen(%r, 'a').write('link ' + ' '.join(sys.argv[1:]) + '\\n')\n" % self.calls)
+        self.feed_stub = os.path.join(self.d, "feed_stub.py")
+        with open(self.feed_stub, "w") as fh:        # a feeder that writes nothing (rc 2), as a failed read does
+            fh.write("import sys\nsys.exit(2)\n")
+        now = int(time.time())
+        with open(self.list, "w") as fh:
+            json.dump({"written_at": now - 60, "window_from": now - 14 * DAY, "prs": []}, fh)
+
+    def run_wrapper(self):
+        env = dict(os.environ, PR_MERGED_STATE=self.st, PR_MERGED_PYTHON=sys.executable, PR_MERGED_TOOL=self.tool,
+                   PR_MERGED_FEEDER=self.feed_stub, PR_MERGED_FRESH=FEEDER)
+        r = subprocess.run(["bash", WRAPPER], env=env, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout, r.stderr
+
+    def link_calls(self):
+        if not os.path.exists(self.calls):
+            return []
+        with open(self.calls) as fh:
+            return [l for l in fh.read().splitlines() if l.startswith("link")]
+
+    def log_lines(self):
+        with open(self.log) as fh:
+            return fh.read().splitlines()
+
+
+class AP5(Wrapper):
+    def test_the_wrapper_is_dry_by_default_and_logs_one_line(self):
+        want = "link --merged %s" % self.list
+        rc, o, e = self.run_wrapper()                      # no flag
+        self.assertEqual(rc, 0, o + e)
+        self.assertEqual(self.link_calls(), [want])
+        self.assertEqual(len(self.log_lines()), 1)
+        self.assertIn("mode=dry", self.log_lines()[0])
+        os.mkdir(self.flag)                                # a directory
+        self.run_wrapper()
+        os.rmdir(self.flag)
+        os.symlink(self.list, self.flag)                   # a symlink (to a non-empty file)
+        self.run_wrapper()
+        os.unlink(self.flag)
+        open(self.flag, "w").close()                       # an empty file
+        self.run_wrapper()
+        self.assertEqual(self.link_calls(), [want] * 4)
+        self.assertEqual(len(self.log_lines()), 4)
+        self.assertTrue(all("mode=dry" in l for l in self.log_lines()))
+        with open(self.flag, "w") as fh:                   # a regular file with content: live
+            fh.write("live\n")
+        rc, o, e = self.run_wrapper()
+        self.assertEqual(rc, 0, o + e)
+        self.assertEqual(self.link_calls()[-1], want + " --apply")
+        self.assertEqual(len(self.log_lines()), 5)
+        self.assertIn("mode=apply", self.log_lines()[-1])
+        self.assertIn("rc=0", self.log_lines()[-1])
+        # a stale list inside (written_at 3 h ago): NOT CHECKED rc 2, no consumer run, still one line
+        with open(self.list, "w") as fh:
+            json.dump({"written_at": int(time.time()) - 3 * 3600, "window_from": 1, "prs": []}, fh)
+        rc, o, e = self.run_wrapper()
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(self.link_calls()), 5)
+        self.assertEqual(len(self.log_lines()), 6)
+        self.assertIn("rc=2", self.log_lines()[-1])
+        # the docs name the cron line and the flag file; the tool prints the line and installs nothing
+        with open(DOC) as fh:
+            doc = fh.read()
+        cron = [l for l in doc.splitlines() if l.lstrip().startswith("*/") and "pr_merged_cron.sh" in l]
+        self.assertEqual(len(cron), 1)
+        self.assertIn("flock -n", cron[0])
+        self.assertIn("pr-merged/apply", doc)
+        o = io.StringIO()
+        with contextlib.redirect_stdout(o):
+            rc = feed().main(["--print-cron", "--state-dir", self.d, "--checkout", "/ck"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(any(l.startswith("*/") and "pr_merged_cron.sh" in l for l in o.getvalue().splitlines()))
+        for p in (FEEDER, WRAPPER):
+            with open(p) as fh:
+                self.assertNotRegex(fh.read(), r"crontab\s+-|/var/spool/cron|/etc/cron", p)
+
+
+class AP6(Base):
+    def test_a_dume_refusal_is_not_checked_and_keeps_the_old_file(self):
+        F = feed()
+        old = self.seed()
+        # the live reader on a refusal (status not done, text kept): NOT CHECKED with the refusal text
+        class Dume:
+            @staticmethod
+            def send(op, repo, target, payload, requester, key, wait=0):
+                self.sent = (op, repo, payload, requester)
+                return {"status": "refused", "detail": "not allowed: requester pr_merged_feed has no allow rule for pr.list"}
+
+            @staticmethod
+            def ok(res):
+                return (res or {}).get("status") == "done"
+        refusal = F.live_reader(dume=Dume)
+        rc, o, e = self.run_feed(refusal)
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED", e)
+        self.assertIn("not allowed", e)
+        self.kept(old)
+        self.assertEqual(self.sent[0], "pr.list")
+        self.assertEqual(self.sent[2]["state"], "closed")
+        self.assertIn("since", self.sent[2])
+        self.assertEqual(self.sent[3], "pr_merged_feed")
+        self.assertEqual(F.REQUESTER, "pr_merged_feed")
+        with open(DOC) as fh:
+            doc = fh.read()
+        self.assertIn("pr_merged_feed", doc)
+        self.assertIn("allow rule", doc)
+
+
+class AP7(Base):
+    def test_hostile_source_values_are_never_written_as_valid(self):
+        old = self.seed()
+        future = pr(34, merged_at=iso(time.time() + 3 * DAY))
+        res = good(dict(pr(30), number="30"), pr(31, head={"ref": "row-31", "sha": "abc1234"}),
+                   pr(32, head={"ref": "row-32", "sha": sha(32).upper()}), future, pr(35), pr(35), "not a pr", pr(36))
+        rc, o, e = self.run_feed(lambda repo: res)
+        self.assertEqual(rc, 0, e)
+        self.assertEqual([p["number"] for p in self.data()["prs"]], [36])       # a repeated number is written for neither copy
+        for needle in ("30", "#31", "#32", "#34", "#35", "entry 6"):
+            self.assertIn(needle, o)
+        self.assertNotIn("Traceback", o + e)
+        for bad in ({"prs": "x", "complete": True, "result_rows_cut": False, "count": 1},
+                    {"prs": None, "complete": True, "result_rows_cut": False}, [1, 2], "text", 7):
+            old = self.seed()
+            rc, o, e = self.run_feed(lambda repo, bad=bad: bad)
+            self.assertEqual(rc, 2, bad)
+            self.assertIn("NOT CHECKED", e)
+            self.assertNotIn("Traceback", e)
+            self.kept(old)
+
+
+if __name__ == "__main__":
+    unittest.main()
