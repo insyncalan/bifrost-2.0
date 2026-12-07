@@ -13,7 +13,7 @@ Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.
   on-main   [paths]               the files of the rows above that hold their (NEW) case on origin/main already
   repos     {ticket: Dum-E repo name} for each queued ticket ("insyncalan/bifrost-2.0" for a Bifrost title, "code" = clark otherwise; clark-plan #2117)
   heads     {repo: full 40-hex sha of origin/main in that repo's checkout} (the base of the branch order); a repo whose sha is not read is NOT CHECKED and has no entry
-  open-prs  {row: {"pr": N, "files": [paths]}}   open pull requests whose title says `row N` or `clark-plan #N` (or whose branch is row-N), with the files of each (Dum-E pr.list, then pr.diff per PR)
+  open-prs  {row: {"pr": N, "files": [paths]}}   open pull requests whose branch is exactly `row-N` or whose title starts `Row N` (N = 1-9 digits, ASCII, no leading zero; any other PR is filed under an `unknown:` key and counts as a clash for every ticket), with the files of each (Dum-E pr.list, then pr.diff per PR)
 No call to gh. Reads: the KV (rows), the Dum-E store (bodies), Dum-E pr.list / pr.diff (open PRs), `git` on origin/main in the checkout of the ticket's repo (bifrost-2.0 for a title that says
 "Bifrost 2.0, Pipeline" or starts "Bifrost Defect", else clark). A fact that cannot be read is left OUT of its file and printed as one `NOT CHECKED: ...` line, exit 2, never a guess. Exit 0 = every fact read.
 --sources MODULE:FUNC: a factory that returns the readers (tests use it; the default is the live tower readers, tower python only).
@@ -37,8 +37,12 @@ REQUESTER = "pickup_inputs"
 SOURCES_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*")
 NEWCASE = re.compile(r"\(NEW\)\s*\|\s*test\s*:\s*([\w.\-]+(?:/[\w.\-]+)+\.\w+)(?:::([\w:]+))?", re.I)
 BIFROST_TITLE = re.compile(r"Bifrost 2\.0, Pipeline|^Bifrost Defect")
-PR_ROW = (re.compile(r"(?i)\brow\s+(\d+)\b"), re.compile(r"(?i)clark-plan\s+#(\d+)"))
-BRANCH_ROW = re.compile(r"^row-(\d+)$")
+PR_ROW = re.compile(r"[ \t]*row[ \t]+([1-9][0-9]{0,8})(?![0-9.])", re.ASCII | re.IGNORECASE)      # row 2163: a title names a row only when it STARTS `Row N`; N is 1-9 ASCII digits with no leading zero and no digit or dot after it
+BRANCH_ROW = re.compile(r"row-([1-9][0-9]{0,8})\Z", re.ASCII)      # the branch is exactly row-N (\Z: no trailing newline)
+MAX_NOTES = 10      # NOT CHECKED notes for untellable PRs; the rest is one count line
+
+
+MAX_DOC_BYTES = 8388608      # the largest stdout of the Dum-E store read that Live.doc parses (same cap as tools/sweep_comments.py)
 
 
 class NotChecked(Exception):
@@ -67,6 +71,8 @@ class Live:
             return None
         try:
             r = subprocess.run([sys.executable, store, "get", str(t)], capture_output=True, text=True, timeout=120)
+            if len(r.stdout.encode()) > MAX_DOC_BYTES:      # UTF-8 bytes of the text-mode stdout; over the cap is not parsed (NOT CHECKED for every caller)
+                return None
             d = json.loads(r.stdout)
         except (OSError, subprocess.SubprocessError, ValueError):
             return None
@@ -135,6 +141,21 @@ def merged_of(rows, dep):
         return ef.NC + str(e)
 
 
+def body_facts(t, body, deps, files, notes, rows, want_deps=True):
+    """Row 2161: files[t] and deps[t] from the body in its real forms (entry_facts.files_status / depends_status). A Files or Depends on section that is there but unreadable leaves the row with NO entry and one NOT CHECKED note: the pick path then reads the fact as not checked, never as an empty list."""
+    paths, why = ef.files_status(body)
+    if why:
+        notes.append("NOT CHECKED: ticket %s: files: %s" % (t, why.replace(ef.NC, "", 1)))
+    else:
+        files[t] = paths
+    if want_deps:
+        nums, why = ef.depends_status(body)
+        if why:
+            notes.append("NOT CHECKED: ticket %s: depends: %s" % (t, why.replace(ef.NC, "", 1)))
+        else:
+            deps[t] = [{"ticket": x, "merged": merged_of(rows, x)} for x in nums]
+
+
 def adds_for(body, checkout, src):
     """-> (adds, on_main, reason): reason is a string when a main file could not be read (then adds and on_main are None)."""
     adds, onm = set(), set()
@@ -155,29 +176,33 @@ def adds_for(body, checkout, src):
 
 
 def pr_row_of(p):
-    """the row a PR belongs to: its title says `row N` or `clark-plan #N`, else its branch is row-N; None when none."""
-    for rx in PR_ROW:
-        m = rx.search(p.get("title") or "")
-        if m:
-            return m.group(1)
+    """the row a PR belongs to (row 2163): its branch, exactly row-<digits>, FIRST; else a title that starts `Row N` (PR_ROW); None when neither tells (the PR is then a clash for every ticket, see open_prs)."""
     head = p.get("head")
     ref = head.get("ref") if isinstance(head, dict) else (p.get("head_ref") or p.get("branch"))
     m = BRANCH_ROW.match(ref) if isinstance(ref, str) else None
+    if m:
+        return m.group(1)
+    m = PR_ROW.match(p.get("title") or "") if isinstance(p.get("title"), str) else None
     return m.group(1) if m else None
 
 
 def open_prs(src, notes):
     """-> {row: {"pr", "files"}} for the open PRs of both repos, or None (one NOT CHECKED line in notes) when any read is partial."""
-    out = {}
+    out, untold = {}, 0
     for repo in (CLARK_REPO, BIFROST_REPO):
         pl = src.pr_list(repo)
         if not isinstance(pl, dict) or not isinstance(pl.get("prs"), list) or pl.get("complete") is not True:
             notes.append("NOT CHECKED: open PRs of %s were not read completely (pr.list): open-prs.json not written" % repo)
             return None
         for p in pl["prs"]:
-            row = pr_row_of(p) if isinstance(p, dict) else None
-            if row is None:
+            if not isinstance(p, dict):
                 continue
+            row = pr_row_of(p)
+            if row is None:
+                row = "unknown:%s#%s" % (repo, str(p.get("number"))[:12])      # row 2163: a PR whose row cannot be told touches its files for EVERY ticket (its key is no ticket; short)
+                untold += 1
+                if untold <= MAX_NOTES:
+                    notes.append("NOT CHECKED: PR #%s of %s names no row (branch not row-N, title not `Row N`): counted as a clash for every ticket" % (str(p.get("number"))[:12], repo))
             files = p.get("files")
             if not isinstance(files, list):
                 d = src.pr_diff(repo, p.get("number"))
@@ -186,9 +211,13 @@ def open_prs(src, notes):
                     return None
                 files = [f.get("filename") for f in d["file_list"] if isinstance(f, dict)]
             names = {f.get("filename") if isinstance(f, dict) else f for f in files}
-            cur = out.setdefault(row, {"pr": p.get("number"), "files": []})
-            cur["pr"] = max(cur["pr"] or 0, p.get("number") or 0)
+            num = p.get("number")
+            num = num if isinstance(num, int) and not isinstance(num, bool) else (int(num) if isinstance(num, str) and re.fullmatch(r"[0-9]{1,12}", num) else 0)      # a text number is read, never a TypeError
+            cur = out.setdefault(row, {"pr": num, "files": []})
+            cur["pr"] = max(cur["pr"] or 0, num)
             cur["files"] = sorted(set(cur["files"]) | {n for n in names if isinstance(n, str)})
+    if untold > MAX_NOTES:
+        notes.append("NOT CHECKED: and %d more open PR(s) name no row: each counted as a clash for every ticket" % (untold - MAX_NOTES))
     return out
 
 
@@ -220,7 +249,7 @@ def build(queue, cmap, src, checkouts):
             continue
         body = d["body"]
         bodies[t] = body
-        files[t] = ef.touched_files(body)
+        body_facts(t, body, deps, files, notes, rows, want_deps=t in queue)
         if t not in queue:
             continue
         stamps[t] = stamp_of(body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)])
@@ -230,7 +259,6 @@ def build(queue, cmap, src, checkouts):
         else:      # else the KV row owner; a row with none is read as [] ("no owner" in the entry check), never left out (that reads "claim not read" and holds the queue)
             own = (rows.get(t) or {}).get("owner") if isinstance(rows.get(t), dict) else None
             claims[t] = [own.strip()] if isinstance(own, str) and own.strip() else []
-        deps[t] = [{"ticket": x, "merged": merged_of(rows, x)} for x in sorted({n for m in ef.depends_lines(body) for n in re.findall(r"[0-9]+", m)})]
         kind = "bifrost" if BIFROST_TITLE.search(d.get("title") or "") else "clark"
         repo = BIFROST_REPO if kind == "bifrost" else CLARK_REPO
         if repo not in heads and checkouts.get(kind):
