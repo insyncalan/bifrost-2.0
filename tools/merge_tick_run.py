@@ -90,6 +90,7 @@ class _Probe:
         try:
             rows = self._kvl.rows()
             self._probe["done"] = merge_event.kv_done(rows)
+            self._probe["rows"] = rows
             self._probe["merged"] = merged_tickets(rows)
         except Exception:      # noqa: BLE001  (KV not readable after the tick: nothing is dropped)
             self._probe["done"] = None
@@ -129,6 +130,16 @@ def prune(pending, done, merged_rows=()):
     ci = [e for e in pending if isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github" and e.get("head_sha") not in gone]
     keep = set(map(id, kept + ci))
     return [e for e in pending if id(e) in keep]
+
+
+def prune_resolved(pending, probe):
+    """Row 2197: prune() on the events with the ticket the tick used (the KV row whose pr field equals the event's pr, merge_tick.resolve_tickets), so a merge found by its pr field is dropped once the KV shows it, not kept for ever with no ticket. A blocked event (disagreement, two rows, no row) is not resolved and stays. The pending file keeps the ORIGINAL events (same order); None when the KV was not read after the tick."""
+    if probe["done"] is None:
+        return None
+    resolved, blocked = merge_tick.resolve_tickets(pending, probe["rows"])
+    kept = prune(resolved, probe["done"], probe["merged"])
+    keep = set(map(id, kept))
+    return [e for i, (e, r) in enumerate(zip(pending, resolved)) if id(r) in keep or i in blocked]      # a blocked event was never offered to the writer: its own ticket being merged proves nothing, it stays
 
 
 def logs_dir(a):
@@ -270,11 +281,11 @@ def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now):
         if send:
             targv.append("--send")
     buf = io.StringIO()
-    probe = {"done": None, "merged": ()}
+    probe = {"done": None, "merged": (), "rows": None}
     with contextlib.redirect_stdout(buf):
         trc = merge_tick.main(targv, opener=lambda name: _Probe((opener or merge_tick.kv_ledger.cli_open)(name), probe), client=client)
     text = buf.getvalue()
-    kept = prune(pending, probe["done"], probe["merged"])
+    kept = prune_resolved(pending, probe)
     if kept is not None and len(kept) != len(pending):
         atomic_write(pend_p, kept)
     if text:
