@@ -6,8 +6,9 @@
     python3 tools/pr_merged_feed.py --print-cron --state-dir DIR [--checkout DIR]  print the cron line, install nothing
 
 Read: only Dum-E pr.list {"state": "closed", "since": window start, "max_pages": 10} (the path tools/daily_cut.py uses); no gh call, no token. The reply counts only when it says complete True and result_rows_cut False (both keys must be present, and so must count: a reply without them is NOT CHECKED) and `count` equals the entries read (checked by gh_facts.pr_list_why and here). Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old file stays.
-File: one JSON object {"written_at": int seconds, "window_from": int seconds, "prs": [{"number", "title", "head": {"ref", "sha"}, "merged_at", "merge_commit"}]} sorted by number. written_at is the time of the write, inside the file; file mtime is never read.
-Window: WINDOW_DAYS = 14. A closed PR with no merged_at, or merged before window_from, is not in the window. Every other entry of the reply counts in the window count (the source count); an entry that is not a whole PR (number a whole number from 1 to PR_MAX 99999999, the merged_to_5 limit, title text, head ref text, head sha 40 lowercase hex, merge commit 40 lowercase hex, merged_at an ISO time not in the future, number not repeated) is DROPPED and named in the run line with the dropped count, never guessed. A repeated number is dropped for every copy. written + dropped must equal the window count.
+Shape (ruling WO-M51602): the Dum-E STATE form of pr.list (closed). Each entry holds number, title, merged_at, merge_commit_sha, head_sha, base_ref (must be main, else the entry is dropped and named) and, if present, body (text) and head_ref (display only, text). The webhook shape (head.ref, head.sha, merge_commit) is removed from the reader and the writer. This file never parses a row number and never reads anything from the branch name: the shared loader owns that.
+File: one JSON object {"written_at": int seconds, "window_from": int seconds, "prs": [{"number", "title", "merged_at", "merge_commit_sha", "head_sha", "base_ref", ["body"], ["head_ref"]}]} sorted by number. written_at is the time of the write, inside the file; file mtime is never read.
+Window: WINDOW_DAYS = 14. A closed PR with no merged_at, or merged before window_from, is not in the window. Every other entry of the reply counts in the window count (the source count); an entry that is not a whole PR (number a whole number from 1 to PR_MAX 99999999, the merged_to_5 limit, title text, head_sha 40 lowercase hex, merge_commit_sha 40 lowercase hex, base_ref main, body and head_ref text when present, merged_at an ISO time not in the future, number not repeated) is DROPPED and named in the run line with the dropped count, never guessed. A repeated number is dropped for every copy. written + dropped must equal the window count.
 Write: a unique temp file in the target's folder (O_CREAT|O_EXCL|O_NOFOLLOW|O_NONBLOCK, mode 0600), fsync, os.replace onto FILE. A symlink, folder, FIFO or any non-regular file at FILE or at the temp path is NOT CHECKED exit 2 without being opened. A regular temp file older than 10 minutes (a killed run) never blocks: it is removed; a younger one at the temp path is NOT CHECKED. Stale temps of this target in the folder are swept before the write.
 Shape note: this file is {written_at, window_from, prs:[...]}; tools/merged_to_5.py (row 2198) reads {"<pr number>": {state, head_sha, merged_at, merge_sha, repo, checks}}. Nothing here converts one to the other (open question, see the PR body).
 Exit 0 = done, 2 = NOT CHECKED.
@@ -32,6 +33,8 @@ REQUESTER = "pr_merged_feed"
 WINDOW_DAYS = 14
 MAX_AGE = 7200
 PR_MAX = 99999999                                        # the same limit as engine/bifrost/merge_event.py PR_MAX (merged_to_5)
+BASE_REF = "main"
+OPTIONAL = ("body", "head_ref")                          # present only when the source had them, text
 STALE_TMP = 600
 NC = "NOT CHECKED: "
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
@@ -115,8 +118,7 @@ def entries_of(d, now):
         if secs is not None and secs < wf:
             continue                                            # merged before the window
         counted += 1
-        hd = p.get("head") if isinstance(p.get("head"), dict) else {}
-        ref, hs, mc, title = hd.get("ref"), hd.get("sha"), p.get("merge_commit_sha"), p.get("title")
+        hs, mc, title, base = p.get("head_sha"), p.get("merge_commit_sha"), p.get("title"), p.get("base_ref")
         bad = None
         if not _whole(p.get("number")):
             bad = "number is not a whole number"
@@ -126,16 +128,24 @@ def entries_of(d, now):
             bad = "merged_at is in the future"
         elif not isinstance(title, str):
             bad = "title is missing"
-        elif not isinstance(ref, str) or not ref:
-            bad = "head ref is missing"
+        elif not isinstance(base, str):
+            bad = "base_ref is missing or not text"
+        elif base != BASE_REF:
+            bad = "base_ref is %r, not %s" % (base[:40], BASE_REF)
         elif not isinstance(hs, str) or not HEX40.match(hs):
-            bad = "head sha is not 40 lowercase hex"
+            bad = "head_sha is missing or not 40 lowercase hex"
         elif not isinstance(mc, str) or not HEX40.match(mc):
-            bad = "merge commit is not 40 lowercase hex"
+            bad = "merge_commit_sha is missing or not 40 lowercase hex"
+        elif any(k in p and not isinstance(p[k], str) for k in OPTIONAL):
+            bad = "body or head_ref is not text"
         if bad:
             dropped.append((name, bad))
         else:
-            cand.append({"number": p["number"], "title": title[:300], "head": {"ref": ref, "sha": hs}, "merged_at": ma, "merge_commit": mc})
+            e = {"number": p["number"], "title": title[:300], "merged_at": ma, "merge_commit_sha": mc, "head_sha": hs, "base_ref": base}
+            for k in OPTIONAL:
+                if k in p:
+                    e[k] = p[k]
+            cand.append(e)
     seen = {}
     for e in cand:
         seen[e["number"]] = seen.get(e["number"], 0) + 1

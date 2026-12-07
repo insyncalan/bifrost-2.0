@@ -1,5 +1,6 @@
 """Row 2210 (Bifrost 2.0 defect): the merged-PR linker (row 2196) needs a list of merged PRs and nothing wrote one.
 tools/pr_merged_feed.py reads the closed PR list through Dum-E (injected reader here), keeps the merged PRs of the last 14 days and writes them atomically as one JSON object with written_at and window_from INSIDE the file; tools/pr_merged_cron.sh runs the feeder, the age check and the consumer (dry unless a flag file with content exists).
+Shape (ruling WO-M51602): the reader and the writer use the Dum-E STATE form of pr.list (keys number, title, merged_at, merge_commit_sha, head_sha, base_ref, optional body and head_ref); the webhook shape (head.ref, head.sha, merge_commit) is gone. The sample dicts below are FIXTURE FROM THE RULING TEXT, built from its key list; real saved samples are NOT CHECKED (none on this box).
 Fixtures only: fake readers, stub scripts, temp dirs; no network, no Dum-E, no crontab, nothing under ~/wo. APs claimed by this file: AP1 to AP7 (see the PR body)."""
 import contextlib
 import datetime
@@ -36,8 +37,9 @@ def sha(n):
 
 
 def pr(n, age_days=1.0, **over):
+    """FIXTURE FROM THE RULING TEXT: one closed, merged PR in the Dum-E state form"""
     p = {"number": n, "title": "Row %d: t" % n, "state": "closed", "merged_at": iso(time.time() - age_days * DAY),
-         "merge_commit_sha": sha(n), "head": {"ref": "row-%d" % n, "sha": sha(n + 1)}, "extra": "x"}
+         "merge_commit_sha": sha(n), "head_sha": sha(n + 1), "base_ref": "main", "extra": "x"}
     p.update(over)
     return p
 
@@ -96,8 +98,8 @@ class AP1(Base):
         self.assertEqual([p["number"] for p in d["prs"]], [5, 9])
         self.assertIsInstance(d["window_from"], int)
         self.assertTrue(t0 - 14 * DAY - 5 <= d["window_from"] <= int(time.time()) - 14 * DAY + 5)
-        self.assertEqual(d["prs"][0], {"number": 5, "title": "Row 5: t", "head": {"ref": "row-5", "sha": sha(6)},
-                                       "merged_at": res["prs"][1]["merged_at"], "merge_commit": sha(5)})
+        self.assertEqual(d["prs"][0], {"number": 5, "title": "Row 5: t", "head_sha": sha(6), "base_ref": "main",
+                                       "merged_at": res["prs"][1]["merged_at"], "merge_commit_sha": sha(5)})
         self.assertEqual(sorted(os.listdir(self.d)), ["merged.json"])      # no temp left behind
 
 
@@ -144,8 +146,9 @@ class AP2(Base):
 class AP3(Base):
     def test_an_incomplete_entry_is_dropped_and_named(self):
         bad_ref = pr(12)
-        del bad_ref["head"]["ref"]
-        bad_sha = pr(13, head={"ref": "row-13"})
+        del bad_ref["base_ref"]
+        bad_sha = pr(13)
+        del bad_sha["head_sha"]
         bad_title = pr(14)
         del bad_title["title"]
         bad_mc = pr(15, merge_commit_sha=None)
@@ -363,8 +366,8 @@ class AP7(Base):
     def test_hostile_source_values_are_never_written_as_valid(self):
         old = self.seed()
         future = pr(34, merged_at=iso(time.time() + 3 * DAY))
-        res = good(dict(pr(30), number="30"), pr(31, head={"ref": "row-31", "sha": "abc1234"}),
-                   pr(32, head={"ref": "row-32", "sha": sha(32).upper()}), future, pr(35), pr(35), "not a pr", pr(36))
+        res = good(dict(pr(30), number="30"), pr(31, head_sha="abc1234"),
+                   pr(32, head_sha=sha(32).upper()), future, pr(35), pr(35), "not a pr", pr(36))
         rc, o, e = self.run_feed(lambda repo: res)
         self.assertEqual(rc, 0, e)
         self.assertEqual([p["number"] for p in self.data()["prs"]], [36])       # a repeated number is written for neither copy
@@ -513,6 +516,61 @@ class Fix2210Round5(Base):
         self.assertIn("count", e)
         self.assertNotIn("Traceback", e)
         self.kept(old)
+
+
+class Fix2210StateForm(Base):
+    """ruling WO-M51602: the feed reads the Dum-E state form; FIXTURE FROM THE RULING TEXT"""
+    def test_the_state_form_is_read_and_written_with_its_own_keys(self):
+        full = pr(51, body="Row 51: body text", head_ref="lead-51x")
+        rc, o, e = self.run_feed(lambda repo: good(full, pr(52)))
+        self.assertEqual(rc, 0, e)
+        a, b = self.data()["prs"]
+        self.assertEqual(sorted(a), ["base_ref", "body", "head_ref", "head_sha", "merge_commit_sha", "merged_at", "number", "title"])
+        self.assertEqual((a["body"], a["head_ref"], a["base_ref"]), ("Row 51: body text", "lead-51x", "main"))
+        self.assertEqual(sorted(b), ["base_ref", "head_sha", "merge_commit_sha", "merged_at", "number", "title"])   # optional keys absent stay absent
+        for k in ("head", "merge_commit", "extra", "state"):
+            self.assertNotIn(k, a)
+
+    def test_the_webhook_shape_is_removed_not_accepted(self):
+        hook = pr(53)
+        del hook["head_sha"]
+        hook["head"] = {"ref": "row-53", "sha": sha(54)}
+        old = self.seed()
+        rc, o, e = self.run_feed(lambda repo: good(hook))
+        self.assertEqual(rc, 2, o + e)                       # the only entry has no head_sha: all dropped
+        self.assertIn("NOT CHECKED", e)
+        self.assertIn("#53", e)
+        self.kept(old)
+        with open(FEEDER) as fh:
+            src = fh.read()
+        for word in ('"merge_commit"', 'get("head")', '"head": {'):
+            self.assertNotIn(word, src)
+
+    def test_a_missing_or_non_str_required_key_or_a_base_other_than_main_is_dropped_and_named(self):
+        cases = {61: pr(61, base_ref="develop"), 62: pr(62, base_ref=None), 63: pr(63, title=5), 64: pr(64, head_sha=7),
+                 65: pr(65, merge_commit_sha=["x"]), 66: pr(66, body=3), 67: pr(67, head_ref=9)}
+        gone = pr(68)
+        del gone["merged_at"]                                # no merged_at = closed, not merged: not in the window, not counted
+        rc, o, e = self.run_feed(lambda repo: good(pr(60), gone, *cases.values()))
+        self.assertEqual(rc, 0, e)
+        self.assertEqual([p["number"] for p in self.data()["prs"]], [60])
+        for n in cases:
+            self.assertIn("#%d" % n, o)
+        self.assertIn("dropped 7", o)
+        self.assertIn("base_ref", o)
+        old = self.seed()
+        rc, o, e = self.run_feed(lambda repo: good(*cases.values()))      # all dropped, source count above 0: rc 2, old file kept
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED", e)
+        self.kept(old)
+
+    def test_the_feed_never_parses_a_row_number(self):
+        with open(FEEDER) as fh:
+            src = fh.read()
+        self.assertNotRegex(src.split('"""', 2)[2], r"(?i)\brow\b|branch")      # the code after the docstring has no row parsing and never reads a branch
+        rc, o, e = self.run_feed(lambda repo: good(pr(71, title="no row here", head_ref="team-t6-everyday")))
+        self.assertEqual(rc, 0, e)
+        self.assertEqual(sorted(self.data()["prs"][0]), ["base_ref", "head_ref", "head_sha", "merge_commit_sha", "merged_at", "number", "title"])
 
 
 if __name__ == "__main__":

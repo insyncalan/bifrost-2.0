@@ -14,7 +14,7 @@ The feeder asks Dum-E as requester `pr_merged_feed`. No allow rule is needed: th
 ## What one run does
 
 1. Feeder: ONE Dum-E read. A read that is refused, failed, not complete, cut, or whose `count` is not the number of entries is `NOT CHECKED`, exit 2, nothing written. So is a window where entries existed but every one was dropped (the old file is kept); an empty file is written only when the source had no PR in the window.
-2. Entries merged within 14 days (`WINDOW_DAYS`) are kept; an entry missing number, head ref, title, merged_at, merge commit or head sha (40 lowercase hex), or with a malformed value (non-integer number, merged_at in the future, repeated number), is dropped and named in the run line with the dropped count.
+2. Entries merged within 14 days (`WINDOW_DAYS`) are kept; an entry missing or with a non-text title, merged_at, merge_commit_sha, head_sha (40 lowercase hex) or base_ref, with a base_ref other than `main`, with a body or head_ref that is not text, or with a malformed value (non-integer number, merged_at in the future, repeated number), is dropped and named in the run line with the dropped count.
 3. The file is one JSON object: `written_at` (integer seconds), `window_from` (integer seconds) and `prs`. It is written through a unique temp file (O_CREAT, O_EXCL, O_NOFOLLOW, O_NONBLOCK, 0600), fsync, then renamed. A symlink, folder or FIFO at the target or temp is `NOT CHECKED` exit 2 without hanging. A regular temp older than 10 minutes (a killed run) is removed and never blocks.
 4. Age check: `written_at` inside the file (never file mtime). Missing, not an integer, a bool, in the future or older than 2 hours (7200 s) is `NOT CHECKED`, rc 2, and the linker is not started.
 5. The linker runs as `pr_merged_link.py --merged LIST` (dry) and gets `--apply` only when the flag file is a regular, non-empty file; a folder, a symlink, an empty file or no file is dry. The linker's name and flags are row 2196's: if `tools/pr_merged_link.py` is not there the log says `link=absent`.
@@ -32,7 +32,7 @@ Environment overrides: `PR_MERGED_STATE`, `PR_MERGED_CHECKOUT`, `PR_MERGED_PYTHO
 
 ## Shape for the consumer (open)
 
-The list is `{written_at, window_from, prs:[{number, title, head:{ref, sha}, merged_at, merge_commit}]}`. `tools/merged_to_5.py` (row 2198) reads `{"<pr number>": {state, head_sha, merged_at, merge_sha, repo, checks}}`. This feed does not convert: pr.list has no check runs, so `checks` cannot be filled. Decision for the PM, see the PR body.
+The list is `{written_at, window_from, prs:[{number, title, merged_at, merge_commit_sha, head_sha, base_ref, [body], [head_ref]}]}` (the Dum-E state form of `pr.list --state closed`, ruling WO-M51602; the webhook shape head.ref / head.sha / merge_commit is removed; this file parses no row number and reads nothing from the branch name, the shared loader does the row). Per entry `body` and `head_ref` appear only when the source had them; `head_ref` is display only. `tools/merged_to_5.py` (row 2198) reads `{"<pr number>": {state, head_sha, merged_at, merge_sha, repo, checks}}`. This feed does not convert: pr.list has no check runs, so `checks` cannot be filled. Decision for the PM, see the PR body.
 
 ## Print the cron line (for Wanda to install)
 
@@ -48,4 +48,4 @@ Delete the cron line. The files stay; remove them by hand if wanted.
 
 ## NOT CHECKED
 
-The live Dum-E read and its reply layout for closed PRs of this repo (merged_at, merge_commit_sha, head.sha fields), the crontab, the tower python and state paths, row 2196's linker interface.
+The live Dum-E read and its reply layout for closed PRs of this repo (merged_at, merge_commit_sha, head_sha, base_ref fields of the state form; real saved samples were not on the box when this was built, the tests use fixtures built from the ruling's key list), the crontab, the tower python and state paths, row 2196's linker interface.
