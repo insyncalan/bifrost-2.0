@@ -18,6 +18,75 @@ SHA = re.compile(r"[0-9a-f]{40}\Z")
 NC = "not checked: "
 
 
+SPEC_LINES = re.compile(r"([^\s:]+(?:/[^\s:]+)*):([0-9]{1,9})(?:-([0-9]{1,9}))?")
+SPEC_KEY = re.compile(r"([^\s:]+(?:/[^\s:]+)*)::([\w.\-]{1,200})")
+SPEC_PATH = re.compile(r"[\w.\-]+(?:/[\w.\-]*)*")
+
+
+def _esc(v, n=60):
+    """A value for an output line: escaped (no control character survives) and capped."""
+    t = repr(v) if not isinstance(v, str) else v.encode("unicode_escape").decode("ascii")
+    return t if len(t) <= n else t[:n] + "..."
+
+
+def _spec(e):
+    """-> (path, scope, why). scope None = the whole file; ("lines", a, b); ("key", k). why is set (scope "bad") when the entry cannot be read: the pair is then a clash, NOT CHECKED (row 2205)."""
+    if not isinstance(e, str) or not e:
+        return None, "bad", "a file entry that is not a non-empty text (%s)" % _esc(e)
+    if ":" not in e and e.isprintable() and e == e.strip():
+        return e, None, None      # a bare path (a glob stands for its directory) is the whole file
+    m = SPEC_KEY.fullmatch(e)
+    if m:
+        return m.group(1), ("key", m.group(2)), None
+    m = SPEC_LINES.fullmatch(e)
+    if m:
+        a, b = int(m.group(2)), int(m.group(3) if m.group(3) is not None else m.group(2))
+        if a < 1 or b < a:
+            return m.group(1), "bad", "the line range %s-%s is not a range" % (a, b)
+        return m.group(1), ("lines", a, b), None
+    head = e.split(":", 1)[0]
+    return (head if SPEC_PATH.fullmatch(head) else None), "bad", "the file entry %s has no readable line range or key" % _esc(e)
+
+
+def _same(a, b):
+    return a == b or a.startswith(b + ".") or b.startswith(a + ".")
+
+
+def scope_clash(mine, theirs, unreadable=None):
+    """mine, theirs: lists of file entries (`path`, `path:A-B`, `path:A`, `path::key`). -> list of (text, not_checked): one per shared file, naming the file and the overlap. A bare path is the whole file and clashes with every entry on it;
+    an entry that cannot be read (no range, a bad range, not text, a file in `unreadable` {path: why}) clashes with every entry of the other row on its file (one with no path: with every entry) and is NOT CHECKED. Pure, read-only."""
+    unreadable = unreadable if isinstance(unreadable, dict) else {}
+    a = [_spec(e) for e in (mine if isinstance(mine, list) else [])]
+    b = [_spec(e) for e in (theirs if isinstance(theirs, list) else [])]
+    out = {}
+    for pa, sa, wa in a:
+        for pb, sb, wb in b:
+            if pa is not None and pb is not None and pa != pb:
+                continue
+            path = pa if pa is not None else pb
+            note = None
+            if sa == "bad" or sb == "bad":
+                note = wa or wb
+            elif path in unreadable:
+                note = "the file could not be read: " + _esc(unreadable[path])
+            elif sa is None or sb is None:
+                text = None
+            elif sa[0] == "lines" and sb[0] == "lines":
+                lo, hi = max(sa[1], sb[1]), min(sa[2], sb[2])
+                if lo > hi:
+                    continue
+                text = "lines %s-%s" % (lo, hi)
+            elif sa[0] == "key" and sb[0] == "key":
+                if not _same(sa[1], sb[1]):
+                    continue
+                text = "key " + _esc(sa[1] if len(sa[1]) <= len(sb[1]) else sb[1])
+            else:
+                note = "a line range and a key of the same file cannot be compared"
+            path = "?" if path is None else path
+            out.setdefault((path, note is not None), set()).add(NC + note if note else text)
+    return [(_esc(p, 120) + ((": " + "; ".join(sorted(x for x in v if x))) if any(v) else ""), nc) for (p, nc), v in sorted(out.items())]
+
+
 def queue_top(rows, ticket):
     """(top, not_checked_why, skipped): walk `rows` (the facts of every queue row, in queue order) and return the first row that passes all its OTHER gates (every gate but queue_order).
     A row that truly FAILS one of them is skipped (it still reports its own failure for itself). The row of `ticket` itself, when reached, is the top: its own failures are reported by their own gates.
@@ -129,17 +198,27 @@ def entry_check(f, _queue_gate=True, head_reader=None):
     if not isinstance(files, list) or not isinstance(busy, list):
         no("file_clash", NC + "the ticket's files or the tickets in stages 2-4 were not read")
     else:
-        mine = set(files)
+        set(files)      # a file entry that is a list or a dict stays a could-not-run (rc 2), as before row 2205 (test_the_command_exit_codes pins it)
+        unread = f.get("files_unreadable")
+        nc = []
+
+        def add(label, theirs, cap=None):
+            got = scope_clash(files, theirs, unread)
+            if cap:
+                got = got[:cap]
+            if got:
+                clash.append("%s (%s)" % (label, "; ".join(t for t, _n in got)))
+                nc.extend(n for _t, n in got)
         for b in busy:
-            if isinstance(b, dict) and str(b.get("ticket")) != str(f.get("ticket")) and mine & set(b.get("files") or []):
-                clash.append("%s (%s)" % (b.get("ticket"), ", ".join(sorted(mine & set(b["files"])))))
+            if isinstance(b, dict) and str(b.get("ticket")) != str(f.get("ticket")):
+                add(_esc(b.get("ticket")), b.get("files") or [])
         opr = f.get("open_pr_files")
         if isinstance(opr, dict):      # open pull requests of other rows, whatever their stage; the ticket's own is not compared with itself
             for row_, o in sorted(opr.items(), key=lambda kv: str(kv[0])):
-                if str(row_) != str(f.get("ticket")) and isinstance(o, dict) and mine & set(o.get("files") or []):
-                    clash.append("%s open pull request #%s (%s)" % (row_, o.get("pr"), ", ".join(sorted(mine & set(o["files"]))[:3])))
+                if str(row_) != str(f.get("ticket")) and isinstance(o, dict):
+                    add("%s open pull request #%s" % (_esc(row_), _esc(o.get("pr"))), o.get("files") or [], 3)
         if clash:
-            no("file_clash", "same files as: " + "; ".join(clash))
+            no("file_clash", (NC + "the lines or keys could not all be read, so it counts as a clash: " if any(nc) else "") + "same files as: " + "; ".join(clash))
     owners = (f.get("claim") or {}).get("owners") if isinstance(f.get("claim"), dict) else None
     if not isinstance(owners, list):
         no("claim", NC + "the claim was not read")
