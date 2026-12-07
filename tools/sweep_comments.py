@@ -13,6 +13,7 @@ DRY is the default: prints the lines and the summary, writes nothing. --write wr
 A run that reads no ticket at all (the KV cannot be opened or read, or every ticket is NOT CHECKED) writes nothing, exit 2. An --out that exists and is not a regular file is REFUSED (exit 2), dry too.
 Last line: sweep_comments tickets=<n> entries=<n> not_checked=<n> written=<path or ->. Exit 0 = nothing NOT CHECKED, 2 = anything NOT CHECKED or REFUSED or a bad argument.
 LIMIT: order read oldest-first for 3 comments of ticket 2128 only; not checked for every swept ticket; not checked for more than 30 comments (paging NOT CHECKED).
+LIMIT: time bound: worst case is N tickets x 120 s (the read timeout of Live.doc) if every read hangs; measured healthy on the tower 0.37 s per row (3 rows), so N=28 is about 11 s. The cron timeout 300 kills a run of many hung reads; the old file then stays (it is replaced only at the end) and goes stale.
 LIMIT: not run against the live KV or the live Dum-E store: whether the store holds the comments of every ticket the sweep visits is NOT CHECKED. A ticket the store lacks stays NOT CHECKED and the done-check rung stays NOT CHECKED for it."""
 import argparse
 import datetime

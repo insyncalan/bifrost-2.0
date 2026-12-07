@@ -21,7 +21,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import board_writer, drift, kv_ledger, notifier, poller, ready_driver, ready_fix_live, review_stamp  # noqa: E402
+from bifrost import board_writer, drift, held_row, kv_ledger, notifier, poller, ready_driver, ready_fix_live, review_stamp  # noqa: E402
 sys.path.insert(0, HERE)
 import board_apply  # noqa: E402
 import shadow_daily  # noqa: E402
@@ -169,10 +169,15 @@ def gather(rows, getdoc, board_of, skipped=None):
             continue
         if st not in STAGES:
             continue
-        if st == 0 and bool(rows[t].get("hold")):
-            if skipped is not None:
-                skipped.append(str(t))
-            continue
+        if st == 0:
+            state, why = held_row.reading(rows[t])
+            if state == "held":
+                if skipped is not None:
+                    skipped.append(str(t))
+                continue
+            if state == "unreadable":
+                nc.append("NOT CHECKED: ticket %s: %s, not guessed, not moved" % (t, why))
+                continue
         doc = getdoc(t)
         if not (isinstance(doc, dict) and isinstance(doc.get("body"), str)):
             nc.append("NOT CHECKED: ticket %s: the body was not read" % t)
