@@ -182,7 +182,7 @@ class Tick(unittest.TestCase):
         f = self.facts([fact()])
         self.dry_runs(f)
         bad = json.dumps(["/nonexistent/cmd-xyz"])
-        r = self.run_tick("--facts", f, "--state", self.p("st.json"), "--live", "--requester", "me", "--write-cmd", bad, "--send-cmd", bad)
+        r = self.run_tick("--facts", f, "--state", self.p("st.json"), "--live", "--kv", "--requester", "me", "--write-cmd", bad, "--send-cmd", bad)
         self.assertEqual(r, 2)
         self.assertEqual(json.load(open(self.p("st.json")))["done"], [])
 
