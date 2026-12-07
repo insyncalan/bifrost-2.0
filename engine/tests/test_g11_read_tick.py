@@ -462,7 +462,7 @@ class Tick(Base):
         self.assertEqual(sorted(k.bucket.updates), ["7", "8"])
         self.assertTrue(any("6-aaaaaaaa.json: NOT CHECKED: facts file" in x for x in out))
 
-    def test_a_ticket_with_no_kv_row_is_skipped_counted_and_the_rest_goes_on(self):
+    def test_a_ticket_with_no_kv_row_is_not_checked_and_the_rest_goes_on(self):
         k = self.kvl({"7": row()})
         out, rc = cli.run(k, [self.file({"5": facts("5")}, "5-aaaaaaaa.json"), self.file({"7": facts()})], apply=True)
         self.assertEqual((rc, k.bucket.updates), (0, ["7"]), out)
