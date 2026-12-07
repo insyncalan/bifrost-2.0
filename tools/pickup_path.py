@@ -257,7 +257,7 @@ def queue_lines(rows):
     return ["%s: %s" % (r["ticket"], queue_line(r["queue_skipped"])) for r in rows if r.get("queue_skipped")]
 
 
-def one_kv(rows, ticket, head, pickup, data, passed=(), failed=()):
+def one_kv(rows, ticket, head, pickup, data, passed=(), failed=(), head_reader=None):
     """One row of the KV snapshot `rows`: read only. -> the row with the stage, the facts, the entry check and the plan action; nothing is recorded, no branch is ordered."""
     row = {"ticket": ticket}
     r = rows.get(ticket)
@@ -268,7 +268,7 @@ def one_kv(rows, ticket, head, pickup, data, passed=(), failed=()):
         qnote = kv_plan.queue_top_note(rows, data.get("queue"), passed, failed)
         facts = gather(None, ticket, head, pickup, data, kv=kv)
         row["facts"] = facts
-        check = row["check"] = entry_check.entry_check(facts)
+        check = row["check"] = entry_check.entry_check(facts, head_reader=head_reader)      # row 2145: the injected branch-head reader
         row["queue_skipped"] = check.get("skipped") or []      # NOT the string key "skipped"; [] when none
     p = kv_plan.plan_row(ticket, r, check, hashes_ok_note=_get(data.get("ready_hash"), ticket))
     gate = kv_plan.stopped_gate(r, _get(data.get("claims"), ticket), pickup.get("actor")) if s in (1, 2) else None
@@ -331,7 +331,7 @@ def _settled(row):
     return any(x.get("check") != "queue_order" and not str(x.get("why", "")).lower().startswith("not checked: ") for x in check.get("failing") or [])
 
 
-def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stopped=(), failed=(), held=None):
+def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stopped=(), failed=(), held=None, head_reader=None):
     """PURE (plain dicts in, plain dicts out; no store, no write): rows = {ticket: KV row dict}, data = the loaded input files. -> one result row per ticket in queue order
     (stage, facts, check, action pick/resume/skip, skipped, resumed, head, and the dry-run note when apply is False). A failed, skipped or not checked ticket never blocks the next; a not checked one stays in the queue walk of the tickets behind it (see _settled)."""
     out_rows, passed, npick = [], [], 0
@@ -341,7 +341,7 @@ def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stoppe
             out_rows.append({"ticket": t, "stage": kv_plan.row_stage(rows.get(t))[0], "action": "skip", "skipped": "held: " + held[t]})
             passed.append(t)
             continue
-        row = one_kv(rows, t, head, pickup, data, tuple(passed), frozenset(str(x) for x in failed))
+        row = one_kv(rows, t, head, pickup, data, tuple(passed), frozenset(str(x) for x in failed), head_reader)
         if _settled(row):
             passed.append(t)
         if shape_lines:
@@ -369,7 +369,7 @@ def check_inputs(tickets, head):
         raise ValueError("head %r is not a full 40-hex sha" % str(head)[:60])
 
 
-def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, controls=None, gate_writer=True):
+def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, controls=None, gate_writer=True, head_reader=None):
     """I/O wrapper: the one read is kvl.rows() (keys it could not read come back as NOT CHECKED lines), then kv_run. mover defaults to the guarded KVLedger.move."""
     check_inputs(tickets, head)
     rows = kvl.rows()
@@ -377,7 +377,7 @@ def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None,
         mover = lambda t, step, cmd, reason, fields=None: kvl.move(t, step, cmd=cmd, reason=reason, apply=True, fields=fields)      # noqa: E731
     if gate_writer is True:      # #2121: the gate results of the move are left on the row through the guarded writer
         gate_writer = lambda t, results: gate_results.write_gate_results(kvl, t, results, by="pickup-path", cmd="pickup-path", reason="gate results of the pickup move", apply=True)      # noqa: E731
-    return kv_run(rows, kv_ledger_failed(kvl), tickets, head, quote, inputs, actor, when, pr, now, apply, client, mover, limit, failed=tuple(getattr(kvl, "failed", None) or ()), controls=controls, gate_writer=gate_writer or None)
+    return kv_run(rows, kv_ledger_failed(kvl), tickets, head, quote, inputs, actor, when, pr, now, apply, client, mover, limit, failed=tuple(getattr(kvl, "failed", None) or ()), controls=controls, gate_writer=gate_writer or None, head_reader=head_reader)
 
 
 def leave_results(gate_writer, row, status, branch, repo):
@@ -412,14 +412,14 @@ def leave_fail_results(gate_writer, row):
         log.warning("gate results for %s: %s", row["ticket"], row["gate_results_note"])
 
 
-def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, failed=(), controls=None, gate_writer=None):
+def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, failed=(), controls=None, gate_writer=None, head_reader=None):
     """The --kv path. mover(ticket, engine step, cmd, reason) does the one guarded move (default: KVLedger.move with apply=True); tests pass a recording one. rows = {ticket: row} as read; the decision is kv_decide (pure). apply False (default): nothing is written. apply True: for a ticket that passes the entry check, ONE guarded stage move 1 -> 2 (KVLedger.move, the one thing the
     sqlite mode records as events: PICKUP_REQUESTED + BUILD_ENTRY_CHECKED), then the branch order through `client` (as in the sqlite mode; None = NOT DONE). A ticket at stage 2 with an entry_head in its row
     gets the branch order only. A failed, skipped or not checked ticket is listed with its reason and the next one goes on."""
     pickup = kv_pickup(quote, actor, when, pr, now)
     data = {k: _load(inputs, k) for k in INPUTS}
     held, clines = ctl_mod.hold_view(controls, rows, tickets)      # live: the held rows are skipped; shadow: only the WOULD HOLD lines
-    out_rows = kv_decide(rows, tickets, head, pickup, data, apply, limit, failed=failed, **({"held": held} if held else {}))
+    out_rows = kv_decide(rows, tickets, head, pickup, data, apply, limit, failed=failed, head_reader=head_reader, **({"held": held} if held else {}))
     for ln in clines:
         log.warning(ln)
     for r in out_rows:
@@ -556,7 +556,7 @@ def _sub(con, env, now, writer=ledger.DEFAULT_WRITER):      # row 2041: the PICK
     return got
 
 
-def one(con, ticket, head, pickup, data, ts, apply, client):
+def one(con, ticket, head, pickup, data, ts, apply, client, head_reader=None):
     """One row through the path on `con`. apply False: no Dum-E call (the branch event is recorded on the copy only)."""
     row = {"ticket": ticket}
     s = stage_of(con, ticket)
@@ -580,7 +580,7 @@ def one(con, ticket, head, pickup, data, ts, apply, client):
     pk_ev = {"type": "PICKUP_REQUESTED", "by": pickup["by"], "quote": pickup["quote"], "actor": pickup["actor"], "time": pickup["time"], "pr": pickup["pr"],
              "evidence": {"by": pickup["by"], "quote": pickup["quote"], "actor": pickup["actor"], "time": pickup["time"]}}
     _sub(con, _env(ticket, sid, pk_ev, ACTOR, "Jarvis", ts), ts, writer="Jarvis")
-    got = entry_check.entry_check(facts)
+    got = entry_check.entry_check(facts, head_reader=head_reader)      # row 2145
     row["check"] = got
     row["queue_skipped"] = got.get("skipped") or []
     _sub(con, _env(ticket, sid, entry_check.build_event(got), DUME_ACTOR, "Dum-E", ts + 1), ts + 1)
@@ -613,6 +613,19 @@ def _kinds(con, ticket):
     return [r[0] for r in con.execute("SELECT kind FROM event_log WHERE ticket = ? ORDER BY seq", (ticket,))]
 
 
+def _dume_head_reader(repos, default_repo="code"):
+    """Row 2145: the head_reader(ticket, row) of entry_check over Dum-E commit.get (read only, engine/bifrost/head_source.py). repos = the --repos input ({ticket: repo}) or None.
+    None only when the Dum-E client cannot be imported (the entry check then says NOT CHECKED for a row with a branch)."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine" / "tower"))
+        import dume_client
+        from bifrost import head_source
+    except Exception:
+        return None
+    reader = head_source.dume_reader(dume_client.send)
+    return lambda ticket, row=None: head_source.read_head(str(ticket), reader, (repos or {}).get(str(ticket), default_repo) if isinstance(repos, dict) else default_repo)["sha"]
+
+
 def _dume_client():
     """The Dum-E write side (engine/tower/dume_client.py). No switch gate: the branch order runs on a pass under --submit. None only when the client cannot be imported (NOT DONE, no direct gh)."""
     try:
@@ -623,7 +636,7 @@ def _dume_client():
         return None
 
 
-def run(path, tickets, head, quote, inputs, submit=False, now=None, client=None, actor="relay", when=None, pr=None):
+def run(path, tickets, head, quote, inputs, submit=False, now=None, client=None, actor="relay", when=None, pr=None, head_reader=None):
     check_inputs(tickets, head)
     now = int(time.time()) if now is None else now
     if not (isinstance(quote, str) and quote.strip()):
@@ -634,7 +647,7 @@ def run(path, tickets, head, quote, inputs, submit=False, now=None, client=None,
     def go(p, apply):
         con = db.migrate(db.connect(p))
         try:
-            return [one(con, t, head, pickup, data, now + 10 * i, apply, client) for i, t in enumerate(tickets)]
+            return [one(con, t, head, pickup, data, now + 10 * i, apply, client, head_reader) for i, t in enumerate(tickets)]
         finally:
             con.close()
     if submit:
@@ -666,7 +679,7 @@ def main_kv(a):
         return 2
     try:
         head = a.head or subprocess.run(["git", "-C", a.repo, "rev-parse", "origin/main"], capture_output=True, text=True, check=True).stdout.strip()
-        out = run_kv(kvl, a.tickets, head, a.quote, {k: getattr(a, k) for k in INPUTS}, actor=a.actor, when=a.when, apply=a.apply, client=_dume_client() if a.apply else None, controls=ctl)
+        out = run_kv(kvl, a.tickets, head, a.quote, {k: getattr(a, k) for k in INPUTS}, actor=a.actor, when=a.when, apply=a.apply, client=_dume_client() if a.apply else None, controls=ctl, head_reader=_dume_head_reader(_load({"repos": a.repos}, "repos")))
     except (OSError, ValueError, kv_ledger.NotChecked, EngineError, subprocess.CalledProcessError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
