@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "engine"))
 sys.path.insert(0, str(HERE))
 from bifrost import kv_ledger, pr_set  # noqa: E402
-BRANCH_ROW = re.compile(r"^row-(\d+)$")
+BRANCH_ROW = re.compile(r"^row-([0-9]+)\Z", re.ASCII)
 
 NAME = "pr-link"
 STAGES = (2, 3, 4)
@@ -42,7 +42,7 @@ def read_prs(path):
 
 
 def plan(rows, prs):
-    """-> (links [(row, pr)], listed [lines]) PURE."""
+    """-> (links [(row, pr)], listed [lines]) PURE. A link is listed only when pr_set.plan would write it (same refusal text as --apply); raises kv_ledger.NotChecked for a named row without stage_numbering 2 or with a bad stage."""
     by_row, listed = {}, []
     for i, x in enumerate(prs):
         if not (isinstance(x, dict) and _ok(x.get("number"))):
@@ -56,19 +56,28 @@ def plan(rows, prs):
             listed.append("PR %d: not linked: no row-N head branch" % p["number"])
         else:
             by_row.setdefault(t, []).append(p["number"])
-    links = []
+    links, bad = [], []
     for t, ns in sorted(by_row.items(), key=lambda kv: (len(kv[0]), kv[0])):
         r = rows.get(t)
         try:
             st = kv_ledger.row_engine_stage(r, t)[0] if isinstance(r, dict) else None
-        except kv_ledger.NotChecked:
-            st = None
+        except kv_ledger.NotChecked as e:
+            bad.append(str(e))
+            continue
         if st not in STAGES:
             listed += ["PR %d: not linked: row %s is not at stage 2 to 4 in the KV" % (n, t) for n in ns]
         elif len(ns) > 1:
             listed.append("row %s: not linked: %d open PRs name it (%s)" % (t, len(ns), ", ".join(str(n) for n in ns)))
         else:
-            links.append((t, ns[0]))
+            p = pr_set.plan(r, {"name": "PR_OPENED", "ticket": t, "pr": ns[0]}, NAME)
+            if p["result"] == "set":
+                links.append((t, ns[0]))
+            elif p["result"] == "unchanged":
+                listed.append("PR %d: not linked: row %s already has PR %d" % (ns[0], t, ns[0]))
+            else:
+                listed.append("PR %d: not linked: %s" % (ns[0], "; ".join(p["lines"])))
+    if bad:
+        raise kv_ledger.NotChecked("; ".join(bad))
     return links, listed
 
 
@@ -96,7 +105,11 @@ def main(argv=None, kvl=None, prs=None):
         except Exception as e:
             print("NOT CHECKED: KV rows not read (%s): nothing linked" % (str(e) or type(e).__name__), file=sys.stderr)
             return 2
-        links, listed = plan(rows, prs)
+        try:
+            links, listed = plan(rows, prs)
+        except kv_ledger.NotChecked as e:
+            print("NOT CHECKED: %s: nothing linked" % e, file=sys.stderr)
+            return 2
         out = []
         write = pr_set.kv_writer(kvl, by=NAME, cmd=NAME) if a.apply else None
         for t, n in links:
