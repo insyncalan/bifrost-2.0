@@ -450,7 +450,10 @@ def _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader=None)
     skipped = []      # (text)
     writes = 0
     transient = False
+    if r["status"] == "gap":
+        transient = True      # the poll state is NOT saved: the events are read again, none lost (Wanda 08:29)
     if r["new"] > 0 and r["mapped"] == 0:
+        transient = True
         nc.append("NOT CHECKED: events=0 from a source with %d new items (none readable as an event), nothing written" % r["new"])
     try:
         res = run_kv(kvl, got, intake=True, plan_repo=a.plan_repo)

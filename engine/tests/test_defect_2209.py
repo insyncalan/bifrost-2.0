@@ -148,6 +148,19 @@ class Tests(Live):
         self.assertEqual(len(self.feed_lines(out)), 1, out)
         self.assertIn("NOT CHECKED: events=0 from a source with 2 new items", out)
         self.assertEqual(len(self.kvl.guard.calls), 1)
+        self.assertEqual(base_json(self.state), {"last_id": 1})      # the poll state is NOT saved: the 2 events are read again, none lost
+
+    def test_a_gap_in_events_list_keeps_the_poll_state(self):
+        self.set_flag()
+
+        def fetch(repo, etag, page, per=None):
+            n = page or 1
+            items = [opened(1000 + n * 30 + i, 5) for i in range(30)]
+            items = [i for sub in items for i in (sub if isinstance(sub, list) else [sub])]
+            return {"status": 200, "items": items, "next_page": n + 1, "count": len(items), "etag": "e%d" % n}
+        rc, out, err = self.run_live([], fetch=fetch)
+        self.assertIn("events.list gap", out + err)
+        self.assertEqual(base_json(self.state), {"last_id": 1}, out)      # not saved: the events between the polls are read again
 
     def test_an_empty_allow_list_writes_nothing_and_old_numbers_are_skipped(self):
         self.set_flag()
