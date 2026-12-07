@@ -377,5 +377,45 @@ class AP7(Base):
             self.assertIn('"tools/pr_list_feed.py":', fh.read())
 
 
+class Round3(Base):
+    def test_an_empty_window_does_not_overwrite_a_good_list(self):
+        old = self.seed()
+        empty = {"state": "open", "count": 0, "pages": 1, "complete": True, "prs": [], "result_rows_cut": False}
+        rc, o, e = self.run_feed(lambda repo: empty)
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED", e)
+        self.assertNotIn("Traceback", e)
+        with open(self.out) as fh:
+            self.assertEqual(fh.read(), old)
+
+    def test_a_fifo_at_the_list_path_does_not_hang_the_reader(self):
+        os.mkfifo(self.out)
+        code = "import sys; sys.path.insert(0, %r); import pr_list_feed as f\ntry:\n    f.read_list(%r)\nexcept f.NotChecked:\n    print('NC')\n" % (os.path.join(ROOT, "tools"), self.out)
+        try:
+            r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            self.fail("read_list hung on a FIFO")
+        self.assertEqual(r.stdout.strip(), "NC", r.stderr)
+        try:
+            r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "pr_list_feed.py"), "--out", self.out, "--check-fresh"], capture_output=True, text=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            self.fail("--check-fresh hung on a FIFO")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("NOT CHECKED", r.stderr)
+
+    def test_deep_json_is_not_checked_never_a_traceback(self):
+        with open(self.out, "w") as fh:
+            fh.write("[" * 100000 + "]" * 100000)
+        rc, o, e = self.run_feed(lambda repo: good(1), extra=["--check-fresh"])
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED", e)
+        self.assertNotIn("Traceback", e)
+        with open(self.out, "w") as fh:
+            fh.write('{"written_at": ' + "[" * 100000 + "]" * 100000 + "}")
+        rc, o, e = self.run_feed(lambda repo: good(1), extra=["--check-fresh"])
+        self.assertEqual(rc, 2)
+        self.assertNotIn("Traceback", e)
+
+
 if __name__ == "__main__":
     unittest.main()

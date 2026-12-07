@@ -84,6 +84,8 @@ def entries_of(d):
             raise NotChecked("entry %d of the open PR list repeats a number or is not open" % i)
         seen.add(p["number"])
         out.append({"number": p["number"], "title": p.get("title", "")[:300], "head": {"ref": ref}})
+    if not out:
+        raise NotChecked("the open PR list read is empty: an empty window never replaces a list")
     return sorted(out, key=lambda x: x["number"])
 
 
@@ -123,7 +125,9 @@ def write_whole(target, text, tmp_name=_tmp_name):
 def read_list(path):
     """-> (written_at, prs) from the list file, or raises NotChecked. The file is opened without following a symlink; nothing about the file's own time is read."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise NotChecked("the PR list %s is not a regular file" % path)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         raise NotChecked("the PR list %s cannot be read" % path)
     try:
@@ -141,7 +145,7 @@ def read_list(path):
         raise NotChecked("the PR list %s is over %d bytes" % (path, MAX_BYTES))
     try:
         d = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeError):
+    except (ValueError, UnicodeError, RecursionError):
         raise NotChecked("the PR list %s is not valid JSON" % path)
     if not isinstance(d, dict):
         raise NotChecked("the PR list %s has no written_at (not an object)" % path)
