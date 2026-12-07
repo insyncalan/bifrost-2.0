@@ -66,6 +66,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "tools/build_results.py": "the build results JSON file (write_atomic: mkstemp in the same folder, fsync, os.replace, build_results.py:220)",
     "tools/digest_tick.py": "the lock file digest-tick.lock in the state folder (os.open O_RDWR|O_CREAT, digest_tick.py:70; it holds no data)",
     "tools/gh_facts_collect.py": "one facts file per ticket",
+    "tools/pr_merged_feed.py": "the merged PR list file {written_at, window_from, prs} made from one Dum-E pr.list read, tmp + os.replace (a producer output for the merged-PR linker, not row state; row 2210)",
     "tools/pr_list_feed.py": "the open PR list file {written_at, prs} made from one Dum-E pr.list read, written tmp + os.replace, and the bare prs array file made by --check-fresh --emit-array for pr_link (a producer output for pr_link, not row state; no gh call; row 2199)",
     "tools/guard_refusal_proof.py": "the proof output file (--out, atomic tmp + replace)",
     "tools/pickup_inputs.py": "the eight pickup input files (claims, deps, files, bodies, stamps, adds, on-main, open-prs) made from KV and Dum-E reads (a producer output for pickup_tick_run, not row state; no gh call)",
