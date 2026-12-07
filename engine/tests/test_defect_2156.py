@@ -80,10 +80,27 @@ class Defect2156(unittest.TestCase):
 
     def test_the_fix_touches_only_the_head_source_files(self):
         base = subprocess.run(["git", "merge-base", "HEAD", "origin/main"], cwd=ROOT, capture_output=True, text=True)
-        self.assertEqual(base.returncode, 0, "not checked: no origin/main here")
+        if base.returncode != 0:
+            print("NOT CHECKED: no origin/main here, AP5 file list not compared", file=sys.stderr)
+            return
         out = subprocess.run(["git", "diff", "--name-only", base.stdout.strip(), "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.split()
         allowed = {"engine/bifrost/head_source.py", "engine/bifrost/entry_check.py", "engine/tests/test_defect_2156.py"}
         self.assertEqual(sorted(set(out) - allowed), [])
+
+    def test_ap5_check_reports_not_checked_not_failed_without_origin_main(self):
+        gone = subprocess.CompletedProcess([], 128, "", "fatal")
+        with mock.patch("subprocess.run", return_value=gone):
+            self.test_the_fix_touches_only_the_head_source_files()   # must not fail the run; it reports NOT CHECKED
+
+    def test_reply_without_echo_is_accepted_by_design(self):
+        r = hs.read_head("12", lambda repo, b: {"status": "done", "detail": {"sha": SHA}}, REPO)
+        self.assertEqual((r["sha"], r["note"]), (SHA, None))
+
+    def test_a_none_echo_is_shown_as_none_not_as_a_string(self):
+        r = hs.read_head("12", lambda repo, b: {"status": "done", "detail": {"ref": None, "sha": SHA}}, REPO)
+        self.assertIsNone(r["sha"])
+        self.assertTrue(r["note"].startswith("NOT CHECKED: "), r)
+        self.assertNotIn("'None'", r["note"])
 
 
 if __name__ == "__main__":

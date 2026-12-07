@@ -32,7 +32,7 @@ def read_head(ticket, reader, repo):
     d = res.get("detail")
     for k in ("ref", "branch"):      # Row 2156: a reply that names another branch than the one asked is not this row's head (a key the reply does not carry is not checked)
         if isinstance(d, dict) and k in d and d[k] != branch_of(ticket):
-            return _row(ticket, None, NC + "Dum-E answered for %s %r, not %s" % (k, str(d[k])[:40], branch_of(ticket)))
+            return _row(ticket, None, NC + "Dum-E answered for %s %s, not %s" % (k, repr(d[k])[:40], branch_of(ticket)))
     sha = d.get("sha") if isinstance(d, dict) else None
     if not (isinstance(sha, str) and SHA.match(sha)):
         return _row(ticket, None, NC + "Dum-E answered for %s without a 40-hex sha" % branch_of(ticket))
