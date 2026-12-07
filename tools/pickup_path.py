@@ -70,6 +70,14 @@ def _too_deep(text, limit=MAX_DEPTH):
     return False
 
 
+class TooDeep(ValueError):
+    """row 2175: one input is nested deeper than MAX_DEPTH (or the parser ran out of room): that input only is NOT CHECKED."""
+
+
+class TooDeepInput(str):
+    """row 2175: what load_inputs puts in the place of an input that is too deep: a non-map, so shape() says it is unread (its own NOT CHECKED line) and the other inputs are still read."""
+
+
 def _load(inputs, key):
     p = (inputs or {}).get(key)
     if not p:
@@ -78,13 +86,27 @@ def _load(inputs, key):
         try:
             text = fh.read()
             if _too_deep(text):
-                raise ValueError("nested deeper than %d" % MAX_DEPTH)
+                raise TooDeep("nested deeper than %d" % MAX_DEPTH)
             v = json.loads(text)
-        except (RecursionError, MemoryError, ValueError) as e:      # ValueError = JSONDecodeError, UnicodeDecodeError or the depth limit above: one NOT CHECKED line for every unreadable file
+        except (RecursionError, MemoryError, TooDeep) as e:      # row 2175: a depth hit is its own error, so one input can be unread without stopping the others
+            raise TooDeep("not checked: input file %s (%s) is nested deeper than %d or too large (%s)" % (key, p, MAX_DEPTH, type(e).__name__))
+        except ValueError as e:      # ValueError = JSONDecodeError, UnicodeDecodeError or the depth limit above: one NOT CHECKED line for every unreadable file
             raise ValueError("not checked: input file %s (%s) is not valid JSON, too deeply nested (over %d) or too large (%s)" % (key, p, MAX_DEPTH, type(e).__name__))
     if v is None and key == "merged_prs":
         return []      # a given merged-prs file that holds null is given, not absent
     return NULL_FILE if v is None and key == "open_prs" else v      # a PRESENT open-prs file that says null is unread (nothing moves under --apply), not "no file"
+
+
+def load_inputs(inputs):
+    """row 2175: every input read; one nested deeper than MAX_DEPTH is a TooDeepInput marker (NOT CHECKED for that input only, nothing is moved on it), any other unreadable file is still the one NOT CHECKED abort."""
+    out = {}
+    for k in INPUTS:
+        try:
+            out[k] = _load(inputs, k)
+        except TooDeep as e:
+            log.warning("%s", e)
+            out[k] = TooDeepInput("nested deeper than %d" % MAX_DEPTH)
+    return out
 
 
 def _strs(v):
@@ -111,6 +133,10 @@ SHAPES = {"claims": (_scalars, "a list of owner names"), "deps": (_deps_ok, "a l
           "ready_hash": (lambda v: isinstance(v, str), "text"), "stamps": (lambda v: isinstance(v, str), "text"), "adds": (_strs, "a list of paths"), "repos": (lambda v: isinstance(v, str), "text")}
 
 
+def _deep_line(k, v):
+    return "NOT CHECKED: input %s is nested deeper than %d: not read" % (k.replace("_", "-"), MAX_DEPTH) if isinstance(v, TooDeepInput) else None
+
+
 def shape(data):
     """Row 2164. PURE. -> (clean data, lines, open_unread). A whole input of the wrong type (queue, on_main, a map that is not a map) is None (unread); a wrong-type ENTRY of a per-ticket input is dropped, so the fact it feeds is
     unread (None, 'not checked' in the entry check) for that ticket only. lines = one `NOT CHECKED: input X, ticket T: ...` per dropped entry or file. open_unread: the open-prs fact is present but not wholly readable (--apply moves nothing then)."""
@@ -121,25 +147,25 @@ def shape(data):
             continue
         if not isinstance(v, dict):
             clean[k] = None
-            lines.append("NOT CHECKED: input %s is not a map of ticket to %s: not read" % (k.replace("_", "-"), what))
+            lines.append(_deep_line(k, v) or "NOT CHECKED: input %s is not a map of ticket to %s: not read" % (k.replace("_", "-"), what))
             continue
         clean[k] = {t: (e if ok(e) else UNREAD_HASH) if k == "ready_hash" else e for t, e in v.items() if ok(e) or k == "ready_hash"}      # an unread ready hash is a text that matches no hash: the row SKIPS, never picks (main skipped it)
         lines += ["NOT CHECKED: input %s, ticket %s: not %s: not read" % (k.replace("_", "-"), t, what) for t, e in v.items() if not ok(e)]
     q = data.get("queue")
     if q is not None and not (isinstance(q, list) and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in q)):
         clean["queue"] = None
-        lines.append("NOT CHECKED: input queue is not a list of tickets: not read")
+        lines.append(_deep_line("queue", q) or "NOT CHECKED: input queue is not a list of tickets: not read")
     om = data.get("on_main")
     if om is not None and not _strs(om):
         clean["on_main"] = None
-        lines.append("NOT CHECKED: input on-main is not a list of paths: not read")
+        lines.append(_deep_line("on_main", om) or "NOT CHECKED: input on-main is not a list of paths: not read")
     op = data.get("open_prs")
     if op is None:
         open_unread = True      # missing: NOT CHECKED, nothing moves under --apply (the rows already carry NC_OPEN_PRS; a dry run is unchanged)
     else:
         if not isinstance(op, dict):
             clean["open_prs"], open_unread = None, True
-            lines.append("NOT CHECKED: input open-prs is not a map of row to {pr, files}: not read")
+            lines.append(_deep_line("open_prs", op) or "NOT CHECKED: input open-prs is not a map of row to {pr, files}: not read")
         else:
             clean["open_prs"] = {t: e for t, e in op.items() if _open_ok(e)}
             bad = [t for t, e in op.items() if not _open_ok(e)]
@@ -417,7 +443,7 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
     sqlite mode records as events: PICKUP_REQUESTED + BUILD_ENTRY_CHECKED), then the branch order through `client` (as in the sqlite mode; None = NOT DONE). A ticket at stage 2 with an entry_head in its row
     gets the branch order only. A failed, skipped or not checked ticket is listed with its reason and the next one goes on."""
     pickup = kv_pickup(quote, actor, when, pr, now)
-    data = {k: _load(inputs, k) for k in INPUTS}
+    data = load_inputs(inputs)
     held, clines = ctl_mod.hold_view(controls, rows, tickets)      # live: the held rows are skipped; shadow: only the WOULD HOLD lines
     out_rows = kv_decide(rows, tickets, head, pickup, data, apply, limit, failed=failed, **({"held": held} if held else {}))
     for ln in clines:
@@ -695,7 +721,7 @@ def run(path, tickets, head, quote, inputs, submit=False, now=None, client=None,
     if not (isinstance(quote, str) and quote.strip()):
         raise ValueError("not checked: --quote is required (the pickup words and time, as relayed)")
     pickup = {"by": "Jarvis", "quote": quote, "actor": actor, "time": when or datetime.datetime.fromtimestamp(now, DUBAI).strftime("%d-%m-%Y %H:%M"), "pr": pr}
-    data = {k: _load(inputs, k) for k in INPUTS}
+    data = load_inputs(inputs)
 
     def go(p, apply):
         con = db.migrate(db.connect(p))
@@ -711,6 +737,28 @@ def run(path, tickets, head, quote, inputs, submit=False, now=None, client=None,
             shutil.copyfile(path, copy)
             rows = go(copy, False)
     return {"head": head, "submitted": bool(submit), "rows": rows, "queue_lines": queue_lines(rows)}
+
+
+def moves_made(out):
+    """row 2175. The moves a result already holds, one text per move (ticket and stage move); never raises."""
+    try:
+        if "applied" in out:      # --kv: a row's `moved` is the one guarded write
+            return ["ticket %s: stage %s -> %s%s" % (r.get("ticket"), r["moved"].get("from"), r["moved"].get("to"), "" if r["moved"].get("applied") else " (not applied)") for r in out.get("rows") or [] if isinstance(r.get("moved"), dict)]
+        return ["ticket %s: pickup written, stage %s" % (r.get("ticket"), r.get("stage")) for r in out.get("rows") or []] if out.get("submitted") else []
+    except Exception:      # noqa: BLE001  (an unreadable result is said so, never "no moves")
+        return None
+
+
+def emit(out):
+    """row 2175. Print the result as JSON; True when printed. A print error (RecursionError on a deep result, TypeError ...) prints ONE NOT CHECKED line that lists the moves already made, and the caller exits 2."""
+    try:
+        text = json.dumps(out, indent=1, sort_keys=True)
+    except (RecursionError, MemoryError, ValueError, TypeError) as e:
+        mv = moves_made(out)
+        print("NOT CHECKED: the result could not be printed (%s); moves already made: %s" % (type(e).__name__, "NOT CHECKED which" if mv is None else "; ".join(mv) if mv else "no moves"))
+        return False
+    print(text)
+    return True
 
 
 def main_kv(a):
@@ -739,7 +787,8 @@ def main_kv(a):
         return 2
     finally:
         kvl.close()
-    print(json.dumps(out, indent=1, sort_keys=True))
+    if not emit(out):
+        return 2
     return kv_exit(out)
 
 
@@ -770,7 +819,8 @@ def main(argv=None):
     except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict, subprocess.CalledProcessError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
-    print(json.dumps(out, indent=1, sort_keys=True))
+    if not emit(out):
+        return 2
     return 0 if all((r.get("check", {}).get("result") == "pass" or "resumed" in r or r.get("skipped") == "done") and "NOT DONE" not in r.get("note", "") for r in out["rows"]) else 1
 
 
