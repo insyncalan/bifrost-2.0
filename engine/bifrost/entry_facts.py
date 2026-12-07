@@ -128,14 +128,13 @@ def files_scoped(body):
             ex = TICKS.sub(lambda t: " " + t.group(1) + " ", text)
             for pm in PATHREF.finditer(ex):
                 path = _norm_path(pm.group(2))
-                tail = ex[pm.end():]
                 if "*" in pm.group(2) or "?" in pm.group(2) or path not in known:
                     continue
-                k = KEYTAIL.match(tail)
+                k = KEYTAIL.match(ex, pm.end())      # no slice of the rest of the line per match (quadratic on a huge Files line, round 5 read)
                 if k:
                     scoped.setdefault(path, set()).add(path + "::" + k.group(1))
                     continue
-                if tail.startswith("::"):
+                if ex.startswith("::", pm.end()):
                     scoped.setdefault(path, set()).add(path + "::")
                     continue
                 whole = pm.group(0)
