@@ -21,7 +21,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "engine"))
 sys.path.insert(0, str(HERE))
 from bifrost import kv_ledger, pr_set  # noqa: E402
-from pr_merged_feed import NotChecked as FeedNotChecked, read_list  # noqa: E402
+try:
+    from pr_merged_feed import NotChecked as FeedNotChecked, read_list  # noqa: E402
+    FEED_ABSENT = False
+except ModuleNotFoundError as _e:      # row 2196 (c): tools/pr_merged_feed.py is row 2210 (#1032); absent = NOT CHECKED rc 2, no traceback
+    if _e.name != "pr_merged_feed":
+        raise
+    FeedNotChecked, read_list, FEED_ABSENT = Exception, None, True
 import datetime  # noqa: E402
 
 BRANCH_ROW = re.compile(r"row-([1-9][0-9]*)")
@@ -214,6 +220,9 @@ def main(argv=None, kvl=None, prs=None):
     ap.add_argument("--prs", required=True)
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
+    if FEED_ABSENT:
+        print("NOT CHECKED: tools/pr_merged_feed.py is absent (needs #1032): nothing linked", file=sys.stderr)
+        return 2
     why = "was not read"
     doc = prs
     if doc is None:

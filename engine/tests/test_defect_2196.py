@@ -469,5 +469,30 @@ class FeedShape(Base):
             self.assertNotIn("exactly 30 or 100", f.read())
 
 
+class FeedModuleAbsent(unittest.TestCase):
+    """Row 2196 (c): without tools/pr_merged_feed.py (#1032 not merged) the tool says NOT CHECKED rc 2 and writes nothing, no ImportError traceback."""
+
+    def test_missing_pr_merged_feed_is_not_checked_rc2_nothing_written(self):
+        import shutil
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "tools"))
+            shutil.copy(os.path.join(ROOT, "tools", "pr_link_merged.py"), os.path.join(d, "tools", "pr_link_merged.py"))
+            os.symlink(os.path.join(ROOT, "engine"), os.path.join(d, "engine"))
+            self.assertFalse(os.path.exists(os.path.join(d, "tools", "pr_merged_feed.py")))
+            feedf = os.path.join(d, "feed.json")
+            with open(feedf, "w") as f:
+                json.dump(feed([pr(3, "row-5")]), f)
+            before = sorted(os.listdir(d))
+            r = subprocess.run([sys.executable, "-I", os.path.join(d, "tools", "pr_link_merged.py"), "--prs", feedf, "--apply"],
+                               capture_output=True, text=True, timeout=60, cwd=d, env=dict(os.environ, PYTHONPATH=""))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertEqual(r.stdout, "")
+            self.assertEqual(r.stderr, "NOT CHECKED: tools/pr_merged_feed.py is absent (needs #1032): nothing linked\n")
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertEqual(sorted(os.listdir(d)), before)
+
+
 if __name__ == "__main__":
     unittest.main()
