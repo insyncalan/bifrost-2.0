@@ -300,5 +300,53 @@ class Findings(Base):
         self.assertNotIn("8" * 100, text)
 
 
+class SecondRead(Base):
+    """Findings of the second reads (R1 = first report, R2 = second report). Ticket rules win where a finding disagrees."""
+
+    def test_same_pr_listed_twice_links_once(self):      # R1-1, R2-6: the same PR twice (paging overlap) is one PR
+        k = fk.kvl({"5": row()})
+        rc, out, err = self.run_tool(k, [pr(1, "row-5"), pr(1, "row-5")], apply=True)
+        self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 1), err)
+
+    def test_two_different_prs_one_row_still_refused(self):      # R1-1 guard: dedupe is by number only
+        k = fk.kvl({"5": row()})
+        rc, out, err = self.run_tool(k, [pr(1, "row-5"), pr(2, "row-5")], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertIn("PR 1, PR 2", err)
+
+    def test_title_row_range_or_list_is_a_clash(self):      # R2-2: a title naming two rows is NOT CHECKED
+        for title in ("Row 5-6 x", "Row 5 and 6", "Row 5, 6: x", "Row 5.5 x", "Row 5/6"):
+            k = fk.kvl({"5": row(), "6": row(row=6)})
+            rc, out, err = self.run_tool(k, [pr(1, "row-5", title)], apply=True)
+            self.assertEqual((rc, k.bucket.updates), (2, []), title)
+            self.assertIn("PR 1", err, title)
+
+    def test_title_with_plain_text_after_row_still_links(self):      # R2-2 guard
+        for title in ("Row 5: fix 2 things", "Row 5 - fix the header", "Row 5 (v2)"):
+            k = fk.kvl({"5": row()})
+            rc, out, err = self.run_tool(k, [pr(1, "row-5", title)], apply=True)
+            self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 1), (title, err))
+
+    def test_blank_head_ref_falls_back_to_headRefName(self):      # R2-3
+        for blank in ("", "  "):
+            k = fk.kvl({"5": row()})
+            p = {"number": 1, "title": "x", "state": "MERGED", "head": {"ref": blank}, "headRefName": "row-5"}
+            rc, out, err = self.run_tool(k, [p], apply=True)
+            self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 1), (blank, err))
+
+    def test_prs_from_a_real_file_links(self):      # R1-4: read_prs on a good file, not only a bad one
+        import json
+        import tempfile
+        k = fk.kvl({"5": row()})
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "p.json")
+            with open(path, "w") as f:
+                json.dump([pr(3, "row-5")], f)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = tool().main(["--prs", path, "--apply"], kvl=k)
+        self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 3), err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

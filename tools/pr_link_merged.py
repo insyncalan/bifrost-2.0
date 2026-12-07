@@ -4,7 +4,7 @@
     python3 tools/pr_link_merged.py --prs FILE|- [--apply]
 
 --prs FILE is a json PR list (open and merged), the Dum-E pr.list shape or the `gh pr list --json number,title,state,headRefName,mergedAt` shape: [{"number": N, "title": text, "state": "MERGED"|"OPEN"|"CLOSED", "merged_at"|"mergedAt": text|null, "head": {"ref": branch} | "headRefName"|"head_ref"|"branch": branch}]. The branch is read from head.ref, else headRefName, else head_ref, else branch. THE LIST MUST BE COMPLETE: gh pr list stops at 30 and REST pages at 30 (max 100), so a list of exactly 30 or 100 entries is NOT CHECKED (possibly truncated, rc 2). A PR is merged on evidence (state MERGED, merged true, merged_at / mergedAt non-blank text); blank text is not merged; contradicting fields (state OPEN with merged_at, state MERGED with merged false or a blank merged_at) are NOT CHECKED rc 2. An open or closed-unmerged PR is listed `PR n: not linked: not merged` and never written. The first stdout line says how many PRs were read and how many are merged (an empty list says `read 0 PRs, 0 merged`). This tool never calls GitHub; whoever makes the file is the caller's (NOT CHECKED here).
-The branch is the key and is matched exactly (row-N, N a whole number without a leading zero, no other character): 'row-12\\n', ' row-12', ROW-12, row-012 name no row. A title that STARTS `Row N` (any case, N without a leading zero; 'Row 05' and a mid-title 'Row 3' name no row) for another row, or a title that starts with Row N and names a second row, is a clash. A title with no row number does not block.
+The branch is the key and is matched exactly (row-N, N a whole number without a leading zero, no other character): 'row-12\\n', ' row-12', ROW-12, row-012 name no row. A title that STARTS `Row N` (any case, N without a leading zero; 'Row 05' and a mid-title 'Row 3' name no row) for another row, or a title that starts with Row N and names a second row ('Row 5 and Row 6', 'Row 5-6', 'Row 5 and 6', 'Row 5.5'), is a clash. The same PR number listed twice for one row counts once. A title with no row number does not block.
 Dry by default: `WOULD LINK row N -> PR n` per link, nothing written. --apply writes each link with ONE pr_set.kv_writer write (the guard; no other KV write here). Moving a row is not done here. Dry and --apply list the same refusals (pinned row, PR number outside 1..99999999: `NOT CHECKED: PR n: row N not linked: ...`).
 Only rows at engine stage 2 to 4 are linked; a merged PR whose row is missing or at another stage is listed `NOT CHECKED: PR n: row N ...` and not linked (rc 0, the rest still link). A row already holding the same PR is `PR n: row N already linked (duplicate)` (a no-op, rc 0; also when the row got that PR between the read and the write).
 Fail closed, rc 2 and NOTHING written (lines `NOT CHECKED: ...` on stderr, each naming the row and the PR): a PR list not read, not a list, with exactly 30 or 100 entries, or with an entry that is not a PR with a whole number; contradicting merged fields; a title that disagrees with the branch; a title naming two rows; two merged PRs on one row (pr_link, the open-PR linker, lists that case `not linked` rc 0 instead: this tool is stricter); one PR number on the branches of two rows; a row already linked to a different PR; the KV rows not read or not a dict.
@@ -24,6 +24,7 @@ from bifrost import kv_ledger, pr_set  # noqa: E402
 
 BRANCH_ROW = re.compile(r"row-([1-9][0-9]*)")
 TITLE_START = re.compile(r"\s*row\s+([1-9][0-9]*)\b", re.I | re.A)
+TITLE_MORE = re.compile(r"\s*row\s+[1-9][0-9]*\s*(?:[-\u2013\u2014./,&+]\s*#?[0-9]|(?:and|or)\s+#?[0-9])", re.I | re.A)      # 'Row 5-6', 'Row 5 and 6', 'Row 5.5': a second row without the word Row
 TITLE_ANY = re.compile(r"\brow\s+([1-9][0-9]*)\b", re.I | re.A)
 NAME = "pr-link-merged"
 STAGES = (2, 3, 4)
@@ -82,7 +83,7 @@ def read_prs(path):
 def _ref(p):
     head = p.get("head")
     for v in ((head.get("ref") if isinstance(head, dict) else None), p.get("headRefName"), p.get("head_ref"), p.get("branch")):
-        if isinstance(v, str):
+        if isinstance(v, str) and v.strip():      # a blank value falls through to the next field
             return v
     return None
 
@@ -116,10 +117,12 @@ def plan(rows, prs):
         named = []
         if isinstance(title, str) and TITLE_START.match(title):      # the ticket: the title STARTS with Row N
             named = sorted(set(TITLE_ANY.findall(title)), key=lambda s: (len(s), s))
-        if len(named) > 1:
-            fatal.append("NOT CHECKED: PR %d row %s: the title names two rows (%s)" % (n, _c(t), ", ".join(_c(x) for x in named)))
+        if len(named) > 1 or (isinstance(title, str) and TITLE_MORE.match(title)):
+            fatal.append("NOT CHECKED: PR %d row %s: the title names two rows (%s)" % (n, _c(t), ", ".join(_c(x) for x in named) or _c(title)))
         elif named and named[0] != t:
             fatal.append("NOT CHECKED: PR %d row %s: the title names row %s, the branch names row %s" % (n, _c(t), _c(named[0]), _c(t)))
+        if n in by_row.get(t, []):      # the same PR listed twice (paging overlap) is one PR
+            continue
         by_row.setdefault(t, []).append(n)
         rows_of.setdefault(n, set()).add(t)
     for n, ts in sorted(rows_of.items()):
