@@ -9,6 +9,7 @@ stamp_decision(body, hash, lint_results, expected_codes, ticket, lead) -> {"stam
 drive(tickets, live=False, write=None, send=None, done=(), owners=None) -> {"shadow", "items", "written", "skipped", "done", "not_checked"} (+ "lead_mismatch" when owners is given)
   Row 2214: owners = {ticket: KV row} (None or a missing key = no KV row) turns the KV owner into the lead of a failing ticket: owner_lead(row) is the one rule (a single printable token, no space or control character); no readable owner = not checked with the reason, no job. A facts lead that differs from the KV owner is listed in rep["lead_mismatch"] and the KV owner is used. owners=None: the facts lead, as before. Pure: the caller reads the KV (read only).
   tickets = {ticket: {body, lint, expected, lead}}. One write (and one job) per (ticket, hash): the key goes to "done" after the call returned, the caller hands "done" back next sweep. A failing writer or sender is listed in not_checked, never hidden, its key not marked. Live needs both write(stamp) and send(job): DriverError otherwise.
+LIMIT (row 2214): a crash between the write-ahead persist and the send loses that job once (named limit, no change).
 LIMIT: not built here: the tower caller that runs ticket_lint and ready_lint and builds lint_results, the install (cron), the board stamp line (the write function). The tower ticket_lint is not importable here; the same code as the stage 0 gate is the caller's duty. NOT CHECKED: any live write."""
 from bifrost import ready
 
