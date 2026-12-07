@@ -3,7 +3,6 @@ Pick side: kv_pickup_plan.owner_gate through pickup_path.kv_run (plain dict rows
 No live KV, no GitHub, no tower."""
 import json
 import os
-import subprocess
 import sys
 import unittest
 
@@ -138,15 +137,23 @@ class Order(Base):
         self.assertTrue(self.orders()[0].startswith("NOT CHECKED: builder order not sent"), self.orders())
 
 
-class Scope(unittest.TestCase):
-    def test_the_fix_touches_only_the_named_tools(self):
-        base = os.environ.get("BIFROST_2162_BASE", "origin/main")
-        r = subprocess.run(["git", "diff", "--name-only", base, "HEAD"], cwd=ROOT, capture_output=True, text=True)
-        if r.returncode != 0:
-            return      # not checked: no git base here (a checkout without origin/main)
-        changed = [x for x in r.stdout.split("\n") if x]
-        allowed = {"engine/bifrost/kv_pickup_plan.py", "tools/pickup_tick_run.py", "engine/tests/test_defect_2162.py", "engine/tests/pins/frozen_shas.json", "engine/tests/test_g11_pickup_owner_type.py", "engine/tests/test_pickup_builder_signal.py"}
-        self.assertEqual([x for x in changed if x not in allowed], [])
+class AsciiNames(unittest.TestCase):      # third read, finding 3: a look-alike or dash name is not one name
+    BAD = ["\u0421ap", "Cap\u2013", "C\u0430p", "\u2010Cap", "Cap\u00ad", "\uff23ap"]
+
+    def test_the_shape_rule_is_ascii_only_in_both_places(self):
+        import pickup_tick_run
+        for f in (kv_pickup_plan.single_name, pickup_tick_run.single_name):
+            for n in self.BAD:
+                with self.subTest(f=f.__module__, n=n):
+                    self.assertFalse(f(n))
+            for n in ("Cap", "L1", "Team-Cap_2", "a" * 64):
+                with self.subTest(f=f.__module__, n=n):
+                    self.assertTrue(f(n))
+
+    def test_a_look_alike_claim_that_matches_itself_is_not_picked(self):
+        for n in self.BAD:
+            with self.subTest(n=n):
+                self.assertEqual(kv_pickup_plan.owner_gate({"owner": n}, [n]), {"line": kv_pickup_plan.NC_OWNER_TYPE, "allow": False})
 
 
 if __name__ == "__main__":

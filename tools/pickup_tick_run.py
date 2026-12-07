@@ -360,8 +360,8 @@ def read_map(path):
 
 
 def single_name(s):
-    """Row 2162: the shape of one lead name, the same rule as kv_pickup_plan.single_name (1..64 printable characters, no whitespace, no leading dash)."""
-    return isinstance(s, str) and 0 < len(s) <= 64 and s.isprintable() and not any(c.isspace() for c in s) and not s.startswith("-")
+    """Row 2162: the shape of one lead name, the same rule as kv_pickup_plan.single_name (1..64 printable ASCII characters (a look-alike or dash letter is not one), no whitespace, no leading dash)."""
+    return isinstance(s, str) and s.isascii() and 0 < len(s) <= 64 and s.isprintable() and not any(c.isspace() for c in s) and not s.startswith("-")
 
 
 def read_leads(path):

@@ -56,8 +56,8 @@ NC_OWNER_TYPE = "NOT CHECKED: owner is not a name"
 
 
 def single_name(s):
-    """PURE (row 2162). True for a text of 1..64 printable characters with no whitespace in it or around it, not starting with "-" (a zero-width or format character is not printable)."""
-    return isinstance(s, str) and 0 < len(s) <= 64 and s.isprintable() and not any(c.isspace() for c in s) and not s.startswith("-")
+    """PURE (row 2162). True for a text of 1..64 printable ASCII characters (no look-alike letters or dashes) with no whitespace in it or around it, not starting with "-" (a zero-width or format character is not printable)."""
+    return isinstance(s, str) and s.isascii() and 0 < len(s) <= 64 and s.isprintable() and not any(c.isspace() for c in s) and not s.startswith("-")
 
 
 def owner_gate(row, owners):
