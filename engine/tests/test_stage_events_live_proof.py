@@ -44,6 +44,7 @@ class TheProof(unittest.TestCase):
         self.assertEqual(lp.ap4([ev("1", 5), ev("1", 6), ev("2", 5)])[0], "OK")
         self.assertEqual(lp.ap4([ev("1", 5), ev("1", 5)])[0], "FAIL")
         self.assertEqual(lp.ap4([{"ticket": "1"}])[0], "FAIL")
+        self.assertEqual(lp.ap4([])[0], "NOT CHECKED")                # empty log is no pass
 
     def test_ap7_a_second_import_adds_0_only_when_every_line_is_in_the_log(self):
         line = {"t": T0, "row": 9, "from": 1, "to": 2}
@@ -64,6 +65,12 @@ class TheProof(unittest.TestCase):
         self.assertIn("source_now=file", msg)
         self.assertEqual(lp.ap10(m, self.f("empty", ""))[0], "FAIL")
         self.assertEqual(lp.ap10(m, os.path.join(self.d, "nope"))[0], "NOT CHECKED")
+
+    def test_ap10_a_missing_mode_file_means_no_flag_so_the_log_is_read(self):
+        st, msg = lp.ap10(os.path.join(self.d, "no-mode"), None)
+        self.assertEqual(st, "OK")
+        self.assertIn("mode=%s" % se.mode_of(None), msg)
+        self.assertIn("source_now=%s" % se.source(None), msg)
 
     def test_an_unreadable_log_is_not_checked_exit_2_never_an_empty_pass(self):
         rc, out = self.run_it(self.args(), None, "the event log could not be read: X")

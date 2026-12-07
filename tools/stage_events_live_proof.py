@@ -19,6 +19,8 @@ from bifrost import stage_events as se  # noqa: E402
 
 
 def ap4(events):
+    if not events:
+        return "NOT CHECKED", "events=0: an empty log proves nothing"
     seen, dup, bad = set(), 0, 0
     for e in events:
         k = se.key_of(e)
