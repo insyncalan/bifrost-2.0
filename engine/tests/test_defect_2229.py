@@ -91,6 +91,10 @@ class Proof(unittest.TestCase):
     def test_the_unpatched_tower_ref_does_not_gate_stage_5_and_the_proof_fails_closed(self):
         rc, out, err = run_main(["--guard", REF])
         self.assertNotEqual(rc, 0, out)
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(out, "NOT CHECKED stage0_to_1 row '9001': guard ledger_guard.py lacks merge_gate\n"
+                              "NOT CHECKED stage5_merged row '9001': guard ledger_guard.py lacks merge_gate\n"
+                              "refused=0 allowed=0 not_checked=2\n")
         self.assertNotIn("refused=2 allowed=0", out)
 
     def test_a_move_that_is_allowed_makes_the_proof_fail_rc_1(self):
@@ -281,9 +285,13 @@ class Proof(unittest.TestCase):
                 writable = os.access(ro, os.W_OK)
             finally:
                 os.chmod(ro, stat.S_IRWXU)
-            self.assertEqual(open(f2, "rb").read() == old, not writable or rc == 2)
             if not writable:
                 self.assertEqual(rc, 2)
+                self.assertEqual(open(f2, "rb").read(), old)
+                self.assertEqual(os.listdir(ro), ["proof.txt"], "no temp file is left in the read-only dir")
+            else:  # root: the dir is writable anyway, so the write must really have happened
+                self.assertEqual(rc, 0)
+                self.assertEqual(open(f2).read(), out)
             # 3: the parent is a file
             rc, out, err = run_main(["--out", os.path.join(out_f, "x.txt")])
             self.assertEqual(rc, 2)
@@ -314,6 +322,96 @@ class Proof(unittest.TestCase):
         self.assertTrue(made)
         for p in made:
             self.assertFalse(os.path.exists(p), p)
+
+
+def try_move(g, old_over, new_over, factory=None):
+    """a stage 5 move on a scratch row (old stage 4, numbering 2, no evidence unless given): -> (exception name or None, bucket changed). Goes through the guard's own write()."""
+    kv = (factory or gp.ScratchKV)()
+    old = dict(gp._row("stage5_merged", False), **old_over)
+    asyncio.run(kv.put(gp.KEY, json.dumps(old).encode()))
+    before = dict(kv.store)
+    new = dict(old, stage=5)
+    new.update(new_over)
+    err = None
+    with gp.scratch(g):
+        try:
+            asyncio.run(g.write(g.GuardedKV(kv), gp.KEY, new, by=gp.BY, cmd="t", mode="update", last=before[gp.KEY][1], log_path=g.LOG))
+        except Exception as e:
+            err = e
+    return (type(err).__name__ if err else None), dict(kv.store) != before
+
+
+class Stage5Hostile(unittest.TestCase):
+    """Hawkeye misses on PR 1058: stage 5 covered only pr=None."""
+
+    def test_empty_or_odd_evidence_is_refused_and_leaves_the_row(self):
+        g = load_guard()
+        for ev in (None, {}, [], "MERGED"):
+            for new_over in (dict(pr=7, gh_state=ev), dict(pr=ev)):
+                with self.subTest(new_over=new_over):
+                    exc, changed = try_move(g, {}, new_over)
+                    # a refusal by the gate, or a crash that stops the write: either way never ALLOWED, row unchanged
+                    self.assertIn(exc, ("Stage7GateRefused", "ValueError"), (new_over, exc))
+                    self.assertFalse(changed)
+        # exact exceptions observed on guard 3c76e6df: gh_state 'MERGED' is a crash (ValueError from dict('MERGED')), not a refusal; everything else is Stage7GateRefused
+        self.assertEqual(try_move(g, {}, dict(pr=7, gh_state="MERGED"))[0], "ValueError")
+        for ev in (None, {}, []):
+            self.assertEqual(try_move(g, {}, dict(pr=7, gh_state=ev))[0], "Stage7GateRefused")
+        for ev in (None, {}, [], "MERGED"):
+            self.assertEqual(try_move(g, {}, dict(pr=ev))[0], "Stage7GateRefused")
+
+    def test_the_proof_tool_marks_a_crash_not_checked_never_refused(self):
+        g = load_guard()
+        # a guard that raises something else than the gate exception is NOT a proof of the gate
+        orig = g.write
+
+        async def crash(b, key, new, **kw):
+            raise ValueError("boom")
+        g.write = crash
+        r = gp.prove_stage5(g)
+        self.assertEqual(r["verdict"], "NOT CHECKED", r)
+        g.write = orig
+
+    def test_these_checks_bite_on_a_guard_without_the_gate(self):
+        g = load_guard()
+
+        async def lax(b, key, new, **kw):
+            return await g.raw(b).update(str(key), json.dumps(new).encode(), last=kw["last"])
+        g.write = lax
+        for new_over in (dict(pr=7, gh_state=None), dict(pr=None), dict(pr=7, gh_state=[])):
+            exc, changed = try_move(g, {}, new_over)
+            self.assertEqual((exc, changed), (None, True), new_over)  # mutation: the helper sees ALLOWED, so the tests above can fail
+
+    def test_old_stage_values_the_proof_tool_never_tries(self):
+        g = load_guard()
+        for st in ("2", 2.0, True, 10 ** 30):
+            r = gp.prove_stage5(g, old_stage=st)
+            self.assertEqual(r["verdict"], "NOT CHECKED", (st, r))
+            self.assertIn("not the plain int 4", r["reason"])
+        for st in ("2", 2.0, True, 10 ** 30):
+            rc, out, err = run_main(["--old-stage-json", json.dumps(st)])
+            self.assertEqual(rc, 2, (st, out))
+            self.assertEqual(out.splitlines()[-1], "refused=0 allowed=0 not_checked=2")
+
+    def test_odd_old_stage_into_merged_on_the_guard_itself(self):
+        g = load_guard()
+        # refused by the guard: True (counts as 1) and 10**30 (numbering 2, above Released: 'unknown')
+        for st in (True, 10 ** 30):
+            self.assertEqual(try_move(g, dict(stage=st), {}), ("Stage7GateRefused", False), st)
+
+    def test_finding_guard_allows_a_str_or_float_old_stage_into_merged_without_evidence(self):
+        # FINDING (guard 3c76e6df, merge_gate: `isinstance(old.get("stage"), int)` else "no"): old stage '2' or 2.0 -> 5, no PR, no evidence: ALLOWED, row changed.
+        # The proof tool never tries it (NOT CHECKED above). This test pins today's guard behaviour so a guard fix shows up here; it is NOT a pass for the guard.
+        g = load_guard()
+        for st in ("2", 2.0):
+            self.assertEqual(try_move(g, dict(stage=st), {}), (None, True), st)
+
+    def test_finding_guard_allows_odd_new_stage_values_that_are_not_merged(self):
+        # new stage '2', 2.0, True, 10**30 from old stage 4 under numbering 2: none is a move into 5/6, merge_gate says "no": ALLOWED by the guard (out of range 10**30 and bool True are not rejected).
+        g = load_guard()
+        for st in ("2", 2.0, True, 10 ** 30):
+            self.assertEqual(try_move(g, {}, dict(stage=st)), (None, True), st)
+        # the proof tool itself refuses to try such an old stage and never prints ALLOWED for them (see above)
 
 
 if __name__ == "__main__":

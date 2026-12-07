@@ -15,7 +15,9 @@ Two control moves (the same moves WITH a CURRENT stamp and WITH full evidence) m
 
 Touches nothing real: the guard file is only READ (its source is compiled in memory, no bytecode file is written), the bucket is an in-memory scratch bucket wrapped in the guard's GuardedKV,
 the guard's log paths, keeper-state, message-log and PR-commit paths point at a temp dir for the run and are restored after it (the dir is removed), the stamp lint is a stub (it never runs the real lint),
-the event store is switched off. No network, no GitHub call, no KV connection.
+the event store is switched off.
+NOT CHECKED (row 2229, Hawkeye miss 1): the REAL stamp lint is never run. The guard's stage0_lint runs $HOME/wo/gates/ticket_lint.py --row N as a child process against the tower's stored ticket copy and a posted REVIEW stamp; that script is not in this repo and not on the build box (~/wo/gates/ticket_lint.py absent, 07-12), so it cannot run offline here. The stage 0 refusal therefore proves only that the guard's write() raises StageGateRefused when stage0_lint returns not ok (the guard calls it: lint_called is checked), not that the real lint says not ok for a ticket without a CURRENT stamp.
+No network, no GitHub call, no KV connection.
 Guard used by default: the repo copy tower-patch/fixtures/ledger_guard.live-03-12-3c76e6df.py (it defines DirectWriteRefused, GuardedKV and merge_gate). Neither guard file is ever edited.
 --old-stage-json is for hostile-input checks: a value that is not the case's own old stage as a plain int is NOT CHECKED."""
 import argparse
