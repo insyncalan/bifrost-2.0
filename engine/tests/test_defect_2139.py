@@ -234,5 +234,92 @@ class RunlogContract(unittest.TestCase):
         self.assertEqual(sig, {"head": H, "pr": 7, "ticket": "2139", "actor": "builder-login", "time": "2026-12-06T21:00:00+04:00"}, why)
 
 
+# ---- part 2 (AP2, AP3, AP4): the exit tick on the ticks-main state, dry first, --apply only by hand ----
+import exit_tick  # noqa: E402
+import exit_tick_run  # noqa: E402
+from tests import test_g11_v1_n1a_exit_kv as n1a  # noqa: E402  (FakeKV, facts, trig, Base: the KV double the exit tick tests use)
+
+OLD_STATE = "/home/x/wo/state/bifrost-ticks"
+MAIN_STATE = "/home/x/wo/state/bifrost-ticks-main"
+VENV = "/home/x/venv/bin/python"
+DOC = os.path.join(ROOT, "docs", "exit-tick-install.md")
+
+
+class ExitTickState(unittest.TestCase):
+    def cron(self, state):
+        lines = []
+        rc = exit_tick_run.main(["--print-cron", "--state-dir", state, "--python", VENV, "--checkout", "/home/x/bifrost-ticks-main",
+                                 "--kv", "--runlog", state + "/feed-runlog.jsonl"], out=lines.append)
+        return rc, lines
+
+    def test_exit_tick_reads_ticks_main_state(self):      # AP2: 1 state folder, 0 reads of the old one
+        rc, lines = self.cron(MAIN_STATE)
+        self.assertEqual(rc, 0, lines)
+        line = lines[1]
+        self.assertIn("%s /home/x/bifrost-ticks-main/tools/exit_tick_run.py --state-dir %s --kv --runlog %s/feed-runlog.jsonl" % (VENV, MAIN_STATE, MAIN_STATE), line)
+        self.assertNotIn(OLD_STATE + "/", line.replace(MAIN_STATE, "MAIN"))
+        self.assertNotIn("/usr/bin/python3", line)
+        self.assertNotIn("--apply", line)
+        # the command the wrapper really runs: every path under the one state folder, 0 under the old one, dry
+        with tempfile.TemporaryDirectory() as tmp:
+            sd = os.path.join(tmp, "bifrost-ticks-main")
+            os.mkdir(sd)
+            seen = []
+            outl = []
+            exit_tick_run.main(["--state-dir", sd, "--kv", "--runlog", os.path.join(sd, "feed-runlog.jsonl")], runner=lambda cmd: (seen.append(cmd) or (0, "exit_tick tickets=0 checked=0 jobs=0 written=0 not_checked=0")), out=outl.append)
+            self.assertEqual(len(seen), 1, outl)
+            cmd = seen[0]
+            for flag in ("--kv", "--runlog"):
+                self.assertIn(flag, cmd)
+            self.assertNotIn("--apply", cmd)
+            for flag in ("--runlog", "--facts", "--done", "--outbox"):
+                self.assertEqual(os.path.dirname(cmd[cmd.index(flag) + 1]), sd, cmd)
+
+    def test_the_install_doc_shows_the_ticks_main_kv_line(self):      # AP2: the doc carries the line the flag prints, dry, no --apply
+        rc, lines = self.cron(MAIN_STATE)
+        with open(DOC) as fh:
+            doc = fh.read()
+        self.assertTrue(lines[1] in doc, "docs/exit-tick-install.md lacks the ticks-main --kv --runlog line: " + lines[1])
+
+
+class ExitTickKv(n1a.Base):
+    def two_rows(self):
+        kv = n1a.FakeKV({"1990": dict(n1a.NEW2), "1991": dict(n1a.NEW2), "1992": {"stage": 3, "stage_numbering": 2}})
+        log = self.runlog(n1a.trig("1990", n1a.H1, 7), n1a.trig("1991", n1a.H2, 8), n1a.trig("1992", n1a.H1, 9))
+        fp = self.wj("facts.json", {"1990": n1a.facts("1990", n1a.H1), "1991": n1a.facts("1991", n1a.H2, pr=8), "1992": n1a.facts("1992", n1a.H1, pr=9)})
+        return kv, log, fp
+
+    def test_dry_run_checks_stage_2_rows_and_writes_nothing(self):      # AP3: every such row checked, 0 writes
+        kv, log, fp = self.two_rows()
+        before = json.dumps(kv.r, sort_keys=True)
+        rc = self.run_main(kv, ["--kv", "--runlog", log, "--facts", fp, "--outbox", self.p("o.db"), "--done", self.p("done.json")])
+        self.assertEqual(rc, 0, self.out)
+        self.assertIn("exit_tick tickets=2 checked=2 jobs=0 written=0 not_checked=0", self.out)
+        self.assertEqual(sorted(x.split()[3] for x in self.out if x.startswith("would write:")), ["1990", "1991"], self.out)
+        self.assertTrue(all(c["apply"] is not True for c in kv.calls), kv.calls)
+        self.assertEqual(json.dumps(kv.r, sort_keys=True), before)
+        self.assertFalse(os.path.exists(self.p("o.db")))
+        self.assertFalse(os.path.exists(self.p("done.json")))
+
+    def test_apply_moves_a_passing_row_to_stage_3(self):      # AP4: 1 row 2 to 3, 1 write, guarded by the revision
+        kv, log, fp = self.setup_one()
+        rc = self.run_main(kv, self.apply_args(log, fp))
+        self.assertEqual(rc, 0, self.out)
+        self.assertEqual(len(kv.calls), 1)
+        self.assertEqual((kv.calls[0]["step"], kv.calls[0]["apply"], kv.calls[0]["if_rev"]), ("3", True, 1))
+        self.assertEqual(kv.r["1990"]["stage"], 3)
+        self.assertIn("exit_tick tickets=1 checked=1 jobs=0 written=1 not_checked=0", self.out)
+
+    def test_the_wrapper_defaults_to_dry_and_refuses_apply_before_3_clean_dry_runs(self):      # AP4: --apply stays Jarvis's word
+        with tempfile.TemporaryDirectory() as sd:
+            ran, outl = [], []
+            args = ["--state-dir", sd, "--kv", "--runlog", os.path.join(sd, "r.jsonl")]
+            rc = exit_tick_run.main(args + ["--apply"], runner=lambda cmd: ran.append(cmd) or (0, ""), out=outl.append)
+            self.assertEqual((rc, ran), (2, []), outl)
+            self.assertIn("REFUSED: --apply needs 3 clean dry runs in a row", outl)
+            exit_tick_run.main(args, runner=lambda cmd: ran.append(cmd) or (0, "exit_tick tickets=0 checked=0 jobs=0 written=0 not_checked=0"), out=outl.append)
+            self.assertNotIn("--apply", ran[0])
+
+
 if __name__ == "__main__":
     unittest.main()
