@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -40,11 +41,11 @@ def guarded(rows):
     return k
 
 
-def run_tool(k, prs, *flags, reads=None):
+def run_tool(k, prs, *flags, reads=None, raw=None):
     """main() on a stub opener, the PR data in a temp file, the guard's Keeper data given. -> (rc, output lines)."""
     with tempfile.TemporaryDirectory() as d:
         pf = os.path.join(d, "prs.json")
-        Path(pf).write_text(json.dumps(prs))
+        Path(pf).write_text(json.dumps(prs) if raw is None else raw)
         ks = os.path.join(d, "keeper.json")
         Path(ks).write_text(json.dumps({"reads": {"by_cid": reads or {}}, "closed_prs": {}}))
         buf = io.StringIO()
@@ -371,6 +372,95 @@ class MergedTo5Extra(unittest.TestCase):
             lines.clear()
             rc = sweep_tick.main(["--state-dir", d, "--allowed", "act:ok"], opener=lambda by: Stub(), out=lines.append, env={}, now=1000000, gather=lambda n, t: {"x": 1}, verify=lambda n, t, x: True, events={})
             self.assertEqual(rc, 0, lines)
+
+
+class MergedTo5Second(unittest.TestCase):
+    """Findings of the second read (hostile reads 1 to 3 of PR head 3e7e9f42)."""
+
+    def test_a_huge_check_ts_is_not_checked_and_does_not_abort_the_run(self):
+        k = guarded({"1": krow(), "2": krow(row=2, pr=8)})
+        bad = rec(checks=[["Bifrost CI", "success", 10 ** 400], ["Scan", "success", 2]])
+        rc, out = run_tool(k, {"7": rec(), "8": bad}, "--apply", reads={"3": [[7, HEAD[:8], "APPROVE"], [8, HEAD[:8], "APPROVE"]]})
+        self.assertEqual(rc, 2, out)
+        self.assertTrue(any(x.startswith("NOT CHECKED: ticket 2") for x in out), out)
+        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("2")["stage"], k.bucket.updates), (5, 2, ["1"]))
+        self.assertTrue(any(x.startswith("merged-to-5 apply") for x in out), out)
+
+    def test_equal_ts_runs_with_different_conclusions_are_not_checked(self):
+        for name in ("Bifrost CI", "Scan"):
+            other = "Scan" if name == "Bifrost CI" else "Bifrost CI"
+            for pair in (["failure", "success"], ["success", "failure"]):
+                ck = [[name, pair[0], 5], [name, pair[1], 5], [other, "success", 2]]
+                k = guarded({"1": krow()})
+                rc, out = run_tool(k, {"7": rec(checks=ck)}, "--apply", reads=APPROVE)
+                self.assertEqual((rc, k.bucket.updates), (2, []), (name, pair, out))
+
+    def test_unreadable_check_ts_is_not_checked(self):
+        for bad in ("zzz", "nan", "inf", "1e400", " "):
+            k = guarded({"1": krow()})
+            rc, out = run_tool(k, {"7": rec(checks=[["Bifrost CI", "success", bad], ["Scan", "success", 2]])}, "--apply", reads=APPROVE)
+            self.assertEqual((rc, k.bucket.updates), (2, []), (bad, out))
+
+    def test_a_run_ts_in_the_future_is_not_checked(self):
+        ck = [["Bifrost CI", "success", 1], ["Scan", "failure", 1764583200], ["Scan", "success", 1764583100000]]
+        k = guarded({"1": krow()})
+        rc, out = run_tool(k, {"7": rec(checks=ck)}, "--apply", reads=APPROVE)
+        self.assertEqual((rc, k.bucket.updates), (2, []), out)
+
+    def test_a_row_at_stage_3_with_the_same_pr_makes_the_stage_2_row_not_checked(self):
+        for st in (0, 1, 3, 4):
+            k = guarded({"1": krow(), "2": krow(row=2, stage=st, pr=7)})
+            rc, out = run_tool(k, {"7": rec()}, "--apply", reads=APPROVE)
+            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), (st, out))
+            self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1") and "PR 7" in x for x in out), (st, out))
+
+    def test_record_pr_true_is_not_checked(self):
+        k = guarded({"1": krow(pr=1)})
+        rc, out = run_tool(k, {"1": rec(pr=True)}, "--apply", reads={"3": [[1, HEAD[:8], "APPROVE"]]})
+        self.assertEqual((rc, k.bucket.updates), (2, []), out)
+        self.assertTrue(any("names PR True" in x for x in out), out)
+
+    def test_dry_without_a_guard_check_exits_2(self):
+        k = guarded({"1": krow()})
+        k.guard = types.SimpleNamespace()      # an opened ledger with no stage7_check
+        rc, out = run_tool(k, {"7": rec()}, reads=APPROVE)
+        self.assertEqual((rc, k.bucket.updates), (2, []), out)
+        self.assertTrue(any("NOT consulted" in x for x in out), out)
+
+    def test_dry_footer_says_not_consulted_when_the_guard_gate_does_not_apply(self):
+        k = guarded({"1": krow()})
+        with mock.patch.object(fk.ledger_guard, "stage7_check", lambda *a, **kw: (None, None)):
+            rc, out = run_tool(k, {"7": rec()}, reads=APPROVE)
+        self.assertEqual(rc, 2, out)
+        self.assertTrue(any("NOT consulted" in x for x in out), out)
+        self.assertFalse(any("run read only" in x for x in out), out)
+
+    def test_missing_read_approve_text_does_not_ask_alan_for_a_guard_change(self):
+        k = guarded({"1": krow()})
+        rc, out = run_tool(k, {"7": rec()}, reads={})
+        line = [x for x in out if x.startswith("NOT CHECKED")]
+        self.assertEqual((rc, len(line)), (2, 1), out)
+        self.assertIn("dry: the guard would refuse", line[0])
+        self.assertNotIn("change for Alan", line[0])
+
+    def test_duplicate_pr_key_is_refused_even_with_read_approve(self):
+        k = guarded({"1": krow()})
+        rc, out = run_tool(k, None, "--apply", reads=APPROVE, raw='{"7": {"state": "OPEN"}, "7": ' + json.dumps(rec()) + "}")
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), out)
+        self.assertTrue(any("duplicate key" in x for x in out), out)
+
+    def test_stage_1_3_4_rows_with_a_merged_pr_are_not_moved(self):
+        for st in (1, 3, 4):
+            k = guarded({"1": krow(stage=st)})
+            rc, out = run_tool(k, {"7": rec()}, "--apply", reads=APPROVE)
+            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (0, [], st), (st, out))
+            self.assertFalse(any("NOT CHECKED" in x or "MOVED" in x for x in out), (st, out))
+
+    def test_sweep_without_state_dir_is_refused(self):
+        opened = []
+        with contextlib.redirect_stderr(io.StringIO()):
+            rc = sweep_tick.main(["--apply", "--allowed", "act:x"], opener=lambda by: opened.append(by) or Stub(), out=lambda l: None, env={}, now=1000000, gather=lambda n, t: {"x": 1}, verify=lambda n, t, x: True, events={})
+        self.assertEqual((rc, opened), (1, []))      # argparse refuses: --state-dir has no default (exit 1 as before)
 
 
 class Stub:

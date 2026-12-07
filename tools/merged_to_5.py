@@ -32,9 +32,18 @@ def _head(x):
     return x if isinstance(x, str) and _HEAD.match(x) else None
 
 
+def _ts_ok(x):
+    """a run ts the writer can read (finite, no overflow) and not more than a day ahead of now"""
+    try:
+        v = gh_state_writer._ts(x)
+    except (OverflowError, ValueError):
+        return False
+    return v is not None and v <= time.time() + 86400
+
+
 def _checks_ok(ck):
-    """a non-empty list of [name, conclusion, ts] (name and conclusion text, ts text or a whole number)"""
-    return isinstance(ck, list) and bool(ck) and all(isinstance(r, (list, tuple)) and len(r) == 3 and isinstance(r[0], str) and isinstance(r[1], str) and (isinstance(r[2], str) or (isinstance(r[2], int) and not isinstance(r[2], bool))) for r in ck)
+    """a non-empty list of [name, conclusion, ts] (name and conclusion text, ts a readable time: text or a whole number, not in the future)"""
+    return isinstance(ck, list) and bool(ck) and all(isinstance(r, (list, tuple)) and len(r) == 3 and isinstance(r[0], str) and isinstance(r[1], str) and (isinstance(r[2], str) or (isinstance(r[2], int) and not isinstance(r[2], bool))) and _ts_ok(r[2]) for r in ck)
 
 
 def _merged_at_ok(t):
@@ -47,12 +56,16 @@ def _merged_at_ok(t):
 
 
 def _last_ok(runs, name):
+    """every run of the name at the latest ts is success (two runs at one ts with different conclusions: the order is not known)"""
     r = [x for x in runs if x[0] == name]
-    return bool(r) and r[-1][1] == "success"
+    if not r:
+        return False
+    last = max(gh_state_writer._ts(x[2]) for x in r)
+    return all(x[1] == "success" for x in r if gh_state_writer._ts(x[2]) == last)
 
 
-def plan_row(t, row, prs, claims=None, held=None):
-    """PURE. -> ("candidate", env, line) | ("refused", None, line) | ("not_checked", None, line) | ("skip", None, None) for one KV row. claims {pr: [tickets at stage 2]} and held {pr numbers of rows at 5 or 6} come from run()."""
+def plan_row(t, row, prs, claims=None, held=None, others=None):
+    """PURE. -> ("candidate", env, line) | ("refused", None, line) | ("not_checked", None, line) | ("skip", None, None) for one KV row. claims {pr: [tickets at stage 2]}, held {pr numbers of rows at 5 or 6} and others {pr: [tickets at stage 0, 1, 3, 4]} come from run()."""
     if not isinstance(row, dict):
         return "not_checked", None, "NOT CHECKED: ticket %s: the row is not an object (%s)" % (t, type(row).__name__)
     try:
@@ -72,6 +85,8 @@ def plan_row(t, row, prs, claims=None, held=None):
         return "refused", None, "ticket %s: refused: the row pr %r is not a whole number from 1 to %d" % (t, pr, me.PR_MAX)
     if held and pr in held:
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s is already held by a row at stage 5 or 6" % (t, pr)
+    if others and others.get(pr):
+        return "not_checked", None, "NOT CHECKED: ticket %s: PR %s is also on the row at stage 0, 1, 3 or 4: %s" % (t, pr, ", ".join(others[pr]))
     if claims and len(claims.get(pr, ())) > 1:
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s claimed by rows %s" % (t, pr, ", ".join(claims[pr]))
     rec = prs.get(str(pr))
@@ -83,7 +98,7 @@ def plan_row(t, row, prs, claims=None, held=None):
     g = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}
     if type(g.get("pr")) is not int or g.get("pr") != pr:
         return "not_checked", None, "NOT CHECKED: ticket %s: the row pr %s is not the gh_state pr %r" % (t, pr, g.get("pr"))
-    if "pr" in rec and rec["pr"] != pr:
+    if "pr" in rec and (type(rec["pr"]) is not int or rec["pr"] != pr):
         return "not_checked", None, "NOT CHECKED: ticket %s: the record under PR %s names PR %r" % (t, pr, rec["pr"])
     rowhead, prhead = _head(g.get("head_sha")), _head(rec.get("head_sha"))
     if rowhead is None:
@@ -111,13 +126,17 @@ def plan_row(t, row, prs, claims=None, held=None):
     return "candidate", env, "stage 2 -> 5, PR %s MERGED on head %s" % (pr, prhead)
 
 
+class _Missing(kv_ledger.NotChecked):
+    """the dry run found evidence the guard wants and the tower has not recorded: nothing for Alan to change"""
+
+
 def _words(e):
     return "%s: %s" % (type(e).__name__, str(e)[:300])
 
 
 def _ties(rows):
-    """-> ({pr: [tickets at stage 2]}, {pr of rows at stage 5 or 6})"""
-    claims, held = {}, set()
+    """-> ({pr: [tickets at stage 2]}, {pr of rows at stage 5 or 6}, {pr: [tickets at stage 0, 1, 3, 4]})"""
+    claims, held, others = {}, set(), {}
     for t in sorted(rows, key=lambda x: (len(x), x)):
         r = rows[t]
         if not isinstance(r, dict) or not me._pr(r.get("pr")):
@@ -130,16 +149,21 @@ def _ties(rows):
             claims.setdefault(r["pr"], []).append(str(t))
         elif st in (5, 6):
             held.add(r["pr"])
-    return claims, held
+        elif st in (0, 1, 3, 4):
+            others.setdefault(r["pr"], []).append(str(t))
+    return claims, held, others
 
 
-def run(rows, prs, write=None, rules=None, check=None):
+def run(rows, prs, write=None, rules=None, check=None, consulted=None):
     """-> (lines, not_checked count, moved count). write None = dry (kv_plan, then check(old row, new row) -> the guard's missing items, read only); a writer = the live write, one per row."""
     rules = rules if rules is not None else me.back_move.load_rules()
     lines, nc, moved = [], 0, 0
-    claims, held = _ties(rows)
+    claims, held, others = _ties(rows)
     for t in sorted(rows, key=lambda x: (len(x), x)):
-        kind, env, line = plan_row(t, rows[t], prs, claims, held)
+        try:
+            kind, env, line = plan_row(t, rows[t], prs, claims, held, others)
+        except Exception as e:      # noqa: BLE001  (one bad row never stops the rest)
+            kind, env, line = "not_checked", None, "NOT CHECKED: ticket %s: the row could not be read (%s)" % (t, type(e).__name__)
         if kind == "skip":
             continue
         if kind != "candidate":
@@ -152,11 +176,11 @@ def run(rows, prs, write=None, rules=None, check=None):
                 out = {"applied": new is not None}
                 miss = check(rows[t], new) if check is not None and new is not None else None
                 if miss:
-                    raise kv_ledger.NotChecked("dry: the guard would refuse: %s" % "; ".join(str(m) for m in miss))
+                    raise _Missing("dry: the guard would refuse: %s" % "; ".join(str(m) for m in miss))
             else:
                 out = write(env)
         except Exception as e:      # noqa: BLE001  (a refusal is listed, the rest go on)
-            lines.append("NOT CHECKED: ticket %s: %s (change for Alan if the guard must change: it refuses this 2 -> 5 write; nothing bypassed, no guard edit)" % (t, _words(e)))
+            lines.append("NOT CHECKED: ticket %s: %s%s" % (t, _words(e), "" if isinstance(e, _Missing) else " (change for Alan if the guard must change: it refuses this 2 -> 5 write; nothing bypassed, no guard edit)"))
             nc += 1
             continue
         if out.get("applied") is False:
@@ -229,15 +253,23 @@ def main(argv=None, opener=None):
             print("NOT CHECKED: the KV rows are not an object keyed by ticket text (nothing written)")
             return 2
         chk = getattr(kvl.guard, "stage7_check", None)      # the guard's own read-only gate, for the dry run only
-        lines, nc, moved = run(rows, prs, me.kv_writer(kvl, by=NAME, cmd=NAME) if a.apply else None, check=(lambda old, new: chk(old, new, by=NAME)[1]) if chk else None)
+        gate = {"none": chk is None}      # True when the guard's check was missing or said the gate does not apply
+
+        def _check(old, new):
+            res = chk(old, new, by=NAME)
+            if not isinstance(res, tuple) or len(res) < 2 or (res[0] is None and res[1] is None):
+                gate["none"] = True
+                return None
+            return res[1]
+        lines, nc, moved = run(rows, prs, me.kv_writer(kvl, by=NAME, cmd=NAME) if a.apply else None, check=_check if chk else None)
     except kv_ledger.NotChecked as e:
         print(str(e))
         return 2
     finally:
         kvl.close()
-    text = "\n".join(lines + ["merged-to-5 %s moved=%d not_checked=%d" % ("apply" if a.apply else "dry-run", moved, nc)] + ([] if a.apply else ["dry: nothing was written (add --apply); the guard's stage 7 check was %s" % ("run read only" if chk else "NOT consulted (the opened ledger has no guard check)")]))
+    text = "\n".join(lines + ["merged-to-5 %s moved=%d not_checked=%d" % ("apply" if a.apply else "dry-run", moved, nc)] + ([] if a.apply else ["dry: nothing was written (add --apply); the guard's stage 7 check was %s" % ("NOT consulted (the opened ledger has no guard check, or the gate does not apply)" if gate["none"] else "run read only")]))
     print(text.encode("utf-8", "backslashreplace").decode("utf-8"))      # a lone surrogate in a ticket id prints as \\udXXX
-    return 2 if nc else 0
+    return 2 if nc or (not a.apply and gate["none"]) else 0      # a dry run the guard did not check is not trusted
 
 
 if __name__ == "__main__":
