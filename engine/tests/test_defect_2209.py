@@ -241,12 +241,16 @@ class StoredLabels(Live):
         rc, out, err = self.go()
         self.assertEqual((rc, self.store), (2, {}), out + err)
 
-    def test_no_fetched_at_needs_only_the_row(self):
-        d = stored_doc(12)
-        del d["fetched_at"]
-        self.stored["12"] = d
-        rc, out, err = self.go()
-        self.assertEqual((rc, sorted(self.store)), (0, ["12"]), out + err)
+    def test_a_stored_copy_without_a_usable_fetched_at_is_not_trusted(self):
+        for bad in ("missing", float("nan"), float("inf"), float("-inf"), 0, "1796612550", True, None, time.time() + 10 ** 6):
+            d = stored_doc(12)
+            if bad == "missing":
+                del d["fetched_at"]
+            else:
+                d["fetched_at"] = bad
+            self.stored["12"] = d
+            rc, out, err = self.go()
+            self.assertEqual((rc, self.store), (2, {}), "%r: %s%s" % (bad, out, err))
 
     def test_stored_labels_without_the_label_are_skipped_and_named(self):
         self.stored["12"] = stored_doc(12, labels=["bug", "Bifrost 2.0 later"])

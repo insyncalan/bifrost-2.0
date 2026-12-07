@@ -12,6 +12,7 @@ LIMIT: the live KV path is NOT CHECKED here (no NATS access); the live ledger pa
 import argparse
 import fcntl
 import json
+import math
 import os
 import stat
 import subprocess
@@ -292,6 +293,7 @@ def labels_of(res, ticket):
 
 
 MAX_DOC_BYTES = 8388608      # the largest stdout of the store read that is parsed (same cap as tools/pickup_inputs.py)
+STORE_FUTURE = 300      # a fetched_at more than 5 minutes ahead of this clock is not a real fetch time
 STORE_SLACK = 1      # fetched_at is whole seconds (same slack as tools/ready_fix_tick.py)
 
 
@@ -332,10 +334,11 @@ def stored_labels(doc, ticket, started):
     r = str(row)
     if not (r.isascii() and r.isdigit() and r == str(ticket)):
         return None
-    if "fetched_at" in doc:
-        at = doc["fetched_at"]
-        if isinstance(at, bool) or not isinstance(at, (int, float)) or at < started - STORE_SLACK:
-            return None
+    at = doc.get("fetched_at")      # a copy without fetched_at, with a non-number, NaN/inf, a time before the request or far in the future is not trusted (fail closed)
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
+        return None
+    if not (at >= started - STORE_SLACK) or at > time.time() + STORE_FUTURE:
+        return None
     return _names_in(doc.get("labels"))
 
 
