@@ -46,6 +46,10 @@ class Store:
         return [("ENGINE_EVENTS.stage.%s" % e["ticket"], json.dumps(e).encode()) for e in self.events]
 
 
+class StrayWrite(BaseException):
+    """Row 2168: not an Exception, so main's except Exception cannot swallow a stray write: the test fails."""
+
+
 class KV:
     """A stand-in for the opened KVLedger. move and every write raise: the tool is read only."""
     def __init__(self, rows, failed=(), boom=None):
@@ -66,11 +70,11 @@ class KV:
 
     def move(self, *a, **k):
         self.calls.append("move")
-        raise AssertionError("the tool is read only")
+        raise StrayWrite("the tool is read only")
 
     def _write(self, *a, **k):
         self.calls.append("write")
-        raise AssertionError("the tool is read only")
+        raise StrayWrite("the tool is read only")
 
     put = update = create = delete = guard = _write
 
@@ -106,7 +110,7 @@ class Base(unittest.TestCase):
 
     def written(self):
         with open(self.out_path) as f:
-            return json.load(f)
+            return [{k: v for k, v in e.items() if k not in ("entered", "written")} for e in json.load(f)]      # row 2168: the file also carries entered and written
 
 
 class Entries(Base):
@@ -254,22 +258,22 @@ class Output(Base):
             nc = [l for l in self.lines if l.startswith("NOT CHECKED")]
             self.assertEqual(len(nc), 1, self.lines)
             self.assertTrue(nc[0].startswith("NOT CHECKED: the stage event log could not be read (") and nc[0].endswith("), nothing written"), nc)
-            self.assertEqual((slurp(self.out_path), os.stat(self.out_path).st_mtime), ("OLD", 5))
+            self.assertEqual((slurp(self.out_path), os.stat(self.out_path).st_mtime > 5), ("[]\n", True))      # row 2168: the old clocks are emptied, never kept
         self.lines.clear()
         self.assertEqual(self.run_tool(rows, kv=KV(rows, boom=kv_ledger.NotChecked("NOT CHECKED: keys"))), 2)
-        self.assertEqual(slurp(self.out_path), "OLD")
+        self.assertEqual(slurp(self.out_path), "[]\n")
         for opener in (lambda by: None, mock.Mock(side_effect=RuntimeError("nats down"))):
             self.lines.clear()
             rc = tool().main(["--out", self.out_path, "--write"], out=self.lines.append, opener=opener, reader=lambda: Store([ev(10, 1, 2, 5)]))
             self.assertEqual(rc, 2)
             self.assertIn("NOT CHECKED: the KV could not be opened, nothing written", self.lines)
-            self.assertEqual(slurp(self.out_path), "OLD")
+            self.assertEqual(slurp(self.out_path), "[]\n")
         self.assertEqual(os.listdir(self.dir), ["sweep-events.json"])
         # a reader that cannot even be made
         self.lines.clear()
         rc = tool().main(["--out", self.out_path, "--write"], out=self.lines.append, opener=lambda by: KV(rows), reader=mock.Mock(side_effect=ImportError("nats")))
         self.assertEqual(rc, 2)
-        self.assertEqual(slurp(self.out_path), "OLD")
+        self.assertEqual(slurp(self.out_path), "[]\n")
         # a bad argument is exit 2
         self.assertEqual(tool().main(["--bogus"], out=self.lines.append), 2)
         self.assertEqual(tool().main([], out=self.lines.append), 2)
@@ -303,7 +307,7 @@ class Hostile(Base):
             with open(self.out_path, "w") as f:
                 f.write("OLD")
             self.assertEqual(self.run_tool(rows, [ev(10, 1, 2, bad)]), 2)
-            self.assertEqual(slurp(self.out_path), "OLD")
+            self.assertEqual(slurp(self.out_path), "[]\n")
         # interrupts propagate, the KV is closed
         for exc in (KeyboardInterrupt(), SystemExit(3)):
             with self.assertRaises(type(exc)):
@@ -357,7 +361,7 @@ class Cron(Base):
         mod = tool()
         beats = os.path.join(self.dir, "beats.jsonl")
         calls = []
-        with mock.patch.object(heartbeat, "run_exit1_ok", lambda job, fn, path, **k: calls.append((job, fn, path)) or 0), mock.patch.object(sys, "exit", lambda c: calls.append(("exit", c))), mock.patch.dict(os.environ, {"BIFROST_HEARTBEATS": beats}):
+        with mock.patch.object(heartbeat, "run_exit1_ok", lambda job, fn, path, **k: calls.append((job, fn, path)) or 0), mock.patch.object(sys, "argv", ["sweep_events.py", "--out", os.path.join(self.dir, "o.json"), "--write"]), mock.patch.object(sys, "exit", lambda c: calls.append(("exit", c))), mock.patch.dict(os.environ, {"BIFROST_HEARTBEATS": beats}):
             import runpy
             runpy.run_path(os.path.join(ROOT, "tools", "sweep_events.py"), run_name="__main__")
         self.assertEqual(calls[0][0], "sweep_events")

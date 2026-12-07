@@ -1,0 +1,140 @@
+"""Defect 2168: tools/sweep_events.py. A failed event-log read must not leave a stale clock file behind, a dry run must not beat the cron heartbeat, and hostile events and keys are NOT CHECKED. Stub KV, stub event store, tmp dirs only: no live KV, no stream, no cron."""
+import json
+import os
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "engine"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from bifrost import heartbeat, kv_ledger, stage_events_store  # noqa: E402
+import sweep_tick  # noqa: E402
+from tests import test_g11_v1_n2a_sweep_events as N  # noqa: E402
+
+H = 3600
+NOW = 1_000_000
+
+
+class Base(N.Base):
+    """The stub store, stub KV and helpers of the producer's own tests."""
+
+    def sweep(self, rows):
+        class SKV:
+            def __init__(s, r):
+                s.r, s.guard, s.b, s.by, s.log_path = r, object(), object(), "sweep-tick", None
+
+            def rows(s):
+                return s.r
+
+            def failed_lines(s):
+                return []
+
+            def close(s):
+                pass
+        lines = []
+        sd = os.path.join(self.dir, "state")
+        os.makedirs(sd, exist_ok=True)
+        rc = sweep_tick.main(["--state-dir", sd, "--events", self.out_path], opener=lambda by: SKV(rows), gather=lambda n, t: {"x": 1}, verify=lambda n, t, d: True, now=NOW, out=lines.append, env={})
+        return rc, lines
+
+
+class Defect2168(Base):
+    def test_a_stale_file_after_reentry_is_not_checked(self):
+        rows = {"10": N.row(3, sub_state="qa")}
+        self.assertEqual(self.run_tool(rows, [N.ev(10, 2, 3, NOW - 10 * H)], clock=lambda: NOW - 10 * H + 60), 0, self.lines)
+        with open(self.out_path) as f:
+            first = json.load(f)
+        self.assertEqual([(e["ticket"], e["ts"], e["entered"], e["written"]) for e in first], [("10", NOW - 10 * H, NOW - 10 * H, NOW - 10 * H + 60)])
+        rc, lines = self.sweep(rows)      # run 1 was right: the ticket has been in QA for 10 hours
+        self.assertTrue(any(l.startswith("sweep 10 stage 3 hour 10 ") for l in lines), lines)
+        # the ticket went back to Build and into QA again 5 minutes ago; the log is down for the next run
+        self.lines.clear()
+        self.assertEqual(self.run_tool(rows, store=N.Store(boom=RuntimeError("down")), clock=lambda: NOW), 2)
+        rc, lines = self.sweep(rows)
+        self.assertEqual(rc, 2, lines)
+        self.assertFalse([l for l in lines if l.startswith("sweep 10 stage")], lines)
+        self.assertTrue(any(l.startswith("NOT CHECKED: ticket 10:") for l in lines), lines)
+        self.assertFalse([l for l in lines if "escalat" in l.lower() or "jarvis" in l.lower()], lines)
+
+    def beats(self, argv):
+        path = os.path.join(self.dir, "beats-%d.jsonl" % len(os.listdir(self.dir)))
+        rows = {"10": N.row(2)}
+        kv, store = N.KV(rows), N.Store([N.ev(10, 1, 2, NOW - 100)])
+        with mock.patch.object(kv_ledger, "cli_open", lambda by: kv), mock.patch.object(stage_events_store, "open_reader", lambda: store), \
+                mock.patch.object(sys, "argv", ["sweep_events.py"] + argv), mock.patch.object(sys, "exit", lambda c: None), mock.patch.dict(os.environ, {"BIFROST_HEARTBEATS": path}), mock.patch("builtins.print"):
+            runpy.run_path(os.path.join(ROOT, "tools", "sweep_events.py"), run_name="__main__")
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            return [json.loads(l) for l in f if l.strip()]
+
+    def test_a_dry_run_appends_no_heartbeat(self):
+        self.assertEqual(self.beats(["--out", self.out_path]), [], "a dry run beat the cron")
+        got = self.beats(["--out", os.path.join(self.dir, "w.json"), "--write"])
+        self.assertEqual([(b["job"], b["result"]) for b in got], [("sweep_events", "ok")])      # only a real write run is the cron's liveness
+
+    def test_hostile_ts_content_and_keys_are_not_checked(self):
+        with self.subTest("ts below 1"):
+            rows = {"10": N.row(2), "11": N.row(2)}
+            self.lines.clear()
+            self.assertEqual(self.run_tool(rows, [N.ev(10, 1, 2, 0), N.ev(11, 1, 2, 100)]), 2)
+            self.assertEqual([e["ticket"] for e in self.written()], ["11"])
+            self.assertTrue(any(l.startswith("NOT CHECKED: ticket 10:") for l in self.lines), self.lines)
+        for stage in (2, 3):
+            with self.subTest("one source_rev, two contents, row at stage %d" % stage):
+                a, b = N.ev(10, 1, 2, 100), N.ev(10, 1, 3, 200)
+                b["source_rev"] = a["source_rev"]
+                rows = {"10": N.row(stage, sub_state="qa") if stage == 3 else N.row(stage), "11": N.row(2)}
+                self.lines.clear()
+                self.assertEqual(self.run_tool(rows, [a, b, N.ev(11, 1, 2, 100)]), 2)
+                self.assertEqual([e["ticket"] for e in self.written()], ["11"])
+                self.assertTrue(any(l.startswith("NOT CHECKED: ticket 10:") for l in self.lines), self.lines)
+        with self.subTest("an int row key"):
+            rows = {12: N.row(2), "10": N.row(2)}
+            self.lines.clear()
+            self.assertEqual(self.run_tool(rows, [N.ev(10, 1, 2, 100)]), 2)
+            self.assertEqual([e["ticket"] for e in self.written()], ["10"])
+            self.assertTrue(any(l.startswith("NOT CHECKED: ticket 12:") for l in self.lines), self.lines)
+        with self.subTest("a raw line over 8388608 bytes"):
+            big = json.dumps(N.ev(10, 1, 2, 100, basis="x" * 8388608)).encode()
+            self.lines.clear()
+            self.assertEqual(self.run_tool({"10": N.row(2)}, store=N.Store(raw=[("ENGINE_EVENTS.stage.10", big)])), 2)
+            self.assertTrue(any(l.startswith("NOT CHECKED:") for l in self.lines), self.lines)
+
+    def test_a_stray_write_fails_the_suite(self):
+        kv = N.KV({"10": N.row(2)})
+        for name in ("move", "put", "update", "create", "delete", "guard"):
+            with self.assertRaises(BaseException) as c:
+                getattr(kv, name)()
+            self.assertFalse(isinstance(c.exception, Exception), name)      # main catches Exception: a stray write must not be swallowed
+        self.assertEqual(kv.calls, ["move"] + ["write"] * 5)
+
+        class Stray(N.KV):
+            def rows(self):
+                self.move("10")
+                return self.r
+        with self.assertRaises(BaseException) as c:
+            N_main = __import__("sweep_events").main
+            N_main(["--out", self.out_path, "--write"], out=self.lines.append, opener=lambda by: Stray({"10": N.row(2)}), reader=lambda: N.Store())
+        self.assertFalse(isinstance(c.exception, Exception))
+
+    def test_the_fix_touches_only_sweep_events(self):
+        allowed = {"tools/sweep_events.py"}
+        names = None
+        for base in ("origin/main", "main"):
+            r = subprocess.run(["git", "diff", "--name-only", base + "...HEAD"], cwd=ROOT, capture_output=True, text=True)
+            if r.returncode == 0:
+                names = [n for n in r.stdout.split() if n.startswith(("tools/", "engine/bifrost/", "tower-patch/", "engine/rules/"))]
+                break
+        if names is not None:      # no base ref in a shallow checkout: the pure check below still runs
+            self.assertEqual([n for n in names if n not in allowed], [], "the fix reaches past tools/sweep_events.py")
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, "tools", "sweep_events.py")))
+
+
+if __name__ == "__main__":
+    unittest.main()
