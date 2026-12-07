@@ -320,13 +320,20 @@ def kv_pickup(quote, actor="relay", when=None, pr=None, now=None):
     return {"by": "Jarvis", "quote": quote, "actor": actor, "time": when or datetime.datetime.fromtimestamp(now, DUBAI).strftime("%d-%m-%Y %H:%M"), "pr": pr}
 
 
-def _settled(row):
+def _own_unread(data, t):
+    """row 2187: True when an input file that was read has NO entry for ticket t although it should have one (files, deps or bodies: pickup_inputs.py leaves an unreadable Files/Depends section or a missing stored copy out of the file and prints one NOT CHECKED line for that row)."""
+    return any(isinstance(data.get(k), dict) and str(t) not in {str(x) for x in data[k]} for k in ("files", "deps", "bodies"))
+
+
+def _settled(row, own_unread=False):
     """True when a planned row leaves the queue walk of the tickets behind it: it passed its entry check (picked, or refused for the slot limit) or at least one gate other than queue_order truly failed
     (a why that does not start 'not checked: '). A row with only unread gates, a KV key that failed to read or no KV row stays in the walk: the top behind it is NOT CHECKED, never a pass."""
     check = row.get("check")
     if check is None:
         return row.get("stage") is not None      # not at stage 1 (resume, past stage 1): not waiting in the queue; no row at all: unread, stays
     if check.get("result") == "pass":
+        return True
+    if own_unread and row.get("action") == "skip":      # row 2187: its OWN facts are unreadable: it is skipped alone, the rows behind it are still decided
         return True
     return any(x.get("check") != "queue_order" and not str(x.get("why", "")).lower().startswith("not checked: ") for x in check.get("failing") or [])
 
@@ -342,7 +349,7 @@ def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stoppe
             passed.append(t)
             continue
         row = one_kv(rows, t, head, pickup, data, tuple(passed), frozenset(str(x) for x in failed))
-        if _settled(row):
+        if _settled(row, _own_unread(data, t)):
             passed.append(t)
         if shape_lines:
             row["not_checked"] = list(row.get("not_checked") or []) + shape_lines
