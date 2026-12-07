@@ -63,8 +63,15 @@ def board_from_items(items, unique=False):
 
 
 def duplicate_cards(items):
-    """Row 2194: True when two Issue cards of the plan repo hold one issue number (a list that is not readable is False: board_from_items says None for it)."""
-    return board_from_items(items, unique=True) is None and board_from_items(items) is not None
+    """Row 2194: True when two Issue cards of the plan repo hold one issue number (anything unreadable is False: board_from_items says None for it)."""
+    seen = set()
+    for it in items if isinstance(items, list) else ():
+        c = it.get("content") if isinstance(it, dict) and isinstance(it.get("content"), dict) else {}
+        if isinstance(it, dict) and it.get("type") == "Issue" and c.get("repository") == PLAN_REPO and isinstance(c.get("number"), int) and not isinstance(c.get("number"), bool):
+            if c["number"] in seen:
+                return True
+            seen.add(c["number"])
+    return False
 
 
 def read_board_live(now, run=subprocess.run, unique=False):
