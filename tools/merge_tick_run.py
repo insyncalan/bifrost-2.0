@@ -23,12 +23,13 @@ import json
 import os
 import re
 import shlex
+import stat
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
-from bifrost import merge_event  # noqa: E402
+from bifrost import back_move, kv_ledger, merge_event  # noqa: E402
 import merge_tick  # noqa: E402
 import poll_events  # noqa: E402
 import shadow_daily  # noqa: E402
@@ -119,15 +120,60 @@ def _marked(done, e):
     return merge_event.marker_recorded(done, str(e.get("ticket")).strip(), x["pr"] if merge_event._int(x["pr"]) else None, x["merged_at"], x["sha"] if merge_event._text(x["sha"]) else None)
 
 
-def prune(pending, done, merged_rows=()):
-    """-> the events still pending, or None when `done` is None (KV not read after the tick: drop nothing). Dropped: a MERGED event whose (ticket, evidence sha) is in done (the KV shows it merged: recorded now or earlier), or whose identity (ticket, pr, merged_at, sha) equals the merge_event marker of its row at any stage (a row sent back for rework keeps the marker), or whose ticket row is merged now with no merge sha (`merged_rows`); a CI_RESULT whose head sha belongs to such a dropped merge and to no kept one; every other event name (nothing reads it). Kept: a MERGED event the KV did not take, and every other CI_RESULT (it may arrive before its MERGED)."""
+def revert_live(sd):
+    """Row 2220: the PR_REVERTED step writes only when DIR/revert-live is a regular file (no link, no folder), checked at each run; anything else is dry."""
+    try:
+        return stat.S_ISREG(os.lstat(os.path.join(sd, "revert-live")).st_mode)
+    except OSError:
+        return False
+
+
+def revert_step(sd, pending, opener, out, requester=None):
+    """Row 2220: the PR_REVERTED events of the pending file -> back_move.run_reverts on the KV (opened as 'back-move'), dry unless revert_live(sd). Request keys already made are kept in DIR/revert-requests.json.
+    -> (events still to keep, rc). No PR_REVERTED event = nothing opened."""
+    evs = [e for e in pending if isinstance(e, dict) and e.get("name") == "PR_REVERTED"]
+    if not evs:
+        return [], 0
+    live = revert_live(sd)
+    rp = os.path.join(sd, "revert-requests.json")
+    try:
+        keys = set(load_pending(rp))
+    except (OSError, ValueError):
+        keys = set()
+    try:
+        kvl = (opener or kv_ledger.cli_open)(back_move.REVERT_BY)
+    except Exception as e:      # noqa: BLE001
+        kvl = None
+        out("NOT CHECKED: revert events kept: the KV was not opened (%s)" % type(e).__name__)
+    if kvl is None:
+        return evs, 2
+    try:
+        rep = back_move.run_reverts(kvl, evs, apply=live, requester=requester, done=keys)
+    except Exception as e:      # noqa: BLE001  (a crash is NOT CHECKED, every event stays)
+        out("NOT CHECKED: revert events kept: %s" % type(e).__name__)
+        return evs, 2
+    finally:
+        try:
+            kvl.close()
+        except Exception:      # noqa: BLE001
+            pass
+    for ln in rep["lines"] + rep["not_checked"]:
+        out(ln)
+    if rep["requested"]:
+        atomic_write(rp, sorted(keys | set(rep["requested"])))
+    out("revert step %s: moved=%d requested=%d kept=%d" % ("live" if live else "dry", len(rep["moved"]), len(rep["requested"]), len(evs) - len(rep["handled"])))
+    return [e for e in evs if not any(e is h for h in rep["handled"])], 2 if rep["not_checked"] else 0
+
+
+def prune(pending, done, merged_rows=(), keep_events=()):
+    """-> the events still pending, or None when `done` is None (KV not read after the tick: drop nothing). Dropped: a MERGED event whose (ticket, evidence sha) is in done (the KV shows it merged: recorded now or earlier), or whose identity (ticket, pr, merged_at, sha) equals the merge_event marker of its row at any stage (a row sent back for rework keeps the marker), or whose ticket row is merged now with no merge sha (`merged_rows`); a CI_RESULT whose head sha belongs to such a dropped merge and to no kept one; every other event name (nothing reads it) except a PR_REVERTED event in keep_events (row 2220: the revert step did not finish it). Kept: a MERGED event the KV did not take, and every other CI_RESULT (it may arrive before its MERGED)."""
     if done is None:
         return None
     merged = [e for e in pending if _is_merged(e)]
     kept = [e for e in merged if (str(e.get("ticket")).strip(), e.get("evidence")) not in done and not _marked(done, e) and str(e.get("ticket")).strip() not in merged_rows]
     gone = {e.get("head_sha") for e in merged if e not in kept} - {e.get("head_sha") for e in kept}
     ci = [e for e in pending if isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github" and e.get("head_sha") not in gone]
-    keep = set(map(id, kept + ci))
+    keep = set(map(id, kept + ci + [e for e in keep_events if any(e is p for p in pending)]))
     return [e for e in pending if id(e) in keep]
 
 
@@ -274,11 +320,13 @@ def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now):
     with contextlib.redirect_stdout(buf):
         trc = merge_tick.main(targv, opener=lambda name: _Probe((opener or merge_tick.kv_ledger.cli_open)(name), probe), client=client)
     text = buf.getvalue()
-    kept = prune(pending, probe["done"], probe["merged"])
+    rkeep, rrc = revert_step(sd, pending, opener, out)      # a revert event the step did not finish stays for the next run
+    kept = prune(pending, probe["done"], probe["merged"], rkeep)
     if kept is not None and len(kept) != len(pending):
         atomic_write(pend_p, kept)
     if text:
         out(text.rstrip("\n"))
+    rc = max(rc, rrc)
     if trc == 1:
         rc = max(rc, 1)
     elif trc != 0:

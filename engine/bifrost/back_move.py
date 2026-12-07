@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -312,6 +313,149 @@ def run_kv(kvl, ticket, to, apply=False, done_check=None, event_id=None):
             code, msg = _kv_refusal(kvl, e)
             return code, ["%s: %s (nothing written)" % (ticket, msg)]
     return 0, kv_lines(ticket, m, apply)
+
+
+# ---- row 2220: a PR_REVERTED collector event -> the T29 / T34 move (headless; the human CLI above is unchanged)
+REVERT_BY = "back-move"      # the engine identity of every revert write: never the reverter, never an agent or a person
+REVERT_KEY = "revert_event"      # marker written with the T29 move: {revert_pr, reverted_pr}; a repeat of the same event finds it and writes nothing
+REVERT_CLEARED = ("scan", "checks", "approval", "approvals")      # T29 effect.clear: row fields dropped on the move (and gh_state.checks, which holds the Scan runs)
+_TICKET = re.compile(r"[0-9]{1,9}\Z", re.ASCII)
+_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z")
+MAX_TEXT = 1000
+
+
+def _pos_int(x):
+    return isinstance(x, int) and not isinstance(x, bool) and 0 < x < 10 ** 9
+
+
+def revert_branch(ticket, revert_pr):
+    """PURE. The fresh branch of a T29 move, row-<ticket>-revert-<revert PR>, cut from main by the branch order; None when it cannot be built safely (ticket not digits only, PR not a positive int, name fails the branch rule or has '..')."""
+    if not (isinstance(ticket, str) and _TICKET.match(ticket) and _pos_int(revert_pr)):
+        return None
+    name = "row-%s-revert-%d" % (ticket, revert_pr)
+    return name if _BRANCH.match(name) and ".." not in name else None
+
+
+def revert_problem(ev):
+    """PURE. Why a PR_REVERTED event cannot be used (text), or None. Hostile values are refused here, before any row or branch is touched."""
+    if not isinstance(ev, dict):
+        return "the event is not an object"
+    if ev.get("source") != "github":
+        return "the event is not from github"
+    if not (isinstance(ev.get("ticket"), str) and _TICKET.match(ev["ticket"])):
+        return "the event has no usable ticket (%s)" % ("none" if ev.get("ticket") is None else "not digits only")
+    if not _pos_int(ev.get("revert_pr")):
+        return "the revert PR number is not a positive whole number"
+    if not _pos_int(ev.get("reverted_pr")):
+        return "the revert names no original PR"
+    for k, v in ev.items():
+        if isinstance(v, str) and len(v) > MAX_TEXT:
+            return "field %s is longer than %d characters" % (str(k)[:40], MAX_TEXT)
+    if "branch" in ev and not (isinstance(ev["branch"], str) and _BRANCH.match(ev["branch"]) and ".." not in ev["branch"]):
+        return "the branch name is not a safe name"
+    return None
+
+
+def revert_plan(row, ev):
+    """PURE over one valid event and its KV row. -> ("move", new row, line) T29 | ("request", key, payload) T34 | ("dup", line) | ("nc", reason, permanent). Writes nothing.
+    The row must be numbering 2 at engine 5 (T29) or 6 (T34) and name the reverted PR as its own; the lead (owner, builder) is the row's, nothing is read from the event's actor."""
+    t, rp, op = ev["ticket"], ev["revert_pr"], ev["reverted_pr"]
+    if not isinstance(row, dict):
+        return "nc", "ticket %s has no row in the KV" % t, True
+    try:
+        st = kv_ledger.row_engine_stage(row, t)[0]
+    except kv_ledger.NotChecked as e:
+        return "nc", str(e), False
+    mark = row.get(REVERT_KEY)
+    if isinstance(mark, dict) and mark.get("revert_pr") == rp and mark.get("reverted_pr") == op and st == 2:
+        return "dup", "%s: duplicate, the revert of PR %d (revert PR %d) is already recorded: nothing written" % (t, op, rp)
+    g = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}
+    pr = row.get("pr") if row.get("pr") is not None else g.get("pr")
+    if pr != op:
+        return "nc", "ticket %s: the row's PR is %r, not the reverted PR %d" % (t, pr, op), True
+    if st == 6:
+        return "request", "REVERT_TICKET:%s:%d" % (t, rp), {"kind": "new_ticket", "state": "0", "from_ticket": t, "revert_pr": rp, "reverted_pr": op}
+    if st != 5:
+        return "nc", "ticket %s is at engine stage %s: T29 needs 5 and T34 needs 6" % (t, st), False
+    branch = revert_branch(t, rp)
+    if branch is None:
+        return "nc", "ticket %s: no safe branch name can be built" % t, True
+    new = kv_ledger.plan_move(row, t, "2")["new"]
+    for k in REVERT_CLEARED:
+        new.pop(k, None)
+    if isinstance(new.get("gh_state"), dict):
+        new["gh_state"] = {k: v for k, v in new["gh_state"].items() if k != "checks"}
+    new["branch"] = branch
+    new[REVERT_KEY] = {"revert_pr": rp, "reverted_pr": op}
+    return "move", new, "KV stage 5 -> 2 on fresh branch %s, lead %s kept" % (branch, row.get("owner"))
+
+
+def run_reverts(kvl, events, apply=False, requester=None, done=()):
+    """Thin I/O. Each PR_REVERTED event of `events`, one at a time (the row re-read for each): T29 = one compare-and-set guard.write of the row at stage 2 (by REVERT_BY), T34 = one requester("ticket.request", payload, key) (Dum-E files it; no gh here), the row stays.
+    Dry unless apply: lines say what would be done, nothing is written or requested. `done` = request keys already made (a repeat makes none). Other event names are skipped.
+    -> {lines, moved [tickets], requested [keys], not_checked [lines], handled [events to drop], kept [events to offer again]}. A failed read, write, refusal or request names the row, leaves it as it was and keeps the event; an event that can never work is NOT CHECKED and dropped."""
+    out = dict(lines=[], moved=[], requested=[], not_checked=[], handled=[], kept=[])
+    done = set(done)
+
+    def nc(ev, why, keep):
+        out["not_checked"].append("NOT CHECKED: revert event: %s%s" % (why, " (kept for the next run)" if keep else ""))
+        out["kept" if keep else "handled"].append(ev)
+    for ev in events:
+        if not (isinstance(ev, dict) and ev.get("name") == "PR_REVERTED"):
+            continue
+        why = revert_problem(ev)
+        if why:
+            nc(ev, why, False)
+            continue
+        t = ev["ticket"]
+        try:
+            got = kvl.get(t)
+        except kv_ledger.NotChecked as e:
+            nc(ev, "%s: %s" % (t, e), True)
+            continue
+        row = got[0] if got else None
+        p = revert_plan(row, ev)
+        if p[0] == "nc":
+            nc(ev, p[1], not p[2])
+        elif p[0] == "dup":
+            out["lines"].append(p[1])
+            out["handled"].append(ev)
+        elif p[0] == "request":
+            key = p[1]
+            if key in done:
+                out["lines"].append("%s: duplicate, request %s already made: nothing requested" % (t, key))
+                out["handled"].append(ev)
+            elif not apply:
+                out["lines"].append("dry run %s: would request one new ticket in Backlog (%s); the row stays Released; nothing requested (live flag off)" % (t, key))
+            elif not callable(requester):
+                nc(ev, "%s: no ticket requester is wired, nothing requested" % t, True)
+            else:
+                try:
+                    res = requester("ticket.request", p[2], key)
+                    ok = isinstance(res, dict) and res.get("status") in ("done", "noop")
+                    why = "the requester said %s" % (res.get("status") if isinstance(res, dict) else None)
+                except Exception as e:      # noqa: BLE001  (a failed request is kept, the rest go on)
+                    ok, why = False, "the requester raised %s" % type(e).__name__
+                if ok:
+                    done.add(key)
+                    out["requested"].append(key)
+                    out["handled"].append(ev)
+                    out["lines"].append("requested %s: one new ticket in Backlog (%s); the row stays Released" % (t, key))
+                else:
+                    nc(ev, "%s: %s" % (t, why), True)
+        else:
+            if not apply:
+                out["lines"].append("dry run %s: %s; nothing written (live flag off)" % (t, p[2]))
+                continue
+            try:
+                kvl._run(kvl.guard.write(kvl.b, t, p[1], by=REVERT_BY, cmd="back_move", mode="update", last=got[1], old=row, reason="back_move to 2 PR_REVERTED revert PR %d of PR %d" % (ev["revert_pr"], ev["reverted_pr"]), log_path=kvl.log_path))
+            except Exception as e:      # noqa: BLE001  (the guard's refusal and every other failure: the row stays as it was)
+                nc(ev, _kv_refusal(kvl, e)[1].replace("NOT CHECKED: ", "").replace("REFUSED", "refused") + " (ticket %s unchanged)" % t, True)
+                continue
+            out["moved"].append(t)
+            out["handled"].append(ev)
+            out["lines"].append("applied %s: %s" % (t, p[2]))
+    return out
 
 
 def main(argv=None):
