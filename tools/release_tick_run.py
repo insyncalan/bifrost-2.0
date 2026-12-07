@@ -120,6 +120,8 @@ def stale_why(path, now):
         return "the cut file cannot be stat-ed"
     if fage > MAX_AGE_S:
         return "the cut file is %d h old (the limit is %d h)" % (fage // 3600, MAX_AGE_S // 3600)
+    if fage < -SKEW_S:      # row 2256: a file time ahead of now by more than the skew limit is not a time this tick can trust
+        return "the cut file time is %d s in the future (the limit is %d s)" % (-fage, SKEW_S)
     return None
 
 
