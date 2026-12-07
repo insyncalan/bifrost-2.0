@@ -172,6 +172,7 @@ class Job(unittest.TestCase):
         # a ticket with no builder: owner==builder NOT CHECKED, no move
         res = mft.plan({"3": row4(builder=None)}, [ev("3")], NOW)
         self.assertEqual(len(res["moves"]), 0)
+        self.assertEqual(res["moves"], [])      # no move, so no rework job record for ticket 3 either
         self.assertEqual(res["not_checked"], ["NOT CHECKED: ticket 3: the row has no owner or no builder field, owner==builder NOT CHECKED, no move"])
         # an open job already on the row is kept: the move happens, no second record
         old = {"head": "e" * 40, "lead": "dev-a", "opened_at": mft._iso(NOW - 7200), "closed_at": None}
