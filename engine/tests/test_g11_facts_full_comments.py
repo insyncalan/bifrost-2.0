@@ -77,7 +77,7 @@ class Base(unittest.TestCase):
 
     def collect(self, fk, write=True):
         lines = []
-        rc = c.main(["--prs", "7", "--out-dir", self.d] + (["--write"] if write else []), client=fk, now=lambda: NOW, out=lines.append, rows=lambda: {"1881": {"stage": 3, "stage_numbering": 2, "pr": 7}}, clock=lambda: EPOCH)
+        rc = c.main(["--prs", "7", "--out-dir", self.d, "--repo", "code"] + (["--write"] if write else []), client=fk, now=lambda: NOW, out=lines.append, rows=lambda: {"1881": {"stage": 3, "stage_numbering": 2, "pr": 7}}, clock=lambda: EPOCH)
         return rc, lines
 
     def facts(self):
