@@ -114,6 +114,90 @@ def pipeline_rows(path, jobs=None):
         rows.append(dict(job=job, last_ran=ran, last_result=b.get("result", NC) if b else NC, scheduled_dubai=dubai_hhmm(at) if at else NC))
     return rows
 
+MODES = ("dry", "live")
+MODE_NC = "NOT CHECKED"      # the word of the ticket (the page shows dry, live or this)
+MAX_AT = 64      # no real schedule is longer; a longer one is NOT CHECKED before it is parsed
+MAX_EPOCH = 253402300799      # 9999-12-31 23:59:59 UTC
+_FIELD = re.compile(r"(?:\*|([0-9]{1,2})(?:-([0-9]{1,2}))?)(?:/([0-9]{1,2}))?")
+
+
+def _field(text, lo, hi):
+    """The set of values of one cron field (a comma list of *, N, a-b, a-b/s, */s) inside lo..hi, or None when any part is odd."""
+    out = set()
+    for part in text.split(","):
+        m = _FIELD.fullmatch(part)
+        if not m:
+            return None
+        a, b, step = m.groups()
+        if part.startswith("*"):
+            first, last = lo, hi
+        else:
+            first = int(a)
+            last = int(b) if b is not None else (hi if step is not None else first)
+        step = int(step) if step is not None else 1
+        if step < 1 or first < lo or last > hi or first > last:
+            return None
+        out.update(range(first, last + 1, step))
+    return out
+
+
+def _fires(at):
+    """(minutes, hours) sets of a UTC schedule "MINUTE HOUR" (one space) or "HH:MM", or None."""
+    if not isinstance(at, str) or not at or len(at) > MAX_AT:
+        return None
+    if ":" in at:
+        h, _, m = at.partition(":")
+        if not (re.fullmatch(r"[0-9]{1,2}", h) and re.fullmatch(r"[0-9]{1,2}", m)):
+            return None
+        mi, hr = {int(m)}, {int(h)}
+        return (mi, hr) if int(m) < 60 and int(h) < 24 else None
+    parts = at.split(" ")
+    if len(parts) != 2:
+        return None
+    mi, hr = _field(parts[0], 0, 59), _field(parts[1], 0, 23)
+    return (mi, hr) if mi and hr else None
+
+
+def next_check(at, tz, now):
+    """-> (epoch int or None, reason or None): the first fire time strictly after `now` of a UTC job schedule. Never a guess: an unknown schedule, a non-UTC table or a bad `now` gives (None, reason)."""
+    if type(now) not in (int, float) or not (0 <= now <= MAX_EPOCH):      # bool, str, NaN, inf, negative, huge
+        return None, "now is not a usable time"
+    if tz != "UTC":
+        return None, "the schedule is not a UTC schedule"
+    f = _fires(at)
+    if f is None:
+        return None, "the schedule is unknown or not readable"
+    mi, hr = f
+    t = (int(now) // 60 + 1) * 60
+    for _ in range(366 * 1440):      # a daily-or-faster schedule fires within a day; the longest legal gap is one day
+        d = (t // 60) % 1440
+        if d % 60 in mi and d // 60 in hr:
+            return t, None
+        t += 60
+    return None, "no fire time found"
+
+
+def schedule_rows(jobs, now, modes):
+    """Row 2230 (N15): [{job, next_check, mode}] one per job in table order, plus next_check_reason when next_check is None and mode_reason when mode is NOT CHECKED.
+    mode is 'dry' or 'live' only when `modes` (an injected {job: 'dry'|'live'}) says exactly that: the repo holds no live crontab, so otherwise it is NOT CHECKED. Pure: reads and writes nothing; a `jobs` that is not a dict gives []."""
+    if not isinstance(jobs, dict):
+        return []
+    rows = []
+    for job, cfg in jobs.items():
+        cfg = cfg if isinstance(cfg, dict) else {}
+        n, why = next_check(cfg.get("at"), cfg.get("tz"), now)
+        row = dict(job=job, next_check=n)
+        if n is None:
+            row["next_check_reason"] = why
+        m = modes.get(job) if isinstance(modes, dict) else None
+        if type(m) is str and m in MODES:
+            row["mode"] = m
+        else:
+            row["mode"] = MODE_NC
+            row["mode_reason"] = "no mode was given for this job" if m is None else "the mode given is not 'dry' or 'live'"
+        rows.append(row)
+    return rows
+
 RED_CHIP = "Red"      # the word is decided (ticket 1796)
 
 
@@ -128,6 +212,8 @@ def chip(source, ticket):
     return chips(source).get(str(ticket))
 
 
-def pipeline_page(path, con, jobs=None):
-    """R8: the Pipeline page: {jobs: pipeline_rows, red: [{ticket, chip}] for every red ticket, sorted}. Reads only."""
-    return dict(jobs=pipeline_rows(path, jobs), red=[dict(ticket=t, chip=c) for t, c in sorted(chips(con).items())])
+def pipeline_page(path, con, jobs=None, now=None, modes=None):
+    """R8: the Pipeline page: {jobs: pipeline_rows, red: [{ticket, chip}] for every red ticket, sorted, schedule: schedule_rows (next_check and mode per job, row 2230)}. Reads only. `now` (default the clock) and `modes` are injectable."""
+    jobs = heartbeat.JOBS if jobs is None else jobs
+    return dict(jobs=pipeline_rows(path, jobs), red=[dict(ticket=t, chip=c) for t, c in sorted(chips(con).items())],
+                schedule=schedule_rows(jobs, time.time() if now is None else now, modes))
