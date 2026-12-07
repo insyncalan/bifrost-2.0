@@ -18,12 +18,20 @@ import re
 import stat
 import subprocess
 import sys
+import time
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = "insyncalan/bifrost-2.0"
 COLLECT_TIMEOUT, FACTS_TIMEOUT = 600, 300
 GH_FILE = re.compile(r"([^/]+)-[0-9a-f]{8}\.json\Z")      # the name tools/gh_facts_collect.py gives a facts file (same as exit_facts.GH_FILE)
+STALE_TMP_SECONDS = 600      # a leftover exit-bodies.json.tmp (regular file) older than this is the tool's own dead temp and is removed before the write
 TICKET = re.compile(r"[0-9]+\Z")      # a ticket is all ASCII digits; anything else is never passed to dume_store
+
+
+def _blank(text):
+    """True when nothing is left after removing whitespace and Unicode format (Cf, zero-width) characters"""
+    return not "".join(c for c in text if not c.isspace() and unicodedata.category(c) != "Cf")
 
 
 def store_reader(wo):
@@ -72,8 +80,17 @@ def main(argv=None, run=None, out=print, home=None, read_body=None):
         if v is not None and v == "":
             out("REFUSED: %s is empty" % flag)
             return 2
-    try:      # never through a link, never a folder: O_NOFOLLOW, and a folder fails O_WRONLY
-        fd = os.open(os.path.join(a.state_dir, "exit-facts-run.lock"), os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o644)
+    lock_path = os.path.join(a.state_dir, "exit-facts-run.lock")
+    try:      # only a regular file or nothing; never a link, folder or FIFO (O_NOFOLLOW, O_NONBLOCK: a FIFO never blocks the open)
+        try:
+            if not stat.S_ISREG(os.lstat(lock_path).st_mode):
+                raise OSError("not a regular file")
+        except FileNotFoundError:
+            pass
+        fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            raise OSError("not a regular file")
     except OSError as e:
         out("NOT CHECKED: exit facts run: the lock file cannot be opened (%s), nothing done" % type(e).__name__)
         return 2
@@ -122,15 +139,21 @@ def _bodies(a, gh_dir, read_body, out):
             b = read_body(t)
             if not isinstance(b, str):
                 raise ValueError("not text")
-            if not b.strip():
+            if _blank(b):
                 raise ValueError("blank body")
             bodies[t] = b
         except Exception as e:      # noqa: BLE001
             out("NOT CHECKED: %s: ticket body not read (%s)" % (t, type(e).__name__))
     if a.apply:
-        tmp = path + ".tmp"      # fixed name; anything already there (file, link, folder) is NOT CHECKED and left alone; our own temp is removed when the write fails
+        tmp = path + ".tmp"      # fixed name; a stale regular file (STALE_TMP_SECONDS) is removed first; anything else already there (fresh file, link, folder, FIFO) is NOT CHECKED and left alone; our own temp is removed when the write fails
+        try:      # a stale regular temp (older than STALE_TMP_SECONDS) is ours and goes; a fresh one, a link, folder or FIFO stays
+            ts = os.lstat(tmp)
+            if stat.S_ISREG(ts.st_mode) and time.time() - ts.st_mtime > STALE_TMP_SECONDS:
+                os.unlink(tmp)
+        except OSError:
+            pass
         try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)
         except OSError as e:
             out("NOT CHECKED: exit-bodies.json not written: the temp file cannot be created (%s)" % type(e).__name__)
             return None

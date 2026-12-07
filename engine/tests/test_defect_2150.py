@@ -4,6 +4,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -128,6 +130,70 @@ class Guards(unittest.TestCase):
             self.assertEqual(rc, 2, (flag, lines))
             self.assertTrue(any(l.startswith("REFUSED") and flag in l for l in lines), (flag, lines))
         self.assertEqual(self.store_calls(), [])
+
+    def go_timed(self, *extra):
+        """run main() in a thread; a hang (a FIFO open) fails the test instead of the suite"""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(r=self.go(*extra)), daemon=True)
+        t.start()
+        t.join(5)
+        if t.is_alive():
+            for n in ("exit-facts-run.lock", "exit-bodies.json", "exit-bodies.json.tmp"):      # release a blocked open
+                try:
+                    fd = os.open(os.path.join(self.d, n), os.O_RDONLY | os.O_NONBLOCK)
+                    os.close(fd)
+                except OSError:
+                    pass
+            t.join(2)
+            self.fail("the run hung on a FIFO")
+        return box["r"]
+
+    def test_a_fifo_is_not_checked_and_never_blocks(self):      # read bug 1
+        self.facts("2150")
+        for name in ("exit-facts-run.lock", "exit-bodies.json", "exit-bodies.json.tmp"):
+            p = os.path.join(self.d, name)
+            os.mkfifo(p)
+            rc, lines = self.go_timed()
+            self.assertEqual(rc, 2, (name, lines))
+            self.assertTrue(any(l.startswith("NOT CHECKED") for l in lines), (name, lines))
+            if name != "exit-bodies.json.tmp":      # the temp is only met after the bodies are read
+                self.assertEqual(self.store_calls(), [], name)
+            os.unlink(p)
+
+    def test_a_stale_temp_file_is_removed_a_fresh_one_or_a_link_is_not(self):      # read bug 2
+        self.facts("2150")
+        tmp = os.path.join(self.d, "exit-bodies.json.tmp")
+        with open(tmp, "w") as f:
+            f.write("old")
+        old = time.time() - exit_facts_run.STALE_TMP_SECONDS - 60
+        os.utime(tmp, (old, old))
+        rc, lines = self.go()
+        self.assertFalse(os.path.exists(tmp))
+        with open(os.path.join(self.d, "exit-bodies.json")) as f:
+            self.assertEqual(json.load(f), {"2150": "Row body"})
+        os.unlink(os.path.join(self.d, "exit-bodies.json"))
+        with open(tmp, "w") as f:
+            f.write("fresh")
+        rc, lines = self.go()
+        self.assertEqual(rc, 2, lines)
+        self.assertTrue(os.path.exists(tmp))
+        self.assertFalse(os.path.exists(os.path.join(self.d, "exit-bodies.json")))
+        os.unlink(tmp)
+        os.symlink(self.victim, tmp)
+        os.utime(tmp, (old, old), follow_symlinks=False)
+        rc, lines = self.go()
+        self.assertEqual(rc, 2, lines)
+        self.assertTrue(os.path.islink(tmp))
+        self.assertEqual(os.path.getsize(self.victim), 0)
+
+    def test_a_zero_width_only_body_is_blank(self):      # read bug 3
+        self.facts("2150")
+        for body in ("\u200b", " \u200b\ufeff\n\u2060 "):
+            self._env("STORE_BODY", body)
+            rc, lines = self.go()
+            self.assertTrue(any(l.startswith("NOT CHECKED: 2150") for l in lines), lines)
+            with open(os.path.join(self.d, "exit-bodies.json")) as f:
+                self.assertEqual(json.load(f), {})
 
 
 if __name__ == "__main__":
