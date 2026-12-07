@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 
 from . import regfile
 
@@ -24,7 +25,8 @@ FLIP_FILES = {
     "pickup-tick.stop": "state",
 }
 # the safe side of flip: the stop files (pauses, the pickup stop) are ON, every apply/live/send file is OFF. A move to the other side is the live side and goes only through the existing evidence gate.
-STOP_FILES = ("sweep.pause", "pickup.pause", "pickup-tick.stop")
+STOP_JOB = "pickup-tick.stop"
+STOP_FILES = ("sweep.pause", "pickup.pause", STOP_JOB)
 LIVE_VIA = {"controls.live": "switch controls live", "cut.apply": "switch cut live", "release-tick.apply": "switch release-tick live",
             "queue-tick.send": "switch queue-tick live", "merge-failed.apply": "switch merge-failed live"}
 BY_OK = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._@-]{0,63}\Z")
@@ -51,7 +53,21 @@ def who_why(by, reason):
 
 def append_log(ctl, entry):
     os.makedirs(ctl, exist_ok=True)
-    with open(os.path.join(ctl, LOG), "a") as f:
+    path = os.path.join(ctl, LOG)
+    try:
+        st = os.lstat(path)      # never follow: a link at the log path is refused, whatever it points to
+    except FileNotFoundError:
+        st = None
+    if st is not None and not stat.S_ISREG(st.st_mode):
+        raise OSError("the log path is not a regular file")
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o644)      # O_NONBLOCK: a FIFO swapped in after the lstat cannot hang the open
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("the log path is not a regular file")
+    except BaseException:
+        os.close(fd)
+        raise
+    with os.fdopen(fd, "a") as f:
         f.write(json.dumps(entry, sort_keys=True) + "\n")
         f.flush()
         os.fsync(f.fileno())
@@ -78,10 +94,15 @@ def _do(ctl, now, cmd, target, by, reason, before, after, change, apply, **more)
     return 0, ["DONE %s %s: %s -> %s" % (cmd, target, before, after)] + ([] if os.path.exists(os.path.join(ctl, LIVE)) else [RECORDED])
 
 
-def pause(ctl, job, by, reason, apply, now, resume=False):
-    if job not in PAUSE_JOBS:
-        return 2, [REF + "%s: only %s can be paused" % (job, " and ".join(PAUSE_JOBS))]
-    path = os.path.join(ctl, job + ".pause")
+def pause(ctl, job, by, reason, apply, now, resume=False, state=None):
+    if job == STOP_JOB:      # the pickup stop file lives in the state folder; resume lifts it like a pause
+        if not state:
+            return 2, [REF + "%s needs --state-dir" % job]
+        path = os.path.join(state, STOP_JOB)
+    elif job in PAUSE_JOBS:
+        path = os.path.join(ctl, job + ".pause")
+    else:
+        return 2, [REF + "%s: only %s can be paused" % (job, ", ".join(PAUSE_JOBS + (STOP_JOB,)))]
     if resume != os.path.exists(path):
         return 0, ["noop: %s is already %s" % (job, "running" if resume else "paused")]
 
@@ -168,7 +189,7 @@ def flip(ctl, state, name, onoff, by, reason, apply, now):
         return (rc, ["noop: %s is already %s" % (name, onoff)]) if rc == 0 else (rc, lines)
     if (name in STOP_FILES) == (onoff == "off"):      # a move to the live side: only through the existing evidence gate
         via = LIVE_VIA.get(name)
-        how = "controls %s --evidence FILE (at least %d lines)" % (via, MIN_EVIDENCE) if via else "controls resume %s" % name.split(".")[0] if name in PAUSE_FILES else "no controls command lifts it"
+        how = "controls %s --evidence FILE (at least %d lines)" % (via, MIN_EVIDENCE) if via else "controls resume %s" % name.split(".")[0] if name in PAUSE_FILES else "controls resume %s --state-dir DIR" % name
         return 2, [NC + "flip does not move %s to the live side (%s): use %s" % (name, onoff, how)]
 
     def change():

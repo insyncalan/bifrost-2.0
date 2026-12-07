@@ -38,7 +38,7 @@ def main(argv=None, opener=None, clock=None, out=print, env=None):
         out(controls.REF + "wrong number of arguments for " + a.cmd)
         return 2
     if a.cmd in ("pause", "resume"):
-        rc, lines = controls.pause(ctl, a.args[0], a.by, a.reason, a.apply, now, resume=a.cmd == "resume")
+        rc, lines = controls.pause(ctl, a.args[0], a.by, a.reason, a.apply, now, resume=a.cmd == "resume", state=a.state_dir)
     elif a.cmd == "flip":
         rc, lines = controls.flip(ctl, a.state_dir, a.args[0], a.args[1], a.by, a.reason, a.apply, now)
     elif a.cmd == "archive-test-lines":

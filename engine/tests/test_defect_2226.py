@@ -305,5 +305,92 @@ class RecheckLogTests(Base):
         self.assertNotEqual(recheck.LOG_FILE, controls.LOG)
 
 
+class LogPathSafetyTests(Base):
+    """Fix round: the log path is checked with lstat and opened without following or blocking."""
+    ARGS = ["flip", "sweep.pause", "on", "--by", "lead", "--reason", "r", "--apply"]
+
+    def test_a_symlink_log_path_is_refused_and_nothing_is_written_through_it(self):
+        target = os.path.join(self.tmp, "elsewhere.jsonl")
+        open(target, "w").write("keep\n")
+        os.symlink(target, os.path.join(self.tmp, "c", LOG))
+        rc, out = run(self.ARGS, self.tmp)
+        self.assertEqual(rc, 2, out)
+        self.assertTrue(out[0].startswith("NOT CHECKED"), out)
+        self.assertEqual(open(target).read(), "keep\n")
+        self.assertFalse(os.path.lexists(os.path.join(self.tmp, "c", "sweep.pause")))
+
+    def test_a_dangling_symlink_log_path_is_refused_and_not_created(self):
+        target = os.path.join(self.tmp, "nowhere.jsonl")
+        os.symlink(target, os.path.join(self.tmp, "c", LOG))
+        rc, out = run(self.ARGS, self.tmp)
+        self.assertEqual(rc, 2, out)
+        self.assertFalse(os.path.exists(target))
+        self.assertFalse(os.path.lexists(os.path.join(self.tmp, "c", "sweep.pause")))
+
+    def test_a_fifo_log_path_does_not_hang(self):
+        import subprocess
+        os.mkfifo(os.path.join(self.tmp, "c", LOG))
+        code = ("import sys; sys.path[:0] = [%r, %r]; import controls; out = []; "
+                "rc = controls.main(%r, clock=lambda: 1, out=out.append, env={}); print(rc, out[0][:11])"
+                % (os.path.join(ROOT, "tools"), os.path.join(ROOT, "engine"),
+                   self.ARGS + ["--controls", os.path.join(self.tmp, "c"), "--state-dir", os.path.join(self.tmp, "s")]))
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stdout.strip(), "2 NOT CHECKED", r)
+        self.assertFalse(os.path.lexists(os.path.join(self.tmp, "c", "sweep.pause")))
+
+    def test_a_folder_at_the_log_path_is_refused(self):
+        os.mkdir(os.path.join(self.tmp, "c", LOG))
+        rc, out = run(self.ARGS, self.tmp)
+        self.assertEqual(rc, 2, out)
+        self.assertTrue(out[0].startswith("NOT CHECKED"), out)
+
+    def test_a_regular_log_still_gets_its_line(self):
+        rc, out = run(self.ARGS, self.tmp)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(lines(self.tmp)), 1)
+
+
+class PickupStopResumeTests(Base):
+    """Fix round (PM ruling 12:16): pickup-tick.stop is lifted with 'controls resume', like the two pauses."""
+    STOP = os.path.join("s", "pickup-tick.stop")
+
+    def test_resume_lifts_pickup_tick_stop(self):
+        run(["flip", "pickup-tick.stop", "on", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+        f = os.path.join(self.tmp, self.STOP)
+        self.assertTrue(os.path.isfile(f))
+        rc, out = run(["resume", "pickup-tick.stop", "--by", "lead", "--reason", "go", "--apply"], self.tmp)
+        self.assertEqual(rc, 0, out)
+        self.assertFalse(os.path.lexists(f))
+        self.assertEqual([e["cmd"] for e in lines(self.tmp)], ["flip", "resume"])
+        self.assertEqual(lines(self.tmp)[1]["target"], "pickup-tick.stop")
+
+    def test_resume_dry_changes_nothing(self):
+        run(["flip", "pickup-tick.stop", "on", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+        rc, out = run(["resume", "pickup-tick.stop", "--by", "lead", "--reason", "go"], self.tmp)
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out[0].startswith("WOULD"), out)
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, self.STOP)))
+
+    def test_flip_off_is_refused_and_the_message_names_resume(self):
+        run(["flip", "pickup-tick.stop", "on", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+        rc, out = run(["flip", "pickup-tick.stop", "off", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("controls resume pickup-tick.stop", out[0])
+        self.assertNotIn("no controls command", out[0])
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, self.STOP)))
+
+    def test_resume_without_the_state_dir_is_refused(self):
+        rc, out = run(["resume", "pickup-tick.stop", "--by", "lead", "--reason", "go", "--apply", "--controls", os.path.join(self.tmp, "c")], self.tmp, extra=False)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("--state-dir", out[0])
+
+    def test_the_two_pauses_still_resume(self):
+        for n in ("sweep", "pickup"):
+            run(["flip", n + ".pause", "on", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+            rc, out = run(["resume", n, "--by", "lead", "--reason", "go", "--apply"], self.tmp)
+            self.assertEqual(rc, 0, out)
+            self.assertFalse(os.path.lexists(os.path.join(self.tmp, "c", n + ".pause")))
+
+
 if __name__ == "__main__":
     unittest.main()
