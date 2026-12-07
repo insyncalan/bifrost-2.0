@@ -20,7 +20,9 @@ Facts keys -> consumer:
   merge {pr, sha, merged_by, ts, ticket}   merge_event.py:129-139 (_ev_problem: pr, sha, merged_by, ts) for a MERGED PR only
   read_at, head8, not_checked   this collector only (stale-head order, file name)
 qa_apply's lines (qa_apply.py:50) come from the QA server, not from GitHub: not collected here."""
+import os
 import re
+import stat
 
 from . import gh_state_writer, live_gates, read_record
 
@@ -199,6 +201,58 @@ def _last_value(runs, names):
     return NC if NC in val else "fail" if "fail" in val else "pass"
 
 
+PRE_CI_AUTHORS_FILE = "~/wo/state/pre-ci-authors.txt"      # defect 2215: one login per line, the logins whose `PRE-CI <sha8> pass` comment counts (the owner of the box fills it; no login is named here)
+_PRE_CI_LINE = re.compile(r"PRE-CI ([0-9a-f]{8}) (pass|fail)\Z")
+_PRE_CI_MAX = 200      # a record line is 17 characters; a longer comment is never one
+_AUTHORS_MAX = 4096
+
+
+def read_pre_ci_authors(path=None):
+    """-> (logins, None) or (None, why). Reads ONLY the authors file: a regular file (no symlink, directory, FIFO), at most 4096 bytes, UTF-8, one GitHub login per line (read_record.clean_name), blank lines skipped.
+    Anything else (missing, empty, odd line, unreadable) is (None, 'not checked: ...'): FAILS CLOSED, no author is trusted. path=None is PRE_CI_AUTHORS_FILE under the HOME of the process. This is the one file read of this module and it is only called by the caller that wires it."""
+    why = "not checked: the pre-CI authors file %s " % PRE_CI_AUTHORS_FILE
+    try:
+        p = os.path.expanduser(PRE_CI_AUTHORS_FILE) if path is None else path
+        if not isinstance(p, str) or not p or "\0" in p:
+            return None, why + "has no usable path"
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None, why + "is not a regular file"
+            raw = os.read(fd, _AUTHORS_MAX + 1)
+        finally:
+            os.close(fd)
+        if len(raw) > _AUTHORS_MAX:
+            return None, why + "is too large"
+        out = [read_record.clean_name(ln) if ln.strip() else "" for ln in raw.decode("utf-8").split("\n")]
+        if any(x is None for x in out):
+            return None, why + "has a line that is not a login"
+        out = [x for x in out if x]
+        return (out, None) if out else (None, why + "is empty")
+    except (OSError, UnicodeError, ValueError, TypeError) as e:
+        return None, why + "was not read (%s)" % type(e).__name__
+
+
+def pre_ci_record(comments, head, authors):
+    """PURE. -> 'pass' | 'fail' | None: the pre-CI record of the EXACT head from issue comments [{user: {login}, body}]. Only a body that is exactly `PRE-CI <head sha8> pass|fail` counts, only from a login in authors
+    (a non-empty list/tuple/set of text, compared casefolded; none or empty = nothing is trusted). A comment of another sha8 (a push voids it), junk and other logins are skipped; a fail on the head beats a pass. None = no record."""
+    if not isinstance(head, str) or not _SHA40.match(head) or not isinstance(comments, list):
+        return None
+    if not isinstance(authors, (list, tuple, set, frozenset)) or not authors:
+        return None
+    ok = {a.casefold() for a in authors if isinstance(a, str) and a}
+    seen = set()
+    for c in comments:
+        u = c.get("user") if isinstance(c, dict) else None
+        login, body = (u.get("login") if isinstance(u, dict) else None), (c.get("body") if isinstance(c, dict) else None)
+        if not isinstance(login, str) or login.casefold() not in ok or not isinstance(body, str) or len(body) > _PRE_CI_MAX:
+            continue
+        m = _PRE_CI_LINE.match(body)
+        if m and m.group(1) == head[:8]:
+            seen.add(m.group(2))
+    return "fail" if "fail" in seen else "pass" if seen else None
+
+
 BOT_LOGINS = ("dume", "insyncalan")   # same casefolded list as live_gates.RELAY_LOGINS: a bot account is never a builder name
 
 
@@ -267,7 +321,7 @@ def full_comments(res, rd, why, full_list):
     return {"last": items, "count": len(items), "complete": True}, None
 
 
-def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None, full_list=None):
+def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None, full_list=None, pre_ci_authors=None):
     """PURE (full_list is the injected store reader, row 1902). -> ONE facts dict, or None when the PR itself was not read (no head, no ticket: nothing can be named). read_at = ISO time text of the read, given by the caller."""
     pr = detail_of(pr_res)
     if not isinstance(pr, dict):
@@ -373,7 +427,11 @@ def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None, full_lis
                     unread.add(live_gates._key(t["by"]))      # row 1934 AP6: a retraction whose time or commenter is unreadable cannot be ordered: that reader's APPROVE is not checked (stricter than the gate on purpose)
         live = [a for a in apv if a[0] not in unread and not (a[1] is not None and live_gates.cancelled(a[0], a[1], ret))]
         ra = "CHANGES" if chg else "APPROVE" if live else NC
-    f["approvals"] = {"pr": number, "sha": head, "tests": _last_value(runs, ("Tests passed", gh_state_writer.BIFROST_CHECK)), "scan": _last_value(runs, ("Scan",)), "read_approve_head": ra}
+    tests = _last_value(runs, ("Tests passed", gh_state_writer.BIFROST_CHECK))
+    if tests == NC and pre_ci_authors and rd is not None:      # defect 2215: no tests check run on this head -> the PRE-CI comment of an authors-file login on the exact head; a check run, pass or fail, is never overridden
+        items = rd.get("last") if isinstance(rd, dict) and "last" in rd else rd.get("comments") if isinstance(rd, dict) else rd
+        tests = pre_ci_record(items, head, pre_ci_authors) or NC
+    f["approvals"] = {"pr": number, "sha": head, "tests": tests, "scan": _last_value(runs, ("Scan",)), "read_approve_head": ra}
     if f["approvals"]["scan"] == NC and runs is not None and repo == gh_state_writer.BIFROST_REPO and not any(r[0] == "Scan" for r in runs):
         why["approvals.scan"] = "no Scan check run on this commit (bifrost has only: %s)" % ", ".join(seen)
     for k, v in f["approvals"].items():
