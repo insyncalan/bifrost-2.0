@@ -38,13 +38,16 @@ class Both(base.Env):
             raise v
         return v
 
-    def go(self, mode, reply, stored="default", n=7):
+    def go(self, mode, reply, stored="default", n=7, raw=None):
         self.store.clear()
         self.kvl.guard.calls.clear()
         self.reads.clear()
         self.stored = {str(n): fresh(ticket=n) if stored == "default" else stored}
-        with open(self.state, "w") as f:
-            json.dump({"last_id": 1}, f)
+        with open(self.state, "wb" if raw is not None else "w") as f:
+            if raw is not None:
+                f.write(raw)
+            else:
+                json.dump({"last_id": 1}, f)
         if mode == "live":
             with open(self.flag, "w") as f:
                 f.write("live\n")
@@ -189,6 +192,99 @@ class Tests(Both):
         rc, out, err = self.go("live", POPPED, stored=fresh(labels=("bug",)))
         self.assertEqual(self.store, {})
         self.assertIn("not labelled", out)
+
+
+REAL_STORE_2240 = {"row": 2240, "repo": "insyncalan/clark-plan", "title": "Bifrost Defect TEST: intake probe (close after)", "state": "open", "labels": ["Bifrost 2.0"],
+                   "body": "Intake probe for F-01 live feed_events. Close after the stage 0 row lands.", "comments": [], "body_sha": "c2102809970bfc61dfc4a08ab3bbe6d468431e0e", "fetched_at": 1796631846}      # read from the live store 07-12 12:3x; no scratchpad read at test time
+REAL_REPLY = {"status": "done"}      # the real reply shape as far as known: an OK status (kv_intake.OK = done, noop), NO _data; the literal status string "ok" is NOT in kv_intake.OK (not changed here)
+
+
+class Gaps(Both):
+    RAW = b'{ "last_id" :  1,\n  "etag":"abc" }\n'      # odd bytes on purpose: a rewrite by json.dump would change them
+
+    def state_bytes(self):
+        with open(self.state, "rb") as f:
+            return f.read()
+
+    def test_defect_2241_failed_write_keeps_old_state(self):
+        cases = {
+            "create refused": (LABELLED, fresh(), lambda: self.kvl.guard.refuse.add("7")),
+            "reader raises, popped reply": (POPPED, OSError("x"), lambda: None),
+            "reader raises, labelled reply": (LABELLED, OSError("x"), lambda: None),
+        }
+        for m in self.modes():
+            for why, (reply, doc, arm) in cases.items():
+                with self.subTest((m, why)):
+                    self.kvl.guard.refuse.clear()
+                    arm()
+                    refuse = set(self.kvl.guard.refuse)
+                    self.store.clear()
+                    self.stored = {"7": doc}
+                    # go() resets the guard calls, not refuse; re-arm after it builds nothing else
+                    self.kvl.guard.refuse = refuse
+                    rc, out, err = self.go(m, reply, stored=doc, raw=self.RAW)
+                    self.assertEqual(rc, 2, out + err)
+                    self.assertEqual(self.store, {}, "0 rows half written")
+                    self.assertEqual(self.state_bytes(), self.RAW, "state file byte for byte")
+                    self.assertNotIn("Traceback", out + err)
+                    # the ticket is read again next run: same ticket, same single issue.get
+                    self.kvl.guard.refuse.clear()
+                    self.ops.clear()
+                    rc2, out2, err2 = self.go(m, reply, stored=doc if not isinstance(doc, Exception) else fresh(), raw=self.RAW)
+                    self.assertEqual(self.ops.count("issue.get"), 1, out2)
+        self.kvl.guard.refuse.clear()
+
+    def test_defect_2241_failed_write_control_success_moves_state(self):
+        rc, out, err = self.go("apply", POPPED, raw=self.RAW)
+        self.assertEqual((rc, self.store["7"]["title"]), (0, "Probe title"), out)
+        self.assertNotEqual(self.state_bytes(), self.RAW)
+
+    def test_defect_2241_hostile_fetched_at_values(self):
+        for bad in (float("inf"), float("-inf"), "123", str(time.time() + 5)):
+            for m in self.modes():
+                with self.subTest((m, repr(bad))):
+                    rc, out, err = self.go(m, LABELLED, stored=fresh(fetched_at=bad))
+                    self.assertEqual((rc, self.store), (2, {}), out)
+                    self.assertIn("stored copy: stale", out)
+                    self.assertEqual(self.kvl.guard.calls, [])
+
+    def test_defect_2241_hostile_title_characters_go_through_clean_title(self):
+        bad = {"rlo": "a\u202eb", "rlm": "a\u200fb", "both": "x\u202e\u200fy", "surrogate": "a\ud800b"}
+        for m in self.modes():
+            for name, t in bad.items():
+                with self.subTest((m, name)):
+                    rc, out, err = self.go(m, POPPED, stored=fresh(title=t))
+                    self.assertNotIn("Traceback", out + err)
+                    row = self.store.get("7")
+                    if row is None:      # NOT CHECKED is allowed, raw is not
+                        self.assertEqual(rc, 2, out)
+                        continue
+                    got = row["title"]
+                    self.assertNotEqual(got, t, "stored raw")
+                    self.assertFalse(any(c in got for c in "\u202e\u200f\ud800"), repr(got))
+                    got.encode("utf-8")      # no lone surrogate left
+                    self.assertEqual(rc, 2, out)
+                    self.assertIn("title changed", out)
+
+    def test_defect_2241_real_stored_copy_shape_creates_the_row(self):
+        for m in self.modes():
+            with self.subTest(m):
+                doc = dict(REAL_STORE_2240, fetched_at=int(time.time()) + 5)
+                rc, out, err = self.go(m, REAL_REPLY, stored=doc, n=2240)
+                self.assertEqual(self.store["2240"]["title"], "Bifrost Defect TEST: intake probe (close after)", out + err)
+                self.assertEqual(rc, 0, out + err)
+                self.assertEqual([(c["mode"], c["key"]) for c in self.kvl.guard.calls], [("create", "2240")])
+
+    def test_defect_2241_uses_injected_reader_only(self):
+        for m in self.modes():
+            with self.subTest(m):
+                self.ops.clear()
+                self.go(m, POPPED)
+                self.assertEqual(self.ops.count("issue.get"), 1, self.ops)
+                self.assertEqual([o for o in self.ops if o != "events.list"], ["issue.get"], self.ops)
+                self.assertEqual(self.reads, ["7"])
+                self.assertEqual([c["mode"] for c in self.kvl.guard.calls], ["create"])
+                self.assertEqual(list(self.store), ["7"])
 
 
 class Unit(unittest.TestCase):
