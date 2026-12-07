@@ -35,7 +35,7 @@ PR_MAX = 99999999                                        # the same limit as eng
 STALE_TMP = 600
 NC = "NOT CHECKED: "
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
-ISO = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
+ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 
 
 class NotChecked(Exception):

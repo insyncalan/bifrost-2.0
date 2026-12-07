@@ -457,5 +457,17 @@ class Fix2210Round3(Base):
         self.assertNotIn("1. Add the Dum-E allow rule", doc)
 
 
+class Fix2210Round4(Base):
+    def test_a_merged_at_in_non_ascii_digits_is_dropped_not_written(self):
+        ascii_iso = iso(time.time() - DAY)
+        wide = "".join(chr(0xFF10 + int(c)) for c in ascii_iso[:4]) + ascii_iso[4:]
+        rc, o, e = self.run_feed(lambda repo: good(pr(1), pr(2, merged_at=wide)))
+        self.assertEqual(rc, 0, e)
+        self.assertEqual([p["number"] for p in self.data()["prs"]], [1])
+        with open(self.out) as fh:
+            self.assertTrue(fh.read().isascii())
+        self.assertEqual(feed()._secs(wide), None)
+
+
 if __name__ == "__main__":
     unittest.main()
