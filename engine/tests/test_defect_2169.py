@@ -65,6 +65,28 @@ class Defect2169(unittest.TestCase):
         self.assertNotIn("1", files["adds"])
         self.assertEqual(files["heads"], {})
 
+    def test_repo_line_inside_a_fence_does_not_count(self):
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\nRepo: clark\n```\n"))
+
+    def test_fenced_repo_line_plus_a_real_one_gives_the_real_one(self):
+        d = doc(title="Row 1", body=BODY + "\n```\nRepo: bifrost-2.0\n```\nRepo: clark\n")
+        self.assertEqual(self.one(d)[0], {"1": pi.CLARK_REPO})
+
+    def test_an_unclosed_fence_holds_the_rest(self):
+        self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\nRepo: clark\n"))
+        d = doc(title="Row 1", body="Repo: clark\n" + BODY + "\n```\nRepo: clark\n")
+        self.assertEqual(self.one(d)[0], {"1": pi.CLARK_REPO})      # the real line before the fence counts once
+
+    def test_build_refuses_a_repo_not_allowed_at_the_write_to_repos(self):
+        old = pi.repo_of
+        pi.repo_of = lambda d: ("someone/else", None)
+        try:
+            files, notes = build({"1": doc(title="Row 1")})
+        finally:
+            pi.repo_of = old
+        self.assertEqual(files["repos"], {})
+        self.assertTrue(any(n.startswith("NOT CHECKED: ticket 1: repo 'someone/else' is not an allowed repo") for n in notes), notes)
+
     def test_title_alone_is_bifrost(self):
         self.assertEqual(self.one(doc(title="Bifrost Defect: x"))[0], {"1": pi.BIFROST_REPO})
 

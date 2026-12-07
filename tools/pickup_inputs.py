@@ -253,6 +253,21 @@ def open_prs(src, notes, branch_prs=None):
 
 
 REPO_LINE = re.compile(r"^Repo:[ \t]*([^\r\n]*?)[ \t\r]*$", re.M)      # row 2169: one body line, anchored at the line start, ASCII; trailing spaces, tabs and CR are dropped; any other text before `Repo:` or a lookalike letter is not a Repo line
+FENCE = re.compile(r"^[ \t]*```", re.M)      # row 2169: a line that opens or closes a fenced code block
+
+
+def outside_fences(body):
+    """row 2169: the body without its fenced code blocks (a fence that never closes: the rest is inside)."""
+    out, inside = [], False
+    for ln in body.split("\n"):
+        if FENCE.match(ln):
+            inside = not inside
+            continue
+        if not inside:
+            out.append(ln)
+    return "\n".join(out)
+
+
 REPO_VALUES = {"clark": CLARK_REPO, "bifrost-2.0": BIFROST_REPO}
 
 
@@ -265,7 +280,7 @@ def repo_of(d):
     body = d.get("body")
     if not isinstance(body, str):
         return None, "the body is not text"
-    lines = REPO_LINE.findall(body)
+    lines = REPO_LINE.findall(outside_fences(body))
     if len(lines) > 1:
         return None, "the body has %d Repo lines" % len(lines)
     told = None
@@ -380,7 +395,9 @@ def build(queue, cmap, src, checkouts):
                 heads[repo] = sha
             else:
                 notes.append("NOT CHECKED: main sha of %s (origin/main in the %s checkout) was not read" % (repo, kind))
-        if repo in heads:
+        if repo not in ALLOWED_REPOS:      # row 2169 AP2: the write to repos holds only the two allowed names
+            notes.append("NOT CHECKED: ticket %s: repo %r is not an allowed repo: no repos entry" % (t, repo))
+        elif repo in heads:
             repos[t] = repo
         if not checkouts.get(kind):
             notes.append("NOT CHECKED: ticket %s: no %s checkout given, so adds and on-main are not read" % (t, kind))

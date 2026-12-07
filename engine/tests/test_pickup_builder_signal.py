@@ -94,7 +94,7 @@ class Signal(Base):
         self.run_tool([moved_row(), moved_row("2124")], apply=True, notify=s)
         self.assertEqual([x[0] for x in s.sent], ["Parker", "Wanda"])
         self.assertIn("row 2124 'Other row'", s.sent[1][1])
-        self.assertIn("in code exists at " + HEAD[:8], s.sent[1][1])
+        self.assertIn("in insyncalan/clark exists at " + HEAD[:8], s.sent[1][1])
 
     def test_a_dry_tick_sends_nothing(self):
         s = Sender()
