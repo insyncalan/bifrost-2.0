@@ -385,6 +385,13 @@ class Strict(Base):
         k, code, text = self.one(BODY)                                 # the control: a body with plain newlines (the ticket body is multi-line) passes
         self.assertEqual((code, k.bucket.row("2231")["stage"]), (0, 4), text)
 
+    def test_a_body_with_a_format_control_tag_or_lone_surrogate_is_not_checked(self):
+        green(self.runs, 77)
+        for c in ["\ud800", "\udfff", "\u206a", "\u206f", "\ufff9", "\ufffb", "\U000e0001", "\U000e007f", "\u00ad", "\u180e"]:
+            with self.subTest(c=repr(c)):
+                k, code, text = self.one(BODY + c)
+                self.assert_nc(k, code, text, "control character")
+
     def test_the_verdict_line_must_be_exactly_the_four_words(self):
         for tail in (" NOT CHECKED", " x", " PASS", "PASS", " 1"):
             with self.subTest(tail=repr(tail)):

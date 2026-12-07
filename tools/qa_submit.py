@@ -174,8 +174,9 @@ def run_kv(kvl, tickets, apply=False, runs=None, bodies=None, repo=None, state=N
 
 
 MAX_BODY = 65536
-# every control but the newline (a ticket body is multi-line): C0 incl. CR and tab, DEL, C1 (\x80-\x9f, so NEL), line/paragraph separators, bidi marks and controls, zero-width characters, the BOM
-CONTROL = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]")
+# every control but the newline (a ticket body is multi-line): C0 incl. CR and tab, DEL, C1 (\x80-\x9f, so NEL), soft hyphen, line/paragraph separators, bidi marks and controls, zero-width characters and the deprecated format controls (U+206A-U+206F), the BOM,
+# the interlinear annotation marks, tag characters, the Mongolian vowel separator, and any lone surrogate (it cannot be encoded to UTF-8)
+CONTROL = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ud800-\udfff\U000e0000-\U000e007f]")
 
 
 def run_kv_runs(kvl, tickets, apply, runs, bodies, repo, state, now, merge_base, numstat, changed, gh_dir=None):
