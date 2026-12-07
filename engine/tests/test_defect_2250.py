@@ -34,20 +34,27 @@ def tool_rows(rows, prs, apply=False):
 
 class Defect2250(unittest.TestCase):
     def test_the_gh_state_writer_is_named(self):
-        doc = mg.__doc__ + __doc__
-        for ref in ("gh_state_writer.py write_gh_state (:184", "tools/gh_state_write.py (main :43", "pr_link_merged.py:277", "merged_to_5.py:171"):
-            self.assertIn(ref, doc.replace("tools/pr_link_merged.py (the linker, row 2196) writes only the row pr (pr_set.kv_writer, :277)", "pr_link_merged.py:277") if ref.startswith("pr_link") else doc)
-        src = open(os.path.join(ROOT, "engine", "bifrost", "gh_state_writer.py")).read().split("\n")
-        self.assertTrue(src[183].startswith("def write_gh_state("))
-        wr = open(os.path.join(ROOT, "tools", "gh_state_write.py")).read().split("\n")
-        self.assertTrue(wr[14].startswith("def lines(") and wr[42].startswith("def main("))
-        lk = open(os.path.join(ROOT, "tools", "pr_link_merged.py")).read().split("\n")
-        self.assertIn("pr_set.kv_writer", lk[276])
-        callers = [f for f in os.listdir(os.path.join(ROOT, "tools")) if f.endswith(".py") and "write_gh_state" in open(os.path.join(ROOT, "tools", f)).read()]
-        self.assertEqual(sorted(callers), ["gh_state_write.py", "merged_gh_state.py"])      # the old CLI and this row's tool; the linker is not one
+        """AP1 by symbols, not line numbers"""
+        def text(*parts):
+            with open(os.path.join(ROOT, *parts)) as f:
+                return f.read()
+        self.assertIn("\ndef write_gh_state(", text("engine", "bifrost", "gh_state_writer.py"))
+        wr = text("tools", "gh_state_write.py")
+        self.assertIn("\ndef lines(", wr)
+        self.assertIn("\ndef main(", wr)
+        self.assertIn("pr_set.kv_writer", text("tools", "pr_link_merged.py"))
+        self.assertNotIn("write_gh_state", text("tools", "pr_link_merged.py"))      # the linker writes only the row pr
+        callers = []
+        for f in os.listdir(os.path.join(ROOT, "tools")):
+            if f.endswith(".py") and "write_gh_state" in text("tools", f):
+                callers.append(f)
+        self.assertEqual(sorted(callers), ["gh_state_write.py", "merged_gh_state.py"])      # the old CLI and this row's tool
 
     def test_a_linked_row_gets_its_gh_state(self):
         k, lines, nc, w = tool_rows({"1": srow()}, {"7": rec(checks=None)}, apply=True)
+        after = dict(k.bucket.row("1"))
+        g = after.pop("gh_state")
+        self.assertEqual(after, srow())      # AP6: only the row gh_state key changed
         g = k.bucket.row("1")["gh_state"]
         self.assertEqual((nc, w), (0, 1))
         self.assertEqual((g["pr"], g["head_sha"], g["merge_sha"], g["pr_state"]), (7, HEAD, MSHA, "merged"))
@@ -82,14 +89,50 @@ class Defect2250(unittest.TestCase):
         self.assertTrue(re.search(r"NOT CHECKED: ticket 1: gh_state is for PR 5, the row pr is 7", lines[0]), lines[0])
 
     def test_one_not_checked_row_never_stops_the_rest(self):
-        rows = {"1": srow(pr=None), "2": srow(row=2, pr=7, gh_state=dict(pr=7, head_sha=HEAD, repo="insyncalan/bifrost-2.0", checks={"runs": [["Tests passed", "success", 1], ["Scan", "success", 2]]})),
-                "3": srow(row=3, pr=9, gh_state=dict(pr=4, head_sha=OTHER, repo="insyncalan/bifrost-2.0"))}
-        feed, wf = m5.feed_to_prs(feed_of({"7": rec(title="Row 2", checks=None), "9": rec(title="Row 3", pr=9, checks=None)}))
-        lines, nc, moved = m5.run(rows, feed, window_from=wf)
-        self.assertEqual((moved, nc), (1, 2))      # WOULD MOVE 2; 1 has no PR, 3 has a foreign gh_state
-        self.assertEqual(sum(x.startswith("WOULD MOVE ticket 2") for x in lines), 1)
-        self.assertEqual(sum("NOT CHECKED" in x or "refused: no PR" in x for x in lines), 2)
-        self.assertTrue(any("the row pr 9 is not the gh_state pr 4" in x for x in lines))
+        rows = {"1": srow(pr=None), "2": srow(row=2, pr=7), "3": srow(row=3, pr=9, gh_state=dict(pr=4, head_sha=OTHER, repo="insyncalan/bifrost-2.0"))}
+        prs = {"7": rec(title="Row 2", checks=None), "9": rec(title="Row 3", pr=9, checks=None)}
+        k, lines, nc, w = tool_rows(rows, prs, apply=True)      # 1 no pr (skipped), 2 good, 3 foreign gh_state
+        self.assertEqual((w, nc), (1, 1))
+        self.assertEqual(k.bucket.updates, ["2"])
+        self.assertTrue(any("gh_state is for PR 4, the row pr is 9" in x for x in lines))
+        rows["4"] = srow(row=4, pr=11)      # a PR missing from the feed: NOT CHECKED, the good row still written
+        k, lines, nc, w = tool_rows(rows, prs, apply=True)
+        self.assertEqual((w, nc), (1, 2))
+        self.assertEqual(k.bucket.updates, ["2"])
+
+    def _one_nc(self, row, rec_, needle):
+        k, lines, nc, w = tool_rows({"1": row}, {"7": rec_} if rec_ is not None else {}, apply=True)
+        self.assertEqual((nc, w, k.bucket.updates), (1, 0, []), lines)
+        self.assertEqual(k.bucket.row("1"), row)
+        self.assertTrue(lines[0].startswith("NOT CHECKED: ticket 1"), lines)
+        self.assertIn(needle, lines[0])
+
+    def test_unreadable_or_failed_checks_are_not_written_as_passing(self):
+        """AP3: every fail-closed path of plan_row: NOT CHECKED, no write, nc=1"""
+        self._one_nc(srow(), None, "is not in the merged feed")
+        self._one_nc(srow(), rec(title="Fix a thing", checks=None), "ticket 1")
+        self._one_nc(srow(), rec(head_sha=None, checks=None), "partial")
+        self._one_nc(srow(), rec(merge_sha=None, checks=None), "partial")
+        self._one_nc(srow(), rec(merged_at="2026-12-01T10:00:00", checks=None), "partial")
+        self._one_nc(srow(), rec(checks="green"), "not [name, conclusion, ts]")
+        self._one_nc(srow(), rec(checks=[["Tests"]]), "not [name, conclusion, ts]")
+        self._one_nc(srow(gh_state=dict(pr=7, head_sha=OTHER, repo="insyncalan/bifrost-2.0")), rec(checks=None), "is not the merged head")
+
+    def test_main_rc_2_on_not_checked_and_0_on_clean(self):
+        import json
+        import tempfile
+        out = []
+        for rows, prs, want in (({"1": srow()}, {"7": rec(checks=None)}, 0), ({"1": srow(), "2": srow(row=2, pr=9)}, {"7": rec(checks=None)}, 2)):
+            k = fk.kvl(rows)
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+                json.dump(feed_of(prs), f)
+            try:
+                rc = mg.main(["--kv", "--prs", f.name], opener=lambda name, k=k: k)
+            finally:
+                os.unlink(f.name)
+            self.assertEqual(rc, want)
+            self.assertEqual(k.bucket.updates, [])      # dry run writes nothing
+        self.assertEqual(mg.main(["--prs", "x"]), 2)      # --kv is required
 
     def test_a_feed_entry_with_checks_lets_the_row_move(self):
         k, lines, nc, w = tool_rows({"1": srow()}, {"7": rec()}, apply=True)      # rec() carries Bifrost CI and Scan success
@@ -106,8 +149,13 @@ class Defect2250(unittest.TestCase):
         self.assertIn("no gh_state.checks runs", line)      # the LIMIT: the feed has no check runs
 
     def test_the_writer_is_the_guarded_one(self):
-        self.assertTrue(callable(gh_state_writer.write_gh_state))
-        self.assertIn("gh_state_writer.write_gh_state(", open(os.path.join(ROOT, "tools", "merged_gh_state.py")).read())
+        """the write goes through the guard (one update, compare-and-set); a foreign write is refused by write_gh_state"""
+        k, lines, nc, w = tool_rows({"1": srow()}, {"7": rec(checks=None)}, apply=True)
+        self.assertEqual(k.bucket.updates, ["1"])
+        r = gh_state_writer.write_gh_state(k, "1", dict(pr=8, head_sha=HEAD, merged_at="2026-12-01T10:00:00Z", merge_sha=MSHA, repo="insyncalan/bifrost-2.0"), by="t", cmd="t", reason="t", apply=True)
+        self.assertTrue(r["refused"])
+        self.assertEqual(k.bucket.updates, ["1"])      # still one update: the foreign write did not land
+        self.assertEqual(k.bucket.row("1")["gh_state"]["pr"], 7)
 
 
 if __name__ == "__main__":
