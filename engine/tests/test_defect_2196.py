@@ -28,13 +28,20 @@ def row(**k):
     return dict(dict(row=5, stage=2, stage_numbering=2, title="t", owner="o", pr=None), **k)
 
 
+def _iso(ago=3600):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(time.time()) - ago))
+
+
 def pr(n, ref=None, title="x", state="MERGED"):
-    return {"number": n, "title": title, "state": state, "head": {"ref": ref or "main"}}
+    d = {"number": n, "title": title, "state": state, "head": {"ref": ref or "main"}}
+    if state == "MERGED":
+        d["merged_at"] = _iso()      # a merged PR carries a provable merged_at (row 2196 D1)
+    return d
 
 
 def feed(prs, **k):
     """the #1032 feed object around a PR list; anything that is not a list passes through unchanged"""
-    return dict({"written_at": 1, "window_from": 0, "prs": prs}, **k) if isinstance(prs, list) else prs
+    return dict({"written_at": int(time.time()) - 60, "window_from": int(time.time()) - 14 * 86400, "prs": prs}, **k) if isinstance(prs, list) else prs
 
 
 def fresh_doc(prs, **k):
@@ -154,7 +161,7 @@ class Link(Base):
 
 
 def raw(n, branch_key="headRefName", ref="row-5", **extra):
-    d = {"number": n, "title": "x", "state": "MERGED", branch_key: ref}
+    d = {"number": n, "title": "x", "state": "MERGED", "merged_at": _iso(), branch_key: ref}
     d.update(extra)
     return d
 
@@ -212,7 +219,7 @@ class Findings(Base):
         rc, out, err = self.run_tool(k, [dict(pr(4, "row-5", state="CLOSED"), merged=False, merged_at=" ")], apply=True)
         self.assertEqual((rc, k.bucket.updates), (0, []), err)
         k = fk.kvl({"5": row()})      # REST shape: closed + merged true is merged
-        rc, out, err = self.run_tool(k, [dict(pr(5, "row-5", state="closed"), merged=True)], apply=True)
+        rc, out, err = self.run_tool(k, [dict(pr(5, "row-5", state="closed"), merged=True, merged_at=_iso())], apply=True)
         self.assertEqual(k.bucket.row("5")["pr"], 5)
 
     def test_dry_equals_apply_pinned_and_huge_pr(self):      # H2
@@ -336,7 +343,7 @@ class SecondRead(Base):
     def test_blank_head_ref_falls_back_to_headRefName(self):      # R2-3
         for blank in ("", "  "):
             k = fk.kvl({"5": row()})
-            p = {"number": 1, "title": "x", "state": "MERGED", "head": {"ref": blank}, "headRefName": "row-5"}
+            p = {"number": 1, "title": "x", "state": "MERGED", "merged_at": _iso(), "head": {"ref": blank}, "headRefName": "row-5"}
             rc, out, err = self.run_tool(k, [p], apply=True)
             self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 1), (blank, err))
 
@@ -425,6 +432,41 @@ class FeedShape(Base):
         with contextlib.redirect_stderr(e):
             rc = tool().main(["--prs", "-"], kvl=k)
         self.assertEqual(rc, 2)
+
+    # row 2196 second read (RDF @ ad70b831), red first
+    def test_d1_merged_without_provable_merged_at_is_not_linked(self):
+        for bad in ("garbage", "2020-01-01T00:00:00+00:00", "2020-01-01T00:00:00.000Z", 1000, None):
+            p = dict(pr(3, "row-5"), merged_at=bad)
+            if bad is None:
+                del p["merged_at"]
+            rc, out, err, k = self.go(fresh_doc([p]))
+            self.assertEqual((rc, k.bucket.updates), (2, []), (bad, out, err))
+            self.assertIn("merged_at not provable", out)
+
+    def test_d2_window_from_must_fit_written_at(self):
+        old = dict(pr(3, "row-5"), merged_at="2001-01-01T00:00:00Z")
+        for wf in (0, -5):
+            rc, out, err, k = self.go(fresh_doc([old], window_from=wf))
+            self.assertEqual((rc, k.bucket.updates), (2, []), (wf, out, err))
+        rc, out, err, k = self.go(fresh_doc([], window_from=int(time.time()) + 10**6))
+        self.assertEqual(rc, 2, out)
+
+    def test_d3_older_uncovered_pr_on_same_row_blocks_the_write(self):
+        old = dict(pr(4, "row-5"), merged_at=_iso(30 * 86400))
+        d = fresh_doc([pr(3, "row-5"), old], window_from=int(time.time()) - 86400)
+        rc, out, err, k = self.go(d)
+        self.assertEqual((rc, k.bucket.updates), (2, []), (out, err))
+
+    def test_d4_seam_checks_freshness(self):
+        k = fk.kvl({"5": row()})
+        e = io.StringIO()
+        with contextlib.redirect_stderr(e), contextlib.redirect_stdout(io.StringIO()):
+            rc = tool().main(["--prs", "x"], kvl=k, prs=feed([pr(3, "row-5")], written_at=1))
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+
+    def test_d5_doc_does_not_claim_the_removed_guard(self):
+        with open(os.path.join(ROOT, "tools", "pr_link_merged.py")) as f:
+            self.assertNotIn("exactly 30 or 100", f.read())
 
 
 if __name__ == "__main__":

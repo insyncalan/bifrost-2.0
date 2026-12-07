@@ -3,11 +3,11 @@
 
     python3 tools/pr_link_merged.py --prs FILE|- [--apply]
 
---prs FILE is the merged-PR feed of row 2210 (tools/pr_merged_feed.py): ONE json object {"written_at": int, "window_from": int, "prs": [...]}, read through the shared reader pr_merged_feed.read_list (imported, not copied). read_list refuses (NOT CHECKED rc 2, nothing written) a non-regular file or symlink, an unreadable file, a bare array (the old shape), a missing or non-integer written_at / window_from, a written_at in the future or more than 2 hours old. "-" (stdin) is NOT CHECKED: the reader reads a file path. A merged PR whose merged_at is BEFORE window_from is not provable (the feed does not cover it): `NOT CHECKED: PR n: row N not linked: merged before window_from`, rc 2. The feed is complete by its writer (complete true, not cut), so the old exact-30/100 truncation guard is gone. Each entry of prs: [{"number": N, "title": text, "state": "MERGED"|"OPEN"|"CLOSED", "merged_at"|"mergedAt": text|null, "head": {"ref": branch} | "headRefName"|"head_ref"|"branch": branch}]. The branch is read from head.ref, else headRefName, else head_ref, else branch. A PR is merged on evidence (state MERGED, merged true, merged_at / mergedAt non-blank text); blank text is not merged; contradicting fields (state OPEN with merged_at, state MERGED with merged false or a blank merged_at) are NOT CHECKED rc 2. An open or closed-unmerged PR is listed `PR n: not linked: not merged` and never written. The first stdout line says how many PRs were read and how many are merged (an empty list says `read 0 PRs, 0 merged`). This tool never calls GitHub; whoever makes the file is the caller's (NOT CHECKED here).
+--prs FILE is the merged-PR feed of row 2210 (tools/pr_merged_feed.py): ONE json object {"written_at": int, "window_from": int, "prs": [...]}, read through the shared reader pr_merged_feed.read_list (imported, not copied). read_list refuses (NOT CHECKED rc 2, nothing written) a non-regular file or symlink, an unreadable file, a bare array (the old shape), a missing or non-integer written_at / window_from, a written_at in the future or more than 2 hours old. "-" (stdin) is NOT CHECKED: the reader reads a file path. A merged PR whose merged_at is BEFORE window_from is not provable (the feed does not cover it): `NOT CHECKED: PR n: row N not linked: merged before window_from`, rc 2; a merged PR whose merged_at is missing or not exactly YYYY-MM-DDTHH:MM:SSZ is `merged_at not provable`, rc 2. A window_from after written_at or more than 15 days before it, and a written_at in the future or over 2 hours old, are refused for the file and the injected object alike. A row named by one PR in the window and one before it is NOT CHECKED, nothing written. The feed is complete by its writer (complete true, not cut), so the old exact-30/100 truncation guard is gone. Each entry of prs: [{"number": N, "title": text, "state": "MERGED"|"OPEN"|"CLOSED", "merged_at"|"mergedAt": text|null, "head": {"ref": branch} | "headRefName"|"head_ref"|"branch": branch}]. The branch is read from head.ref, else headRefName, else head_ref, else branch. A PR is merged on evidence (state MERGED, merged true, merged_at / mergedAt non-blank text); blank text is not merged; contradicting fields (state OPEN with merged_at, state MERGED with merged false or a blank merged_at) are NOT CHECKED rc 2. An open or closed-unmerged PR is listed `PR n: not linked: not merged` and never written. The first stdout line says how many PRs were read and how many are merged (an empty list says `read 0 PRs, 0 merged`). This tool never calls GitHub; whoever makes the file is the caller's (NOT CHECKED here).
 The branch is the key and is matched exactly (row-N, N a whole number without a leading zero, no other character): 'row-12\\n', ' row-12', ROW-12, row-012 name no row. A title that STARTS `Row N` (any case, N without a leading zero; 'Row 05' and a mid-title 'Row 3' name no row) for another row, or a title that starts with Row N and names a second row ('Row 5 and Row 6', 'Row 5-6', 'Row 5 and 6', 'Row 5.5'), is a clash. The same PR number listed twice for one row counts once. A title with no row number does not block.
 Dry by default: `WOULD LINK row N -> PR n` per link, nothing written. --apply writes each link with ONE pr_set.kv_writer write (the guard; no other KV write here). Moving a row is not done here. Dry and --apply list the same refusals (pinned row, PR number outside 1..99999999: `NOT CHECKED: PR n: row N not linked: ...`).
 Only rows at engine stage 2 to 4 are linked; a merged PR whose row is missing or at another stage is listed `NOT CHECKED: PR n: row N ...` and not linked (rc 0, the rest still link). A row already holding the same PR is `PR n: row N already linked (duplicate)` (a no-op, rc 0; also when the row got that PR between the read and the write).
-Fail closed, rc 2 and NOTHING written (lines `NOT CHECKED: ...` on stderr, each naming the row and the PR): a PR list not read, not a list, with exactly 30 or 100 entries, or with an entry that is not a PR with a whole number; contradicting merged fields; a title that disagrees with the branch; a title naming two rows; two merged PRs on one row (pr_link, the open-PR linker, lists that case `not linked` rc 0 instead: this tool is stricter); one PR number on the branches of two rows; a row already linked to a different PR; the KV rows not read or not a dict.
+Fail closed, rc 2 and NOTHING written (lines `NOT CHECKED: ...` on stderr, each naming the row and the PR): a PR list not read, not a list, or with an entry that is not a PR with a whole number; contradicting merged fields; a title that disagrees with the branch; a title naming two rows; two merged PRs on one row (pr_link, the open-PR linker, lists that case `not linked` rc 0 instead: this tool is stricter); one PR number on the branches of two rows; a row already linked to a different PR; the KV rows not read or not a dict.
 rc 2 AFTER some writes: a planned link that pr_set refuses or whose write fails under --apply (a lost race 5 times, a read error) is `NOT CHECKED ... not linked` and rc 2; the other links still go ahead and stderr names the rows written in this run.
 KNOWN GAP (TOCTOU): the stage is checked on the rows read once at the start; pr_set.kv_writer re-reads the row for its compare-and-set but does not re-check the stage, so a row moved to stage 5 between the read and the write is still linked (the pr field only; no move). Long branches and titles are echoed cut at 40 characters.
 Not run against the live KV or GitHub (NOT CHECKED)."""
@@ -86,14 +86,33 @@ def _secs(s):
         return None
 
 
+MAX_AGE = 7200
+MAX_WINDOW = 15 * 86400      # the feed window is 14 days; one day of margin
+
+
+def _window_why(doc, now=None):
+    """freshness and window sanity of a feed object, for the file path and the injected one alike"""
+    now = int(__import__("time").time()) if now is None else now
+    w, wf = doc["written_at"], doc["window_from"]
+    if w > now:
+        return "has a written_at in the future"
+    if now - w > MAX_AGE:
+        return "is %d s old (over %d s)" % (now - w, MAX_AGE)
+    if wf > w:
+        return "has a window_from after its written_at"
+    if w - wf > MAX_WINDOW:
+        return "has a window_from %d s before its written_at (over %d s)" % (w - wf, MAX_WINDOW)
+    return ""
+
+
 def _doc_why(doc):
-    """injected feed object (tests): the same shape the reader returns"""
+    """injected feed object (tests): the same shape the reader returns, checked as hard as the file path"""
     if not isinstance(doc, dict) or not isinstance(doc.get("prs"), list):
         return "is not a feed object with prs (%s)" % type(doc).__name__
     for k in ("written_at", "window_from"):
         if not isinstance(doc.get(k), int) or isinstance(doc.get(k), bool):
             return "has no integer %s" % k
-    return ""
+    return _window_why(doc)
 
 
 def _ref(p):
@@ -106,7 +125,7 @@ def _ref(p):
 
 def plan(rows, prs, window_from=None):
     """PURE. -> (links [(row, pr)], listed [lines], fatal [NOT CHECKED lines]). A fatal line means nothing is to be written. A listed line `NOT CHECKED: PR n: row t not linked: ...` is a link pr_set would refuse (pinned row, PR number outside 1..99999999): the same line in dry and --apply."""
-    listed, fatal, by_row, rows_of = [], [], {}, {}
+    listed, fatal, by_row, rows_of, uncovered = [], [], {}, {}, {}
     for i, x in enumerate(prs):
         if not (isinstance(x, dict) and _ok(x.get("number"))):
             fatal.append("NOT CHECKED: entry %d of the PR list is not a PR with a whole number" % i)
@@ -125,8 +144,14 @@ def plan(rows, prs, window_from=None):
         if window_from is not None:
             ma = next((p[k] for k in ("merged_at", "mergedAt") if isinstance(p.get(k), str) and p[k].strip()), None)
             sec = _secs(ma) if ma else None
-            if sec is not None and sec < window_from:
-                listed.append("NOT CHECKED: PR %d: row %s not linked: merged before window_from (%d < %d), the feed does not cover it" % (n, _c(_c(ref) if isinstance(ref, str) else "?"), sec, window_from))
+            bm = BRANCH_ROW.fullmatch(ref) if isinstance(ref, str) else None
+            if sec is None or sec < window_from:
+                if sec is None:
+                    listed.append("NOT CHECKED: PR %d: row %s not linked: merged_at not provable" % (n, _c(_c(ref) if isinstance(ref, str) else "?")))
+                else:
+                    listed.append("NOT CHECKED: PR %d: row %s not linked: merged before window_from (%d < %d), the feed does not cover it" % (n, _c(_c(ref) if isinstance(ref, str) else "?"), sec, window_from))
+                if bm:
+                    uncovered.setdefault(bm.group(1), []).append(n)
                 continue
         m = BRANCH_ROW.fullmatch(ref) if isinstance(ref, str) else None
         if not m:
@@ -152,6 +177,9 @@ def plan(rows, prs, window_from=None):
     for t, ns in sorted(by_row.items(), key=lambda kv: (len(kv[0]), kv[0])):
         if len(ns) > 1:
             fatal.append("NOT CHECKED: row %s: %d merged PRs name it (%s)" % (_c(t), len(ns), ", ".join("PR %d" % n for n in ns)))
+            continue
+        if t in uncovered:
+            fatal.append("NOT CHECKED: row %s: merged PR %s is not covered by the feed window, so the row cannot be told apart from PR %s" % (_c(t), ", ".join("%d" % x for x in uncovered[t]), ", ".join("%d" % x for x in ns)))
             continue
         n = ns[0]
         r = rows.get(t)
@@ -196,6 +224,11 @@ def main(argv=None, kvl=None, prs=None):
     if doc is None:
         print("NOT CHECKED: the PR list (--prs %s) %s: nothing linked" % (a.prs, why), file=sys.stderr)
         return 2
+    if prs is None:
+        why = _window_why(doc)
+        if why:
+            print("NOT CHECKED: the PR list (--prs %s) %s: nothing linked" % (a.prs, why), file=sys.stderr)
+            return 2
     prs, window_from = doc["prs"], doc["window_from"]
     own = kvl is None
     if own:
