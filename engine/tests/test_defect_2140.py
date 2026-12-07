@@ -1,5 +1,6 @@
 """Defect 2140 AP1 to AP5: the ready tick, read_tick and reentry_tick read back clean when dry; with --apply a stamped stage-0 row moves 0 to 1; a stale or missing stamp is not moved and says why. Fakes and stubs only: no live KV, no Dum-E, no wo.py, no ~/wo/state, no network."""
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -63,7 +64,8 @@ class AP2ReadTick(unittest.TestCase):
 
     def test_read_tick_cause_is_named_and_fixed(self):
         # the cause (ticket 2140): facts files for tickets that are absent from the KV (284 on the tower, NOT CHECKED here) made read_tick exit 2
-        stale = {"%d-aaaaaaaa.json" % t: {str(t): {"ticket": str(t), "reads": [], "not_checked": []}} for t in range(5000, 5284)}
+        fresh = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")      # since row 2235 (AGE RULE) a facts file needs a fresh read_at
+        stale = {"%d-aaaaaaaa.json" % t: {str(t): {"ticket": str(t), "reads": [], "not_checked": [], "read_at": fresh}} for t in range(5000, 5284)}
         rc, text = self._run(stale, {})
         self.assertEqual(rc, 0, text[-300:])
         self.assertIn("no KV row: skipped 284", text)      # the cause, named in one line
