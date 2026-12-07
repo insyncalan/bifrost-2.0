@@ -11,7 +11,7 @@ Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.
   stamps    {ticket: current|stale|none}   the last `REVIEW APPROVE <name> v<hex>` of the body then the comments: current when the hex is a prefix of points_hash(body)
   adds      {ticket: [paths]}     a (NEW) test case adds its file when the file is not on origin/main; a case whose function is already in the file on main lists the file here AND in on-main
   on-main   [paths]               the files of the rows above that hold their (NEW) case on origin/main already
-  repos     {ticket: Dum-E repo name} for each queued ticket ("insyncalan/bifrost-2.0" for a Bifrost title, "code" = clark otherwise; clark-plan #2117)
+  repos     {ticket: Dum-E repo name} for each queued ticket ("insyncalan/bifrost-2.0" for a Bifrost title or label, "code" = clark only for a body line `Repo: clark`; no rule, disagreeing rules, two Repo lines or an unknown value = NOT CHECKED, no entry; clark-plan #2117, #2169)
   heads     {repo: full 40-hex sha of origin/main in that repo's checkout} (the base of the branch order); a repo whose sha is not read is NOT CHECKED and has no entry
   merged-prs {ticket: {"prs": [{"pr", "repo", "state": merged|open|closed|not checked, "date"}], "done_check", "split"}} for each queued ticket (clark-plan #2125): the PRs the issue (body and comments) cites, read with Dum-E pr.get;
             cited = a pull URL https://github.com/<owner>/<repo>/pull/N only (insyncalan/clark = "code", insyncalan/bifrost-2.0; other repos ignored; no bare `PR N` / `#N` text: the repo would be a guess); counted = only a cited PR whose head branch is row-<ticket> or whose title says `Row <ticket>` / `clark-plan #<ticket>` (pr.get), else it is only mentioned. open_branch_pr = the number of an open PR whose head branch is row-<ticket> (from pr.list; key only when the whole open PR list was read), else null.
@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 from bifrost import entry_facts as ef, kv_ledger, points_hash as ph, ready, review_stamp as rs  # noqa: E402
 
 BIFROST_REPO, CLARK_REPO = "insyncalan/bifrost-2.0", "code"      # the repo names Dum-E accepts (probed by Jarvis 06-12 18:46 as requester pickup_inputs: the short "bifrost-2.0" is refused "not allowed", the long form works for pr.list and pr.diff; "code" = clark)
+ALLOWED_REPOS = (BIFROST_REPO, CLARK_REPO)      # row 2169: the only two names repos.json may hold
 REQUESTER = "pickup_inputs"
 SOURCES_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*")
 NEWCASE = re.compile(r"\(NEW\)\s*\|\s*test\s*:\s*([\w.\-]+(?:/[\w.\-]+)+\.\w+)(?:::([\w:]+))?", re.I)
@@ -254,6 +255,53 @@ def open_prs(src, notes, branch_prs=None):
     return out
 
 
+REPO_LINE = re.compile(r"^Repo: ([^\r\n]*?)[ \t\r]*$", re.M)      # row 2169: one body line, anchored at the line start, ASCII; trailing spaces, tabs and CR are dropped; any other text before `Repo:` or a lookalike letter is not a Repo line
+FENCE = re.compile(r"^[ \t]*(```|~~~)|^[^\n]*<", re.M)      # row 2169: a cut line: a fence-marker line (any length, any indent, any info string) or any line holding a `<` (html comment, pre, code, details): fail closed
+
+
+def outside_fences(body):
+    """row 2169: fail closed, no toggle state: only the body text BEFORE the first fence-marker line (``` or ~~~) or line holding `<`.
+    Repo lines after the first fence marker are ignored, so the Repo line must come first."""
+    m = FENCE.search(body)
+    return body if m is None else body[:m.start()]
+
+
+REPO_VALUES = {"clark": CLARK_REPO, "bifrost-2.0": BIFROST_REPO}
+
+
+def repo_of(d):
+    """row 2169: -> (repo, None) from a KNOWN rule, or (None, why). No default repo. Rule (Romanoff 07-12 07:04):
+    (1) the title prefix `Bifrost Defect:` (BIFROST_TITLE) or the label `Bifrost 2.0` gives bifrost-2.0;
+    (2) a body line exactly `Repo: clark` or `Repo: bifrost-2.0`, ONCE, is the only way to clark.
+    Rules that disagree, two Repo lines, an unknown Repo value, a non-str body, or an empty title with no Repo line: (None, why).
+    ASSUMPTION (not told): the Live.doc shape probed so far is body, comments, title; the key `labels` (list of str or {"name"}) is read if present."""
+    body = d.get("body")
+    if not isinstance(body, str):
+        return None, "the body is not text"
+    lines = REPO_LINE.findall(outside_fences(body))
+    if len(lines) > 1:
+        return None, "the body has %d Repo lines" % len(lines)
+    told = None
+    if lines:
+        if lines[0] not in REPO_VALUES:
+            return None, "the Repo line value %r is not clark or bifrost-2.0" % (lines[0][:60],)
+        told = REPO_VALUES[lines[0]]
+    title = d.get("title")
+    title = title if isinstance(title, str) else ""
+    labels = d.get("labels") if isinstance(d.get("labels"), list) else []
+    names = {n for n in ((x.get("name") if isinstance(x, dict) else x) for x in labels) if isinstance(n, str)}
+    bif = bool(BIFROST_TITLE.search(title)) or "Bifrost 2.0" in names
+    if bif and told == CLARK_REPO:
+        return None, "the title or label says bifrost-2.0 but the body says Repo: clark (the rules disagree)"
+    if bif:
+        return BIFROST_REPO, None
+    if told:
+        return told, None
+    if not title.strip():
+        return None, "the title is empty or missing and the body has no Repo line"
+    return None, "the title has no Bifrost prefix, no Bifrost 2.0 label and the body has no Repo line"
+
+
 def cited_prs(texts, repo):
     """-> [(repo, n)] in order: pull URLs (repo from the URL) and `PR #N` / `PR N` / `pull request #N` (the ticket's own repo). A bare #N is not a PR."""
     out = []
@@ -333,8 +381,11 @@ def build(queue, cmap, src, checkouts):
         stamps[t] = stamp_of(body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)])
         if t in cmap:
             claims[t] = [cmap[t]]
-        kind = "bifrost" if BIFROST_TITLE.search(d.get("title") or "") else "clark"
-        repo = BIFROST_REPO if kind == "bifrost" else CLARK_REPO
+        repo, why = repo_of(d)
+        if repo is None:      # row 2169: no default repo; nothing is read or ordered for this row
+            notes.append("NOT CHECKED: ticket %s: no known rule tells the repo (%s): no repos entry, no ref, no order" % (t, why))
+            continue
+        kind = "bifrost" if repo == BIFROST_REPO else "clark"
         merged[t] = merged_entry(t, body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)], repo, src, notes)
         if repo not in heads and checkouts.get(kind):
             sha = src.main_sha(checkouts[kind]) if hasattr(src, "main_sha") else None
@@ -342,7 +393,9 @@ def build(queue, cmap, src, checkouts):
                 heads[repo] = sha
             else:
                 notes.append("NOT CHECKED: main sha of %s (origin/main in the %s checkout) was not read" % (repo, kind))
-        if repo in heads:
+        if repo not in ALLOWED_REPOS:      # row 2169 AP2: the write to repos holds only the two allowed names
+            notes.append("NOT CHECKED: ticket %s: repo %r is not an allowed repo: no repos entry" % (t, repo))
+        elif repo in heads:
             repos[t] = repo
         if not checkouts.get(kind):
             notes.append("NOT CHECKED: ticket %s: no %s checkout given, so adds and on-main are not read" % (t, kind))

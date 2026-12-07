@@ -39,6 +39,7 @@ DEFAULT_ORDER_SENDER = "builder_order:tower_sender"      # tools/builder_order.p
 QUEUE_READ_MAX = 1048576
 CRON_TIMEOUT = "timeout -k 10 600"      # the cron line kills a stuck run: TERM at 600 s, KILL 10 s later
 SENDER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*")      # one module path, one name (used with fullmatch)
+ORDER_REPO_NAMES = {"code": "insyncalan/clark", "insyncalan/bifrost-2.0": "insyncalan/bifrost-2.0"}      # row 2169: the repos.json names and the owner/name the builder order prints
 INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs", "repos", "heads", "merged_prs")      # the pickup_path input flags, in its order
 
 
@@ -383,9 +384,16 @@ def signal_builders(a, text, out, notify):
             out("NOT SENT: row %s has no claim owner in the claims map" % t)
             continue
         owner = own[0].strip()
-        repo = repos.get(t) if isinstance(repos.get(t), str) and repos.get(t).strip() else "code"
+        repo = repos.get(t)      # row 2169: no default repo
+        if repo not in ORDER_REPO_NAMES:
+            out("NOT CHECKED: builder order not sent for row %s (no repo in the repos input)" % t)
+            continue
+        title = titles.get(t)
+        if not (isinstance(title, str) and title.strip()):
+            out("NOT CHECKED: builder order not sent for row %s (no title in the inputs)" % t)
+            continue
         sha = heads.get(repo) if isinstance(heads.get(repo), str) else head
-        msg = order_text(t, owner, titles.get(t) or "(no title in the inputs)", r.get("branch") or "row-%s" % t, repo, (sha or "-")[:8])
+        msg = order_text(t, owner, title, r.get("branch") or "row-%s" % t, ORDER_REPO_NAMES[repo], (sha or "-")[:8])
         if not live:
             out("WOULD SEND to %s: %s" % (owner, msg))
             continue
