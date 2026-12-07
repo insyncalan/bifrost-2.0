@@ -162,7 +162,7 @@ class Volume(Base):
         self.assertTrue(self.lines[-1].startswith("sweep tick visits=0 ") and "not_checked=800 " in self.lines[-1])
         self.lines.clear()
         self.go(None, "--verbose", kv=kv)
-        self.assertEqual(len(self.lines), 200 + 600 + 1)
+        self.assertEqual(len(self.lines), 200 + 600 + 1 + 1)      # +1: the line 'no refs copy at <path>' (row 2129)
 
 
 class Apply(Base):
@@ -404,8 +404,9 @@ class Raises(Base):
             sweep_tick.sweep_runner.run = fake
             self.lines.clear()
             self.assertEqual(self.go({"1": row(0, entered=NOW)}), 2)
-            self.assertEqual(len(self.lines), 1)
-            self.assertTrue(self.lines[0].startswith("NOT CHECKED: the sweep raised "), self.lines)
+            self.assertEqual(len(self.lines), 2)      # the line 'no refs copy at <path>' (row 2129) and the raise line
+            self.assertTrue(self.lines[0].startswith("no refs copy at "), self.lines)
+            self.assertTrue(self.lines[1].startswith("NOT CHECKED: the sweep raised "), self.lines)
 
 
 class Hang(Base):
