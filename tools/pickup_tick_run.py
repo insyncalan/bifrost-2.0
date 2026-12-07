@@ -17,7 +17,7 @@ Exit = pickup_path's exit (0 all passed, 1 a ticket failed or was skipped, 2 not
 --print-cron only PRINTS two lines (a comment with the one-time mkdir and the every-5-minutes crontab line); it installs and writes nothing, and the line never carries --apply (a live run is typed into the crontab by a person).
 Files: lock, log, queue and the stop file are lstat-checked and opened with O_NONBLOCK|O_NOFOLLOW plus S_ISREG on the fd (a link, FIFO or folder is refused: NOT CHECKED, exit 2, with a run line); a run log that cannot be written is "NOT CHECKED: run log <path> not written", exit 2; the cron line starts with "timeout -k 10 600".
 (8) with --plan FILE (a json {entries, shortfall} pickup plan, made by another row): after the run line, ONE digest_send.send_digest call with that plan and --digest-deadline; dry unless --apply (0 sends, the messages are printed); with --apply a sender and con are handed in by the caller or by --sender MODULE:FUNC and --outbox FILE (read only with --apply and --plan; the module is imported only then; none: NOT CHECKED; the repo ships no sender). A plan that cannot be read, or a call that fails: "NOT CHECKED: digest not sent (<reason>)", nothing sent; the exit and the log line are the pickup run's. No --plan: no digest, no new line.
-(9) row 2123, the builder signal (needs the --claims input; without it nothing is done or printed): after the run line, ONE order to the claim owner of each row that the run moved to Build (a row with action pick and a `moved` that has applied true and to 2, written and read back; a noop or a failed move sends nothing). The owner is the one lead in the --claims file; no owner, or more than one, sends nothing and prints "NOT SENT: row N has no claim owner ...". The text is the one Jarvis approved on clark-plan #2123 (tools/builder_order.py order_text): "Jarvis (pickup): row <N> '<title>' is yours at stage 2 Build. Branch <branch> in <repo> exists at <sha8>. Ticket: <ticket link>. Build now: commit on the branch, open the PR 'Row <N>: ...' citing the row and Built by: <owner>, run ci_scan first, then tell Jarvis the PR number." Dry (no --apply): nothing is sent and one line "WOULD SEND to <owner>: <text>" is printed per row with action pick. With --apply the sender is handed in by the caller, else builder_order:tower_sender (or --order-sender MODULE:FUNC). A failed send is one "NOT CHECKED: builder order not sent for row N (<reason>)" line, nothing else changes (exit, run line and the next row are not touched). Row 2165: the order is kept in DIR/pickup-tick-pending-orders.json and re-sent at the next live tick until it is sent or the row leaves stage 2; a sender return of False or "ERROR..." is a failed send (None is a send); SystemExit and KeyboardInterrupt propagate. --titles FILE is an optional json {ticket: title} (not passed to pickup_path); a row without a title there reads "(no title in the inputs)".
+(9) row 2123, the builder signal (needs the --claims input; without it nothing is done or printed): after the run line, ONE order to the claim owner of each row that the run moved to Build (a row with action pick and a `moved` that has applied true and to 2, written and read back; a noop or a failed move sends nothing). The owner is the one lead in the --claims file; no owner, or more than one, sends nothing and prints "NOT SENT: row N has no claim owner ...". The text is the one Jarvis approved on clark-plan #2123 (tools/builder_order.py order_text): "Jarvis (pickup): row <N> '<title>' is yours at stage 2 Build. Branch <branch> in <repo> exists at <sha8>. Ticket: <ticket link>. Build now: commit on the branch, open the PR 'Row <N>: ...' citing the row and Built by: <owner>, run ci_scan first, then tell Jarvis the PR number." Dry (no --apply): nothing is sent and one line "WOULD SEND to <owner>: <text>" is printed per row with action pick. With --apply the sender is handed in by the caller, else builder_order:tower_sender (or --order-sender MODULE:FUNC). A failed send is one "NOT CHECKED: builder order not sent for row N (<reason>)" line and the tick ends exit 2 (row 2165, fourth read; the next row is still tried). A pending order older than 24 h is dropped unsent with a NOT CHECKED line (exit 2); orders that neither the pending file nor the send kept are named in a "builder orders LOST" line (exit 2). Delivery is at-least-once (see signal_builders). Row 2165: the order is kept in DIR/pickup-tick-pending-orders.json and re-sent at the next live tick until it is sent or the row leaves stage 2; a sender return of False, "ERROR...", a dict with error or ok false is a failed send (None is a send: RULING NEEDED, Jarvis's brief said "not sent"); SystemExit and KeyboardInterrupt propagate. --titles FILE is an optional json {ticket: title} (not passed to pickup_path); a row without a title there reads "(no title in the inputs)".
 LIMIT: not run against the live KV (NOT CHECKED here); the tower python, crontab and timezone are NOT CHECKED; the tower send call of the builder order (tools/builder_order.py) is NOT CHECKED against the live tower."""
 import argparse
 import datetime
@@ -367,6 +367,7 @@ def read_map(path):
     return v
 
 
+PENDING_MAX_AGE = datetime.timedelta(hours=24)      # row 2165 (fourth read): a pending order older than this is dropped with a NOT CHECKED line (24 h = 288 ticks at 5 min)
 PENDING = "pickup-tick-pending-orders.json"      # row 2165: in the state dir, {ticket: {owner, msg, key}} of the orders that were not sent
 
 
@@ -431,28 +432,33 @@ def write_pending(a, pend):
         return False
 
 
-def signal_builders(a, text, out, notify):
+def signal_builders(a, text, out, notify, now=None):
     """Row 2123: one order to the claim owner of each row this run moved to Build (dry: print what would be sent). Never changes the run's exit; an exception of the sender is NOT CHECKED, but SystemExit and KeyboardInterrupt propagate (row 2165: an interrupt must stop the run).
-    Row 2165: a live order is first written to DIR/pickup-tick-pending-orders.json and removed only when sent, so a failed or interrupted order is re-sent at the next live tick; it is dropped when a later run moves that row on from stage 2. A dry tick never reads or writes the file."""
+    Row 2165: a live order is first written to DIR/pickup-tick-pending-orders.json and removed only when sent, so a failed or interrupted order is re-sent at the next live tick; it is dropped when a later run moves that row on from stage 2. A dry tick never reads or writes the file.
+    Row 2165 (fourth read): -> True when a live order was not sent (a failed send, an order dropped for age, or an order lost because the pending file could not be written before or after the sends); the caller makes the tick end exit 2. A new order gets an "at" stamp; an entry older than PENDING_MAX_AGE (24 h) is dropped with a NOT CHECKED line naming the row and owner.
+    LIMIT (at-least-once, row 2165): the order is written to the pending file BEFORE the send and removed after it. The sender contract has no acknowledgement that can be committed together with that removal, so exactly-once is impossible: a process killed after a send and before the removal is written sends that order again at the next tick. The key (builder-order:<row>:<branch>) is passed on every send so the receiver can drop a repeat; pinned by test_a_crash_after_a_send_sends_again_at_least_once."""
+    failed = False
     if not a.claims:      # no claims input: the owner cannot be known, the step is not configured and prints nothing
-        return
+        return False
     try:
         sys.path.insert(0, HERE)
         from builder_order import order_text      # a tick copied without its neighbour says so and carries on
     except ImportError:
         out("NOT CHECKED: builder order not sent (builder_order.py not found next to this tool)")
-        return
+        return False
     try:
         rows, head = pickup_rows(text)
         live = a.apply
         todo = [r for r in rows if r.get("action") == "pick" and (not live or (isinstance(r.get("moved"), dict) and r["moved"].get("applied") is True and str(r["moved"].get("to")) == "2"))]
         pend = read_pending(a, out) if live else {}
         if not todo and not pend:
-            return
+            return False
         claims, repos, heads, titles = (read_map(a.claims), read_map(a.repos), read_map(a.heads), read_map(a.titles)) if todo else ({}, {}, {}, {})
     except Exception as e:      # noqa: BLE001  (an input that cannot be read is NOT CHECKED, the tick goes on)
         out("NOT CHECKED: builder order not sent (%s)" % (e if isinstance(e, ValueError) else type(e).__name__))
-        return
+        return False
+    now_dt = now if isinstance(now, datetime.datetime) and now.tzinfo else datetime.datetime.now(datetime.timezone.utc)
+    stamp = now_dt.isoformat()
     for r in rows:      # the row left stage 2: its pending order is dropped
         mv = r.get("moved")
         if live and isinstance(mv, dict) and mv.get("applied") is True and str(mv.get("from")) == "2" and str(mv.get("to")) != "2":
@@ -471,13 +477,27 @@ def signal_builders(a, text, out, notify):
         if not live:
             out("WOULD SEND to %s: %s" % (owner, msg))
             continue
-        pend[t] = {"owner": owner, "msg": msg, "key": "builder-order:%s:%s" % (t, r.get("branch") or "row-%s" % t)}
+        pend[t] = {"owner": owner, "msg": msg, "key": "builder-order:%s:%s" % (t, r.get("branch") or "row-%s" % t), "at": stamp}
         queue.append(t)
     if not live:
-        return
+        return False
+    for t in sorted(pend):      # the age bound: an entry with no readable stamp is stamped now, an entry past the bound is dropped and said
+        at = None
+        try:
+            at = datetime.datetime.fromisoformat(pend[t].get("at", ""))
+        except (ValueError, TypeError):
+            pass
+        if at is None or at.tzinfo is None:
+            pend[t]["at"] = stamp
+        elif t not in queue and now_dt - at > PENDING_MAX_AGE:
+            out("NOT CHECKED: pending builder order for row %s to %s dropped unsent, older than %d h (since %s)" % (t, pend[t]["owner"], PENDING_MAX_AGE.total_seconds() // 3600, pend[t]["at"]))
+            del pend[t]
+            failed = True
     order = queue + [t for t in sorted(pend) if t not in queue]      # this run's orders, then the older pending ones
+    first_ok = True
     try:
         if not write_pending(a, pend):
+            first_ok = False
             out("NOT CHECKED: pending builder orders not written to %s" % os.path.join(a.state_dir, PENDING))
         for t in order:
             e = pend.get(t)
@@ -495,9 +515,14 @@ def signal_builders(a, text, out, notify):
                 del pend[t]
             except Exception as ex:      # noqa: BLE001  (a failed send is NOT CHECKED, never silent, never stops the tick; the order stays pending)
                 out("NOT CHECKED: builder order not sent for row %s (%s)" % (t, ex if isinstance(ex, ValueError) else type(ex).__name__))
+                failed = True
     finally:      # a send removes its order from the file; an interrupt leaves what was not sent pending
         if not write_pending(a, pend):
             out("NOT CHECKED: pending builder orders not written to %s after the sends; a sent order may be sent again at the next tick" % os.path.join(a.state_dir, PENDING))
+            if not first_ok and pend:      # neither write worked: the unsent orders are kept nowhere
+                out("NOT CHECKED: builder orders LOST (not sent, not saved) for rows: %s" % ", ".join("%s to %s" % (t, pend[t]["owner"]) for t in sorted(pend)))
+                failed = True
+    return failed
 
 
 def bad_input(a):
@@ -623,8 +648,15 @@ def _run(a, run, now, out, hooks=(None, None, None, None)):
                     line = undecided(rc, text, c, tickets)      # row 2201: a skipped row, a blocked queue or no readable result is never a pass
                     if line:
                         text, rc = text.rstrip("\n") + "\n" + line, 2
-    rc = finish(a, now, rc, text, c, out)
-    signal_builders(a, text, out, hooks[3] if len(hooks) > 3 else None)
+    buf, failed = [], False
+    try:
+        failed = signal_builders(a, text, buf.append, hooks[3] if len(hooks) > 3 else None, now)
+    finally:      # the order lines come after the run line, which must carry the final exit (row 2165: a failed live send is exit 2); an interrupt still logs the run
+        if failed:
+            rc = 2
+        rc = finish(a, now, rc, text, c, out)
+        for line in buf:
+            out(line)
     send_plan_digest(a, now, out, hooks)
     return rc
 

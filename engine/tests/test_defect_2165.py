@@ -269,6 +269,72 @@ class ThirdRead(Base):
                 self.assertTrue(any("NOT CHECKED" in x for x in self.out), self.out)
 
 
+class FourthRead(Base):
+    def put_pending(self, d):
+        with open(os.path.join(self.state, PENDING), "w") as f:
+            json.dump(d, f)
+
+    def test_a_failed_live_send_ends_the_tick_with_exit_2(self):      # item 2: 1 failed send, rc 2, the run line says exit=2
+        rc = self.tick([moved_row("1")], Sender(fail_for=["Ann"]))
+        self.assertEqual(rc, 2)
+        self.assertTrue(any(x.startswith("pickup-tick-run ") and x.endswith("exit=2") for x in self.out), self.out)
+
+    def test_a_sent_order_keeps_exit_0_and_a_dry_tick_too(self):
+        self.assertEqual(self.tick([moved_row("1")], Sender()), 0)
+        self.assertEqual(self.tick([moved_row("1")], Sender(), apply=False), 0)
+
+    def test_a_pending_fifo_does_not_hang_or_lose_a_new_order(self):      # item 3: 1 FIFO, 1 order sent
+        p = os.path.join(self.state, PENDING)
+        os.mkfifo(p)
+        s = Sender()
+        self.tick([moved_row("1")], s)
+        self.assertEqual(s.sent, [("Ann", "builder-order:1:row-1")], self.out)
+        self.assertTrue(any("NOT CHECKED" in x for x in self.out), self.out)
+
+    def test_a_crash_after_a_send_sends_again_at_least_once(self):      # item 4: the documented LIMIT, 2 sends of the same key
+        t = tool()
+        real = t.write_pending
+        n = []
+
+        def w(a, pend):      # the process dies after the send: the final write never happens
+            n.append(1)
+            return False if len(n) == 2 else real(a, pend)
+        s = Sender()
+        with unittest.mock.patch("pickup_tick_run.write_pending", w):
+            self.tick([moved_row("1")], s)
+        self.tick([], s)
+        self.assertEqual(s.sent, [("Ann", "builder-order:1:row-1")] * 2)      # at-least-once, not exactly-once
+        self.assertIn("at-least-once", t.signal_builders.__doc__)
+
+    def test_both_writes_failing_is_exit_2_and_names_the_lost_order(self):      # item 5a: 1 lost order named
+        with unittest.mock.patch("pickup_tick_run.write_pending", lambda a, pend: False):
+            rc = self.tick([moved_row("1")], Sender(fail_for=["Ann"]))
+        self.assertEqual(rc, 2)
+        self.assertTrue(any("LOST" in x and "1 to Ann" in x for x in self.out), self.out)
+
+    def test_both_writes_failing_but_the_order_sent_is_not_lost(self):
+        with unittest.mock.patch("pickup_tick_run.write_pending", lambda a, pend: False):
+            self.tick([moved_row("1")], Sender())
+        self.assertFalse(any("LOST" in x for x in self.out), self.out)
+
+    def test_a_stale_pending_entry_is_dropped_after_24_h(self):      # item 5b: bound 24 h, 1 dropped, 1 kept
+        old = (NOW - datetime.timedelta(hours=25)).isoformat()
+        new = (NOW - datetime.timedelta(hours=23)).isoformat()
+        e = lambda o, t, at: {"owner": o, "msg": "m", "key": "builder-order:%s:row-%s" % (t, t), "at": at}
+        self.put_pending({"2": e("Bob", "2", old), "3": e("Cy", "3", new)})
+        s = Sender(fail_for=["Cy"])
+        rc = self.tick([], s)
+        self.assertEqual(s.sent, [])      # Bob dropped unsent, Cy tried and failed
+        self.assertTrue(any("dropped unsent, older than 24 h" in x and "row 2" in x for x in self.out), self.out)
+        self.assertEqual(rc, 2)
+        self.assertEqual(sorted(self.pending()), ["3"])
+
+    def test_a_pending_entry_without_a_stamp_is_stamped_not_dropped(self):
+        self.put_pending({"2": {"owner": "Bob", "msg": "m", "key": "builder-order:2:row-2"}})
+        self.tick([], Sender(fail_for=["Bob"]))
+        self.assertIn("at", self.pending()["2"])
+
+
 class Scope(unittest.TestCase):
     def test_the_fix_touches_only_pickup_tick_run(self):      # AP5: 1 source file, 0 cron changes
         try:

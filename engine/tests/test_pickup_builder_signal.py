@@ -115,7 +115,7 @@ class Signal(Base):
         rc = self.run_tool([moved_row(), moved_row("2124")], apply=True, notify=s)
         self.assertEqual(self.orders(), ["NOT CHECKED: builder order not sent for row 2123 (RuntimeError)", "SENT builder order for row 2124 to Wanda"])
         self.assertEqual([x[0] for x in s.sent], ["Wanda"])      # the next row is still processed
-        self.assertEqual(rc, 0)      # the exit and the run line are the pickup run's
+        self.assertEqual(rc, 2)      # row 2165 (fourth read): a failed live send ends the tick exit 2
         self.assertTrue(any(x.startswith("pickup-tick-run 2026-12-06 20:50 mode=live") for x in self.out))
 
     def test_a_row_with_no_claim_owner_is_reported_not_sent(self):
