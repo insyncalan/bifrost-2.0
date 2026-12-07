@@ -33,7 +33,7 @@ Step 6, the publish, and any signing: a published release cannot be taken back q
 ## Install (by hand; the tool installs nothing)
     python3 tools/release_exec.py --print-cron --state-dir STATE --repo-dir CHECKOUT --python PYTHON
 It prints a `mkdir -p LOGS` comment (run it once by hand) and the line:
-    25 * * * * flock -n STATE/release-exec.cron.lock PYTHON CHECKOUT/tools/release_exec.py --state-dir STATE --repo-dir CHECKOUT >> LOGS/release-exec.out 2>&1
+    25 * * * * flock -n STATE/release-exec.cron.lock timeout -k 10 900 PYTHON CHECKOUT/tools/release_exec.py --state-dir STATE --repo-dir CHECKOUT >> LOGS/release-exec.out 2>&1 || echo "NOT CHECKED: release-exec did not run or did not finish (lock held, timeout or error)" >> LOGS/release-exec.out
 Minute 25 is after the release tick at minute 20. The line never carries `--apply`, `--requester` or a go file. The Dum-E requester `release_exec` needs an allow rule for `release.list`; until it has one step 3 is `not checked`.
 ## Exit codes
 0 = every step ok or held (also a held lock or no send file); 1 = REFUSED before anything ran (`--state-dir` not a folder, an unknown flag, a bad state file); 2 = any fail, any NOT CHECKED, any bad line in the send file, or a step log that cannot be written (no later step runs).

@@ -145,7 +145,7 @@ def cron_line(a):
     logs = logs_dir(a)
     tool = os.path.join(a.checkout or os.path.dirname(HERE), "tools", "merge_tick_run.py")
     cmd = "%s %s --repo %s --state-dir %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.repo), shlex.quote(a.state_dir))
-    return "%d * * * * flock -n %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs, "merge-tick.out")))
+    return "%d * * * * flock -n %s timeout -k 10 600 %s >> %s 2>&1 || echo \"NOT CHECKED: merge-tick did not run or did not finish (lock held, timeout or error)\" >> %s" % (CRON_MINUTE, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs, "merge-tick.out")), shlex.quote(os.path.join(logs, "merge-tick.out")))
 
 
 def counters(text):

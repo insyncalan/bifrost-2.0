@@ -115,7 +115,7 @@ class Cron(Base):
         rc = tool().main(["--print-cron", "--state-dir", "/S", "--repo-dir", "/R", "--python", "/P/python", "--logs-dir", "/L"], out=out.append)
         self.assertEqual(rc, 0)
         self.assertEqual(out[0], "# once, by hand, before installing the line below: mkdir -p /L")
-        self.assertEqual(out[1], "*/10 * * * * flock -n /S/queue-tick.cron.lock /P/python /R/tools/queue_tick_run.py --state-dir /S >> /L/queue-tick.out 2>&1")
+        self.assertEqual(out[1], "*/10 * * * * flock -n /S/queue-tick.cron.lock timeout -k 10 600 /P/python /R/tools/queue_tick_run.py --state-dir /S >> /L/queue-tick.out 2>&1 || echo \"NOT CHECKED: queue-tick did not run or did not finish (lock held, timeout or error)\" >> /L/queue-tick.out")
         self.assertEqual(len(out), 2)
         self.assertNotIn("--send", out[1])
 

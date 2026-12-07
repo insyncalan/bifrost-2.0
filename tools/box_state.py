@@ -216,7 +216,7 @@ def cron_lines(a):
     tool = os.path.abspath(__file__)
     cmd = "%s %s --prom %s --boxes %s --state %s --write" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.prom), shlex.quote(a.boxes), shlex.quote(a.state))
     return ["# box-state every 5 minutes: install by hand with crontab -e (this tool installs nothing); the state folder must exist: mkdir -p %s" % shlex.quote(d),
-            "*/5 * * * * flock -n %s %s >> %s 2>&1" % (shlex.quote(os.path.join(d, "box-state.cron.lock")), cmd, shlex.quote(os.path.join(d, "box-state.cron.log")))]
+            "*/5 * * * * flock -n %s timeout -k 10 120 %s >> %s 2>&1 || echo \"NOT CHECKED: box-state did not run or did not finish (lock held, timeout or error)\" >> %s" % (shlex.quote(os.path.join(d, "box-state.cron.lock")), cmd, shlex.quote(os.path.join(d, "box-state.cron.log")), shlex.quote(os.path.join(d, "box-state.cron.log")))]
 
 
 def main(argv=None, now=None, out=print):

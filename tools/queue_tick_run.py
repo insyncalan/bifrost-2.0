@@ -38,7 +38,7 @@ def cron_lines(a):
     lock = os.path.join(state, "queue-tick.cron.lock")
     cmd = "%s %s --state-dir %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(state))
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs),
-            "*/10 * * * * flock -n %s %s >> %s 2>&1" % (shlex.quote(lock), cmd, shlex.quote(os.path.join(logs, "queue-tick.out")))]
+            "*/10 * * * * flock -n %s timeout -k 10 600 %s >> %s 2>&1 || echo \"NOT CHECKED: queue-tick did not run or did not finish (lock held, timeout or error)\" >> %s" % (shlex.quote(lock), cmd, shlex.quote(os.path.join(logs, "queue-tick.out")), shlex.quote(os.path.join(logs, "queue-tick.out")))]
 
 
 def main(argv=None, run=None, clock=None, out=print):

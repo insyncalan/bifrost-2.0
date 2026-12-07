@@ -115,7 +115,7 @@ def cron_lines(a):
     tool = os.path.join(a.checkout or os.path.dirname(HERE), "tools", "ready_tick_run.py")
     cmd = "%s %s --state-dir %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.state_dir))
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs_dir(a)),
-            "%s * * * * flock -n %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs_dir(a), "ready-tick.out")))]
+            "%s * * * * flock -n %s timeout -k 10 1000 %s >> %s 2>&1 || echo \"NOT CHECKED: ready-tick did not run or did not finish (lock held, timeout or error)\" >> %s" % (CRON_MINUTE, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs_dir(a), "ready-tick.out")), shlex.quote(os.path.join(logs_dir(a), "ready-tick.out")))]
 
 
 def main(argv=None, runner=None, now=None, out=print):

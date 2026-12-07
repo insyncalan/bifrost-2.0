@@ -30,7 +30,7 @@ def cron_lines(a):
     tool = os.path.join(a.checkout or os.path.dirname(HERE), "tools", "board_tick.py")
     cmd = "%s %s --state-dir %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.state_dir))
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs_dir(a)),
-            "%d * * * * flock -n %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs_dir(a), "board-tick.out")))]
+            "%d * * * * flock -n %s timeout -k 10 600 %s >> %s 2>&1 || echo \"NOT CHECKED: board-tick did not run or did not finish (lock held, timeout or error)\" >> %s" % (CRON_MINUTE, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs_dir(a), "board-tick.out")), shlex.quote(os.path.join(logs_dir(a), "board-tick.out")))]
 
 
 def main(argv=None, opener=None, client=None, out=print, now=None):

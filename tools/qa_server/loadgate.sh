@@ -5,7 +5,7 @@
 # (env LOADGATE_RELEASE=1 exactly) is forced; any other start logs NOT STARTED and exits 75.
 # Test hooks: LOADGATE_LOADAVG (file read instead of /proc/loadavg), LOADGATE_CORES, LOADGATE_LOG, LOADGATE_SLEEP.
 P=80; W=1800
-while [ $# -gt 0 ]; do case "$1" in -p) P=$2; shift 2;; -w) W=$2; shift 2;; --) shift; break;; *) break;; esac; done
+while [ $# -gt 0 ]; do case "$1" in -p) [ $# -ge 2 ] && [ "$2" != -- ] || { echo "loadgate.sh: -p needs a value" >&2; echo "usage: loadgate.sh [-p pct] [-w secs] -- cmd..." >&2; exit 2; }; P=$2; shift 2;; -w) [ $# -ge 2 ] && [ "$2" != -- ] || { echo "loadgate.sh: -w needs a value" >&2; echo "usage: loadgate.sh [-p pct] [-w secs] -- cmd..." >&2; exit 2; }; W=$2; shift 2;; --) shift; break;; *) break;; esac; done
 [ $# -gt 0 ] || { echo "usage: loadgate.sh [-p pct] [-w secs] -- cmd..." >&2; exit 2; }
 CORES=${LOADGATE_CORES:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
 LA=${LOADGATE_LOADAVG:-/proc/loadavg}

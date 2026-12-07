@@ -48,7 +48,7 @@ class CronC(unittest.TestCase):
         self.assertEqual(interval_of(f[:5]), heartbeat.JOBS[job]["interval"], line)
         if minute_text is not None:
             self.assertEqual(f[0], minute_text, line)
-        self.assertRegex(line, r" >> %s 2>&1$" % re.escape(shlex.quote(os.path.join(state, "logs", log)) if log != "cut.out" else os.path.join(state, log)))
+        self.assertRegex(line, r" >> %s 2>&1( \|\| echo .*)?$" % re.escape(shlex.quote(os.path.join(state, "logs", log)) if log != "cut.out" else os.path.join(state, log)))
         self.assertTrue(log.endswith(".out"))
         if flock_lock is None:
             self.assertEqual(line.count("flock"), 0, line)

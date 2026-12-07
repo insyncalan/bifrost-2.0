@@ -28,6 +28,9 @@ else
   REF=local
 fi
 H8=${HEAD:0:8}; mkdir -p "$FACTS"; OUT=$FACTS/$REF-$H8; rm -rf -- "$OUT"; if [ -e "$OUT" ] || [ -L "$OUT" ]; then echo "REFUSED: output folder $OUT could not be emptied"; exit 2; fi; mkdir -p "$OUT"      # row 2052: every run starts with an empty output folder
+# row 2181: every diff is against the MERGE-BASE (a test main added after the PR branched is not the PR's change) with core.quotePath=false (a non-ASCII name stays whole); no merge-base = NOT_CHECKED
+MB=$(git -C "$DIR" merge-base "$BASE" "$HEAD" 2>/dev/null) || { echo "QA $REF $H8 NOT_CHECKED no merge-base of the base and the head"; exit 2; }
+gdiff() { git -c core.quotePath=false -C "$DIR" diff "$@"; }
 # Row 2038 (BIF-01): PR code never runs with this script's env or the box's gh login. PR_ENV = env -i + the names of QA_ENV_KEEP (the same list as PR_ENV_KEEP in tools/pre_ci.py) + a scratch HOME (no ~/.config/gh); no token name is kept.
 # The gh reads of this script (clone, checkout, Actions API) run in its own env, outside every PR code step, and nothing they return is passed into one. The load gate runs in the script's env; the PR code behind it runs under PR_ENV.
 QA_ENV_KEEP="PATH LANG LC_ALL TZ BIFROST_TRANSITIONS"
@@ -54,18 +57,19 @@ if [ "$CLARK" = 0 ] && git -C "$DIR" cat-file -e "$BASE:dev/run_tests.py" 2>/dev
 if [ "$CLARK" = 1 ]; then
   GATE=${QA_LOADGATE:-$(cd "$(dirname "$0")" && pwd)/loadgate.sh}; GH=${QA_GH:-gh}
   FAILED=() NOTCHK=()
-  CMODS=$(git -C "$DIR" diff -M --name-only --diff-filter=AM "$BASE" "$HEAD" 2>/dev/null | grep -E '^tests/test_[^/]*\.py$')
-  CDEL=$(git -C "$DIR" diff -M --name-only --diff-filter=D "$BASE" "$HEAD" 2>/dev/null | grep -E '^tests/test_[^/]*\.py$')
-  OTHER=$(git -C "$DIR" diff --name-only "$BASE" "$HEAD" 2>/dev/null | grep -E '(^|/)test_[^/]*\.py$' | grep -Ev '^tests/test_[^/]*\.py$' | head -1)
+  CMODS=$(gdiff -M --name-only --diff-filter=AM "$MB" "$HEAD" 2>/dev/null | grep -E '^tests/test_[^/]*\.py$')
+  CDEL=$(gdiff -M --name-only --diff-filter=D "$MB" "$HEAD" 2>/dev/null | grep -E '^tests/test_[^/]*\.py$')
+  OTHER=$(gdiff --name-only "$MB" "$HEAD" 2>/dev/null | grep -E '(^|/)test_[^/]*\.py$' | grep -Ev '^tests/test_[^/]*\.py$' | head -1)
   if [ -z "$CMODS" ] && [ -z "$CDEL" ] && [ -z "$OTHER" ]; then echo "QA $REF $H8 NOT_CHECKED no changed tests (nothing to run: a change with no test is not QA-passed)"; exit 2; fi
   [ -n "$OTHER" ] && NOTCHK+=("tests outside tests/: $OTHER")
-  for d in $CDEL; do FAILED+=("test_deleted:${d#tests/}"); done
+  while IFS= read -r d <&3; do [ -n "$d" ] && FAILED+=("test_deleted:${d#tests/}"); done 3<<< "$CDEL"
   git -C "$DIR" checkout -q "$HEAD" 2>/dev/null || NOTCHK+=(checkout)
-  for f in $CMODS; do
+  while IFS= read -r f <&3; do
+    [ -n "$f" ] || continue
     m=${f#tests/}
     ( cd "$DIR" && bash "$GATE" -p 80 "${PR_ENV[@]}" python3 dev/run_tests.py --with-quarantined "$m" ) > "$OUT/$m.log" 2>&1; rc=$?
     if [ $rc -eq 75 ]; then NOTCHK+=("tests:$m"); elif [ $rc -ne 0 ]; then FAILED+=("tests:$m"); fi
-  done
+  done 3<<< "$CMODS"
   ( cd "$DIR" && bash "$GATE" -p 80 "${PR_ENV[@]}" python3 dev/tools/core_select.py --check ) > "$OUT/core_select.log" 2>&1; rc=$?
   case $rc in 0) ;; 75) NOTCHK+=(core_select);; 1) FAILED+=(core_select);; *) NOTCHK+=(core_select);; esac
   BW=$OUT/base-tree; rm -rf "$BW"; git -C "$DIR" worktree prune
@@ -91,17 +95,17 @@ if [ "$CLARK" = 1 ]; then
   exit $X
 fi
 # This script and honesty_check.py read engine/tests only. A test file changed anywhere else (clark keeps its tests in tests/) is not read: NOT_CHECKED, never "none changed" and a PASS.
-OUTSIDE=$(git -C "$DIR" diff --name-only "$BASE" "$HEAD" 2>/dev/null | grep -E '(^|/)test_[^/]*\.py$' | grep -v '^engine/tests/' | head -1)
+OUTSIDE=$(gdiff --name-only "$MB" "$HEAD" 2>/dev/null | grep -E '(^|/)test_[^/]*\.py$' | grep -v '^engine/tests/' | head -1)
 if [ -n "$OUTSIDE" ]; then echo "QA $REF $H8 NOT_CHECKED tests changed outside engine/tests (not this repo's layout): $OUTSIDE"; exit 2; fi
 # A head that changes no engine test file at all (an added, changed or deleted test_*.py) gives the QA nothing to run: NOT_CHECKED, never "tests: none changed ok" and a PASS.
-if [ -z "$(git -C "$DIR" diff --name-only "$BASE" "$HEAD" -- 'engine/tests/test_*.py' 2>/dev/null | head -1)" ]; then echo "QA $REF $H8 NOT_CHECKED no changed tests (nothing to run: a change with no test is not QA-passed)"; exit 2; fi
+if [ -z "$(gdiff --name-only "$MB" "$HEAD" -- 'engine/tests/test_*.py' 2>/dev/null | head -1)" ]; then echo "QA $REF $H8 NOT_CHECKED no changed tests (nothing to run: a change with no test is not QA-passed)"; exit 2; fi
 TOOL=${HONESTY:-$OUT/honesty_check.py}
 if [ -z "${HONESTY:-}" ]; then git -C "$DIR" show "$BASE:tools/honesty_check.py" > "$TOOL" 2>/dev/null || { echo "QA $REF $H8 NOT_CHECKED no tools/honesty_check.py at the base (W5-6 not on main: set HONESTY=path)"; exit 2; }; fi
 GATE=${QA_LOADGATE:-$(cd "$(dirname "$0")" && pwd)/loadgate.sh}
 FAILED=() NOTCHK=()
 python3 -I "$TOOL" --repo "$DIR" --base "$BASE" --head "$HEAD" --json > "$OUT/test_honesty.json" 2>"$OUT/test_honesty.err"; c=$?
 case $c in 0) ;; 1) FAILED+=(test_honesty);; *) NOTCHK+=(test_honesty);; esac
-MODS=$(git -C "$DIR" diff --name-only --diff-filter=AM "$(git -C "$DIR" merge-base "$BASE" "$HEAD")" "$HEAD" -- 'engine/tests/test_*.py' | sed 's#engine/tests/##; s#\.py$##')
+MODS=$(gdiff --name-only --diff-filter=AM "$MB" "$HEAD" -- 'engine/tests/test_*.py' | sed 's#engine/tests/##; s#\.py$##')
 git -C "$DIR" checkout -q "$HEAD" 2>/dev/null
 if [ -f "$DIR/engine/xstate/package-lock.json" ] && [ ! -d "$DIR/engine/xstate/node_modules" ]; then
   # row 2038: node_modules come from the BASE lockfile and package.json (a PR that changes package-lock.json cannot change what the tests import); no base lockfile = NOT_CHECKED npm_ci, npm is not called
@@ -109,10 +113,11 @@ if [ -f "$DIR/engine/xstate/package-lock.json" ] && [ ! -d "$DIR/engine/xstate/n
   if git -C "$DIR" show "$BASE:engine/xstate/package-lock.json" > "$NX/package-lock.json" 2>/dev/null && git -C "$DIR" show "$BASE:engine/xstate/package.json" > "$NX/package.json" 2>/dev/null \
      && ( cd "$NX" && npm ci --ignore-scripts --no-audit --no-fund ) > "$OUT/npm.log" 2>&1 && mv "$NX/node_modules" "$DIR/engine/xstate/node_modules"; then :; else NOTCHK+=(npm_ci); fi
 fi
-for m in $MODS; do
+while IFS= read -r m <&3; do
+  [ -n "$m" ] || continue
   ( cd "$DIR/engine" && bash "$GATE" -p 70 "${PR_ENV[@]}" PYTHONPATH=. python3 -m unittest discover -s tests -t tests -p "$m.py" ) > "$OUT/$m.log" 2>&1; rc=$?
   if [ $rc -eq 75 ]; then NOTCHK+=("tests:$m"); elif [ $rc -ne 0 ]; then FAILED+=("tests:$m"); fi      # 75 = the load gate did not start it (over the gate): not checked, never a pass and never a test failure
-done
+done 3<<< "$MODS"
 # pre-CI (W5-7): tools/pre_ci.py of the BASE (a PR cannot edit its own checker; PRE_CI_FROM=<dir holding tools/pre_ci.py> overrides): six steps, one JSON line, FAIL <step> lines last.
 # facts: head, base_sha and the ticket's named tests ("tests/<file>.py::<name>", one per line in $QA_NAMED, default $RUNS/named/<ref>.txt). Exit 0 pass, 1 = a step failed
 # (-> QA_FAILED pre_ci:<steps>), anything else = not checked (-> NOT_CHECKED pre_ci). No pre_ci.py at the base: not run, said in the line, never a pass.

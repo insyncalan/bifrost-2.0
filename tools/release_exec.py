@@ -169,7 +169,7 @@ def cron_lines(a):
     ck = a.repo_dir
     cmd = "%s %s --state-dir %s --repo-dir %s" % (shlex.quote(a.python), shlex.quote(os.path.join(ck, "tools", "release_exec.py")), shlex.quote(a.state_dir), shlex.quote(ck))
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs),
-            "%d * * * * flock -n %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(os.path.join(a.state_dir, "release-exec.cron.lock")), cmd, shlex.quote(os.path.join(logs, "release-exec.out")))]
+            "%d * * * * flock -n %s timeout -k 10 900 %s >> %s 2>&1 || echo \"NOT CHECKED: release-exec did not run or did not finish (lock held, timeout or error)\" >> %s" % (CRON_MINUTE, shlex.quote(os.path.join(a.state_dir, "release-exec.cron.lock")), cmd, shlex.quote(os.path.join(logs, "release-exec.out")), shlex.quote(os.path.join(logs, "release-exec.out")))]
 
 
 def main(argv=None, reader=None, assets=None, out=print, now=None, writer=None):

@@ -11,7 +11,11 @@ if [ -z "$QUOTE" ]; then echo "NOT CHECKED: no pickup words: set PICKUP_QUOTE or
 I=$ST/pickup-inputs
 CLARK=()
 [ -n "$PICKUP_CLARK_CHECKOUT" ] && CLARK=(--clark-checkout "$PICKUP_CLARK_CHECKOUT")
-# the builder's exit (2 = some fact NOT CHECKED) does not stop the tick: the tick then says not checked for that fact
+# the builder's exit 2 (some fact NOT CHECKED) does not stop the tick: the tick then says not checked for that fact. Any other exit (a crash) stops here: the tick never runs on the previous run's files.
+# row 2181: the old --out files are removed first, so a builder that wrote nothing leaves nothing for the tick to read.
+rm -rf -- "$I"
 "$PY" "$CK/tools/pickup_inputs.py" --queue "$ST/pickup-queue.json" --out "$I" --claims-map "$ST/pickup-claims-map.json" --checkout "$CK" "${CLARK[@]}" $PICKUP_INPUTS_EXTRA
+BRC=$?
+if [ $BRC -ne 0 ] && [ $BRC -ne 2 ]; then echo "NOT CHECKED: the pickup input builder exited $BRC (not 0 or 2): the tick did not run"; exit 2; fi
 exec "$PY" "$CK/tools/pickup_tick_run.py" --queue "$ST/pickup-queue.json" --python "$PY" --state-dir "$ST" --checkout "$CK" --quote "$QUOTE" \
   --claims "$I/claims.json" --deps "$I/deps.json" --files "$I/files.json" --bodies "$I/bodies.json" --stamps "$I/stamps.json" --adds "$I/adds.json" --on-main "$I/on-main.json" --open-prs "$I/open-prs.json" --repos "$I/repos.json" --heads "$I/heads.json" --merged-prs "$I/merged-prs.json"

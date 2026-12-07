@@ -284,7 +284,7 @@ class Cron(Base):
         self.assertEqual((rc, sorted(os.listdir(self.sd))), (0, before))
         self.assertEqual(len(lines), 2)
         self.assertTrue(lines[0].startswith("# once, by hand") and "mkdir -p" in lines[0])
-        m = re.match(r"^(\d+) \* \* \* \* flock -n \S+/board-tick\.cron\.lock /py/python3 /co/tools/board_tick\.py --state-dir \S+ >> \S+/logs/board-tick\.out 2>&1$", lines[1])
+        m = re.match(r"^(\d+) \* \* \* \* flock -n \S+/board-tick\.cron\.lock timeout -k 10 600 /py/python3 /co/tools/board_tick\.py --state-dir \S+ >> \S+/logs/board-tick\.out 2>&1 \|\| echo \"NOT CHECKED: board-tick did not run or did not finish \(lock held, timeout or error\)\" >> \S+/logs/board-tick\.out$", lines[1])
         self.assertTrue(m, lines[1])
         self.assertNotIn("--send", " ".join(lines))
         self.assertTrue(int(m.group(1)) != 7 and int(m.group(1)) % 5 != 3)

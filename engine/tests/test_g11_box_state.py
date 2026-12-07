@@ -374,7 +374,7 @@ class Cron(Base):
         self.assertEqual(code, 0)
         self.assertEqual(len(self.out), 2, self.out)
         self.assertTrue(self.out[0].startswith("# "), self.out)
-        self.assertRegex(self.out[1], r"^\*/5 \* \* \* \* flock -n \S+ \S+ \S*box_state\.py ")
+        self.assertRegex(self.out[1], r"^\*/5 \* \* \* \* flock -n \S+ timeout -k 10 120 \S+ \S*box_state\.py ")
         for need in ("--write", "--state " + self.state, "--boxes " + self.boxes, "--prom http://127.0.0.1:9090", ">>", "2>&1"):
             self.assertIn(need, self.out[1])
         self.assertEqual(self.files(), before)

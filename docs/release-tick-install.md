@@ -30,7 +30,7 @@ Print the line once:
 
 It prints a comment with `mkdir -p LOGS` (run it once by hand; the default is `STATE/logs`) and the line:
 
-    20 * * * * flock -n STATE/release-tick-run.cron.lock PYTHON CHECKOUT/tools/release_tick_run.py --state-dir STATE --repo-dir CHECKOUT >> LOGS/release-tick.out 2>&1
+    20 * * * * flock -n STATE/release-tick-run.cron.lock timeout -k 10 900 PYTHON CHECKOUT/tools/release_tick_run.py --state-dir STATE --repo-dir CHECKOUT >> LOGS/release-tick.out 2>&1 || echo "NOT CHECKED: release-tick did not run or did not finish (lock held, timeout or error)" >> LOGS/release-tick.out
 
 - Minute 20 of every hour. The cut starts at 00:00 and 12:00 Dubai and takes as long as it takes; each hourly run reads the cut file as it is then.
 - PYTHON is `wo/venv/bin/python` on the tower (the python that opens the KV). The line has no `CRON_TZ`; check the tower zone once with `env -u TZ date +%z`.

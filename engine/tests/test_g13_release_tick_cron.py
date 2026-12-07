@@ -14,7 +14,7 @@ import release_tick_run  # noqa: E402
 
 DOC = os.path.join(ROOT, "docs", "release-tick-install.md")
 NOW = datetime.datetime(2026, 12, 3, 12, 20, tzinfo=datetime.timezone(datetime.timedelta(hours=4)))
-DOC_LINE = "    20 * * * * flock -n STATE/release-tick-run.cron.lock PYTHON CHECKOUT/tools/release_tick_run.py --state-dir STATE --repo-dir CHECKOUT >> LOGS/release-tick.out 2>&1"
+DOC_LINE = "    20 * * * * flock -n STATE/release-tick-run.cron.lock timeout -k 10 900 PYTHON CHECKOUT/tools/release_tick_run.py --state-dir STATE --repo-dir CHECKOUT >> LOGS/release-tick.out 2>&1 || echo \"NOT CHECKED: release-tick did not run or did not finish (lock held, timeout or error)\" >> LOGS/release-tick.out"
 
 
 def doc():

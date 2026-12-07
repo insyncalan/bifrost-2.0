@@ -33,7 +33,7 @@ The same list as the merge tick: `{"id": "<project item id>", "type": "Issue", "
 
 It prints two lines and writes nothing: a comment with `mkdir -p <LOGS>` (run it once) and
 
-    11 * * * * flock -n STATE/board-tick.cron.lock python3 CHECKOUT/tools/board_tick.py --state-dir STATE >> LOGS/board-tick.out 2>&1
+    11 * * * * flock -n STATE/board-tick.cron.lock timeout -k 10 600 python3 CHECKOUT/tools/board_tick.py --state-dir STATE >> LOGS/board-tick.out 2>&1 || echo "NOT CHECKED: board-tick did not run or did not finish (lock held, timeout or error)" >> LOGS/board-tick.out
 
 The line never carries `--send`. Minute 11 is not the merge tick minute (7) and not a feed minute (3, 8, 13, ...).
 

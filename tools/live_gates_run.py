@@ -69,7 +69,7 @@ def cron_lines(a, home):
     lock = os.path.join(state, "live-gates-run.cron.lock")
     cmd = "%s %s --state-dir %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(state))
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs),
-            "%s * * * * flock -n %s %s >> %s 2>&1" % (CRON_MINUTES, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs, "live-gates-run.out")))]
+            "%s * * * * flock -n %s timeout -k 10 1500 %s >> %s 2>&1 || echo \"NOT CHECKED: live-gates-run did not run or did not finish (lock held, timeout or error)\" >> %s" % (CRON_MINUTES, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs, "live-gates-run.out")), shlex.quote(os.path.join(logs, "live-gates-run.out")))]
 
 
 def main(argv=None, run=None, clock=None, out=print, home=None):

@@ -43,7 +43,7 @@ Once, by hand:
 
 It prints two lines and writes nothing: a comment with `mkdir -p <LOGS>` (run that once; the default is `STATE/logs`) and the hourly line:
 
-    7 * * * * flock -n STATE/merge-tick.cron.lock python3 CHECKOUT/tools/merge_tick_run.py --repo OWNER/NAME --state-dir STATE >> LOGS/merge-tick.out 2>&1
+    7 * * * * flock -n STATE/merge-tick.cron.lock timeout -k 10 600 python3 CHECKOUT/tools/merge_tick_run.py --repo OWNER/NAME --state-dir STATE >> LOGS/merge-tick.out 2>&1 || echo "NOT CHECKED: merge-tick did not run or did not finish (lock held, timeout or error)" >> LOGS/merge-tick.out
 
 The line never carries `--send`. Minute 7 is off the feed's minutes.
 

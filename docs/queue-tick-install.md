@@ -26,7 +26,7 @@ Clean shadow run = run line `exit=0` and no `not run`, `not_checked=0`, `refused
 
 It prints a comment with `mkdir -p LOGS` (run it once by hand; the default is `STATE/logs`) and the line:
 
-    */10 * * * * flock -n STATE/queue-tick.cron.lock PYTHON CHECKOUT/tools/queue_tick_run.py --state-dir STATE >> LOGS/queue-tick.out 2>&1
+    */10 * * * * flock -n STATE/queue-tick.cron.lock timeout -k 10 600 PYTHON CHECKOUT/tools/queue_tick_run.py --state-dir STATE >> LOGS/queue-tick.out 2>&1 || echo "NOT CHECKED: queue-tick did not run or did not finish (lock held, timeout or error)" >> LOGS/queue-tick.out
 
 Create the folder `STATE/queue` once (the done file `queue-done.json` lives there). The line never names the send file. Removal is by deleting the line from the crontab.
 
