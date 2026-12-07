@@ -1,5 +1,6 @@
 """G11 V1 row 1966 (piece 1 of 3): tools/sweep_tick.py runs a REAL gather and verify when none is passed, in shadow report scope (nothing written, nothing sent)."""
 import asyncio
+import json
 import os
 import subprocess
 import sys
@@ -119,11 +120,20 @@ class Wiring(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     # the facts the rungs read, and the ones no code can gather here
-    def test_branch_exists_is_read_from_the_pr_in_the_row_and_absence_is_not_read(self):
+    def write_refs(self, obj):
+        with open(os.path.join(self.sd, "branch-refs.json"), "w") as f:
+            json.dump(obj, f)
+
+    def test_branch_exists_is_read_from_the_pr_in_the_row_and_absence_is_not_read(self):      # name kept (test honesty); row 2129: the source is the refs copy; a branch in it = pass, absence = not read
         ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H}], "2": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H}]}
+        self.go({"1": row(2, gh_state={"pr": 77}), "2": row(2)}, events=ev)      # no copy: both not read
+        self.assertIn("sweep 1 stage 2 hour 1 rung branch_exists not checked", self.lines)
+        self.assertIn("sweep 2 stage 2 hour 1 rung branch_exists not checked", self.lines)
+        self.write_refs({"row-1": "a"})      # ticket 2 has no branch in the copy: absence is not read
         self.go({"1": row(2, gh_state={"pr": 77}), "2": row(2)}, events=ev)
         self.assertIn("sweep 1 stage 2 hour 1 rung branch_exists pass", self.lines)
         self.assertIn("sweep 2 stage 2 hour 1 rung branch_exists not checked", self.lines)
+        self.assertNotIn("sweep 2 stage 2 hour 1 rung branch_exists fail", self.lines)
         self.assertIn("NOT CHECKED: ticket 2: gather branch_exists was not read", self.lines)
 
     def test_a_rung_whose_fact_no_code_can_gather_is_not_read_never_a_pass(self):
@@ -136,15 +146,19 @@ class Wiring(unittest.TestCase):
 
     def branch_line(self, rw):
         ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H}]}
+        self.write_refs({"row-1": "a"})
         self.lines.clear()
         self.go({"1": rw}, events=ev)
         return [x for x in self.lines if "rung branch_exists" in x]
 
-    def test_the_top_level_pr_of_the_row_is_read_and_only_a_whole_number_above_0(self):      # Hawkeye 21:47
-        self.assertEqual(self.branch_line(row(2, pr=88)), ["sweep 1 stage 2 hour 1 rung branch_exists pass"])
-        self.assertEqual(self.branch_line(row(2, pr=88, gh_state={"pr": 88}, live_gates={"pr": 88})), ["sweep 1 stage 2 hour 1 rung branch_exists pass"])
-        for bad in (True, False, 0, -3, 88.0, "88", None, [88]):
-            self.assertEqual(self.branch_line(row(2, pr=bad)), ["sweep 1 stage 2 hour 1 rung branch_exists not checked"], repr(bad))
+    def test_the_top_level_pr_of_the_row_is_read_and_only_a_whole_number_above_0(self):      # reader finding 21:47; the branch is in the copy
+        P = ["sweep 1 stage 2 hour 1 rung branch_exists pass"]
+        N = ["sweep 1 stage 2 hour 1 rung branch_exists not checked"]
+        self.assertEqual(self.branch_line(row(2, pr=88)), P)
+        self.assertEqual(self.branch_line(row(2, pr=88, gh_state={"pr": 88}, live_gates={"pr": 88})), P)
+        for bad in (True, False, 0, -3, 88.0, "88", [88]):
+            self.assertEqual(self.branch_line(row(2, pr=bad)), N, repr(bad))      # malformed PR value: not read
+        self.assertEqual(self.branch_line(row(2, pr=None)), P)      # only change: None = no PR in the row, and the branch is in the copy (before, no PR = not read)
 
     def test_a_pr_the_row_names_twice_with_two_numbers_is_not_read(self):      # Hawkeye 21:47: {pr: 88, gh_state: {pr: 77}} was a false pass on 77
         off = ["sweep 1 stage 2 hour 1 rung branch_exists not checked"]
@@ -152,7 +166,6 @@ class Wiring(unittest.TestCase):
         self.assertEqual(self.branch_line(row(2, pr=88, live_gates={"pr": 77})), off)
         self.assertEqual(self.branch_line(row(2, gh_state={"pr": 77}, live_gates={"pr": 78})), off)
         self.assertEqual(self.branch_line(row(2, pr=88, gh_state={"pr": 88}, live_gates={"pr": 77})), off)
-
 
 if __name__ == "__main__":
     unittest.main()
