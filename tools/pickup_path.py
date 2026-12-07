@@ -7,7 +7,7 @@ done/noop, record BRANCH_CREATED. A failing check keeps the ticket in Ready for 
 
 Input files (JSON; a file that is not given leaves its facts "not checked", which fails the check): --queue ["1388", ...] ranked list, top first (a ticket that the ledger shows past stage 1 is skipped);
 --claims {ticket: [owners]}; --deps {ticket: [{ticket, merged}]}; --files {ticket: [paths]} (the files each ticket names plus the real diff files of its open PRs; used for the ticket and for the tickets in
-stages 2-4); --repos {ticket: Dum-E repo name} with --heads {repo: full main sha of that repo} (#2117: the branch row-<ticket> is ordered in the ticket's repo at that repo's main sha, BEFORE the KV move; no --repos = the old one-repo path); --open-prs {row: {"pr": N, "files": [paths]}} (the open pull requests of every row, made by the caller from GitHub; the tool never calls GitHub; file_clash also compares with these, any stage; absent: stages 2-4 only, and the row says NOT CHECKED); --bodies {ticket: body text}; --stamps {ticket: current|stale|none} (the REVIEW stamp, read on the tower), --adds {ticket: [files the ticket adds]} with --on-main [paths on origin/main] (a file in both is refused); the ready lint and the named tests come from the body; --ready-hash {ticket: hash} is an explicit OVERRIDE of five_hash.ready. Without it, five_hash.ready = the body_hash the Ready check records on the ticket's last READY_CHECK_PASSED event; only when that event has none, the ledger's last body_hash (TICKET_CREATED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT) before it (body_hash events after it are ignored). No READY_CHECK_PASSED and no override: not checked (None). five_hash.now = bifrost.ready.five_items_hash(body), the one function for the now side.
+stages 2-4); --repos {ticket: Dum-E repo name} with --heads {repo: full main sha of that repo} (#2117: the branch row-<ticket> is ordered in the ticket's repo at that repo's main sha, BEFORE the KV move; no --repos = the old one-repo path); --merged-prs {ticket: {prs: [{pr, repo, state, date}], done_check, split}} (#2125: the PRs the issue cites and their state; the entry check skips a row whose work is already on main; given but no entry for the ticket = NOT CHECKED; absent: that check is not run); --open-prs {row: {"pr": N, "files": [paths]}} (the open pull requests of every row, made by the caller from GitHub; the tool never calls GitHub; file_clash also compares with these, any stage; absent: stages 2-4 only, and the row says NOT CHECKED); --bodies {ticket: body text}; --stamps {ticket: current|stale|none} (the REVIEW stamp, read on the tower), --adds {ticket: [files the ticket adds]} with --on-main [paths on origin/main] (a file in both is refused); the ready lint and the named tests come from the body; --ready-hash {ticket: hash} is an explicit OVERRIDE of five_hash.ready. Without it, five_hash.ready = the body_hash the Ready check records on the ticket's last READY_CHECK_PASSED event; only when that event has none, the ledger's last body_hash (TICKET_CREATED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT) before it (body_hash events after it are ignored). No READY_CHECK_PASSED and no override: not checked (None). five_hash.now = bifrost.ready.five_items_hash(body), the one function for the now side.
 
   python3 tools/pickup_path.py 1388 1389 --db ledger.sqlite --quote "<the pickup words and time>" --queue q.json ... [--submit]
 Dry run is the DEFAULT: the same steps run on a temporary copy of the ledger, nothing is written, no Dum-E call is made; the facts and the entry-check result are printed. --submit writes.
@@ -38,8 +38,36 @@ from bifrost.ready import five_items_hash, ready_lint, section_lines  # noqa: E4
 
 ACTOR, DUME_ACTOR, SOURCE = "relay", "dume", "pickup_path"
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
-INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs", "repos", "heads")
+INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs", "repos", "heads", "merged_prs")
 TESTNAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)\s*$", re.I)
+
+
+NULL_FILE = "null"      # what _load gives for an open-prs file whose content is JSON null: a non-map, so shape() marks it unread
+
+
+MAX_DEPTH = 200      # row 2164: a JSON input nested deeper than this is NOT CHECKED, on any python (newer pythons parse a 100000-deep file without a RecursionError)
+
+
+def _too_deep(text, limit=MAX_DEPTH):
+    """PURE. True when the JSON text nests [ or { deeper than `limit` outside strings. One linear pass, no recursion."""
+    depth, in_str, esc = 0, False, False
+    for ch in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "[{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif ch in "]}":
+            depth -= 1
+    return False
 
 
 def _load(inputs, key):
@@ -47,7 +75,77 @@ def _load(inputs, key):
     if not p:
         return None
     with open(p, encoding="utf-8") as fh:
-        return json.load(fh)
+        try:
+            text = fh.read()
+            if _too_deep(text):
+                raise ValueError("nested deeper than %d" % MAX_DEPTH)
+            v = json.loads(text)
+        except (RecursionError, MemoryError, ValueError) as e:      # ValueError = JSONDecodeError, UnicodeDecodeError or the depth limit above: one NOT CHECKED line for every unreadable file
+            raise ValueError("not checked: input file %s (%s) is not valid JSON, too deeply nested (over %d) or too large (%s)" % (key, p, MAX_DEPTH, type(e).__name__))
+    if v is None and key == "merged_prs":
+        return []      # a given merged-prs file that holds null is given, not absent
+    return NULL_FILE if v is None and key == "open_prs" else v      # a PRESENT open-prs file that says null is unread (nothing moves under --apply), not "no file"
+
+
+def _strs(v):
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def _scalars(v):      # a claim entry: a list whose items are no list/dict; a non-text item (5, true) goes on to the owner gate, which says `owner is not a name` as on main
+    return isinstance(v, list) and not any(isinstance(x, (list, dict)) for x in v)
+
+
+def _deps_ok(v):
+    return isinstance(v, list) and all(isinstance(x, dict) and isinstance(x.get("ticket"), (str, int)) and not isinstance(x.get("ticket"), bool) for x in v)
+
+
+def _open_ok(v):
+    return isinstance(v, dict) and _strs(v.get("files")) and not isinstance(v.get("pr"), (list, dict, bool))
+
+
+UNREAD_HASH = "unread: the ready_hash entry is not text"
+
+
+# per-ticket inputs: key -> (the type test of one entry, the words for the NOT CHECKED line)
+SHAPES = {"claims": (_scalars, "a list of owner names"), "deps": (_deps_ok, "a list of {ticket, merged}"), "files": (_strs, "a list of paths"), "bodies": (lambda v: isinstance(v, str), "text"),
+          "ready_hash": (lambda v: isinstance(v, str), "text"), "stamps": (lambda v: isinstance(v, str), "text"), "adds": (_strs, "a list of paths"), "repos": (lambda v: isinstance(v, str), "text")}
+
+
+def shape(data):
+    """Row 2164. PURE. -> (clean data, lines, open_unread). A whole input of the wrong type (queue, on_main, a map that is not a map) is None (unread); a wrong-type ENTRY of a per-ticket input is dropped, so the fact it feeds is
+    unread (None, 'not checked' in the entry check) for that ticket only. lines = one `NOT CHECKED: input X, ticket T: ...` per dropped entry or file. open_unread: the open-prs fact is present but not wholly readable (--apply moves nothing then)."""
+    clean, lines, open_unread = dict(data), [], False
+    for k, (ok, what) in SHAPES.items():
+        v = data.get(k)
+        if v is None:
+            continue
+        if not isinstance(v, dict):
+            clean[k] = None
+            lines.append("NOT CHECKED: input %s is not a map of ticket to %s: not read" % (k.replace("_", "-"), what))
+            continue
+        clean[k] = {t: (e if ok(e) else UNREAD_HASH) if k == "ready_hash" else e for t, e in v.items() if ok(e) or k == "ready_hash"}      # an unread ready hash is a text that matches no hash: the row SKIPS, never picks (main skipped it)
+        lines += ["NOT CHECKED: input %s, ticket %s: not %s: not read" % (k.replace("_", "-"), t, what) for t, e in v.items() if not ok(e)]
+    q = data.get("queue")
+    if q is not None and not (isinstance(q, list) and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in q)):
+        clean["queue"] = None
+        lines.append("NOT CHECKED: input queue is not a list of tickets: not read")
+    om = data.get("on_main")
+    if om is not None and not _strs(om):
+        clean["on_main"] = None
+        lines.append("NOT CHECKED: input on-main is not a list of paths: not read")
+    op = data.get("open_prs")
+    if op is None:
+        open_unread = True      # missing: NOT CHECKED, nothing moves under --apply (the rows already carry NC_OPEN_PRS; a dry run is unchanged)
+    else:
+        if not isinstance(op, dict):
+            clean["open_prs"], open_unread = None, True
+            lines.append("NOT CHECKED: input open-prs is not a map of row to {pr, files}: not read")
+        else:
+            clean["open_prs"] = {t: e for t, e in op.items() if _open_ok(e)}
+            bad = [t for t, e in op.items() if not _open_ok(e)]
+            open_unread = bool(bad)
+            lines += ["NOT CHECKED: input open-prs, row %s: not {pr, files} with a list of paths: not read" % t for t in bad]
+    return clean, lines, open_unread
 
 
 def _get(m, t):
@@ -127,6 +225,8 @@ def gather(con, ticket, head, pickup, data, kv=None, _row=False):
     extra = {}      # --open-prs not given: no key, the clash check covers stages 2-4 only
     if isinstance(data.get("open_prs"), dict):
         extra["open_pr_files"] = {str(k): v for k, v in data["open_prs"].items() if str(k) != str(ticket) and isinstance(v, dict)}
+    if data.get("merged_prs") is not None:      # --merged-prs given: no entry for the ticket = not checked (None); a file that is not a dict ([] or null) = not checked for every ticket; not given: no key, the check is not run
+        extra["work_on_main"] = _get(data["merged_prs"], ticket)
     stamp, adds, on_main = _get(data.get("stamps"), ticket), _get(data.get("adds"), ticket), data.get("on_main")
     lint = tests = None
     if isinstance(body, str):
@@ -235,6 +335,7 @@ def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stoppe
     """PURE (plain dicts in, plain dicts out; no store, no write): rows = {ticket: KV row dict}, data = the loaded input files. -> one result row per ticket in queue order
     (stage, facts, check, action pick/resume/skip, skipped, resumed, head, and the dry-run note when apply is False). A failed, skipped or not checked ticket never blocks the next; a not checked one stays in the queue walk of the tickets behind it (see _settled)."""
     out_rows, passed, npick = [], [], 0
+    data, shape_lines, open_unread = shape(data)      # row 2164: a wrong-type input is unread for its ticket, never an abort of the whole run
     for t in kv_plan.order(tickets, data.get("queue"), stopped):
         if held and t in held:      # a held row (controls live): skipped, no move, no order; it leaves the queue walk so the row behind it is not blocked
             out_rows.append({"ticket": t, "stage": kv_plan.row_stage(rows.get(t))[0], "action": "skip", "skipped": "held: " + held[t]})
@@ -243,6 +344,10 @@ def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stoppe
         row = one_kv(rows, t, head, pickup, data, tuple(passed), frozenset(str(x) for x in failed))
         if _settled(row):
             passed.append(t)
+        if shape_lines:
+            row["not_checked"] = list(row.get("not_checked") or []) + shape_lines
+        if open_unread and apply and row["action"] == "pick":      # row 2164 AP3: no move while the open-prs fact is unread
+            row["action"], row["skipped"] = "skip", "NOT CHECKED: the open-prs input is not wholly readable: the row is not moved"
         if row["action"] == "pick" and kv_plan.over_limit(npick, limit):
             row["action"], row["skipped"] = "skip", "not picked: no free slot (limit %s)" % limit
         elif row["action"] == "pick":
