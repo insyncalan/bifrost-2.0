@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""board_tick: the board Status follows the ledger, forward only (row board tick). Reads the KV rows (read only) and the board items file; one Dum-E project.field.set order per card whose Status is BEHIND the ledger; a card ahead, unknown, missing or board-only is NOT CHECKED and never moved or created.
+"""board_tick: the board Status follows the ledger (row board tick, row 2255: forward, back, clear). Reads the KV rows (read only) and the board items file; one Dum-E project.field.set order per card whose Status is BEHIND the ledger (forward), one per card AHEAD of it (back, to the ledger Status), and one per board card with a Status but no KV row (clear: payload clear=true; only with a good KV read and one card); an unknown text or a missing card is NOT CHECKED and no card is created. A clear the verb does not take is NOT CHECKED per card and no further clear is called.
 Dry by default (0 Dum-E calls). --team-outbox FILE --team-field ID (with --send) also sends the Team orders queued in the outbox file of builder_assign_tick; the option ids come from the options file "team" map. --send --status-field ID [--options FILE] [--board-json FILE] sends through board_apply.live_client; --max-orders N (default 20) caps one run, the rest are deferred. --print-cron prints the cron line (never with --send) and installs nothing.
 Exit 0 = ran clean (or the lock was held), 1 = REFUSED before anything ran, 2 = anything NOT CHECKED. Never writes the KV, never opens sqlite. LIMIT: live option names, field id, Dum-E allow rule and the tower board_sync are NOT CHECKED."""
 import argparse
@@ -156,14 +156,17 @@ def _run(a, opener, client, out, now):
         res["deferred"] = max(0, len(rep["orders"]) - a.max_orders)
     if a.team_outbox:
         nc += _team(a, items, options if a.send else None, client, out, now)
-    out("board tick %s orders=%d sent=%d same=%d ahead=%d not_checked=%d" % ("send" if a.send else "dry-run", len(rep["orders"]), res["sent"], rep["same"], rep["ahead"], len(nc)))
+    out("board tick %s orders=%d sent=%d same=%d ahead=%d not_checked=%d back=%d clear=%d" % ("send" if a.send else "dry-run", len(rep["orders"]), res["sent"], rep["same"], rep["ahead"], len(nc), rep["back"], rep["clear"]))
     for i, o in enumerate(rep["orders"]):
         st = res["states"].get(o["ticket"])
         if not a.send:
             verb = "would send" if i < a.max_orders else "deferred"
         else:
             verb = {"sent": "sent", "failed": "FAILED", "deferred": "deferred"}[st]
-        out("  %s ticket %s status '%s' -> '%s' key %s" % (verb, o["ticket"], o["frm"], o["to"], o["key"]))
+        if o["kind"] == "clear":
+            out("  %s ticket %s status '%s' key %s" % ("would clear" if verb == "would send" else verb + " clear", o["ticket"], o["frm"], o["key"]))
+        else:
+            out("  %s ticket %s status '%s' -> '%s' key %s" % (verb, o["ticket"], o["frm"], o["to"], o["key"]))
     for ln in nc:
         out(ln)
     if not a.send:
