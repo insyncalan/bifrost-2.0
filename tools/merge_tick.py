@@ -22,9 +22,11 @@ NAME = "merge-tick"
 
 def resolve_tickets(events, rows):
     """Row 2197. The ticket of each github MERGED event is the KV row whose pr field equals the event's pr (row 2196 writes it); the event's own ticket (the branch path, as before) is the fallback only when no row holds that pr.
-    -> (events, blocked): `events` is a list of the same length and order (a MERGED event with exactly one matching row and no ticket gets a copy with ticket set to that row; the input events are never changed); `blocked` is {index: {ticket, why}} for an event that must not be offered to the writer:
+    -> (events, blocked): `events` is a list of the same length and order (a MERGED event with exactly one matching row and no ticket gets a copy with ticket set to that row; the input events are never changed); `blocked` is {index: {ticket, rows, why}} (rows = the rows the clash names; prune_resolved drops the event once all of them are merged) for an event that must not be offered to the writer:
     the event's ticket names another row than the pr field (both named), two or more rows hold the pr, or no row holds the pr and the event has no ticket (PR named). Only a whole-number pr from 1 to merge_event.PR_MAX counts on either side ('', 0, None, '7 ', a list, a bool, a float, a huge int match nothing).
     The rows are read here and nothing is written; the move itself stays in kv_merge_tick (the guarded writer)."""
+    if rows is not None and not isinstance(rows, dict):
+        raise kv_ledger.NotChecked("NOT CHECKED: the KV rows are not a mapping (%s): no merge decided, nothing written" % type(rows).__name__)
     by_pr = {}
     for t, r in (rows or {}).items():
         v = r.get("pr") if isinstance(r, dict) else None
@@ -40,19 +42,23 @@ def resolve_tickets(events, rows):
         own = e.get("ticket")
         own = own.strip() if isinstance(own, str) and own.strip() else None
         if len(hit) > 1:
-            blocked[i] = {"ticket": own, "why": "PR %s: %d rows hold this pr (%s): not decided, no row moved" % (pr, len(hit), ", ".join(sorted(hit)))}
+            blocked[i] = {"ticket": own, "rows": sorted(set(hit) | ({own} if own else set())), "why": "PR %s: %d rows hold this pr (%s): not decided, no row moved" % (pr, len(hit), ", ".join(sorted(hit)))}
         elif hit and own is not None and own != hit[0]:
-            blocked[i] = {"ticket": hit[0], "why": "PR %s: the KV pr field names row %s but the event names row %s: not decided, no row moved" % (pr, hit[0], own)}
+            blocked[i] = {"ticket": hit[0], "rows": sorted({hit[0], own}), "why": "PR %s: the KV pr field names row %s but the event names row %s: not decided, no row moved" % (pr, hit[0], own)}
         elif hit:
             out[i] = dict(e, ticket=hit[0])
         elif own is None:
-            blocked[i] = {"ticket": None, "why": "PR %s: no KV row holds this pr and the event names no ticket: not decided, no row moved" % (pr if merge_event._pr(pr) else "(pr not a whole number)")}
+            blocked[i] = {"ticket": None, "rows": [], "why": ("PR %s: no KV row holds this pr and the event names no ticket: not decided, no row moved" % pr) if merge_event._pr(pr) else ("PR value %s is not a whole number and the event names no ticket: not decided, no row moved" % repr(pr)[:40])}
     return out, blocked
 
 
 def lines(rep):
     out = ["merge tick written=%d checked=%d ignored=%d not_checked=%d" % (rep["writes"], len(rep["checked"]), rep.get("ignored", 0), len(rep["not_checked"]))]
-    out += ["NOT CHECKED: ticket %s: %s" % (x["ticket"], x["why"]) for x in rep["not_checked"]]
+    for x in rep["not_checked"]:
+        if x["ticket"] is None and str(x["why"]).startswith("PR "):      # a blocked event with no ticket: the why names the PR, no "ticket None"
+            out.append("NOT CHECKED: %s" % x["why"])
+        else:
+            out.append("NOT CHECKED: ticket %s: %s" % (x["ticket"], x["why"]))
     return out
 
 
@@ -176,7 +182,7 @@ def main(argv=None, opener=None, client=None):
     try:
         evs2, blocked = resolve_tickets(evs, kvl.rows())
         rep = merge_event.kv_merge_tick(kvl, [e for i, e in enumerate(evs2) if i not in blocked])
-        rep["not_checked"] = [dict(v) for v in blocked.values()] + rep["not_checked"]
+        rep["not_checked"] = [{k: x for k, x in v.items() if k != "rows"} for v in blocked.values()] + rep["not_checked"]
         sw = sweep(kvl.rows(), board, board_apply.item_ids(items), a.status_field, options, client or board_apply.live_client, a.send) if board is not None else None
     except kv_ledger.NotChecked as e:
         print(str(e))
