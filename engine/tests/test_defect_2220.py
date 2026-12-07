@@ -177,5 +177,46 @@ class Defect2220(unittest.TestCase):
             self.assertEqual(json.loads(Path(d, "merge-events.json").read_text()), [])
 
 
+class Defect2220Hawkeye(unittest.TestCase):
+    """Hawkeye CHANGES at 759ed3cc: the tick runner wires a requester (T34 requests), and a bad revert-requests.json is NOT CHECKED rc 2."""
+
+    def _run(self, rows, req_text=None):
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        Path(d, "poll.json").write_text(json.dumps({"last_id": 50}))
+        Path(d, "merge-events.json").write_text(json.dumps([rev_event()]))
+        Path(d, "revert-live").write_text("")
+        if req_text is not None:
+            Path(d, "revert-requests.json").write_text(req_text)
+        kv = kv_with(rows)
+        op = lambda name: fk.kv_ledger.KVLedger(kv.bucket, kv.guard, by=name)
+        req, lines = Req(), []
+        rc = merge_tick_run.main(["--repo", "o/n", "--state-dir", d], fetch=Fake([], per_page=30), opener=op, client=req, out=lines.append)
+        return d, kv, req, rc, "\n".join(lines)
+
+    def test_a_live_revert_of_a_released_row_requests_t34_through_the_runner(self):
+        d, kv, req, rc, text = self._run({"7": released_row()})
+        self.assertEqual([c[0] for c in req.calls], ["ticket.request"])
+        self.assertEqual(req.calls[0][1]["from_ticket"], "7")
+        self.assertEqual(json.loads(Path(d, "revert-requests.json").read_text()), [req.calls[0][2]])
+        self.assertEqual(json.loads(Path(d, "merge-events.json").read_text()), [])
+        self.assertIn("revert step live: moved=0 requested=1 kept=0", text)      # rc is 2 here only for the missing board file, not the revert step
+
+    def _bad_requests_file(self, txt):
+        d, kv, req, rc, text = self._run({"7": merged_row()}, txt)
+        self.assertEqual(rc, 2, text)
+        self.assertIn("NOT CHECKED", text)
+        self.assertNotIn("Traceback", text)
+        self.assertEqual((kv.bucket.updates, req.calls), ([], []))
+        self.assertEqual(Path(d, "revert-requests.json").read_text(), txt)
+        self.assertEqual(len(json.loads(Path(d, "merge-events.json").read_text())), 1)
+
+    def test_a_revert_requests_file_of_a_list_in_a_list_is_not_checked_rc_2(self):
+        self._bad_requests_file("[[1]]")
+
+    def test_a_100000_deep_revert_requests_file_is_not_checked_rc_2(self):
+        self._bad_requests_file("[" * 100000 + "]" * 100000)
+
+
 if __name__ == "__main__":
     unittest.main()

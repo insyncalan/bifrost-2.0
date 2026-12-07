@@ -129,6 +129,15 @@ def revert_live(sd):
         return False
 
 
+def live_requester(a):
+    """Row 2220: the requester a T34 request goes through: Dum-E ticket.request on the plan repo, named by --requester (the name the poll step uses). LIMIT: the live op name and the allow rule for this requester are NOT CHECKED."""
+    def send(op, payload, key):
+        sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
+        import dume_client
+        return dume_client.send(op, a.plan_repo or "plan", "0", payload, a.requester, key)
+    return send
+
+
 def revert_step(sd, pending, opener, out, requester=None):
     """Row 2220: the PR_REVERTED events of the pending file -> back_move.run_reverts on the KV (opened as 'back-move'), dry unless revert_live(sd). Request keys already made are kept in DIR/revert-requests.json.
     -> (events still to keep, rc). No PR_REVERTED event = nothing opened."""
@@ -138,9 +147,15 @@ def revert_step(sd, pending, opener, out, requester=None):
     live = revert_live(sd)
     rp = os.path.join(sd, "revert-requests.json")
     try:
-        keys = set(load_pending(rp))
-    except (OSError, ValueError):
-        keys = set()
+        keys = load_pending(rp)
+        if not all(isinstance(k, str) for k in keys):
+            raise ValueError("a key is not text")
+        keys = set(keys)
+    except BaseException as e:      # noqa: BLE001  (OSError, ValueError, TypeError, RecursionError, any other: NOT CHECKED, every event stays, nothing requested or written)
+        if isinstance(e, (KeyboardInterrupt, SystemExit)):
+            raise
+        out("NOT CHECKED: revert events kept: request file %s not read (%s), nothing requested, nothing written" % (rp, type(e).__name__))
+        return evs, 2
     try:
         kvl = (opener or kv_ledger.cli_open)(back_move.REVERT_BY)
     except Exception as e:      # noqa: BLE001
@@ -350,7 +365,7 @@ def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now):
     with contextlib.redirect_stdout(buf):
         trc = merge_tick.main(targv, opener=lambda name: _Probe((opener or merge_tick.kv_ledger.cli_open)(name), probe), client=client)
     text = buf.getvalue()
-    rkeep, rrc = revert_step(sd, pending, opener, out)      # a revert event the step did not finish stays for the next run
+    rkeep, rrc = revert_step(sd, pending, opener, out, client or live_requester(a))      # a revert event the step did not finish stays for the next run
     kept = prune_resolved(pending, probe, rkeep)
     if kept is not None and len(kept) != len(pending):
         atomic_write(pend_p, kept)

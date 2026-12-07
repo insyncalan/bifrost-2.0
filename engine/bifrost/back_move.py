@@ -409,7 +409,7 @@ def revert_plan(row, ev):
 
 
 def run_reverts(kvl, events, apply=False, requester=None, done=()):
-    """Thin I/O. Each PR_REVERTED event of `events`, one at a time (the row re-read for each): T29 = one compare-and-set guard.write of the row at stage 2 (by REVERT_BY), T34 = one requester("ticket.request", payload, key) (Dum-E files it; no gh here), the row stays.
+    """Thin I/O. Each PR_REVERTED event of `events`, one at a time (the row re-read for each): T29 = one compare-and-set write of the row (kv_ledger KVLedger.write_row) at stage 2 (by REVERT_BY), T34 = one requester("ticket.request", payload, key) (Dum-E files it; no gh here), the row stays.
     Dry unless apply: lines say what would be done, nothing is written or requested. `done` = request keys already made (a repeat makes none). Other event names are skipped.
     -> {lines, moved [tickets], requested [keys], not_checked [lines], handled [events to drop], kept [events to offer again]}. A failed read, write, refusal or request names the row, leaves it as it was and keeps the event; an event that can never work is NOT CHECKED and dropped."""
     out = dict(lines=[], moved=[], requested=[], not_checked=[], handled=[], kept=[])
@@ -466,7 +466,7 @@ def run_reverts(kvl, events, apply=False, requester=None, done=()):
                 out["lines"].append("dry run %s: %s; nothing written (live flag off)" % (t, p[2]))
                 continue
             try:
-                kvl._run(kvl.guard.write(kvl.b, t, p[1], by=REVERT_BY, cmd="back_move", mode="update", last=got[1], old=row, reason="back_move to 2 PR_REVERTED revert PR %d of PR %d" % (ev["revert_pr"], ev["reverted_pr"]), log_path=kvl.log_path))
+                kvl.write_row(t, p[1], got[1], row, "back_move", "back_move to 2 PR_REVERTED revert PR %d of PR %d" % (ev["revert_pr"], ev["reverted_pr"]), by=REVERT_BY)
             except Exception as e:      # noqa: BLE001  (the guard's refusal and every other failure: the row stays as it was)
                 nc(ev, _kv_refusal(kvl, e)[1].replace("NOT CHECKED: ", "").replace("REFUSED", "refused") + " (ticket %s unchanged)" % t, True)
                 continue

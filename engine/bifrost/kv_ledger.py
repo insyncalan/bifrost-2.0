@@ -426,6 +426,10 @@ class KVLedger:
             res["applied"] = True
         return res
 
+    def write_row(self, ticket, new, last, old, cmd, reason, by=None):
+        """Row 2220. ONE compare-and-set guard.write of a whole row built by the caller (back_move.run_reverts), on the revision `last` and the row `old` it read. -> the new revision. The guard's refusal or any failure is raised as it came; nothing else is written."""
+        return self._run(self.guard.write(self.b, str(ticket), new, by=by or self.by, cmd=cmd, mode="update", last=last, old=old, reason=reason, log_path=self.log_path))
+
 
 def open_live(by, wo_dir=None):
     """The live KV: the NATS bucket ITEMS, opened through the tower's own ledger.kv() (NATS_URL and the cred file are read by THAT module at run time, never here and never printed).
