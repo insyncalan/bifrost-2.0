@@ -199,9 +199,9 @@ def switch_ok(path):
         os.close(fd)
 
 
-def has_stop_event(con, t):
-    """I/O (read only). True when the ledger holds a BUILD_STOPPED event for ticket t (sqlite stage 1 after it)."""
-    return con.execute("SELECT 1 FROM event_log WHERE ticket = ? AND kind = 'BUILD_STOPPED' LIMIT 1", (str(t),)).fetchone() is not None
+def has_stop_event(con, t, since):
+    """I/O (read only). True when the ledger holds the BUILD_STOPPED event of THIS stop: ticket t and ts = since (an earlier stop of the same ticket at another since is not this one)."""
+    return con.execute("SELECT 1 FROM event_log WHERE ticket = ? AND kind = 'BUILD_STOPPED' AND ts = ? LIMIT 1", (str(t), since)).fetchone() is not None
 
 
 def ledger_refusal(con, t):
@@ -334,12 +334,12 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None):
                     kv = (kv_open or (lambda: kv_ledger.open_live(by=KV_USER)))()
                 stage, first = kv_stage(kv, t)      # the ONE read the move is pinned to, taken before the event is written
                 if stage != STAGE:
-                    if isinstance(stage, int) and stage > STAGE and has_stop_event(con, t):      # row 2155: sqlite already holds BUILD_STOPPED (the old order wrote it before the move): a split, named, never repaired here
+                    if isinstance(stage, int) and stage > STAGE and has_stop_event(con, t, since):      # row 2155: sqlite already holds BUILD_STOPPED (the old order wrote it before the move): a split, named, never repaired here
                         out(SPLIT % (stage, t))
                         raise ValueError("the KV row is at engine stage %r, not %d and sqlite is at stage 1: a SPLIT, nothing written, nothing bundled, nothing moved (what to do: %s)" % (stage, STAGE, SPLIT_DOC))
                     raise ValueError("the KV row is at engine stage %r, not %d: nothing written, nothing bundled, nothing moved" % (stage, STAGE))
 
-                if not has_stop_event(con, t):      # row 2155: a refusal the ledger is sure to give is found BEFORE the bundle and the move (the KV must not move for a ticket the ledger cannot stop)
+                if not has_stop_event(con, t, since):      # row 2155: a refusal the ledger is sure to give is found BEFORE the bundle and the move (the KV must not move for a ticket the ledger cannot stop)
                     refused = ledger_refusal(con, t)
                     if refused:
                         bad += 1

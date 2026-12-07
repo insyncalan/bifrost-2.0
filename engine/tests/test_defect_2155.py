@@ -106,6 +106,32 @@ class Race(Base):
         self.assertFalse(any("SPLIT" in l for l in self.lines), self.lines)
         self.assertTrue(any("engine stage 3" in l for l in self.lines), self.lines)
 
+    def test_an_earlier_stop_at_another_since_does_not_hide_the_ledger_refusal(self):
+        con = db.connect(self.dbpath)
+        try:
+            self.assertEqual(red_marker.send_back(con, "10", 5, {"action": "stop"}, SINCE, NOW)["status"], "accepted")
+        finally:
+            con.close()
+        before = self.counts()                                      # sqlite at stage 1 after the first stop, the KV row back at stage 2
+        rc = self.run_main(entry(since=SINCE + 3600))
+        self.assertEqual(rc, 2, self.lines)
+        self.assertEqual((self.ran, self.kv.moves), ([], []))       # the refusal is found BEFORE the bundle and the move
+        self.assertEqual(self.counts(), before)
+        self.assertTrue(any("ledger refused" in l and "10" in l for l in self.lines), self.lines)
+
+    def test_a_stage_3_row_with_an_earlier_stop_at_another_since_is_no_split(self):
+        con = db.connect(self.dbpath)
+        try:
+            self.assertEqual(red_marker.send_back(con, "10", 5, {"action": "stop"}, SINCE, NOW)["status"], "accepted")
+        finally:
+            con.close()
+        self.kv.row = {"stage": 3, "stage_numbering": 2, "sub_state": "qa"}
+        rc = self.run_main(entry(since=SINCE + 3600))
+        self.assertEqual(rc, 2, self.lines)
+        self.assertFalse(any("SPLIT" in l for l in self.lines), self.lines)
+        self.assertTrue(any("engine stage 3" in l for l in self.lines), self.lines)
+        self.assertEqual((self.ran, self.kv.moves), ([], []))
+
     def test_the_rev_only_case_still_recovers(self):
         self.racing_kv()
         self.assertEqual(self.run_main(entry()), 2, self.lines)      # the race: nothing written, nothing recorded
