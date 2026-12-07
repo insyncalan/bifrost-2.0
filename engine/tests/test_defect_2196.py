@@ -576,6 +576,19 @@ class RealStateForm(Base):
             self.assertIn("NOT CHECKED: PR 3: no Row N in the title or body, not linked", out, title)
             self.assertNotIn("LINKED row 1 -> PR 3", out)
 
+    def test_newline_cr_tab_after_the_number_link_nothing_end_to_end(self):      # 5 titles: 'Row 1' + newline, CR, TAB, newline x, TAB x: not linked, nothing written under --apply, no traceback; 'Row 1 x' and 'Row 2122: x' still link
+        for title in ("Row 1\n", "Row 1\r", "Row 1\t", "Row 1\nx", "Row 1\tx"):
+            k = fk.kvl({"1": row(row=1)})
+            rc, out, err = self.run_tool(k, [self.real(3, title)], apply=True)
+            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["pr"]), (0, [], None), (repr(title), err))
+            self.assertNotIn("Traceback", err)
+            self.assertIn("NOT CHECKED: PR 3: no Row N in the title or body, not linked", out, repr(title))
+            self.assertNotIn("LINKED row 1 -> PR 3", out)
+        for title, want in (("Row 1 x", "1"), ("Row 2122: x", "2122")):
+            k = fk.kvl({"1": row(row=1), "2122": row(row=2122)})
+            rc, out, err = self.run_tool(k, [self.real(3, title)], apply=True)
+            self.assertEqual((rc, k.bucket.row(want)["pr"]), (0, 3), (title, err))
+
     def test_ascii_ends_still_link_and_other_refusals_stay(self):      # 'Row 2122: x' and 'Row 1 x' link; 'Row 1.0' and 'Row 1 and 2' rc 2; 'Row 5x' and 'Rows 5' not linked rc 0
         for title, want in (("Row 2122: x", "2122"), ("Row 1 x", "1"), ("Row 1", "1")):
             k = fk.kvl({"2122": row(row=2122), "1": row(row=1)})
