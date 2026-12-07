@@ -150,12 +150,20 @@ def sane(x, top=None):
     return x is not None and x >= 0 and (top is None or x <= top)
 
 
+def _stale(up, n, now):
+    """row 2256: True when box n has no up sample, or its single up sample is not fresh."""
+    got = [v for (b, _), v in up.items() if b == n]
+    return not got or (len(got) == 1 and not fresh(got[0][1], now))
+
+
 def read_state(prom, names, now):
     sel = 'instance=~"^(%s)(:9100)?$"' % "|".join(n.replace(".", "\\\\.") for n in names)
     q = lambda metric, extra="": get_vector(prom, "%s{%s%s}" % (metric, sel, extra))      # noqa: E731
     up = table(q("up"))
     if not any(one(up, n) or sum(1 for (bx, _) in up if bx == n) for n in names):
         raise Down("Prometheus answered no up sample for any box (a wrong --prom or a restart)")      # all boxes null is not a reading (row 2185)
+    if all(_stale(up, n, now) for n in names):
+        raise Down("no box has a fresh up sample (all STALE: no sample or an up sample too old to trust), the old file is kept (row 2256)")      # STALE = no up sample or one older than FRESH_S; a fresh up 0 is a true Down and is still written; two series for one box is a conflict, not STALE (never guessed, written as up false with its reason)
     load = table(q("node_load1"))
     cpus = table(get_vector(prom, "count by (instance) (node_cpu_seconds_total{%s,mode=\"idle\"})" % sel))
     ma, mt = table(q("node_memory_MemAvailable_bytes")), table(q("node_memory_MemTotal_bytes"))
