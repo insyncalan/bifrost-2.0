@@ -84,13 +84,14 @@ def norm_ticket(x):
 
 
 def _plain(x):
-    """str(x) for the exact-match of the ledger, board and notifier rows; None when str() itself fails (huge int, deep list)."""
+    """str(x) for the exact-match of the ledger, board and notifier rows. The type and the size are tested BEFORE any str(): a list, dict, tuple, other object or an int over 62 bits gives None (cannot be decided). No recursion, no int-digit limit is reached."""
     if isinstance(x, str):
         return x
-    try:
-        return str(x)
-    except (ValueError, RecursionError):
-        return None
+    if x is None or isinstance(x, (bool, float)):
+        return str(x)                   # bounded text
+    if isinstance(x, int):
+        return str(x) if x.bit_length() <= 62 else None
+    return None
 
 
 def _mine(rows, ticket):
@@ -157,7 +158,7 @@ def check(ticket, ledger_events, board_rows, notifier_events, messages, read_at=
             if evs[0].get("stage") != 0:
                 why.append("FAIL: the first ledger event is at stage %r, not 0 (Backlog)" % (evs[0].get("stage"),))
                 fail = True
-            seen, cur = {}, None      # stage -> the first event that entered it from the stage before
+            seen, cur, prev = {}, None, None      # stage -> the first event that entered it from the stage before; prev = the event before
             for e in evs:
                 st = e.get("stage")
                 if not isinstance(st, int) or isinstance(st, bool):
@@ -175,10 +176,10 @@ def check(ticket, ledger_events, board_rows, notifier_events, messages, read_at=
                         moves.append(extra)
                         why.append("FAIL: a move %d -> %d is not the next stage" % (cur, st))
                         fail = True
-                elif st != 4 and cur is not None and st in seen and e is not seen[st] and all(e.get(k) == seen[st].get(k) for k in ("kind", "source", "role", "result")):
-                    why.append("FAIL: the move %d -> %d is repeated (seq %r after seq %r)" % (st - 1, st, e["seq"], seen[st]["seq"]))
+                elif st != 4 and cur is not None and st == cur and st in seen:      # the same entered stage twice in a row, whatever kind, source, role or result (4/4R exempt). A stage never entered from the one before (0,2,2) stays one skip failure: test_repeat_stage_is_not_a_move_but_skip_is asserts that exact list
+                    why.append("FAIL: the move %d -> %d is repeated (seq %r after seq %r)" % (st - 1, st, e["seq"], prev["seq"]))
                     fail = True
-                cur = st
+                cur, prev = st, e
             for a, b in zip(PATH, PATH[1:]):
                 e = seen.get(b)
                 if e is None:

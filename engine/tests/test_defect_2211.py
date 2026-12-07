@@ -76,25 +76,58 @@ class Defect2211(unittest.TestCase):
             except BaseException as e:
                 self.fail("%s for a hostile row ticket" % type(e).__name__)
 
-    def test_an_event_result_of_none_is_not_checked_and_fail_fails(self):
-        # NOT CHECKED here: an event with result None stays PASS in the existing judge tests (every led() there has result None and expects PASS); the row asks for NOT CHECKED, an R4 question, so None is not asserted.
-        print("NOT CHECKED: result None (conflicts with existing asserts, R4 needed)")
+    def test_an_event_result_of_none_passes_and_a_bad_result_is_not_checked(self):
+        r = judge(l=led(over={2: {"result": None}}))        # ruling A: None is the default word of an unread-by-runner event, kept as PASS
+        self.assertEqual(r["verdict"], "PASS", r["why"])
         miss = led()
         del miss[2]["result"]
         for l in (miss, led(over={2: {"result": "weird"}}), led(over={2: {"result": "not checked"}}), led(over={2: {"result": 5}})):
             r = judge(l=l)
             self.assertEqual(r["verdict"], v.NC, r["why"])
+            self.assertTrue(any(w.startswith(v.NC) for w in r["why"]), r["why"])
         r = judge(l=led(over={2: {"result": "fail"}}))      # no notifier event: the run fails
         self.assertEqual(r["verdict"], "FAIL")
-        self.assertEqual(judge()["verdict"], "PASS")
 
-    def test_the_existing_judge_asserts_are_unchanged(self):
+    def test_the_same_stage_twice_fails_whatever_the_event_but_not_stage_4(self):
+        base = (0, 1, 2, 3, 3, 4, 5, 6)
+        for over in ({4: {"kind": "Y"}}, {4: {"source": "other"}}, {4: {"role": "Jarvis"}}, {4: {"result": "pass"}}):
+            r = judge(l=led(base, over), b=brd(base))
+            self.assertTrue(any("move 2 -> 3 is repeated" in w for w in r["why"]), (over, r["why"]))
+            self.assertEqual(r["verdict"], "FAIL", over)
+        p44 = (0, 1, 2, 3, 4, 4, 5, 6)
+        self.assertEqual(judge(l=led(p44, {5: {"kind": "Z", "result": "pass"}}), b=brd(p44))["verdict"], "PASS")
+
+    def test_plain_never_stringifies_a_list_dict_or_huge_int(self):
+        class Boom(int):
+            def __str__(self):
+                raise AssertionError("str() called")
+        self.assertIsNone(v._plain(10 ** 5000))
+        self.assertIsNone(v._plain(deep(100000)))
+        self.assertIsNone(v._plain({"a": 1}))
+        self.assertIsNone(v._plain(Boom(10 ** 30)))
+        self.assertEqual(v._plain(12), "12")
+        self.assertEqual(v._plain("x"), "x")
+        self.assertEqual(v._plain(None), "None")
+        self.assertEqual(v._plain(True), "True")
+        self.assertEqual(v._plain(1.5), "1.5")
+        self.assertEqual(v._norm("x", deep(100000), [])[1], True)      # an item that is not a dict: a type test, no str()
+        self.assertEqual(v._norm("x", [deep(100000)], [])[1], True)
+
+    def test_the_existing_judge_tests_load_and_pass_and_the_kept_rulings_hold(self):
         from tests import test_v3_acceptance as mod
-        suite = unittest.defaultTestLoader.loadTestsFromModule(mod)
         res = unittest.TestResult()
-        suite.run(res)
+        unittest.defaultTestLoader.loadTestsFromModule(mod).run(res)
         self.assertGreaterEqual(res.testsRun, 40)
         self.assertEqual([str(x[0]) for x in res.failures + res.errors], [])
+        note = {"ticket": T, "kind": "NOTIFY", "status": "sent", "payload": {"lead": "LeadA", "reason": "r", "deadline": "d"}}
+        failing = led(over={2: {"result": "fail"}})
+        self.assertEqual(judge(l=led(over={i: {"result": None} for i in range(7)}))["verdict"], "PASS")      # A
+        self.assertEqual(judge(l=failing, n=[note])["verdict"], "PASS")                                     # B
+        self.assertEqual(judge(l=failing)["verdict"], "FAIL")                                               # B
+        p44 = (0, 1, 2, 3, 4, 4, 5, 6)
+        self.assertEqual(judge(l=led(p44), b=brd(p44))["verdict"], "PASS")                                  # AP3
+        r = v.check("T9", [], [], [], [{"ticket": "T9"}, {"ticket": "9"}], read_at=1)                       # C
+        self.assertEqual([m["ticket"] for m in r["person_messages"]], ["T9"])
 
 
 if __name__ == "__main__":
