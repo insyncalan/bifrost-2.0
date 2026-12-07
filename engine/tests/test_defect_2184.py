@@ -73,6 +73,13 @@ class Ready(unittest.TestCase):
         self.assertEqual(c[c.index("--board-json") + 1], os.path.join(self.sd, "items.json"))
         self.assertEqual(c[c.index("--options") + 1], os.path.join(self.sd, "board-options.json"))
 
+    def test_summary_must_start_with_the_tick_name_and_every_not_checked_count_be_zero(self):
+        for summary in ("NOT CHECKED: x not_checked=0", "ready_fix_tick a not_checked=1 not_checked=0", "ready_fix_tick a not_checked=2"):
+            self.seed([self.line(summary=summary)] * 3)
+            self.out.clear()
+            self.assertEqual(self.go(APPLY + ["--status-field", "7"]), 2, summary)
+            self.assertTrue(self.out[0].startswith("REFUSED"), self.out)
+
     def test_a_stale_or_unclean_dry_line_keeps_apply_locked(self):
         cases = {
             "2019 ts": [self.line(ts="2019-01-01 00:00")] * 3,

@@ -28,7 +28,7 @@ TAIL_BYTES = 262144      # the clean-run check reads only the end of the log
 CLEAN_NEEDED = 3
 SUMMARY_MAX = 500
 FRESH_SECONDS = 1800     # a clean dry line must be younger than 30 minutes (row 2184)
-NOT_CHECKED_ZERO = re.compile(r"\bnot_checked=0\b")
+NOT_CHECKED_COUNT = re.compile(r"(?<!\w)not_checked=(\d+)(?!\w)")
 
 
 def build_command(python, apply, state_dir, requester, status_field=None, board_json=None, options=None):
@@ -67,7 +67,10 @@ def fresh_clean(e, now):
     if not (isinstance(e, dict) and e.get("mode") == "dry" and type(e.get("rc")) is int and e["rc"] == 0):
         return False
     ts, summary = e.get("ts"), e.get("summary")
-    if not (isinstance(ts, str) and isinstance(summary, str) and NOT_CHECKED_ZERO.search(summary)):
+    if not (isinstance(ts, str) and isinstance(summary, str) and summary.startswith("ready_fix_tick ")):
+        return False
+    counts = NOT_CHECKED_COUNT.findall(summary)
+    if not counts or any(int(c) != 0 for c in counts):
         return False
     try:
         t = datetime.datetime.strptime(ts, "%Y-%m-%d %H:%M").replace(tzinfo=DUBAI)
