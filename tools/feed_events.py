@@ -4,7 +4,7 @@
     flock-protected:  python3 tools/feed_events.py --repo owner/name --db LEDGER --state-file FILE --lock-file FILE --run-log FILE [--requester poller]
 
 It is the ledger's writer's job (Dum-E identity on the tower): nothing else writes the ledger. The plan issues closed by hand (ISSUE_CLOSED, ruling B) are appended to closed-by-hand.jsonl next to the run log (--closed-log to move it), once each. One run line is printed and ONE JSON line (the counters + ts) is appended to --run-log for the shadow day job.
-A second run while the lock is held does nothing and says so (exit 0). Exit 0 ok/unchanged/skipped, 2 not checked (a failed read, an engine failure or a GAP, row 2237; the dry --db path too: it prints ONE named line, saves no state, and takes --reset-cursor with the same rules, the log line goes to --run-log). GAP: a saved last_id that has left the 300-event window is a NAMED stop on every path: `NOT CHECKED: events.list gap: last_id OLD is not in the last 300 events (newest seen NEW) ...`, rc 2, the state file and the KV untouched, nothing created, the same line every run. The cursor moves past it ONLY by one explicit run of `--kv --apply ... --reset-cursor REASON` (REASON 1 to 200 printable characters, else REFUSED rc 1): it moves last_id to the newest id seen, creates nothing, appends ONE json line {ts, old_id, new_id, reason} to --run-log (default STATE.log) and names the ids not seen (rc 2); a failed write of the state or the log keeps both as they were (rc 2). --reset-cursor with no gap, or with --kv without --apply (or with --events), is REFUSED rc 1 and changes nothing.
+A second run while the lock is held does nothing and says so (exit 0). Exit 0 ok/unchanged/skipped, 2 not checked (a failed read, an engine failure or a GAP, row 2237; the dry --db path too: it prints ONE named line, saves no state, and takes --reset-cursor with the same rules, the log line goes to --run-log). GAP: a saved last_id that has left the 300-event window is a NAMED stop on every path: `NOT CHECKED: events.list gap: last_id OLD is not in the last 300 events (newest seen NEW) ...`, rc 2, the state file and the KV untouched, nothing created, the same line every run. The cursor moves past it ONLY by one explicit run of `--kv --apply ... --reset-cursor REASON` (REASON 1 to 200 printable characters, else REFUSED rc 1): it moves last_id to the newest id seen, creates nothing, appends ONE json line {ts, old_id, new_id, reason} to --run-log (default STATE.log) and names the ids not seen (rc 2); a failed write of the state or the log keeps both as they were (rc 2). --reset-cursor with no gap, or with --kv without --apply (or with --events), is REFUSED rc 1 and changes nothing. --reset-cursor with the live switch (env or --live-flag) unset is NOT CHECKED rc 2 `... --reset-cursor did NOT run`, nothing polled. The reset writes the STATE first, then the LOG (a crash leaves a moved cursor and no log line, never a log line for a cursor that did not move; a failed log write puts the old state back); a FIFO, link or other non-regular file at a tmp name is refused, never waited on. The --db path looks at the ledger read-only first and never migrates: migrations not applied = NOT CHECKED rc 2, nothing written.
 --kv --apply --state-file FILE (row 1918, live ticket intake): polls events.list (GET) with the state file, reads the title with ONE issue.get per NEW ticket, and creates the stage 0 KV row (stage, stage_numbering 2, title, src, by, ts; no owner) through the guarded write (mode create) ONLY, by feed-intake; a key that is there is `exists`, never touched; a failed read or write is NOT CHECKED for that ticket (the next is still done, exit 2, the poll state is kept so the event is read again); an events.list gap is NOT CHECKED. OPT-IN (row 1945): --apply creates rows ONLY when the env BIFROST_FEED_INTAKE_LIVE is exactly 1 (after strip); unset or any other text = dry: nothing polled, read or written, `intake: live switch not set, dry`, exit 0. No cron line with --apply is installed by anyone until this row is merged and the tower owner has set BIFROST_FEED_INTAKE_LIVE=1 on purpose. --max-creates N (default 20, below 1 is REFUSED, exit 1) caps the creates of one run: the rest are `deferred: ticket T` lines and the poll state is NOT advanced, so the next run reads them again. The stored title has control characters replaced by a space and is cut at 256 (NOT CHECKED note, the row is still created). The last line is `intake: created=N deferred=M not_checked=K`. KNOWN LIMIT (poison ticket): a ticket whose issue.get or write keeps failing keeps the poll state at the old last_id, so every run reads again from the same id and exits 2 until it is fixed; the tickets after it are still created (idempotent); a retry cap per ticket is a later row. Lock: STATE.lock (held = nothing done, exit 0). --apply with --events is not built (exit 2). --repo defaults to --plan-repo. Reads on a dry run: the events file and the KV rows (0 issue.get, 0 writes); it prints one `feed intake` shadow line (events, kinds, new, exists, not_checked, the first new ticket numbers).
 --kv without --apply: the live KV (bucket ITEMS, kv_ledger.cli_open('feed-events'); tower python) instead of --db, DRY ONLY: --kv --events FILE (a json list of Collector events, made by the caller from GitHub: the tool never polls or calls GitHub) prints the plan it would make as guarded KV moves, one `plan:` line each, and writes nothing (no ledger, no state file, no lock, no run log, no closed log, no refresh). --kv with --db is REFUSED (exit 2); no readable --events is NOT CHECKED (exit 2). A failed-read key and a row with a stage outside 0..8 or a pair outside the rules are NOT CHECKED (exit 2). The move of an event is read from rules/transitions.json by the engine stage of the row (kv_ledger.row_engine_stage; sub_state rework = 4R): one target = a move (kv_ledger.plan_move), '=' or the same stage = no move, no matching row stage = outside the pipeline (feed.py: github_fact, no move), several targets = NOT CHECKED. The KV holds no event log: the event record itself is not written, a BODY_CHANGED is compared with the row's ready_hash (absent = NOT CHECKED), a TICKET_CREATED with no row is planned as a stage 0 create (row 1918; kv_plan without intake= keeps the old NOT CHECKED).
 --kv --apply --live-flag FILE (row 2209, live intake with an explicit allow-list): the flag FILE is the live switch (a regular file, not empty; a missing file, a symlink, a directory or an empty file = dry: `intake: live flag not set, dry`, nothing polled, read or written; checked at EVERY run, so removing the file stops the writes at the next tick). The allow-list is in code: FLOOR (an issue number: below it nothing is ever written; None = empty list = NOT CHECKED, nothing polled, nothing written; --floor N sets it for a run) and the source set (a plan-repo issue whose labels hold LABEL = 'Bifrost 2.0' is created at stage 0; a MERGED event of CODE_REPO goes to --merge-events FILE, the file merge_tick reads, and no KV row is moved here). Anything else is skipped and named with its reason. A short page, a count that is not the page size, an unreadable source, or items with no readable event are NOT CHECKED (exit 2, nothing written). ONE `feed live events=N writes=W skipped=...` line per run. The legacy env switch of --apply is unchanged and is not read when --live-flag is given.
@@ -208,44 +208,98 @@ def gap_line(old_id, newest):
 
 
 def _write_text(path, data):
-    with open(path, "wb") as f:
-        f.write(data)
+    """Write DATA to a plain file at PATH: a FIFO, a link or any other non-regular file is refused (lstat, then O_NOFOLLOW | O_NONBLOCK and an fstat), never waited on."""
+    try:
+        if stat.S_ISREG(os.lstat(path).st_mode) is False:
+            raise OSError("%s is not a regular file" % path)
+    except FileNotFoundError:
+        pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("%s is not a regular file" % path)
+        os.ftruncate(fd, 0)
+        with os.fdopen(fd, "wb", closefd=False) as f:
+            f.write(data)
+    finally:
+        os.close(fd)
+
+
+def _read_plain(path):
+    """The bytes of a regular file (no FIFO wait, no link), or None when it is not there."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("%s is not a regular file" % path)
+        with os.fdopen(os.dup(fd), "rb") as f:
+            return f.read()
+    finally:
+        os.close(fd)
 
 
 def _reset_write(a, state, line):
-    """The reset is two files: the log line and the state. Both are written to tmp files first; the log is replaced, then the state; when the state replace fails the old log is put back. -> None or the failure text."""
+    """The reset is two files: the state (the cursor) and the log line. ORDER (row 2237 rework): both are written to tmp files first (a FIFO, a link or other non-regular file at a tmp name is refused, never waited on),
+    then the STATE is replaced, then the LOG. A crash between the two replaces leaves the cursor moved and the log line missing (a reset with no log line, the full new log waits in LOG.tmp): it can NEVER leave a log line for a reset that
+    did not move the cursor. When the log replace fails, the old state is put back (STATE.undo) and nothing changed. -> None or the failure text."""
     log = a.run_log or a.state_file + ".log"
-    old = None
-    tmp_log, tmp_state, undo = log + ".tmp", a.state_file + ".tmp", log + ".undo"
+    tmp_log, tmp_state, undo = log + ".tmp", a.state_file + ".tmp", a.state_file + ".undo"
     try:
-        if os.path.lexists(log):
-            if not os.path.isfile(log) or os.path.islink(log):
-                return "the log %s is not a regular file" % log
-            with open(log, "rb") as f:
-                old = f.read()
+        if os.path.lexists(log) and (not os.path.isfile(log) or os.path.islink(log)):
+            return "the log %s is not a regular file" % log
+        old, old_state = _read_plain(log), _read_plain(a.state_file)
         _write_text(tmp_log, (old or b"") + (line + "\n").encode())
         _write_text(tmp_state, json.dumps(state).encode())
-        os.replace(tmp_log, log)
+        os.replace(tmp_state, a.state_file)
         try:
-            os.replace(tmp_state, a.state_file)
+            os.replace(tmp_log, log)
         except OSError as e:
-            try:      # put the old log back
-                if old is None:
-                    os.unlink(log)
+            try:      # put the old state back
+                if old_state is None:
+                    os.unlink(a.state_file)
                 else:
-                    _write_text(undo, old)
-                    os.replace(undo, log)
+                    _write_text(undo, old_state)
+                    os.replace(undo, a.state_file)
             except OSError:
-                return "the state write failed (%s) and the log line could not be taken back" % type(e).__name__
+                return "the log write failed (%s) and the old state could not be put back" % type(e).__name__
             raise
     except OSError as e:
         for t in (tmp_log, tmp_state, undo):
             try:
-                os.unlink(t)
+                if stat.S_ISREG(os.lstat(t).st_mode) or os.path.islink(t):
+                    os.unlink(t)
             except OSError:
                 pass
-        return "%s (%s)" % ("a write failed", type(e).__name__)
+        return "a write failed (%s)" % type(e).__name__
     return None
+
+
+def ledger_pending(path):
+    """None when every migration of the folder is applied, else a short text (read only: mode=ro and query_only, nothing is made, nothing migrated). A file that cannot be read this way counts as pending."""
+    import sqlite3
+    from urllib.parse import quote
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % quote(os.path.realpath(path)), uri=True)
+        try:
+            con.execute("PRAGMA query_only = ON")
+            listed = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").fetchone()
+            done = {r[0] for r in con.execute("SELECT name FROM schema_migrations")} if listed else set()
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        return "no readable schema (%s)" % type(e).__name__
+    todo = sorted(f.name for f in db.MIGRATIONS.glob("*.sql") if f.name not in done)
+    return "%d migrations" % len(todo) if todo else None
+
+
+def not_seen_text(old_id, oldest):
+    """The ids between the saved cursor and the oldest id read: old_id+1 .. oldest-1. Empty when the window starts right after the saved id (nothing is not seen by id)."""
+    lo, hi = old_id + 1, oldest - 1
+    if lo > hi:
+        return "none"
+    return "id %d" % lo if lo == hi else "ids %d to %d" % (lo, hi)
 
 
 def gap_gate(a, out, state, r, clock):
@@ -262,7 +316,7 @@ def gap_gate(a, out, state, r, clock):
             out("NOT CHECKED: the cursor reset could not be written: %s; the old cursor and the old log are kept, the next run is the same gap" % bad)
             return 2
         out("reset-cursor: last_id %d -> %d, reason: %s, logged once" % (old_id, new_id, a.reset_cursor))
-        out("NOT CHECKED: not seen: ids %d to %d; read but not handed on: ids %d to %d; nothing created" % (old_id + 1, oldest - 1, oldest, new_id))
+        out("NOT CHECKED: not seen: %s; read but not handed on: ids %d to %d; nothing created" % (not_seen_text(old_id, oldest), oldest, new_id))
         return 2
     if asked:
         out("REFUSED: --reset-cursor given but there is no gap (poll=%s), nothing changed" % r["status"])
@@ -349,6 +403,7 @@ FLOOR = 2196      # row 2209: the lowest plan issue number the live intake may w
 LABEL = "Bifrost 2.0"      # the plan-repo label an issue needs to be written
 CODE_REPO = "insyncalan/bifrost-2.0"      # the code repo whose merged PRs may be written for merge_tick
 FLAG_TEXT = "intake: live flag not set, dry"
+NO_RESET_TEXT = "NOT CHECKED: the %s is not set, so --reset-cursor did NOT run: nothing polled, the cursor and the log are unchanged"
 
 
 def live_flag_on(path):
@@ -467,6 +522,9 @@ def main_kv_live(a, out, fetch, send, clock, store_reader=None):
         out("REFUSED: --max-creates and --floor must be 1 or more")
         return 1
     if not live_flag_on(a.live_flag):
+        if a.reset_cursor is not None:
+            out(NO_RESET_TEXT % "live flag")
+            return 2
         out(FLAG_TEXT)
         return 0
     floor = a.floor if a.floor is not None else FLOOR
@@ -617,6 +675,9 @@ def main_kv_apply(a, out, fetch, send, clock):
         out("REFUSED: --max-creates must be 1 or more")
         return 1
     if os.environ.get(KILL_ENV, "").strip() != LIVE_VALUE:
+        if a.reset_cursor is not None:
+            out(NO_RESET_TEXT % "live switch")
+            return 2
         out("intake: live switch not set, dry")
         return 0
     if not _state_ok(a.state_file):
@@ -777,7 +838,11 @@ def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None, send=N
             with open(tmp, "w") as f:
                 json.dump(s, f)
             os.replace(tmp, a.state_file)
-        con = db.migrate(db.connect(a.db))
+        pending = ledger_pending(a.db)      # row 2237 (Q3): read-only look first; this run never migrates
+        if pending:
+            out("NOT CHECKED: the ledger %s has %s not applied: this run does not migrate, nothing written" % (a.db, pending))
+            return 2
+        con = db.connect(a.db)
         now = int(clock())
         c = feed.run_once(con, fetch or poll_events.dume_fetch(a.requester), a.repo, state, now, save, a.plan_repo, refresh or dume_refresh(a.plan_repo, a.requester), reset=a.reset_cursor is not None)
         closed_log = a.closed_log or os.path.join(os.path.dirname(os.path.abspath(a.run_log)), "closed-by-hand.jsonl")

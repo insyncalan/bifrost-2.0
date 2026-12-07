@@ -300,5 +300,175 @@ class Dry(unittest.TestCase):
         self.assertEqual(self.read_state(), before)
 
 
+class Rework(base.Env):
+    """Hawkeye READ CHANGES on b4924110 (points 1 to 3 on the two --kv --apply paths)."""
+    def setUp(self):
+        base.Env.setUp(self)
+        self.flag = os.path.join(self.d.name, "live.flag")
+        self.log = os.path.join(self.d.name, "runs.log")
+        with open(self.flag, "w") as f:
+            f.write("live\n")
+        self.store_reader = lambda t: None
+    both = Paths.both
+    save_state = Paths.save_state
+    raw = Paths.raw
+    run_path = Paths.run_path
+    log_text = Paths.log_text
+
+    def test_the_reset_line_never_prints_a_backwards_range(self):
+        # window = ids 1701..2000; last_id 1700 is oldest-1 (contiguous), 1699 is oldest-2, 1 is far back
+        for path in ("apply", "live"):
+            for last, want in ((1700, "not seen: none"), (1699, "not seen: id 1700;"), (1698, "not seen: ids 1699 to 1700;"), (1, "not seen: ids 2 to 1700;")):
+                with self.subTest(path=path, last=last):
+                    rc, out, err = self.run_path(path, ["--reset-cursor", "why"], state={"last_id": last, "etag": "old"})
+                    self.assertEqual(rc, 2, out)
+                    self.assertNotIn("1701 to 1700", out)
+                    self.assertIn(want, out)
+                    self.assertIn("read but not handed on: ids 1701 to 2000", out)
+                    os.unlink(self.log)
+            with self.subTest(path=path, last="oldest"):      # last_id = oldest: it IS in the window, no gap, the flag is refused
+                rc, out, err = self.run_path(path, ["--reset-cursor", "why"], state={"last_id": OLDEST, "etag": "old"})
+                self.assertEqual(rc, 1, out)
+                self.assertIn("REFUSED", out)
+
+    def test_a_reset_with_the_live_switch_unset_says_it_did_not_run_rc_2(self):
+        calls = []
+        for name, args, env in (("flag missing", ["--live-flag", os.path.join(self.d.name, "nope"), "--floor", "10"], {}),
+                                ("flag empty", ["--live-flag", os.path.join(self.d.name, "empty"), "--floor", "10"], {}),
+                                ("env unset", [], {fe.KILL_ENV: ""})):
+            with self.subTest(name=name):
+                open(os.path.join(self.d.name, "empty"), "w").close()
+                self.save_state({"last_id": OLD, "etag": "old"})
+                before = self.raw()
+                with mock.patch.dict(os.environ, env):
+                    out_, err_ = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(out_), contextlib.redirect_stderr(err_):
+                        rc = fe.main(["--kv", "--apply", "--state-file", self.state, "--run-log", self.log, "--reset-cursor", "why", *args], fetch=cut_fetch(calls), send=self.send_ok, store_reader=self.store_reader)
+                out = out_.getvalue()
+                self.assertEqual(rc, 2, out)
+                self.assertRegex(out, r"^NOT CHECKED: .*reset.*did NOT run")
+                self.assertEqual((self.raw(), self.log_text(), calls), (before, "", []))      # nothing polled, nothing moved, nothing logged
+
+    def fifo_cases(self):
+        yield "state.tmp", self.state + ".tmp"
+        yield "log.tmp", self.log + ".tmp"
+
+    def test_a_fifo_or_link_at_a_tmp_name_is_refused_not_waited_on(self):
+        import signal
+        victim = os.path.join(self.d.name, "victim")
+        with open(victim, "w") as f:
+            f.write("keep")
+        for path in ("apply", "live"):
+            for what, tmp in self.fifo_cases():
+                for kind in ("fifo", "link"):
+                    with self.subTest(path=path, at=what, kind=kind):
+                        for t in (tmp, self.state + ".tmp", self.log + ".tmp", self.log + ".undo"):
+                            if os.path.lexists(t):
+                                os.unlink(t)
+                        if kind == "fifo":
+                            os.mkfifo(tmp)
+                        else:
+                            os.symlink(victim, tmp)
+                        self.save_state({"last_id": OLD, "etag": "old"})
+                        before = self.raw()
+                        signal.signal(signal.SIGALRM, lambda *a: (_ for _ in ()).throw(AssertionError("blocked on a FIFO")))
+                        signal.alarm(5)
+                        try:
+                            rc, out, err = self.run_path(path, ["--reset-cursor", "why"])
+                        finally:
+                            signal.alarm(0)
+                        self.assertEqual(rc, 2, out)
+                        self.assertIn("NOT CHECKED", out)
+                        self.assertEqual(self.raw(), before)
+                        self.assertEqual(self.log_text(), "")
+                        with open(victim) as f:
+                            self.assertEqual(f.read(), "keep")
+                        if os.path.lexists(self.log):
+                            os.unlink(self.log)
+
+    def test_a_crash_between_the_two_writes_never_leaves_a_log_line_for_a_cursor_that_did_not_move(self):
+        for path in ("apply", "live"):
+            for crash_at in (1, 2, 3):      # the 1st, 2nd, 3rd os.replace of the reset
+                with self.subTest(path=path, crash_at=crash_at):
+                    self.save_state({"last_id": OLD, "etag": "old"})
+                    with open(self.log, "w") as f:
+                        f.write('{"old":"line"}\n')
+                    real, n = os.replace, {"n": 0}
+
+                    def dying_replace(src, dst, *a, **k):
+                        n["n"] += 1
+                        if n["n"] == crash_at:
+                            raise KeyboardInterrupt("killed")
+                        return real(src, dst, *a, **k)
+                    try:
+                        with mock.patch.object(os, "replace", dying_replace):
+                            self.run_path(path, ["--reset-cursor", "why"])
+                    except KeyboardInterrupt:
+                        pass
+                    moved = json.loads(self.raw())["last_id"] == NEWEST
+                    claims = any('"reset-cursor"' in l for l in self.log_text().splitlines())
+                    self.assertFalse(claims and not moved, "log line for a reset that did not move the cursor")
+                    os.unlink(self.log)
+
+    def test_a_failed_log_replace_after_the_state_moved_puts_the_state_back(self):
+        self.save_state({"last_id": OLD, "etag": "old"})
+        before = self.raw()
+        real = os.replace
+
+        def bad(src, dst, *a, **k):
+            if dst == self.log:
+                raise OSError("disk full")
+            return real(src, dst, *a, **k)
+        with mock.patch.object(os, "replace", bad):
+            rc, out, err = self.run_path("apply", ["--reset-cursor", "why"])
+        self.assertEqual(rc, 2, out)
+        self.assertEqual((self.raw(), self.log_text()), (before, ""))
+
+
+class DryRo(unittest.TestCase):
+    """Point 4: a --db run does not migrate; the gap run changes neither the bytes nor the mtime of the ledger."""
+    setUp = Dry.setUp
+    read_state = Dry.read_state
+    run_dry = Dry.run_dry
+
+    def test_a_dry_run_on_an_unmigrated_ledger_does_not_migrate_and_says_not_checked(self):
+        bare = os.path.join(self.t.name, "bare.db")
+        import sqlite3
+        c = sqlite3.connect(bare)
+        c.execute("CREATE TABLE x (a)")
+        c.commit()
+        c.close()
+        os.utime(bare, ns=(10 ** 18, 10 ** 18))
+        with open(bare, "rb") as f:
+            before = f.read()
+        self.db = bare
+        with mock.patch.object(db, "migrate", side_effect=AssertionError("migrate on a dry run")):
+            rc, out = self.run_dry()
+        self.assertEqual(rc, 2, out)
+        self.assertTrue(out.startswith("NOT CHECKED"), out)
+        self.assertIn("migrat", out)
+        with open(bare, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(os.stat(bare).st_mtime_ns, 10 ** 18)
+
+    def test_a_gap_run_on_a_migrated_ledger_leaves_bytes_and_mtime(self):
+        os.utime(self.db, ns=(10 ** 18, 10 ** 18))
+        with open(self.db, "rb") as f:
+            before = f.read()
+        with mock.patch.object(db, "migrate", side_effect=AssertionError("migrate on a dry run")):
+            rc, out = self.run_dry()
+        self.assertEqual(rc, 2, out)
+        with open(self.db, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(os.stat(self.db).st_mtime_ns, 10 ** 18)
+
+    def test_a_missing_ledger_is_not_checked_and_is_not_made(self):
+        self.db = os.path.join(self.t.name, "none.db")
+        rc, out = self.run_dry()
+        self.assertEqual(rc, 2, out)
+        self.assertIn("not_checked", out)
+        self.assertFalse(os.path.exists(self.db))
+
+
 if __name__ == "__main__":
     unittest.main()
