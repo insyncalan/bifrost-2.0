@@ -7,10 +7,12 @@
 Tickets: the ones the sweep visits, the KV rows (sweep_tick.tickets_from_rows, reused), nothing else.
 Source: the stored Dum-E copy of each ticket, read by the Dum-E document reader of tools/pickup_inputs.py (Live.doc). No GitHub call, no process of its own, no write to GitHub, no write to the KV.
 File: {ticket: [comment body, ...]} sorted oldest first by the created_at of each stored comment (stable for equal times; the stored order is not trusted), at most 8 MiB.
-A comment with no created_at or one that does not parse (ISO text with an offset or Z, or a number of seconds) makes that ticket NOT CHECKED.
+Each ticket is capped on its own (row 2160): an entry over 1 MiB as written (after JSON escaping) is omitted with `NOT CHECKED: ticket T: ...` and the others are still written; if the file is still over 8 MiB the largest entries are omitted the same way until it fits.
+Ticket keys are normalised once to str digits (a whole number 0 or more, or digits as text), duplicates read once; any other key is NOT CHECKED for that ticket.
+A comment with no created_at or one that does not parse (ISO text with an offset or Z, or a number of seconds) makes that ticket NOT CHECKED; so does a created_at outside 1970 to the year 5138 (the bound of the numeric form).
 A ticket whose stored copy cannot be read (no copy, the reader raises, comments that are not a list of texts) has NO key and one line `NOT CHECKED: ticket T: <why>`.
 DRY is the default: prints the lines and the summary, writes nothing. --write writes the whole file at once (temp file in the same folder, then os.replace, mode 0600): a failed run leaves the old file exactly as it was.
-A run that reads no ticket at all (the KV cannot be opened or read, or every ticket is NOT CHECKED) writes nothing, exit 2. An --out that exists and is not a regular file is REFUSED (exit 2), dry too.
+A run that reads no ticket at all (the KV cannot be opened or read, no ticket rows, or every ticket is NOT CHECKED) writes nothing and keeps the old file, exit 2. An --out that exists and is not a regular file is REFUSED (exit 2), dry too.
 Last line: sweep_comments tickets=<n> entries=<n> not_checked=<n> written=<path or ->. Exit 0 = nothing NOT CHECKED, 2 = anything NOT CHECKED or REFUSED or a bad argument.
 LIMIT: order read oldest-first for 3 comments of ticket 2128 only; not checked for every swept ticket; not checked for more than 30 comments (paging NOT CHECKED).
 LIMIT: not run against the live KV or the live Dum-E store: whether the store holds the comments of every ticket the sweep visits is NOT CHECKED. A ticket the store lacks stays NOT CHECKED and the done-check rung stays NOT CHECKED for it."""
@@ -33,6 +35,7 @@ import sweep_tick  # noqa: E402
 CRON_MINUTE = 41      # off the pickup live slots :15 :35 :55 and the sweep events at :12
 CRON_TIMEOUT = "timeout -k 10 300"
 MAX_BYTES = 8 * 1024 * 1024      # the size tools/sweep_tick.py --comments accepts
+MAX_TICKET_BYTES = 1024 * 1024      # the largest entry of one ticket as written (row 2160)
 
 
 def when(c):
@@ -44,7 +47,9 @@ def when(c):
         try:
             d = datetime.datetime.fromisoformat(v.strip().replace("Z", "+00:00"))
             if d.tzinfo is not None:
-                return d.timestamp()
+                ts = d.timestamp()
+                if 0 <= ts < sweep_events.MAX_TS:      # the same window as the numeric form
+                    return ts
         except (ValueError, OverflowError, OSError):
             pass
     raise sweep_events.NotChecked("a stored comment has no created_at that can be read")
@@ -65,10 +70,26 @@ def bodies_of(d):
     return [b for _, b in keyed]
 
 
+def key_of(t):
+    """PURE. The ticket as str digits, or None: a whole number 0 or more (not a bool) or text of ASCII digits."""
+    if isinstance(t, int) and not isinstance(t, bool) and t >= 0:
+        return str(t)
+    if isinstance(t, str) and t.isascii() and t.isdigit():
+        return t
+    return None
+
+
 def build(tickets, doc):
-    """PURE but for the reader `doc(ticket)`. ({ticket: [bodies]}, [NOT CHECKED line])."""
-    got, lines = {}, []
-    for t in tickets:
+    """PURE but for the reader `doc(ticket)`. ({ticket: [bodies]}, [NOT CHECKED line]). Keys are normalised once and read once; a bad key is NOT CHECKED, never a traceback."""
+    got, lines, seen = {}, [], set()
+    for raw in tickets:
+        t = key_of(raw)
+        if t is None:
+            lines.append("NOT CHECKED: ticket %s: the ticket key is not a whole number" % repr(raw)[:40])
+            continue
+        if t in seen:
+            continue
+        seen.add(t)
         try:
             d = doc(t)
             if d is None:
@@ -79,6 +100,22 @@ def build(tickets, doc):
         except Exception as e:      # noqa: BLE001  a reader that raises is that ticket only
             lines.append("NOT CHECKED: ticket %s: the stored copy was not read (%s)" % (t, type(e).__name__))
     return got, lines
+
+
+def entry_size(t, bodies):
+    """PURE. The bytes of one ticket entry as written (after JSON escaping)."""
+    return len(json.dumps({t: bodies}, indent=1, allow_nan=False).encode())
+
+
+def cap(got):
+    """PURE. (the entries that fit, [NOT CHECKED line]): an entry over MAX_TICKET_BYTES is omitted; then the largest are omitted until the file is under MAX_BYTES."""
+    sizes = {t: entry_size(t, b) for t, b in got.items()}
+    keep, lines = dict(got), []
+    for t in sorted(got, key=lambda x: (-sizes[x], x)):
+        if sizes[t] > MAX_TICKET_BYTES or sum(sizes[k] for k in keep) + 4 > MAX_BYTES:
+            del keep[t]
+            lines.append("NOT CHECKED: ticket %s: the entry is %d bytes as written, over the cap, omitted" % (t, sizes[t]))
+    return keep, lines
 
 
 def cron_lines(a):
@@ -148,8 +185,12 @@ def main(argv=None, out=print, opener=None, reader=None):
     for ln in lines:
         out(ln)
     nc, written = len(lines), "-"
+    got, capped = cap(got)
+    for ln in capped:
+        out(ln)
+    nc += len(capped)
     text = json.dumps(got, indent=1, sort_keys=True, allow_nan=False) + "\n"
-    if tickets and not got:
+    if not got:
         out("NOT CHECKED: no ticket could be read, nothing written")
         nc += 1
     elif len(text.encode()) > MAX_BYTES:
