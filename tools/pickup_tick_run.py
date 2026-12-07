@@ -398,6 +398,39 @@ def signal_builders(a, text, out, notify):
             out("NOT CHECKED: builder order not sent for row %s (%s)" % (t, e if isinstance(e, ValueError) else type(e).__name__))
 
 
+def bad_input(a):
+    """row 2201: -> the first given input file (not the queue) that is missing, empty or unreadable as 'NOT CHECKED: input ...', else None."""
+    for k in INPUTS:
+        v = getattr(a, k)
+        if not v or k == "queue":
+            continue
+        try:
+            fd = open_regular(v, os.O_RDONLY)
+        except OSError as e:
+            return "NOT CHECKED: input %s %s is missing or unreadable (%s)" % (flag(k), v, type(e).__name__)
+        try:
+            if os.fstat(fd).st_size == 0:
+                return "NOT CHECKED: input %s %s is empty" % (flag(k), v)
+        finally:
+            os.close(fd)
+    return None
+
+
+def undecided(rc, text, c):
+    """row 2201: -> the one NOT CHECKED line when the run did not decide every row (no readable result, a skipped row, a blocked queue, an unread fact), else None."""
+    if rc == 2 and re.search(r"NOT CHECKED|REFUSED", text):
+        return None
+    if c[0] == "-":
+        return "NOT CHECKED: pickup_path gave no readable result, the queue is not decided"
+    rows, _ = pickup_rows(text)
+    skipped = [r for r in rows if r.get("action") == "skip"]
+    if skipped:
+        return "NOT CHECKED: %d of %d rows skipped (%s), the queue is not fully decided" % (len(skipped), len(rows), ", ".join(str(r.get("ticket")) for r in skipped))
+    if rc == 2:
+        return "NOT CHECKED: pickup_path exit 2, the queue is blocked"
+    return None
+
+
 def _run(a, run, now, out, hooks=(None, None, None, None)):
     sd = a.state_dir
     ts = now.strftime("%Y-%m-%d %H:%M")
@@ -412,7 +445,7 @@ def _run(a, run, now, out, hooks=(None, None, None, None)):
         if not (a.quote or "").strip():
             out("REFUSED: --apply needs --quote")
             return 2
-    text, c = "", ("-", "-", "-")
+    text, c, nc_input = "", ("-", "-", "-"), None
     try:
         tickets = read_queue(a.queue) if a.queue else None
         if tickets is None:
@@ -420,6 +453,10 @@ def _run(a, run, now, out, hooks=(None, None, None, None)):
     except ValueError as e:
         rc, text = 2, "NOT CHECKED: pickup_path did not run (%s)" % e
     else:
+        nc_input = bad_input(a)
+    if nc_input:
+        rc, text = 2, "NOT CHECKED: pickup_path did not run (%s)" % nc_input[len("NOT CHECKED: "):]
+    elif not text:
         cmd = [a.python, os.path.join(a.checkout, "tools", "pickup_path.py")] + tickets + ["--kv", "--quote", a.quote or "", "--repo", a.checkout] + input_args(a) + (["--apply"] if a.apply else [])
         try:
             rc, text = run(cmd, TIMEOUT, dict(os.environ))
@@ -438,6 +475,10 @@ def _run(a, run, now, out, hooks=(None, None, None, None)):
                     c = counts(text)
                 except RecursionError:
                     text, rc = text.rstrip("\n") + "\nNOT CHECKED: pickup_path did not run (output nested too deep)", 2
+                else:
+                    line = undecided(rc, text, c)      # row 2201: a skipped row, a blocked queue or no readable result is never a pass
+                    if line:
+                        text, rc = text.rstrip("\n") + "\n" + line, 2
     rc = finish(a, now, rc, text, c, out)
     signal_builders(a, text, out, hooks[3] if len(hooks) > 3 else None)
     send_plan_digest(a, now, out, hooks)

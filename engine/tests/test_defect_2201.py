@@ -1,0 +1,107 @@
+"""Row 2201: the pickup tick and the cron wrapper do not turn a blocked queue, a skipped row or a missing input into a pass.
+Nothing real is started: the pickup_path call is handed in, the wrapper runs against stub scripts in a temp folder."""
+import datetime
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+NOW = datetime.datetime(2026, 12, 7, 8, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=4)))
+
+
+def doc(*actions, reads=()):
+    return json.dumps({"head": "a" * 40, "queue_lines": [], "not_checked_reads": list(reads),
+                       "rows": [{"ticket": str(i + 1), "action": a, "skipped": "no" if a == "skip" else ""} for i, a in enumerate(actions)]}, indent=1)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.addCleanup(self._t.cleanup)
+        self.state = os.path.join(self._t.name, "state")
+        os.makedirs(self.state)
+        self.queue = os.path.join(self._t.name, "queue.json")
+        with open(self.queue, "w") as f:
+            json.dump(["1", "2"], f)
+        self.lines, self.calls = [], []
+
+    def tick(self, answer, apply=False, extra=()):
+        import pickup_tick_run
+
+        def fake(argv, timeout, env):
+            self.calls.append(argv)
+            return answer
+        a = ["--state-dir", self.state, "--checkout", "/x/co", "--queue", self.queue, "--quote", "pickup 1, relayed 07-12 08:00"] + list(extra)
+        if apply:
+            a.append("--apply")
+        self.lines = []
+        return pickup_tick_run.main(a, run=fake, now=NOW, out=self.lines.append)
+
+    def nc(self):
+        return [x for x in "\n".join(self.lines).splitlines() if x.startswith("NOT CHECKED")]
+
+
+class Defect2201(Base):
+    def test_a_blocked_queue_exits_2(self):
+        for apply in (False, True):
+            rc = self.tick((0, doc("skip", "skip")), apply=apply)
+            self.assertEqual(rc, 2, apply)
+            self.assertEqual(len(self.nc()), 1, self.lines)
+        # an unreadable answer (no json document) is blocked too, never a pass
+        rc = self.tick((0, "something else\n"))
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(self.nc()), 1, self.lines)
+
+    def test_every_row_decided_exits_0(self):
+        rc = self.tick((0, doc("pick", "resume")))
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.nc(), [])
+
+    def test_a_skipped_row_exits_2_and_the_picks_are_kept(self):
+        rc = self.tick((1, doc("skip", "pick")))
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(self.nc()), 1, self.lines)
+        self.assertEqual(len([x for x in "\n".join(self.lines).splitlines() if '"action": "pick"' in x]), 1)
+        self.assertTrue(any("picked=1 skipped=1 exit=2" in x for x in self.lines), self.lines)
+
+    def test_a_missing_input_exits_2_with_no_plan(self):
+        empty = os.path.join(self._t.name, "empty.json")
+        open(empty, "w").close()
+        locked = os.path.join(self._t.name, "locked.json")
+        with open(locked, "w") as f:
+            f.write("{}")
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o600)
+        for path in (os.path.join(self._t.name, "gone.json"), empty, locked):
+            if path == locked and os.access(locked, os.R_OK):
+                continue      # (root can read it: that case is not testable here)
+            self.calls.clear()
+            rc = self.tick((0, doc("pick")), extra=["--claims", path])
+            self.assertEqual(rc, 2, path)
+            self.assertEqual(self.calls, [], "pickup_path must not run: no plan")
+            self.assertEqual(len(self.nc()), 1, self.lines)
+            self.assertNotIn('"rows"', "\n".join(self.lines))
+
+    def test_the_wrapper_keeps_and_logs_the_rc(self):
+        ck = os.path.join(self._t.name, "ck")
+        os.makedirs(os.path.join(ck, "tools"))
+        for name, body in (("pickup_inputs.py", "exit 0\n"), ("pickup_tick_run.py", "echo 'NOT CHECKED: stub'\nexit 2\n")):
+            with open(os.path.join(ck, "tools", name), "w") as f:
+                f.write(body)
+        env = dict(os.environ, PICKUP_STATE=self.state, PICKUP_CHECKOUT=ck, PICKUP_PYTHON="/bin/sh", PICKUP_QUOTE="pickup 1, relayed 07-12 08:00")
+        r = subprocess.run(["bash", os.path.join(ROOT, "tools", "pickup_cron.sh")], capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("NOT CHECKED: stub", r.stdout)
+        lines = [x for x in r.stdout.splitlines() if x.startswith("pickup-cron ")]
+        self.assertEqual(len(lines), 1, r.stdout)
+        self.assertIn("rc=2", lines[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
