@@ -3,6 +3,7 @@
 
     python3 tools/merged_to_5.py --kv --prs FILE [--apply]
 
+Link key: a PR belongs to a row ONLY by its TITLE starting "Row N" (ruling 13:23), never by head ref; head.sha is the commit evidence. A title with no Row N, or two rows, or two merged PRs titled for one row: NOT CHECKED rc 2.
 --prs FILE is the merged-PR feed of row 2210 (tools/pr_merged_feed.py, the tool never calls GitHub): ONE json object {"written_at": int, "window_from": int, "prs": [{"number", "title", "head": {"ref", "sha"}, "merged_at", "merge_commit"}, ...]}. It is read ONLY through the shared reader pr_merged_feed.read_list (imported, not copied): a bare array (the old shape), a non-regular or unreadable file, a missing or non-int written_at or window_from, a written_at in the future or over 2 hours old is NOT CHECKED, rc 2, nothing written. Every entry of the feed is a MERGED PR: the head is head.sha, merge_sha is merge_commit, the repo is insyncalan/bifrost-2.0 unless the entry says another (the feed file does not carry the repo). The feed has NO check runs and none are required of the entry (the ROW's gh_state.checks must show the last Tests and the last Scan success on the row head, ts order, else NOT CHECKED rc 2, row 2198): an entry MAY carry `checks` [[name, conclusion, ts], ...] (then they are read and must show Bifrost CI and Scan success) and `repo`; without them the guard reads Tests and Scan itself.
 A PR not in the feed is NOT CHECKED (open, closed or merged before window_from: the feed cannot say which); an entry merged before window_from is NOT CHECKED (not provable from this window). A feed entry that is not an object, or a number repeated, makes the whole read NOT CHECKED.
 A row at stage 2 whose `pr` (row 2196 sets it) has a MERGED record on the row's own head (gh_state.head_sha, 40 lowercase hex) is moved to 5 by the ONE merge_event.kv_writer write (the guard's merge_gate checks pr, merged state, merged_at, head, Tests and Scan, and a counted READ APPROVE on that head: nothing is waived here; the table row is T42 MERGED_EXTERNAL, from 2 to 5, taken by kv_plan only with this tool's evidence flag).
@@ -24,6 +25,26 @@ from bifrost import gh_state_writer, kv_ledger, merge_event as me  # noqa: E402
 
 NAME = "merged-to-5"
 _HEAD = re.compile(r"\A[0-9a-f]{40}\Z")
+
+
+_ROW_LEAD = re.compile(r"\ARow ((?:0|[1-9][0-9]*))(?![0-9])")
+_ROW_ANY = re.compile(r"(?<![A-Za-z0-9])Row\s+[0-9]+")
+_CTRL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def title_row(title):
+    """the ONLY PR-to-row link (ruling 13:23): the TITLE starts "Row N" (N a whole number, no leading zero, not followed by a digit). Never head.ref / branch. -> (N as str, None) | (None, reason). A title that is not text, holds a control character, has no leading Row N (Row 05, a Row N in mid-title) or names two different rows names no usable row."""
+    if not isinstance(title, str):
+        return None, "the title is not text"
+    if _CTRL.search(title):
+        return None, "the title holds a control character"
+    m = _ROW_LEAD.match(title)
+    if not m:
+        return None, "the title does not start with Row N (N a whole number, no leading zero)"
+    for o in _ROW_ANY.findall(title):
+        if o.split()[-1] != m.group(1):
+            return None, "the title names two rows"
+    return m.group(1), None
 
 
 def _head(x):
@@ -100,7 +121,7 @@ def feed_to_prs(doc):
             raise ValueError("PR %d is repeated in the feed" % n)
         hd = e.get("head") if isinstance(e.get("head"), dict) else {}
         prs[str(n)] = {"state": "MERGED", "pr": n, "head_sha": hd.get("sha"), "merged_at": e.get("merged_at"), "merge_sha": e.get("merge_commit"),
-                       "repo": e.get("repo", gh_state_writer.BIFROST_REPO), "checks": e.get("checks")}
+                       "repo": e.get("repo", gh_state_writer.BIFROST_REPO), "checks": e.get("checks"), "title_row": title_row(e.get("title"))}
     return prs, doc["window_from"]
 
 
@@ -132,6 +153,14 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
     rec = prs.get(str(pr))
     if not isinstance(rec, dict) or rec.get("state") != "MERGED":
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s is not in the merged feed (open, closed, or merged before window_from %s: the feed cannot say which), never MERGED" % (t, pr, window_from)
+    tr, why = rec.get("title_row", (None, "no title read"))
+    if tr is None:
+        return "not_checked", None, "NOT CHECKED: ticket %s: PR %s: %s; a PR is linked to its row by the title Row N only, never by head ref" % (t, pr, why)
+    if tr != str(t):
+        return "not_checked", None, "NOT CHECKED: ticket %s: PR %s has the title Row %s, not Row %s" % (t, pr, tr, t)
+    same = sorted(k for k, r in (prs or {}).items() if isinstance(r, dict) and r.get("title_row", (None,))[0] == tr)
+    if len(same) > 1:
+        return "not_checked", None, "NOT CHECKED: ticket %s: PRs %s are all merged with the title Row %s" % (t, ", ".join(same), tr)
     if window_from is not None and isinstance(rec.get("merged_at"), str) and _merged_at_ok(rec["merged_at"]) and me._epoch(rec["merged_at"]) < window_from:
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s merged before window_from %s: not provable from this feed" % (t, pr, window_from)
     g = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}

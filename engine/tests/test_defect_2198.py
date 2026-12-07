@@ -39,7 +39,7 @@ def feed_of(prs, written_at=None, window_from=None):
     for key, r in (prs or {}).items():
         if not isinstance(r, dict) or r.get("state") != "MERGED":
             continue
-        e = {"number": r["pr"] if "pr" in r else int(key), "title": "t", "head": {"ref": "b", "sha": r.get("head_sha")}, "merged_at": r.get("merged_at"), "merge_commit": r.get("merge_sha")}
+        e = {"number": r["pr"] if "pr" in r else int(key), "title": r.get("title", "Row 1"), "head": {"ref": "b", "sha": r.get("head_sha")}, "merged_at": r.get("merged_at"), "merge_commit": r.get("merge_sha")}
         for k in ("repo", "checks"):
             if k in r:
                 e[k] = r[k]
@@ -413,7 +413,7 @@ class MergedTo5Second(unittest.TestCase):
 
     def test_a_huge_check_ts_is_not_checked_and_does_not_abort_the_run(self):
         k = guarded({"1": krow_ck(), "2": krow_ck(row=2, pr=8)})
-        bad = rec(checks=[["Bifrost CI", "success", 10 ** 400], ["Scan", "success", 2]])
+        bad = rec(checks=[["Bifrost CI", "success", 10 ** 400], ["Scan", "success", 2]], title="Row 2")
         rc, out = run_tool(k, {"7": rec(), "8": bad}, "--apply", reads={"3": [[7, HEAD[:8], "APPROVE"], [8, HEAD[:8], "APPROVE"]]})
         self.assertEqual(rc, 2, out)
         self.assertTrue(any(x.startswith("NOT CHECKED: ticket 2") for x in out), out)
@@ -524,7 +524,7 @@ class MergedTo5Feed(unittest.TestCase):
         now = int(time.time())
         out = self.nc_feed(raw='{"written_at":1,"written_at":%d,"window_from":%d,"prs":[]}' % (now - 5, WINDOW_FROM))
         self.assertTrue(any("duplicate key" in x for x in out), out)
-        e = '{"number":7,"title":"t","head":{"ref":"b","sha":"%s"},"head":{"ref":"b","sha":"%s"},"merged_at":"2026-12-01T10:00:00Z","merge_commit":"%s","checks":[["Bifrost CI","success",1],["Scan","success",2]]}' % ("d" * 40, HEAD, MSHA)
+        e = '{"number":7,"title":"Row 1","head":{"ref":"b","sha":"%s"},"head":{"ref":"b","sha":"%s"},"merged_at":"2026-12-01T10:00:00Z","merge_commit":"%s","checks":[["Bifrost CI","success",1],["Scan","success",2]]}' % ("d" * 40, HEAD, MSHA)
         out = self.nc_feed(raw='{"written_at":%d,"window_from":%d,"prs":[%s]}' % (now - 5, WINDOW_FROM, e))
         self.assertTrue(any("duplicate key" in x for x in out), out)
 
@@ -537,7 +537,7 @@ class MergedTo5Feed(unittest.TestCase):
     def test_a_feed_the_writer_emits_has_no_checks_and_is_not_checked_not_moved(self):
         # facts: pr_merged_feed.entries_of writes no checks; the tool no longer requires them (point 1 of the 2198 read): the entry goes to the guard, which reads Tests and Scan itself, and the row moves
         now = int(time.time())
-        d = {"complete": True, "result_rows_cut": False, "count": 1, "prs": [{"number": 7, "title": "t", "head": {"ref": "b", "sha": HEAD}, "merged_at": "2026-12-01T10:00:00Z", "merge_commit_sha": MSHA}]}
+        d = {"complete": True, "result_rows_cut": False, "count": 1, "prs": [{"number": 7, "title": "Row 1", "head": {"ref": "b", "sha": HEAD}, "merged_at": "2026-12-01T10:00:00Z", "merge_commit_sha": MSHA}]}
         ents, wf, _dr, _c = feedmod.entries_of(d, now)
         self.assertEqual(len(ents), 1)
         self.assertNotIn("checks", ents[0])
@@ -631,11 +631,11 @@ class MergedTo5TwentyFour(unittest.TestCase):
         for i in range(1, 20):
             pr = 100 + i
             rows[str(i)] = krow_ck(pr=pr)
-            prs[str(pr)] = rec(pr=pr, merge_sha=("%02x" % i) * 20)
+            prs[str(pr)] = rec(pr=pr, merge_sha=("%02x" % i) * 20, title="Row %d" % i)
             reads.append([pr, HEAD[:8], "APPROVE"])
         rows["20"], rows["21"] = krow(pr=None), krow(pr=None)
         rows["22"], rows["23"] = krow(pr=150), krow(pr=150)
-        prs["150"] = rec(pr=150)
+        prs["150"] = rec(pr=150, title="Row 22")
         rows["24"] = krow(pr=160)      # PR 160 is not in the merged feed
         self.assertEqual(len(rows), 24)
         for r in prs.values():
@@ -698,6 +698,73 @@ class MergedTo5RowGate(unittest.TestCase):
         self.assertEqual(len(lines), 1, lines)
         self.assertNotIn("\\d", lines[0])
         self.assertIn("[0-9]", lines[0])
+
+
+class MergedTo5TitleLink(unittest.TestCase):
+    """ruling 13:23: a PR is linked to its row ONLY by its TITLE starting Row N, never by head.ref (the real feed has no row-N branch)"""
+    def go(self, title, ref="feature/x", ticket="1", extra=None):
+        f = feed_of({"7": rec()})
+        e = f["prs"][0]
+        e["title"], e["head"] = title, {"ref": ref, "sha": HEAD}
+        f["prs"] = [e] + (extra or [])
+        k = guarded({ticket: krow_ck(row=int(ticket))})
+        rc, out = run_tool(k, None, "--apply", reads=APPROVE, obj=f)
+        return k, rc, out
+
+    def moved(self, **kw):
+        k, rc, out = self.go(**kw)
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (0, ["1"], 5), out)
+
+    def not_checked(self, word, **kw):
+        k, rc, out = self.go(**kw)
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), out)
+        self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1:") and word in x for x in out), out)
+
+    def test_title_only_link(self):
+        self.moved(title="Row 1: the linker", ref="b")
+
+    def test_a_real_shape_head_ref_still_links_by_title(self):
+        self.moved(title="Row 1 fix", ref="feature/x")
+
+    def test_head_ref_row_5_with_title_row_9_links_to_row_9_only(self):
+        k, rc, out = self.go(title="Row 9: x", ref="row-5", ticket="1")
+        self.assertEqual((rc, k.bucket.updates), (2, []), out)
+        self.assertTrue(any("title Row 9, not Row 1" in x for x in out), out)
+
+    def test_head_ref_row_1_with_a_title_without_row_n_names_no_row(self):
+        self.not_checked("does not start with Row N", title="fix things", ref="row-1")
+
+    def test_ref_and_title_disagree_title_wins_no_fatal(self):
+        self.moved(title="Row 1: x", ref="row-9")
+        k, rc, out = self.go(title="Row 1: x", ref="row-9")
+        self.assertFalse(any("fatal" in x.lower() or "Traceback" in x for x in out), out)
+
+    def test_a_title_with_two_rows_is_not_checked(self):
+        self.not_checked("two rows", title="Row 1 and Row 2: bundle")
+
+    def test_row_with_a_leading_zero_names_no_row(self):
+        self.not_checked("does not start with Row N", title="Row 05: x")
+        self.not_checked("does not start with Row N", title="Row 01: x")
+
+    def test_a_row_n_in_mid_title_names_no_row(self):
+        self.not_checked("does not start with Row N", title="Fix for Row 1")
+
+    def test_a_row_number_with_trailing_digits_is_another_row(self):
+        k, rc, out = self.go(title="Row 12: x")
+        self.assertEqual((rc, k.bucket.updates), (2, []), out)
+        self.assertTrue(any("title Row 12, not Row 1" in x for x in out), out)
+
+    def test_hostile_title_with_control_chars(self):
+        for t in ("Row 1\x00: x", "Row 1\n\x1b[31m", "Row 1\r", "\x07Row 1", "Row\x001"):
+            self.not_checked("control character" if "Row 1" in t[:6] or t[0] == "\x07" else "", title=t)
+
+    def test_a_title_that_is_not_text_names_no_row(self):
+        for t in (None, 5, ["Row 1"], {"a": 1}):
+            self.not_checked("not text", title=t)
+
+    def test_two_merged_prs_titled_for_one_row_stay_not_checked(self):
+        other = dict(feed_of({"8": rec()})["prs"][0], title="Row 1: again", head={"ref": "x", "sha": "d" * 40})
+        self.not_checked("all merged with the title Row 1", title="Row 1: x", extra=[other])
 
 
 class Stub:
