@@ -60,6 +60,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "tools/feed_events.py": "tick state with refresh_pending, run log, seen events",
     "tools/box_state.py": "the one box-health state file made from Prometheus reads (a producer output for Jarvis, not row state)",
     "tools/gh_facts_collect.py": "one facts file per ticket",
+    "tools/pr_merged_feed.py": "the merged PR list file {written_at, window_from, prs} made from one Dum-E pr.list read, tmp + os.replace (a producer output for the merged-PR linker, not row state; row 2210)",
     "tools/pickup_inputs.py": "the eight pickup input files (claims, deps, files, bodies, stamps, adds, on-main, open-prs) made from KV and Dum-E reads (a producer output for pickup_tick_run, not row state; no gh call)",
     "tools/reconcile_daily.py": "the one daily reconcile report file (a read-only comparison of the KV with GitHub and the board, written only with --write --report; a producer output for Jarvis, not row state)",
     "tools/keeper_off.py": "the observe record file keeper-off-record-observed-<ts>.jsonl (one new file per --observe run, O_EXCL; a read-only record of the nine observe steps, not row state)",

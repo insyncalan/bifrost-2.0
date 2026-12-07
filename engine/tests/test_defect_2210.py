@@ -430,6 +430,32 @@ class Fix2210Round2(Wrapper):
         with open(DOC) as fh:
             self.assertIn("merged_to_5", fh.read())
 
+class Fix2210Round3(Base):
+    def test_an_all_dropped_window_is_not_checked_and_keeps_the_old_file(self):
+        hostile = [pr(1, number=10 ** 30), pr(2, number=0), pr(3, merge_commit_sha=None), pr(4, number=True)]
+        old = self.seed()
+        rc, o, e = self.run_feed(lambda repo: good(*hostile))
+        self.assertEqual(rc, 2, o + e)
+        self.assertIn("NOT CHECKED", e)
+        self.assertIn("dropped", e)
+        self.assertNotIn("Traceback", e)
+        self.kept(old)
+        rc, o, e = self.run_feed(lambda repo: good(pr(5, age_days=40), pr(6, state="closed", merged_at=None)))   # none in the window: the source has none, an empty file is right
+        self.assertEqual(rc, 0, e)
+        self.assertEqual(self.data()["prs"], [])
+        rc, o, e = self.run_feed(lambda repo: good())
+        self.assertEqual(rc, 0, e)
+
+    def test_no_allow_rule_is_needed_for_pr_list_and_the_text_says_so(self):
+        with open(DOC) as fh:
+            doc = fh.read()
+        with open(FEEDER) as fh:
+            head = fh.read().split('"""')[1]
+        self.assertIn("OPEN_READS", doc)
+        self.assertIn("OPEN_READS", head)
+        self.assertNotIn("needs a Dum-E allow rule", head)
+        self.assertNotIn("1. Add the Dum-E allow rule", doc)
+
 
 if __name__ == "__main__":
     unittest.main()

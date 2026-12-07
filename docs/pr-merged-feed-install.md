@@ -4,17 +4,16 @@
 
 ## First thing Wanda does after the merge
 
-1. Add the Dum-E allow rule below.
-2. Install the cron line (below).
-3. Create the live flag file: `echo live > STATE/pr-merged/apply` (a regular file with content). Without it every run is dry. This is the step that lets row 2196 go live; the dry default is the safety switch, not the end state.
+1. Install the cron line (below). No Dum-E allow rule is needed (see below).
+2. Create the live flag file: `echo live > STATE/pr-merged/apply` (a regular file with content). Without it every run is dry. This is the step that lets row 2196 go live; the dry default is the safety switch, not the end state.
 
-## Dum-E requester and allow rule
+## Dum-E requester (no allow rule needed)
 
-The feeder asks Dum-E as requester `pr_merged_feed`. It needs an allow rule for the READ op `pr.list` on `insyncalan/bifrost-2.0` (the long repo name, as tools/pickup_inputs.py). The call is `pr.list {"state": "closed", "since": <window start minus 1 h>, "max_pages": 10}`; no gh call, no token. A refusal (not allowed) is `NOT CHECKED`, rc 2, with the refusal text, and the old file is kept. Not checked: whether the rule exists.
+The feeder asks Dum-E as requester `pr_merged_feed`. No allow rule is needed: the READ op `pr.list` is in `OPEN_READS` (`~/wo/dume_queue.py:61`), open to any requester. Do not add a `pr.list` key to the allow file: an entry there would refuse every other requester. The repo is `insyncalan/bifrost-2.0` (the long repo name, as tools/pickup_inputs.py). The call is `pr.list {"state": "closed", "since": <window start minus 1 h>, "max_pages": 10}`; no gh call, no token. A refusal (not allowed) is `NOT CHECKED`, rc 2, with the refusal text, and the old file is kept. A refusal is therefore a Dum-E fault, not a missing rule.
 
 ## What one run does
 
-1. Feeder: ONE Dum-E read. A read that is refused, failed, not complete, cut, or whose `count` is not the number of entries is `NOT CHECKED`, exit 2, nothing written.
+1. Feeder: ONE Dum-E read. A read that is refused, failed, not complete, cut, or whose `count` is not the number of entries is `NOT CHECKED`, exit 2, nothing written. So is a window where entries existed but every one was dropped (the old file is kept); an empty file is written only when the source had no PR in the window.
 2. Entries merged within 14 days (`WINDOW_DAYS`) are kept; an entry missing number, head ref, title, merged_at, merge commit or head sha (40 lowercase hex), or with a malformed value (non-integer number, merged_at in the future, repeated number), is dropped and named in the run line with the dropped count.
 3. The file is one JSON object: `written_at` (integer seconds), `window_from` (integer seconds) and `prs`. It is written through a unique temp file (O_CREAT, O_EXCL, O_NOFOLLOW, O_NONBLOCK, 0600), fsync, then renamed. A symlink, folder or FIFO at the target or temp is `NOT CHECKED` exit 2 without hanging. A regular temp older than 10 minutes (a killed run) is removed and never blocks.
 4. Age check: `written_at` inside the file (never file mtime). Missing, not an integer, a bool, in the future or older than 2 hours (7200 s) is `NOT CHECKED`, rc 2, and the linker is not started.

@@ -11,7 +11,8 @@ Window: WINDOW_DAYS = 14. A closed PR with no merged_at, or merged before window
 Write: a unique temp file in the target's folder (O_CREAT|O_EXCL|O_NOFOLLOW|O_NONBLOCK, mode 0600), fsync, os.replace onto FILE. A symlink, folder, FIFO or any non-regular file at FILE or at the temp path is NOT CHECKED exit 2 without being opened. A regular temp file older than 10 minutes (a killed run) never blocks: it is removed; a younger one at the temp path is NOT CHECKED. Stale temps of this target in the folder are swept before the write.
 Shape note: this file is {written_at, window_from, prs:[...]}; tools/merged_to_5.py (row 2198) reads {"<pr number>": {state, head_sha, merged_at, merge_sha, repo, checks}}. Nothing here converts one to the other (open question, see the PR body).
 Exit 0 = done, 2 = NOT CHECKED.
-LIMIT: the live Dum-E read (requester pr_merged_feed needs a Dum-E allow rule for pr.list on insyncalan/bifrost-2.0; not run) and the crontab are NOT CHECKED here; this tool never edits the crontab."""
+An all-dropped window (entries of the window existed but every one was dropped) is NOT CHECKED exit 2, the old file is kept; an empty file is written only when the source itself had no PR in the window.
+LIMIT: the live Dum-E read (not run here) and the crontab are NOT CHECKED. No Dum-E allow rule is needed: pr.list is in OPEN_READS (~/wo/dume_queue.py:61), open to any requester, and a pr.list key in the allow file would refuse every other requester; this tool never edits the crontab."""
 import argparse
 import datetime
 import json
@@ -144,6 +145,8 @@ def entries_of(d, now):
             out.append(e)
     if len(out) + len(dropped) != counted:
         raise NotChecked("window count mismatch (source %d, written %d, dropped %d)" % (counted, len(out), len(dropped)))
+    if counted > 0 and not out:                                 # entries existed in the window but every one was dropped: not "no merged PRs"
+        raise NotChecked("all %d entries of the window were dropped (%s)" % (counted, "; ".join("%s %s" % x for x in dropped)[:300]))
     return sorted(out, key=lambda x: x["number"]), wf, dropped, counted
 
 
