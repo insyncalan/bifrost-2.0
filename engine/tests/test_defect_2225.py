@@ -268,5 +268,27 @@ class Round2(Base):
         self.assertIn("NOT CHECKED: ticket 1: the row has no builder", out)
 
 
+class Round3(unittest.TestCase):
+    def test_a_foreign_card_with_the_same_number_does_not_mask_or_overwrite_the_team(self):
+        issue = {"type": "Issue", "id": "PVTI_5", "content": {"number": 5, "repository": REPO}}
+        pr = {"type": "PullRequest", "id": "PVTI_X", "content": {"number": 5, "repository": REPO}, "team": "stark"}
+        other = {"type": "Issue", "id": "PVTI_Y", "content": {"number": 5, "repository": "x/y"}, "team": "stark"}
+        for items in ([issue, pr], [pr, issue], [issue, other], [other, issue]):
+            self.assertEqual(ba.item_teams(items), {}, items)
+            out = ba.kv_plan({"5": row(2, builder="stark")}, board(**{"5": ("2 Build", None)}), ba.item_ids(items), OPTS, ba.item_teams(items))
+            self.assertEqual([o["field"] for o in out["orders"]], ["team"], items)
+        own = dict(issue, team="friday")
+        self.assertEqual(ba.item_teams([pr, own]), {"5": "friday"})
+
+    def test_an_empty_or_overlong_option_id_plans_no_order_and_is_named(self):
+        rows = {"1": row(2, builder="stark"), "2": row(6, builder="friday", release="v1.2")}
+        b = {"1": {"status": "2 Build", "release": None}, "2": {"status": "6 Merged", "release": None}}
+        for bad in ("", "x" * (ba.MAX_TEXT + 1)):
+            o = {"team": {"stark": bad, "friday": "OPT_FRIDAY"}, "release": {"v1.2": bad}}
+            out = ba.kv_plan(rows, b, ids(1, 2), o, {})
+            self.assertEqual([(x["ticket"], x["field"]) for x in out["orders"] if x["field"] != "status"], [("2", "team")])
+            self.assertEqual(len([l for l in out["not_checked"] if "option id" in l]), 2, out["not_checked"])
+
+
 if __name__ == "__main__":
     unittest.main()

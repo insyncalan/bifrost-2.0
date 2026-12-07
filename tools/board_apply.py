@@ -81,7 +81,7 @@ def item_teams(items):
     out = {}
     for it in items if isinstance(items, list) else []:
         c = it.get("content") if isinstance(it, dict) and isinstance(it.get("content"), dict) else {}
-        if isinstance(c.get("number"), int) and "team" in it:
+        if it.get("type") == "Issue" and c.get("repository") == shadow_daily.PLAN_REPO and isinstance(c.get("number"), int) and "team" in it:
             out[str(c["number"])] = it["team"]
     return out
 
@@ -102,7 +102,7 @@ def kv_extra(t, r, st, b, item, options, teams, out):
             out["not_checked"].append("NOT CHECKED: ticket %s: the builder %s is not a usable name (no Team order)" % (t, _short(builder)))
         elif not isinstance(ids_.get("team"), dict):
             out["not_checked"].append("NOT CHECKED: ticket %s: the options have no \"team\" key, so the Team option id of builder %s is not known (no order)" % (t, _short(builder)))
-        elif not isinstance(ids_["team"].get(builder), str):
+        elif not isinstance(ids_["team"].get(builder), str) or not ids_["team"][builder] or len(ids_["team"][builder]) > MAX_TEXT:
             out["not_checked"].append("NOT CHECKED: ticket %s: builder %s has no Team option id (no order)" % (t, _short(builder)))
         else:
             cur = (teams or {}).get(t)
@@ -116,7 +116,7 @@ def kv_extra(t, r, st, b, item, options, teams, out):
             out["not_checked"].append("NOT CHECKED: ticket %s: at stage %d with no release tag on the row (%s; no Release order)" % (t, st, "none" if tag is None else _short(tag)))
         elif b.get("release") == tag:
             pass
-        elif not isinstance(ids_.get("release"), dict) or not isinstance(ids_["release"].get(tag), str):
+        elif not isinstance(ids_.get("release"), dict) or not isinstance(ids_["release"].get(tag), str) or not ids_["release"][tag] or len(ids_["release"][tag]) > MAX_TEXT:
             out["not_checked"].append("NOT CHECKED: ticket %s: release tag %s has no Release option id (no order)" % (t, _short(tag)))
         elif item:
             out["orders"].append({"ticket": t, "field": "release", "frm": b.get("release"), "to": tag, "item": item, "option": ids_["release"][tag]})
