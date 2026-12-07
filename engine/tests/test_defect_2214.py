@@ -340,6 +340,31 @@ class Hawkeye1060(T):
         self.assertEqual(self.log("s.log"), [])
         self.assertEqual(self.log("w.log"), [])
 
+    def test_a_transient_first_save_failure_loses_no_job(self):
+        f = self.facts([fact("9", lint=lint(L1=False))])
+        kv = StubKV({"9": {"owner": "parker"}})
+        self.dry3(f, kv)
+        real = tick.save_state
+        calls = []
+
+        def first_fails(path, st):
+            calls.append(1)
+            if len(calls) == 1:
+                raise OSError("transient")
+            return real(path, st)
+        tick.save_state = first_fails
+        try:
+            self.live(f, kv)
+        finally:
+            tick.save_state = real
+        self.assertEqual(self.log("s.log"), [], "run 1 must send nothing")
+        self.assertTrue(any("NOT CHECKED" in l or "not checked" in l for l in self.lines))
+        self.assertFalse([k for k in self.state()["done"] if k.startswith("job|9|")], "the unsent job key must not be in the state file")
+        self.live(f, kv)
+        self.assertEqual(len(self.log("s.log")), 1, "run 2 must send the job once")
+        self.live(f, kv)
+        self.assertEqual(len(self.log("s.log")), 1, "run 3 must send nothing")
+
     def test_a_ticket_with_a_leading_zero_is_refused(self):
         for t in ["012", "00", "007"]:
             self.setUp()

@@ -152,6 +152,7 @@ def drive(tickets, live=False, write=None, send=None, done=(), owners=None, pers
                     try:
                         persist(list(rep["done"]))
                     except Exception:
+                        rep["done"].remove(k)           # nothing was sent: the key must not reach a later save (else the job is lost)
                         rep["not_checked"].append({"ticket": t, "why": "%s not sent: the state could not be saved first" % kind})
                         continue
                 try:
