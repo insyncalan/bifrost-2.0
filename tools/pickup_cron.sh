@@ -25,4 +25,4 @@ rm -f "$I"/*.json
 RC=$?
 if [ "$RC" -ne 0 ] && [ "$RC" -ne 2 ]; then echo "NOT CHECKED: the input builder failed (rc $RC): no tick run"; exit "$RC"; fi
 exec "$PY" "$CK/tools/pickup_tick_run.py" --queue "$ST/pickup-queue.json" --python "$PY" --state-dir "$ST" --checkout "$CK" --quote "$QUOTE" \
-  --claims "$I/claims.json" --deps "$I/deps.json" --files "$I/files.json" --bodies "$I/bodies.json" --stamps "$I/stamps.json" --adds "$I/adds.json" --on-main "$I/on-main.json" --open-prs "$I/open-prs.json" --repos "$I/repos.json" --heads "$I/heads.json"
+  --claims "$I/claims.json" --deps "$I/deps.json" --files "$I/files.json" --bodies "$I/bodies.json" --stamps "$I/stamps.json" --adds "$I/adds.json" --on-main "$I/on-main.json" --open-prs "$I/open-prs.json" --repos "$I/repos.json" --heads "$I/heads.json" --merged-prs "$I/merged-prs.json"
