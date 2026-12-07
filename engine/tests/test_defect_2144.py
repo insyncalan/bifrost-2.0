@@ -190,7 +190,7 @@ class Defect2144(unittest.TestCase):
         self.assertIsNone(donecheck_data("99", got))
 
     def test_out_that_is_a_symlink_or_fifo_is_refused(self):
-        """Reader note: symlink and FIFO --out are REFUSED rc 2, dry and --write, and nothing behind them is touched"""
+        """Symlink and FIFO --out are REFUSED rc 2, dry and --write, and nothing behind them is touched"""
         target = os.path.join(self.tmp.name, "target.txt")
         with open(target, "w") as f:
             f.write("keep")
@@ -211,7 +211,7 @@ class Defect2144(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.tmp.name)), ["fifo.json", "link.json", "target.txt"])      # no temp file
 
     def test_file_over_8_mib_is_not_written(self):
-        """Reader note: the 8 MiB cap: over it nothing is written and the old file stays; just under it is written"""
+        """The 8 MiB cap: over it nothing is written and the old file stays; just under it is written"""
         old = '{"99": ["old"]}\n'
         with open(self.out, "w") as f:
             f.write(old)
@@ -229,7 +229,7 @@ class Defect2144(unittest.TestCase):
         self.assertEqual(json.loads(slurp(self.out)), {"11": [small]})
 
     def test_cron_timeout_stays_300(self):
-        """Jarvis 06-12 23:32: the cron kill time stays 300 s (healthy read 0.37 s per row measured); a kill leaves the old file"""
+        """The cron kill time stays 300 s (healthy read 0.37 s per row measured); a kill leaves the old file"""
         lines = []
         self.assertEqual(tool().main(["--print-cron", "--state-dir", "/s"], out=lines.append), 0)
         self.assertTrue(lines[1].startswith("41 * * * * timeout -k 10 300 flock -n "), lines)
