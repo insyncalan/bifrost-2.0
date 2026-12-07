@@ -17,11 +17,15 @@ except ImportError:      # run as a script: python3 engine/bifrost/entry_check.p
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 NC = "not checked: "
+HUNKS = "; hunks NOT CHECKED: whole-file compare, the stored diff is not read"      # the open-PR side of a pair (follow-up row 2243 reads the changed hunks)
 
 
-SPEC_LINES = re.compile(r"([^\s:]+(?:/[^\s:]+)*):([0-9]{1,9})(?:-([0-9]{1,9}))?")
-SPEC_KEY = re.compile(r"([^\s:]+(?:/[^\s:]+)*)::([\w.\-]{1,200})")
-SPEC_PATH = re.compile(r"[\w.\-]+(?:/[\w.\-]*)*")
+MAX_ENTRY = 4096      # a file entry longer than this is a bad entry (NOT CHECKED), never parsed (row 2205 round 4)
+MAX_SEGMENTS = 256      # more path segments than this: a bad entry
+SPEC_KEYNAME = re.compile(r"[\w.\-]{1,200}")
+SPEC_HEAD = re.compile(r"[\w.\-][\w.\-/]*")      # one character class, no nested quantifier: linear
+SPACE = re.compile(r"\s")
+DIGITS = "0123456789"
 
 
 def _esc(v, n=60):
@@ -59,36 +63,52 @@ def _spec(e):
     return path, scope, why
 
 
+def _plain_path(head):
+    """True when `head` (no ':' in it) is a path as the entry forms write it: not empty, no white space ('//', a leading or trailing '/' are for norm_path to judge). A linear scan."""
+    return bool(head) and not SPACE.search(head)
+
+
+def _num(t):
+    return 1 <= len(t) <= 9 and all(c in DIGITS for c in t)
+
+
 def _spec0(e):
-    """-> (path, scope, why). scope None = the whole file; ("lines", a, b); ("key", k). why is set (scope "bad") when the entry cannot be read: the pair is then a clash, NOT CHECKED (row 2205)."""
+    """-> (path, scope, why). scope None = the whole file; ("lines", a, b); ("key", k). why is set (scope "bad") when the entry cannot be read: the pair is then a clash, NOT CHECKED (row 2205).
+    Parsed WITHOUT backtracking regexes (round 4: a nested quantifier hung on a long path): split at the first ':', check the pieces by scan; an entry over MAX_ENTRY characters or MAX_SEGMENTS segments is bad."""
     if not isinstance(e, str) or not e:
         return None, "bad", "a file entry that is not a non-empty text (%s)" % _esc(e)
+    if len(e) > MAX_ENTRY or e.count("/") >= MAX_SEGMENTS:
+        return None, "bad", "the file entry %s is too long to read (over %d characters or %d segments)" % (_esc(e, 40), MAX_ENTRY, MAX_SEGMENTS)
     if ":" not in e and e.isprintable() and e == e.strip():
         return e, None, None      # a bare path (a glob stands for its directory) is the whole file
-    m = SPEC_KEY.fullmatch(e)
-    if m:
-        return m.group(1), ("key", m.group(2)), None
-    m = SPEC_LINES.fullmatch(e)
-    if m:
-        a, b = int(m.group(2)), int(m.group(3) if m.group(3) is not None else m.group(2))
-        if a < 1 or b < a:
-            return m.group(1), "bad", "the line range %s-%s is not a range" % (a, b)
-        return m.group(1), ("lines", a, b), None
-    head = e.split(":", 1)[0]
-    return (head if SPEC_PATH.fullmatch(head) else None), "bad", "the file entry %s has no readable line range or key" % _esc(e)
+    head, _sep, rest = e.partition(":")
+    if _plain_path(head):
+        if rest.startswith(":"):
+            if SPEC_KEYNAME.fullmatch(rest[1:]):
+                return head, ("key", rest[1:]), None
+        else:
+            parts = rest.split("-")
+            if len(parts) <= 2 and all(_num(t) for t in parts):
+                a, b = int(parts[0]), int(parts[-1])
+                if a < 1 or b < a:
+                    return head, "bad", "the line range %s-%s is not a range" % (a, b)
+                return head, ("lines", a, b), None
+    return (head if SPEC_HEAD.fullmatch(head) else None), "bad", "the file entry %s has no readable line range or key" % _esc(e)
 
 
 def _same(a, b):
     return a == b or a.startswith(b + ".") or b.startswith(a + ".")
 
 
-def scope_clash(mine, theirs, unreadable=None):
+def scope_clash(mine, theirs, unreadable=None, whole_theirs=False):
     """mine, theirs: lists of file entries (`path`, `path:A-B`, `path:A`, `path::key`). -> list of (text, not_checked): one per shared file, naming the file and the overlap. A bare path is the whole file and clashes with every entry on it;
     an entry that cannot be read (no range, a bad range, not text, a file in `unreadable` {path: why}) clashes with every entry of the other row on its file (one with no path: with every entry) and is NOT CHECKED. Pure, read-only."""
     junk = unreadable is not None and not isinstance(unreadable, dict)      # a fact that is not a record is never silently ignored: NOT CHECKED
     unreadable = unreadable if isinstance(unreadable, dict) else {}
     a = [_spec(e) for e in (mine if isinstance(mine, list) else [])]
     b = [_spec(e) for e in (theirs if isinstance(theirs, list) else [])]
+    if whole_theirs:      # row 2205: the other row's hunks are not read, so each of its files is the whole file (a bad entry stays bad)
+        b = [(pb, None if sb != "bad" else "bad", wb) for pb, sb, wb in b]
     out = {}
     for pa, sa, wa in a:
         for pb, sb, wb in b:
@@ -236,11 +256,11 @@ def entry_check(f, _queue_gate=True, head_reader=None):
         nc = []
 
         def add(label, theirs, cap=None):
-            got = scope_clash(files, theirs, unread)
+            got = scope_clash(files, theirs, unread, whole_theirs=bool(cap))
             if cap:
                 got = got[:cap]
             if got:
-                clash.append("%s (%s)" % (label, "; ".join(t for t, _n in got)))
+                clash.append("%s (%s%s)" % (label, "; ".join(t for t, _n in got), HUNKS if cap else ""))
                 nc.extend(n for _t, n in got)
         for b in busy:
             if isinstance(b, dict) and str(b.get("ticket")) != str(f.get("ticket")):

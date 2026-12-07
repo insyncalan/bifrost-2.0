@@ -34,7 +34,13 @@ class Defect2205(unittest.TestCase):
     def test_disjoint_lines_do_not_clash(self):
         bad, r = clash(facts([DOC + ":10-20"], [other("2128", [DOC + ":30-40"])]))
         self.assertEqual(bad, [])
-        bad, _ = clash(facts([DOC + ":10-20"], open_pr_files={"2128": {"pr": 5, "files": [DOC + ":21"]}}))
+        bad, _ = clash(facts([DOC + ":10-20"], [other("2128", [DOC + ":21"])]))      # no open PR: the Files-line scopes decide
+        self.assertEqual(bad, [])
+        bad, _ = clash(facts([DOC + ":10-20"], open_pr_files={"2128": {"pr": 5, "files": [DOC + ":21"]}}))      # open PR: whole-file compare (Romanoff 14:13, hunks are row 2243)
+        self.assertEqual(len(bad), 1)
+        self.assertIn("hunks NOT CHECKED", bad[0]["why"])
+        self.assertIn(DOC, bad[0]["why"])
+        bad, _ = clash(facts([DOC + ":10-20"], open_pr_files={"2128": {"pr": 5, "files": [SWEEP]}}))      # another file: no clash
         self.assertEqual(bad, [])
         bad, _ = clash(facts([SWEEP + "::alpha"], [other("2128", [SWEEP + "::beta"])]))
         self.assertEqual(bad, [])
@@ -286,6 +292,96 @@ class Unreadable2205(unittest.TestCase):
         bad, _ = clash(facts(["docs/x\x01y.md:1-2"], [other("2128", ["docs/x\x01y.md:50-60"])], files_unreadable={"docs/x\\x01y.md": "the path has a control character"}))
         self.assertEqual(len(bad), 1)
         self.assertIn("not checked", bad[0]["why"])
+
+
+import multiprocessing  # noqa: E402
+import time  # noqa: E402
+
+N = 5000
+
+
+def bounded(fn, secs=5):
+    """-> (result, seconds). fn runs in a forked child with a 5 s limit (a signal cannot interrupt a regex in C): a hang kills the child and fails the test."""
+    ctx = multiprocessing.get_context("fork")
+    rx, tx = ctx.Pipe(False)
+
+    def run():
+        try:
+            tx.send(("ok", fn()))
+        except BaseException as e:      # noqa: BLE001
+            tx.send(("err", repr(e)))
+    pr = ctx.Process(target=run, daemon=True)
+    t = time.time()
+    pr.start()
+    pr.join(secs)
+    dt = time.time() - t
+    if pr.is_alive():
+        pr.kill()
+        pr.join()
+        raise AssertionError("hang: no answer within %s s" % secs)
+    kind, val = rx.recv()
+    if kind == "err":
+        raise AssertionError(val)
+    return val, dt
+
+
+def long_paths():
+    return {"segments": "/".join(["a"] * N) + ".md", "dotdot": "../" * N + "x.md", "adotdot": "a/../" * N + "x.md", "key": "x/" * 10 + "y" * 5000}
+
+
+class Redos2205(unittest.TestCase):
+    def un(self, specs):
+        return entry_facts.unreadable_scopes("/nonexistent-repo", specs)
+
+    def test_long_paths_with_a_scope_are_a_bad_entry_not_a_hang(self):
+        from bifrost.entry_check import scope_clash
+        for name, p in long_paths().items():
+            for suffix in (":1-2", "::k", ":1-2:", ":x"):
+                for theirs in ([DOC + ":1-5"], [p + suffix], [p]):
+                    got, dt = bounded(lambda: scope_clash([p + suffix], theirs))
+                    self.assertLess(dt, 1, (name, suffix))
+                    self.assertTrue(got and all(nc for _t, nc in got), (name, suffix))
+                    self.assertTrue(all(len(t) < 400 and t.isprintable() for t, _nc in got))
+
+    def test_long_paths_through_the_row_check_are_not_checked(self):
+        for name, p in long_paths().items():
+            (bad, r), dt = bounded(lambda: clash(facts([p + ":1-2"], [other("2128", [p + ":1-2"])])))
+            self.assertLess(dt, 1, name)
+            self.assertEqual(len(bad), 1, name)
+            self.assertIn("not checked", bad[0]["why"].lower())
+            self.assertLess(len(bad[0]["why"]), 1500)
+
+    def test_long_paths_through_files_scoped_and_unreadable_scopes(self):
+        for name, p in long_paths().items():
+            for entry in (p + ":1-2", p + "::k", p):
+                def work():
+                    specs, _w = entry_facts.files_scoped("Files: `%s`\n" % entry)
+                    un = self.un(specs + [entry])
+                    return clash(facts(specs + [entry], [other("2128", specs + [entry])], files_unreadable=un))[0]
+                bad, dt = bounded(work)
+                self.assertLess(dt, 1, (name, entry))
+                self.assertEqual(len(bad), 1, (name, entry))
+                self.assertIn("not checked", bad[0]["why"].lower())
+
+    def test_a_long_but_sane_path_still_compares(self):
+        p = "/".join(["d"] * 100) + "/f.md"
+        def work():
+            return clash(facts([p + ":1-5"], [other("2128", [p + ":3-9"])]))[0], clash(facts([p + ":1-5"], [other("2128", [p + ":6-9"])]))[0]
+        (bad, none), _dt = bounded(work)
+        self.assertEqual(len(bad), 1)
+        self.assertIn("3-5", bad[0]["why"])
+        self.assertEqual(none, [])
+
+    def test_an_open_pr_row_clashes_whole_file_with_the_hunks_words(self):
+        bad, r = clash(facts([DOC + ":10-20"], open_pr_files={"2128": {"pr": 5, "files": [DOC + ":500-600", SWEEP + "::k"]}}))
+        self.assertEqual(len(bad), 1)
+        w = bad[0]["why"]
+        for s in ("2128", "#5", DOC, "hunks NOT CHECKED", "whole-file", "stored diff is not read"):
+            self.assertIn(s, w)
+        self.assertEqual(r["reason"], "clash")
+        self.assertNotIn("500-600", w)      # the other row's scope is not used
+        bad, _ = clash(facts([DOC + ":10-20"], [other("2128", [DOC + ":500-600"])]))      # a row with no open PR: scopes still decide
+        self.assertEqual(bad, [])
 
 
 if __name__ == "__main__":
