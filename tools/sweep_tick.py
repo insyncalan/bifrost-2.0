@@ -45,13 +45,14 @@ ALLOWED = frozenset()      # writes the live run may make, as "act:<name>", "log
 KILL_ENV = "BIFROST_SWEEP_OFF"
 SHOW = 50      # ticket lines printed per kind without --verbose
 MAX_EVENTS_BYTES = 8 * 1024 * 1024
+MAX_STAMP = 10 ** 11      # the bound of stage_events._stamp: a larger number is no time
 MAX_STATE_BYTES = 1024 * 1024
 MAX_BOX_BYTES = 64 * 1024 * 1024      # --board-outbox: a larger file is not opened
 MAX_REQUESTER = 64
 _CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
-def tickets_from_rows(rows, events=None, closed=()):
+def tickets_from_rows(rows, events=None, closed=(), now=None):
     """PURE. ({ticket: sweep ticket dict}, [NOT CHECKED line]) from {ticket: KV row}. stage = the engine stage, "4R" for sub_state rework; events = {ticket: [{event, ts}]} (none = no stage clock); entered = the row field of that name when a whole number of 0 or more; closed_by_hand = in `closed` or truthy on the row."""
     out, notes = {}, []
     for t in sorted(rows, key=lambda x: (len(x), x)):
@@ -68,15 +69,36 @@ def tickets_from_rows(rows, events=None, closed=()):
             st = "4R"
         ent = r.get("entered")
         evs = list((events or {}).get(t, []))
-        if st != 0 and isinstance(ent, int) and not isinstance(ent, bool) and ent >= 0:      # row 2168: an entry made before the row's current stage entry is no clock
-            old = [e for e in evs if min(e.get("entered", ent), e.get("written", ent)) < ent]
-            if old:
-                notes.append("NOT CHECKED: ticket %s: the events file entry is older than the row's stage entry (%d), no clock" % (t, ent))
-                evs = [e for e in evs if e not in old]
+        if st != 0 and evs:
+            evs, why = fresh_events(t, evs, ent, now)
+            if why:
+                notes.append("NOT CHECKED: ticket %s: %s" % (t, why))
         evs = [{"event": e["event"], "ts": e["ts"]} for e in evs]
         out[t] = {"stage": st, "events": evs, "entered": ent if isinstance(ent, int) and not isinstance(ent, bool) and ent >= 0 else None,
                   "closed_by_hand": bool(r.get("closed_by_hand")) or t in closed}
     return out, notes
+
+
+def _stamp(v):
+    return isinstance(v, int) and not isinstance(v, bool) and 0 <= v < MAX_STAMP
+
+
+def fresh_events(t, evs, ent, now=None):
+    """PURE (row 2168, fail closed). (the events whose file entry is current, why or None). The file entry carries `entered` (the stage entry its ts is) and `written` (when the file was made). A marked entry (either key present) is current only when both are whole numbers of 0 up to MAX_STAMP (no bool, no NaN, no text), neither is after `now` (when given), and neither is before the row's stage entry `ent`; a row with no usable `entered` is not compared (never the row ts). One reason for the ticket, no entry kept.
+    LIMIT: an entry with neither key (a file made before this row) and a marked entry for a row with no `entered` are kept as before: the main tests of the sweep still build both (test_g11_v1_n2a_sweep_events Chain runs the real producer file against row(2) with no entered), and fail closed there (ruling WO-M50750 a) needs a new approval naming the test files (R4)."""
+    for e in evs:
+        if "entered" not in e and "written" not in e:
+            continue
+        en, wr = e.get("entered"), e.get("written")
+        if not (_stamp(en) and _stamp(wr)):
+            return [], "the events file entry has no usable entered and written (whole numbers), no clock"
+        if not _stamp(ent):
+            continue      # LIMIT below
+        if now is not None and max(en, wr, ent) > now:
+            return [], "a stage entry or events file time is after now (%d), no clock" % now
+        if min(en, wr) < ent:
+            return [], "the events file entry is older than the row's stage entry (%d), no clock" % ent
+    return list(evs), None
 
 
 def pr_of(row):
@@ -489,7 +511,7 @@ def events_from_file(path):
     out, bad = {}, 0
     for e in v:
         if isinstance(e, dict) and isinstance(e.get("ticket"), (str, int)) and not isinstance(e.get("ticket"), bool) and isinstance(e.get("event"), str) and isinstance(e.get("ts"), int) and not isinstance(e.get("ts"), bool) and e["ts"] >= 0:
-            out.setdefault(str(e["ticket"]).strip(), []).append(dict({"event": e["event"], "ts": e["ts"]}, **{k: e[k] for k in ("entered", "written") if isinstance(e.get(k), int) and not isinstance(e.get(k), bool)}))
+            out.setdefault(str(e["ticket"]).strip(), []).append(dict({"event": e["event"], "ts": e["ts"]}, **{k: e[k] for k in ("entered", "written") if k in e}))      # raw: fresh_events judges them
         else:
             bad += 1
     return out, ["%d events skipped (each needs a ticket, an event name and a whole ts of 0 or more)" % bad] if bad else []
@@ -639,9 +661,9 @@ def _with_kv(a, kv, rc, live, gather, verify, now, out, events):
 
 def _sweep(a, kv, rows, live, gather, verify, now, out, events):
     failed = list(kv.failed_lines())
-    tickets, notes = tickets_from_rows(rows, events)
-    rc = 2 if failed or notes else 0
     t_now = int(time.time()) if now is None else now
+    tickets, notes = tickets_from_rows(rows, events, now=t_now)
+    rc = 2 if failed or notes else 0
     sw = sweep_runner.load()
     raised = []
 

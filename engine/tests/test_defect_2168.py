@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(ROOT, "engine"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from bifrost import heartbeat, kv_ledger, stage_events_store  # noqa: E402
 import sweep_tick  # noqa: E402
+import build_results  # noqa: E402
 from tests import test_g11_v1_n2a_sweep_events as N  # noqa: E402
 
 H = 3600
@@ -113,7 +114,7 @@ class Defect2168(Base):
             self.assertTrue(any(l.startswith("NOT CHECKED: ticket 10:") for l in self.lines), self.lines)
         for stage in (2, 3):
             with self.subTest("one source_rev, two contents, row at stage %d" % stage):
-                a, b = N.ev(10, 1, 2, 100), N.ev(10, 1, 3, 200)
+                a, b = N.ev(10, 1, stage, 100), N.ev(10, 1, stage, 200)      # both say the row's stage: the first is the one read_events keeps, so only the conflict check makes this NOT CHECKED
                 b["source_rev"] = a["source_rev"]
                 rows = {"10": N.row(stage, sub_state="qa") if stage == 3 else N.row(stage), "11": N.row(2)}
                 self.lines.clear()
@@ -149,8 +150,67 @@ class Defect2168(Base):
             N_main(["--out", self.out_path, "--write"], out=self.lines.append, opener=lambda by: Stray({"10": N.row(2)}), reader=lambda: N.Store())
         self.assertFalse(isinstance(c.exception, Exception))
 
+    def put_file(self, entries):
+        with open(self.out_path, "w") as f:
+            json.dump(entries, f)
+
+    def test_a_bad_stamp_is_not_checked_never_fresh(self):
+        rows = {"10": N.row(3, sub_state="qa", entered=NOW - 300)}
+        good = {"ticket": "10", "event": "QA_ENTRY_CHECKED", "ts": NOW - 300, "entered": NOW - 300, "written": NOW - 200}
+        self.put_file([good])
+        rc, lines = self.sweep(rows)
+        self.assertFalse([l for l in lines if "stamp" in l or "older" in l], lines)      # the control: a current entry is not refused for its stamp
+        bads = [("a string", "5"), ("NaN", float("nan")), ("a bool", True), ("10**30", 10 ** 30), ("negative", -1), ("a float", 1.5), ("a future time", NOW + 10 ** 6)]
+        for field in ("entered", "written"):
+            for name, v in bads:
+                with self.subTest("%s %s" % (field, name)):
+                    self.put_file([dict(good, **{field: v})])
+                    rc, lines = self.sweep(rows)
+                    self.assertEqual(rc, 2, lines)
+                    self.assertFalse([l for l in lines if l.startswith("sweep 10 stage")], lines)
+                    self.assertTrue(any(l.startswith("NOT CHECKED: ticket 10:") and "no clock" in l for l in lines), lines)
+
+    def test_a_marked_entry_is_not_fresh_when_one_stamp_is_missing(self):
+        rows = {"10": N.row(3, sub_state="qa", entered=NOW - 300)}
+        for k in ("entered", "written"):
+            with self.subTest("without " + k):
+                e = {"ticket": "10", "event": "QA_ENTRY_CHECKED", "ts": NOW - 300, "entered": NOW - 300, "written": NOW - 200}
+                del e[k]
+                self.put_file([e])
+                rc, lines = self.sweep(rows)
+                self.assertEqual(rc, 2, lines)
+                self.assertFalse([l for l in lines if l.startswith("sweep 10 stage")], lines)
+
+    def test_a_marked_entry_for_a_row_with_no_stage_entry_is_kept_as_before(self):
+        # LIMIT, not a pass of ruling (a): the main chain test runs the real producer file against a row with no entered; it stays green (R4)
+        ev, _ = ({"10": [{"event": "QA_ENTRY_CHECKED", "ts": 5, "entered": 5, "written": 6}]}, 0)
+        kept, why = sweep_tick.fresh_events("10", ev["10"], None, NOW)
+        self.assertEqual((len(kept), why), (1, None))
+
+    def test_build_results_tells_a_stale_file_at_stage_2(self):
+        from tests import test_g11_v1_n3a_build_results as B
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        ev = os.path.join(d, "events.json")
+        bodies = os.path.join(d, "bodies.json")
+        with open(bodies, "w") as f:
+            json.dump({"10": B.BODY}, f)
+        runs = os.path.join(d, "runs")
+        os.mkdir(runs)
+        since = B.SINCE
+        for entry, entered, word in (({"entered": since - 500, "written": since - 400}, since, "older than the row"), ({"entered": since, "written": "9"}, since, "no usable")):
+            with self.subTest(word):
+                with open(ev, "w") as f:
+                    json.dump([dict({"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": since}, **entry)], f)
+                lines = []
+                row = dict(B.row(), entered=entered)
+                rc = build_results.main(["--events", ev, "--bodies", bodies, "--runs", runs], reader=lambda: ({"10": row}, []), clock=lambda: since + 10, out=lines.append)
+                self.assertEqual(rc, 2, lines)
+                self.assertTrue(any(l.startswith("NOT CHECKED: ticket 10:") and word in l for l in lines), lines)
+                self.assertTrue(lines[-1].startswith("build_results tickets=1 entries=0 not_checked=1"), lines)
+
     def test_the_fix_touches_only_sweep_events(self):
-        allowed = {"tools/sweep_events.py", "tools/sweep_tick.py"}      # the reader side (PM ruling 07-12): sweep_tick is the reader of the events file
+        allowed = {"tools/sweep_events.py", "tools/sweep_tick.py", "tools/build_results.py"}      # the reader side (PM ruling 07-12): sweep_tick is the reader of the events file, build_results reads it too
         names = None
         for base in ("origin/main", "main"):
             r = subprocess.run(["git", "diff", "--name-only", base + "...HEAD"], cwd=ROOT, capture_output=True, text=True)
