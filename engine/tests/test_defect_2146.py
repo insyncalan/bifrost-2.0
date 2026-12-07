@@ -60,6 +60,18 @@ def writer_calls(root):
     return out
 
 
+def writer_refs(source):
+    """{writer name: count} of every reference (call, alias, attribute, getattr string) to a writer name in the source."""
+    import ast
+    ws = ("write_gate_results", "write", "submit", "mover", "move", "put")
+    out = {}
+    for n in ast.walk(ast.parse(source)):
+        k = n.attr if isinstance(n, ast.Attribute) else n.id if isinstance(n, ast.Name) else n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else None
+        if k in ws:
+            out[k] = out.get(k, 0) + 1
+    return out
+
+
 class Ap(unittest.TestCase):
     def test_gather_sets_the_branch_when_branch_exists(self):      # AP1
         out = decide(rows(gate_results=PASS_GR), Rd())[0]
@@ -303,6 +315,37 @@ class Findings(unittest.TestCase):
         self.assertEqual(reentry_tick.plan(rows5, ["5"], ok, "Stark", 0, 10, head_reader=Rd())["enter"][0]["ticket"], "5")
         for bad in (None, "zz", RuntimeError("x")):
             self.assertEqual(reentry_tick.plan(rows5, ["5"], ok, "Stark", 0, 10, head_reader=Rd(bad))["enter"], [], repr(bad))
+
+
+class Second(unittest.TestCase):
+    """Second read (rd2146-1): F2-1 writer references by name or alias, F2-2 fact ticket must match the key."""
+    ROOT = os.path.join(HERE, "..", "..")
+
+    def test_writer_alias_is_counted(self):      # finding 1
+        for src in ("w = kv.write\nw(1)", "getattr(kv, 'write')(1)", "x = gate_results.write_gate_results\nx()", "kv.put(1)", "m = self.move\nm()"):
+            self.assertTrue(writer_refs(src), src)
+        self.assertEqual(writer_refs("def f(a):\n    return a + 1"), {})
+
+    def test_writer_references_are_pinned_per_file(self):      # finding 1: submit/mover/move are pinned in pickup_path too
+        got = {fn: writer_refs(Path(self.ROOT, fn).read_text()) for fn in ("tools/pickup_path.py", "tools/reentry_tick.py", "tools/digest_tick.py")}
+        self.assertEqual(got, {"tools/pickup_path.py": {"submit": 6, "mover": 4, "move": 1, "write_gate_results": 1}, "tools/reentry_tick.py": {"move": 1}, "tools/digest_tick.py": {}})
+
+    def test_ticks_drop_branch_when_fact_ticket_differs(self):      # finding 2
+        rows5 = {"5": {"row": 5, "stage": 1, "stage_numbering": 2, "stopped": {"at": 100, "reason": "r", "by": "Stark"}}}
+        for tk in ("6", None):
+            f = dict(GOOD_FACTS, branch="row-5")
+            if tk is None:
+                f.pop("ticket")
+            else:
+                f["ticket"] = tk
+            rd = Rd()
+            reentry_tick.plan(rows5, ["5"], {"5": f}, "Stark", 0, 10, head_reader=rd)
+            self.assertEqual(rd.calls, [], tk)
+            rd = Rd()
+            digest_tick.entries_of(rows5, ["5"], {"5": f}, head_reader=rd)
+            self.assertEqual(rd.calls, [], tk)
+            self.assertNotIn("branch", reentry_tick.own_branch("5", f))
+        self.assertEqual(reentry_tick.own_branch("5", dict(GOOD_FACTS, branch="row-5")).get("branch"), "row-5")
 
 
 if __name__ == "__main__":

@@ -63,8 +63,8 @@ def claim_owners(f):
 
 
 def own_branch(t, f):
-    """Row 2146 F2: gather is the only setter of the branch fact. A caller fact `branch` is kept only when it is exactly row-<ticket>; any other value is dropped (never passed to the reader)."""
-    if isinstance(f, dict) and f.get("branch") is not None and f.get("branch") != "row-%s" % t:
+    """Row 2146 F2: gather is the only setter of the branch fact. A caller fact `branch` is kept only when it is exactly row-<ticket> and the fact ticket is this ticket; any other value is dropped (never passed to the reader)."""
+    if isinstance(f, dict) and f.get("branch") is not None and (f.get("branch") != "row-%s" % t or str(f.get("ticket")) != str(t)):      # second read: the reader gets f["ticket"], so it must be this row's
         f = {k: v for k, v in f.items() if k != "branch"}
     return f
 
