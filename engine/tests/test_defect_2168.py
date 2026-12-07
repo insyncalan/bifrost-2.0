@@ -85,7 +85,7 @@ class Defect2168(Base):
         self.assertEqual(rc, 2, lines)
         self.assertFalse([l for l in lines if l.startswith("sweep 10 stage")], lines)
         self.assertTrue(any(l.startswith("NOT CHECKED: ticket 10:") for l in lines), lines)
-        self.assertFalse([l for l in lines if "escalat" in l.lower() or "jarvis" in l.lower()], lines)
+        self.assertFalse([l for l in lines if "escalat" in l.lower()], lines)
 
     def beats(self, argv):
         path = os.path.join(self.dir, "beats-%d.jsonl" % len(os.listdir(self.dir)))

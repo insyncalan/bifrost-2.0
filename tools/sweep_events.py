@@ -37,7 +37,7 @@ CRON_MINUTE = 12      # before the sweep at 17, off the feed's 3,8,13 and the me
 CRON_TIMEOUT = "timeout -k 10 300"
 RENUMBER_ACTOR = "stage-renumber"
 MAX_TS = 10 ** 11      # the same bound as stage_events._stamp: a larger number is no time
-MAX_LINE = 8388608      # row 2168: the cap of the other readers (exit_tick.MAX_INPUT): a stored event line over it is no event, the whole log is NOT CHECKED
+MAX_LINE = 8388608      # row 2168: the limit of the other readers (exit_tick.MAX_INPUT): a stored event line over it is no event, the whole log is NOT CHECKED
 
 
 class NotChecked(Exception):
