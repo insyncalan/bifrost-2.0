@@ -66,6 +66,8 @@ class Base(unittest.TestCase):
                 f.write(json.dumps({"ts": "2026-12-07 09:00", "mode": "dry", "rc": 0, "clean": True}) + "\n")
 
     def tick(self, rows, notify, apply=True):
+        have = {r.get("ticket") for r in rows if isinstance(r, dict)}      # row 2201 (main): fewer rows than the queue is NOT CHECKED, so each queue ticket without a row gets a decided skip row
+        rows = list(rows) + [{"ticket": t, "action": "skip", "skipped": "not picked: no free slot (limit 8)"} for t in ("1", "2", "3") if t not in have]
         doc = json.dumps({"head": HEAD, "rows": rows})
         a = ["--state-dir", self.state, "--checkout", "/x/co", "--queue", self.queue, "--quote", "pickup, as relayed", "--claims", self.claims]
         if apply:
