@@ -122,7 +122,10 @@ def cron_lines(a):
 def read_board_file(path):
     """The board items file through the safe reader (regular file, at most 8 MB, bad UTF-8 and deep nesting are ValueError); None = NOT CHECKED. KeyboardInterrupt and SystemExit pass."""
     try:
-        return shadow_daily.board_from_items(exit_tick._load(path), unique=True)
+        items = exit_tick._load(path)
+        if shadow_daily.duplicate_cards(items):      # row 2194: two cards for one issue are NOT CHECKED
+            return None
+        return shadow_daily.board_from_items(items)
     except (OSError, ValueError):
         return None
 

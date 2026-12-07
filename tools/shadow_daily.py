@@ -62,6 +62,11 @@ def board_from_items(items, unique=False):
     return out
 
 
+def duplicate_cards(items):
+    """Row 2194: True when two Issue cards of the plan repo hold one issue number (a list that is not readable is False: board_from_items says None for it)."""
+    return board_from_items(items, unique=True) is None and board_from_items(items) is not None
+
+
 def read_board_live(now, run=subprocess.run, unique=False):
     """Dum-E READ project.items.list, then the full list from the ISSUEBODY copy. None when any step failed (never a guess)."""
     try:
