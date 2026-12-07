@@ -90,11 +90,11 @@ class RepoAndSha(unittest.TestCase):
             self.assertEqual(f.log, [])
             self.assertTrue(out["rows"][0]["skipped"].startswith("NOT CHECKED:"))
 
-    def test_without_the_repos_input_the_old_one_repo_path_is_kept(self):
+    def test_without_the_repos_input_nothing_is_ordered_no_default_repo(self):      # row 2171 AP3 (was: the old one-repo path is kept)
         f = Fake()
-        run(["1"], f)
-        self.assertEqual(f.log[0][2:5], ("DEFAULT", "refs/heads/row-1", ENGINE_SHA))      # client called with no repo, the engine head, key without a repo
-        self.assertEqual(f.log[0][5], "pickup:row-1:" + "7" * 12)
+        out = run(["1"], f)
+        self.assertEqual(f.log, [])
+        self.assertTrue(out["rows"][0]["skipped"].startswith("NOT CHECKED:"))
 
     def test_a_move_that_fails_after_the_order_says_the_branch_was_created(self):
         f = Fake()
