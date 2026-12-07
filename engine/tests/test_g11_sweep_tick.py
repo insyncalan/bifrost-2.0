@@ -67,6 +67,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
         self.sd = self.td.name
+        open(os.path.join(self.sd, "closed-by-hand.jsonl"), "w").close()      # the feed's list (row 2166): a missing one is NOT CHECKED
         self.addCleanup(self.td.cleanup)
         self.lines = []
 
@@ -96,7 +97,7 @@ class Dry(Base):
         self.assertEqual(self.lines[-1], "sweep tick visits=2 waiting=0 pass=2 fail=0 not_checked=0 would_write=0 shadow=True")
         self.assertEqual(len(self.lines), 3)
         self.assertEqual(self.kv.guard.calls, [])
-        self.assertEqual(os.listdir(self.sd), ["sweep-tick.lock"])
+        self.assertEqual(sorted(os.listdir(self.sd)), ["closed-by-hand.jsonl", "sweep-tick.lock"])
 
     def test_unread_gather_and_missing_clock_are_not_checked_never_pass(self):
         rows = {"1": row(0, entered=NOW), "2": row(2), "3": row(4, sub_state="rework"), "4": row(1, closed_by_hand=True), "5": row(9)}
@@ -221,7 +222,7 @@ class Apply(Base):
         self.lines.clear()
         self.assertEqual(self.go(self.rows, "--apply", gather=read, verify=good, events=self.ev), 0)      # kill switch before the --state check
         self.assertIn("sweep tick: kill switch set, dry", self.lines)
-        self.assertEqual(sorted(os.listdir(self.sd)), ["sweep-tick.lock", "sweep-tick.off"])             # the lock file is made by flock
+        self.assertEqual(sorted(os.listdir(self.sd)), ["closed-by-hand.jsonl", "sweep-tick.lock", "sweep-tick.off"])             # the lock file is made by flock
         os.remove(os.path.join(self.sd, "sweep-tick.off"))
         held = open(os.path.join(self.sd, "sweep-tick.lock"), "a")
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -249,7 +250,7 @@ class Cron(Base):
         self.assertEqual(self.lines[0], "# once, by hand, before installing the line below: mkdir -p /s/logs")
         self.assertEqual(self.lines[1], "17 * * * * flock -n /s/sweep-tick.cron.lock python3 /c/tools/sweep_tick.py --state-dir /s --events /s/sweep-events.json >> /s/logs/sweep-tick.out 2>&1")
         self.assertNotIn("--apply", self.lines[1])
-        self.assertEqual((opened, os.listdir(self.sd)), ([], []))
+        self.assertEqual((opened, os.listdir(self.sd)), ([], ["closed-by-hand.jsonl"]))
         self.lines.clear()
         sweep_tick.main(["--print-cron", "--state-dir", "/s", "--checkout", "/c", "--events", "/e/ev.json"], out=self.lines.append)
         self.assertIn("--state-dir /s --events /e/ev.json >> ", self.lines[1])

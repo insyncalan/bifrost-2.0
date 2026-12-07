@@ -340,6 +340,7 @@ class Chain(Base):
             lines = []
             sd = os.path.join(self.dir, "state")
             os.makedirs(sd, exist_ok=True)
+            open(os.path.join(sd, "closed-by-hand.jsonl"), "w").close()      # the feed's list (row 2166): a missing one is NOT CHECKED
             rc = sweep_tick.main(["--state-dir", sd, "--events", self.out_path], opener=lambda by: SKV(r), gather=lambda n, t: {"x": 1}, verify=lambda n, t, d: True, now=now, out=lines.append, env={})
             return rc, lines
         rc, lines = sweep({"10": row(2)})

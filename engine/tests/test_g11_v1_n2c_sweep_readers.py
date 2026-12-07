@@ -88,6 +88,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
         self.sd = self.td.name
+        open(os.path.join(self.sd, "closed-by-hand.jsonl"), "w").close()      # the feed's list (row 2166): a missing one is NOT CHECKED
         self.addCleanup(self.td.cleanup)
         self.lines = []
 
@@ -306,7 +307,7 @@ class Lines(Base):
         self.go(rows, "--cut", p, "--repo", self.sd, events=ev)
         self.assertEqual([x for x in self.lines if x.startswith("sweep gather ")], [])
         # dry: nothing but the lock in the state dir except the cut file; the Guard raises on any write
-        self.assertEqual(sorted(os.listdir(self.sd)), ["cut.json", "sweep-tick.lock"])
+        self.assertEqual(sorted(os.listdir(self.sd)), ["closed-by-hand.jsonl", "cut.json", "sweep-tick.lock"])
         self.assertIn("shadow=True", self.lines[-1])
         self.go({"1": row(4)}, events={"1": [{"event": "QA_PASSED", "ts": NOW}]})
         self.assertIn("would_write=0 shadow=True", self.lines[-1])

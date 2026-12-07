@@ -1,5 +1,6 @@
 """Row 2134: the sweep stage 5 rung done_check_passes has a gather ('donecheck', stored comments injected, no gh call) and a verify branch.
 A newest line 'APPROVE-DONECHECK <id> ...' gives pass, 'NOT-COMPLETE-DONECHECK <id> ...' gives fail; no matching line, another ticket's id or a sha-first line is NOT CHECKED."""
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -93,6 +94,7 @@ class Defect2134(unittest.TestCase):
     def test_missing_comments_file_has_its_own_not_checked_line(self):
         import tempfile
         with tempfile.TemporaryDirectory() as sd:
+            open(os.path.join(sd, "closed-by-hand.jsonl"), "w").close()      # the feed's list (row 2166): a missing one is NOT CHECKED
             for args, rc in (([], 0), (["--comments", sd + "/nope.json"], 2)):
                 lines = []
                 got = sweep_tick.main(["--state-dir", sd] + args, opener=lambda by: _Kv(), out=lines.append, now=NOW, env={}, events={})

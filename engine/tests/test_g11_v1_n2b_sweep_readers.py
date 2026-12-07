@@ -72,6 +72,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
         self.sd = self.td.name
+        open(os.path.join(self.sd, "closed-by-hand.jsonl"), "w").close()      # the feed's list (row 2166): a missing one is NOT CHECKED
         self.addCleanup(self.td.cleanup)
         self.lines = []
 
@@ -283,7 +284,7 @@ class Regress(Base):
         self.assertIn("NOT CHECKED: ticket 1: gather build_progress was not read", self.lines)
         self.assertIn("NOT CHECKED: ticket 2: gather checks was not read", self.lines)
         self.assertIn("would_write=0 shadow=True", self.lines[-1])
-        self.assertEqual(os.listdir(self.sd), ["sweep-tick.lock"])
+        self.assertEqual(sorted(os.listdir(self.sd)), ["closed-by-hand.jsonl", "sweep-tick.lock"])
         self.assertEqual(sweep_tick.ALLOWED, frozenset())
         base = ["--print-cron", "--state-dir", "/s", "--python", "py", "--checkout", "/c"]
         out = []

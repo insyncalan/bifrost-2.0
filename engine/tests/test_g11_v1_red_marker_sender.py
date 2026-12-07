@@ -114,6 +114,7 @@ class Base(unittest.TestCase):
         self.sd = td.name
         self.sub = os.path.join(self.sd, "state")
         os.mkdir(self.sub)
+        open(os.path.join(self.sub, "closed-by-hand.jsonl"), "w").close()      # the feed's list (row 2166): a missing one is NOT CHECKED
         self.box = os.path.join(self.sd, "box.db")
         self.lines = []
 
@@ -136,7 +137,7 @@ class Tool(Base):
         rc = self.go({"101": row(2)})
         self.assertIn("sweep marker would queue red 101", self.lines)
         self.assertLess(self.lines.index("sweep marker would queue red 101"), [i for i, l in enumerate(self.lines) if l.startswith("sweep tick visits=")][0])
-        self.assertEqual(os.listdir(self.sub), ["sweep-tick.lock"])      # no file opened or made
+        self.assertEqual(sorted(os.listdir(self.sub)), ["closed-by-hand.jsonl", "sweep-tick.lock"])      # no file opened or made
         self.assertEqual(rc, 0)
         self.assertFalse(any(l.startswith("sweep markers ") for l in self.lines))
         rc = self.go({"101": row(2)}, "--board-outbox", self.box)
