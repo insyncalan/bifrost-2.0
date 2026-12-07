@@ -7,9 +7,11 @@ import argparse
 import json
 import os
 import stat
+import select
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
@@ -19,6 +21,7 @@ CLEAN_NEEDED = 3
 MAX_STATE = 1000000
 BY = "reader-launch"
 SPAWN_TIMEOUT = 60
+MAX_OUT = 4096        # bytes of spawn output read; more kills the command and is a failed launch
 
 
 class Refused(Exception):
@@ -91,12 +94,43 @@ def argv_of(text):
 
 
 def runner(argv):
-    """-> spawn(spec): argv run without a shell, the spec as one JSON line on stdin; exit not 0, a timeout or a missing binary raises; the session id is the first stdout line."""
+    """-> spawn(spec): argv run without a shell, the spec as one JSON line on stdin (from a temp file); at most MAX_OUT bytes of stdout are read, more kills the command; exit not 0, a timeout, a missing binary or a first line over MAX_SID raises; the session id is the first stdout line."""
     def spawn(spec):
-        p = subprocess.run(argv, input=json.dumps(spec) + "\n", capture_output=True, text=True, timeout=SPAWN_TIMEOUT, shell=False)
-        if p.returncode != 0:
-            raise RuntimeError("spawn command exit %d" % p.returncode)
-        first = p.stdout.splitlines()[0].strip() if p.stdout.strip() else ""
+        with tempfile.TemporaryFile("w+") as fin:
+            fin.write(json.dumps(spec) + "\n")
+            fin.seek(0)
+            p = subprocess.Popen(argv, stdin=fin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, shell=False)
+            try:
+                end = time.monotonic() + SPAWN_TIMEOUT
+                buf = b""
+                fd = p.stdout.fileno()
+                while True:
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        raise RuntimeError("spawn command timed out")
+                    if not select.select([fd], [], [], min(left, 0.5))[0]:
+                        continue
+                    chunk = os.read(fd, MAX_OUT + 1 - len(buf))
+                    if not chunk:
+                        break
+                    buf += chunk
+                    if len(buf) > MAX_OUT:
+                        raise RuntimeError("spawn output over %d bytes" % MAX_OUT)
+                try:
+                    rc = p.wait(timeout=max(end - time.monotonic(), 0.1))
+                except subprocess.TimeoutExpired:
+                    raise RuntimeError("spawn command timed out")
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+                p.stdout.close()
+        if rc != 0:
+            raise RuntimeError("spawn command exit %d" % rc)
+        text = buf.decode("utf-8", "replace")
+        first = text.splitlines()[0].strip() if text.strip() else ""
+        if len(first) > reader_launcher.MAX_SID:
+            raise RuntimeError("session id over %d characters" % reader_launcher.MAX_SID)
         return first
     return spawn
 
@@ -143,6 +177,9 @@ def main(a, out=print, rows=None, read_load=None, read_cores=None, active=None, 
             new["launched"][key] = sid
             save_state(a.state, new)
             st["launched"] = new["launched"]
+        if active is None:
+            def active():
+                return reader_launcher.running_count(rows, st["launched"])
         rep = reader_launcher.sweep(rows, rl, rc_, spawn=spawn, record=record, escalate=escalate, live=a.live, launched=st["launched"],
                                     active=active, escalated=set() if a.live else None)
     finally:

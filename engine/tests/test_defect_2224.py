@@ -196,5 +196,78 @@ class Launcher(unittest.TestCase):
             self.assertEqual(re.findall(r"os\.environ|getenv|TOKEN|SECRET|PASSWORD", src), [])
 
 
+class FixRound(unittest.TestCase):
+    def test_a_huge_digit_pr_is_not_checked_for_that_row_only(self):
+        fx = Fx()
+        rows = {"7": row(pr="9" * 5000), "8": row()}
+        rep = fx.run(rows)
+        self.assertEqual([t for t, _ in rep["started"]], ["8"])
+        self.assertEqual([n["ticket"] for n in rep["not_checked"]], ["7"])
+        self.assertIn("NOT CHECKED", rep["not_checked"][0]["why"])
+
+    def test_the_cap_holds_across_runs_from_the_state_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = os.path.join(d, "state.json")
+            heads = {str(i): chr(97 + i) * 40 for i in range(1, 6)}
+            Path(state).write_text(json.dumps({"launched": {"%s %s" % (t, h): "s" + t for t, h in list(heads.items())[:3]}, "clean_dry": 0}))
+            rows = {t: row(head=h) for t, h in heads.items()}
+            lines = []
+            a = SimpleNamespace(state=state, live=False, switch=None, spawn_cmd=None)
+            rc = cli.main(a, out=lines.append, rows=rows, read_load=lambda: 0.1, read_cores=lambda: 4, escalate=lambda *x: None)
+            self.assertEqual(rc, 2, lines)
+            self.assertEqual([x for x in lines if x.startswith("would launch")], [], lines)
+            self.assertTrue(any("reader cap" in x for x in lines), lines)
+            # a launched reader whose read landed no longer counts: the slot is free again
+            rows["1"]["read_record"] = {"sha8": heads["1"][:8], "verdict": "APPROVE"}
+            lines.clear()
+            cli.main(a, out=lines.append, rows=rows, read_load=lambda: 0.1, read_cores=lambda: 4, escalate=lambda *x: None)
+            self.assertEqual(len([x for x in lines if x.startswith("would launch")]), 1, lines)
+
+    def test_running_count_helper(self):
+        h = "c" * 40
+        launched = {"7 " + h: "s", "8 " + h: "s", "9 " + h: "s", "junk": "s"}
+        rows = {"7": row(head=h), "8": row(head="d" * 40), "9": row(head=h, read_record={"sha8": h[:8], "verdict": "CHANGES"})}
+        self.assertEqual(rl.running_count(rows, launched), 1)
+
+    def test_a_huge_session_id_is_a_failed_launch_and_never_fills_the_state_file(self):
+        fx = Fx()
+        fx.spawn = lambda spec: "x" * 1000000
+        rep = fx.run({"7": row()})
+        self.assertEqual(rep["starts"], 0)
+        self.assertEqual(fx.records, {})
+        self.assertEqual(len(fx.escalations), 2)
+
+    def test_a_spawn_command_with_a_1mb_first_line_or_endless_output_is_a_failed_launch(self):
+        for code in ("print('x' * 1000000)", "import sys\nwhile True:\n    sys.stdout.write('x' * 100000)"):
+            sp = cli.runner([sys.executable, "-c", code])
+            with self.assertRaises(RuntimeError):
+                sp({"task": "read"})
+        self.assertEqual(cli.runner([sys.executable, "-c", "print('s9'); print('more')"])({"task": "read"}), "s9")
+
+    def test_a_spawn_command_that_never_ends_times_out(self):
+        old = cli.SPAWN_TIMEOUT
+        cli.SPAWN_TIMEOUT = 1
+        try:
+            with self.assertRaises(Exception):
+                cli.runner([sys.executable, "-c", "import time; time.sleep(30)"])({"task": "read"})
+        finally:
+            cli.SPAWN_TIMEOUT = old
+
+    def test_live_with_a_huge_sid_keeps_the_state_file_small(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = os.path.join(d, "state.json")
+            Path(state).write_text(json.dumps({"launched": {}, "clean_dry": 3}))
+            sw = os.path.join(d, "sw")
+            Path(sw).write_text("go\n")
+            cmd = json.dumps([sys.executable, "-c", "print('x' * 1000000)"])
+            esc = []
+            a = SimpleNamespace(state=state, live=True, switch=sw, spawn_cmd=cmd)
+            rc = cli.main(a, out=lambda s: None, rows={"7": row()}, read_load=lambda: 0.1, read_cores=lambda: 4, escalate=lambda *x: esc.append(x))
+            self.assertEqual(rc, 0)
+            self.assertLess(os.path.getsize(state), 1000)
+            self.assertEqual(json.loads(Path(state).read_text())["launched"], {})
+            self.assertEqual(len(esc), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -72,6 +72,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "tools/qa_tick.py": "tick state apply_done",
     "tools/queue_tick.py": "tick state keys",
     "tools/ready_fix_tick.py": "tick state of the ready fix",
+    "tools/reader_launch.py": "the reader launch state file: JSON {launched: {ticket + head: session}, clean_dry: n} in --state, written tmp + os.replace (a launch record, not row state; row 2224)",
     "tools/release_tick.py": "tick state done, moved, tried, decided and a send log",
     "tools/rework_extra.py": "the --extra file made from the jobs file and the mirror (a producer output for rework_prs, not row state)",
     "tools/release_exec.py": "the step log release-exec-log.jsonl (a log, not row state)",

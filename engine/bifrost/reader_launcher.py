@@ -13,6 +13,8 @@ from . import kv_ledger, session_starter
 
 NC = "NOT CHECKED"
 MAX_SPEC = 100000
+MAX_SID = 200          # a session id longer than this, or with a control character, is a failed launch
+MAX_PR_TEXT = 12       # a PR string longer than this is not a PR number (checked before int())
 MAX_READERS = 3        # injected default: the ticket gives no number
 ESCALATE_TO = ("Jarvis", "Wanda")
 TASK = "read"
@@ -56,6 +58,8 @@ def spec_of(ticket, row):
     if not isinstance(ticket, str) or not TICKET.match(ticket):
         return None, "ticket id is not a plain id"
     pr = row.get("pr")
+    if isinstance(pr, str) and len(pr) > MAX_PR_TEXT:
+        return None, "no PR number"
     if isinstance(pr, bool) or not (isinstance(pr, int) or (isinstance(pr, str) and pr.isascii() and pr.isdigit())) or int(pr) < 1:
         return None, "no PR number"
     gs = row.get("gh_state")
@@ -70,6 +74,20 @@ def spec_of(ticket, row):
     if size > MAX_SPEC:
         return None, "launch spec over %d characters" % MAX_SPEC
     return spec, None
+
+
+def running_count(rows, launched):
+    """readers still running, read from what we hold: launches whose ticket row still has that exact head and still owes its read (a landed read frees the slot). The smallest correct reading; a session table is not wired (NOT CHECKED)."""
+    n = 0
+    if not isinstance(rows, dict) or not isinstance(launched, dict):
+        return 0
+    for key in launched:
+        tk, _, head = str(key).partition(" ")
+        row = rows.get(tk)
+        gs = row.get("gh_state") if isinstance(row, dict) else None
+        if isinstance(gs, dict) and gs.get("head_sha") == head and HEX40.match(head) and owes(row, head):
+            n += 1
+    return n
 
 
 def sweep(rows, read_load, read_cores, spawn=None, record=None, escalate=None, live=False, launched=None, active=None, max_readers=MAX_READERS, escalated=None):
@@ -130,6 +148,8 @@ def sweep(rows, read_load, read_cores, spawn=None, record=None, escalate=None, l
             sid = spawn(spec)
             if not isinstance(sid, str) or not sid.strip():
                 raise ValueError("no session id returned")
+            if len(sid) > MAX_SID or any(ord(c) < 32 or ord(c) == 127 for c in sid):
+                raise ValueError("session id over %d characters or with a control character" % MAX_SID)
         except Exception as e:
             ekey = (tk, spec["head"])
             if ekey not in esc:
