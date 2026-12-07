@@ -4,6 +4,7 @@ Test cases 5 to 10, each `<statement> | test: <name>`; Risk from RISKS. Only tha
 Failing items go to a ticket comment, never into the body."""
 import hashlib
 import re
+import unicodedata
 
 from .linear_re import Numbered
 
@@ -20,10 +21,19 @@ HOLD_WORDS = re.compile(r"\b(?:on\s+hold|hold\s+until|blocked\s+until|no\s+build
 NAMED = re.compile(r"\|\s*test\s*:\s*[\w./:#\[\]-]+\s*$", re.I)
 
 
+_INVISIBLE = dict.fromkeys(map(ord, "\u200b\ufeff"))      # row 2182: removed before the section is read
+_BREAKS = {0x2028: "\n", 0x85: "\n"}      # row 2182: read as newlines
+
+
+def normalise(body):
+    """Row 2182: NFC, U+200B and U+FEFF removed, U+2028 and U+0085 read as newlines. The same text in any Unicode form gives the same result."""
+    return unicodedata.normalize("NFC", body).translate({**_INVISIBLE, **_BREAKS})
+
+
 def section_lines(body):
     """The lines of the five-item section (heading dropped, whitespace collapsed, blanks dropped), or None when there is none."""
     out, on = [], False
-    for ln in body.replace("\r\n", "\n").split("\n"):
+    for ln in normalise(body).replace("\r\n", "\n").split("\n"):
         if re.match(r"^##\s+five items\s*$", ln, re.I):
             on = True
         elif on and HEAD.match(ln) and not PART.match(ln):
@@ -33,10 +43,23 @@ def section_lines(body):
     return out if on else None
 
 
+def hash_or_reason(body):
+    """Row 2182: (hash, None), or (None, reason). Reasons: "NOT CHECKED: the body is not text" (None, bytes, any non-str), "NOT CHECKED: the body holds a lone surrogate", "no five items section". Never raises."""
+    if not isinstance(body, str):
+        return None, "NOT CHECKED: the body is not text (%s)" % type(body).__name__
+    try:
+        lines = section_lines(body)
+        data = None if lines is None else "\n".join(lines).encode()
+    except UnicodeEncodeError:
+        return None, "NOT CHECKED: the body holds a lone surrogate"
+    if data is None:
+        return None, "no five items section"
+    return hashlib.sha256(data).hexdigest(), None
+
+
 def five_items_hash(body):
-    """sha256 of the five-item section only (None without one): text outside it never counts, whitespace does not."""
-    lines = section_lines(body)
-    return None if lines is None else hashlib.sha256("\n".join(lines).encode()).hexdigest()
+    """sha256 of the five-item section only (None without one): text outside it never counts, whitespace does not. Taken after normalise (row 2182). A body that is not text or holds a lone surrogate gives None (the reason: hash_or_reason), never a traceback."""
+    return hash_or_reason(body)[0]
 
 
 def ready_passed_event(body, **more):
