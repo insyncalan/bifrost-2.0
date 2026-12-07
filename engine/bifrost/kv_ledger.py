@@ -423,8 +423,8 @@ class KVLedger:
         p = plan_move(got[0] if got else None, ticket, step, sub_state)
         if p["changed"] and fields:
             p["new"] = dict(p["new"], **fields)
-        if p["changed"] and p["frm"] != p["to"]:
-            # row 2207: every move that CHANGES the KV stage also writes `entered` (the move's time) in the same write; a same-stage write (sub_state only) leaves it alone
+        if p["changed"] and apply and p["frm"] != p["to"]:
+            # row 2207: every applied move that CHANGES the KV stage also writes `entered` (the move's time) in the same write; a same-stage write (sub_state only) leaves it alone; a dry run never reads the clock (same plan as main)
             p["new"] = dict(p["new"], entered=self._entry_time())
         res = dict(ticket=p["ticket"], frm=p["frm"], to=p["to"], sub=p["sub"], applied=False, rev=None)
         if p["changed"] and apply:
