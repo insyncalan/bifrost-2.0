@@ -17,7 +17,7 @@ Exit = pickup_path's exit (0 all passed, 1 a ticket failed or was skipped, 2 not
 --print-cron only PRINTS two lines (a comment with the one-time mkdir and the every-5-minutes crontab line); it installs and writes nothing, and the line never carries --apply (a live run is typed into the crontab by a person).
 Files: lock, log, queue and the stop file are lstat-checked and opened with O_NONBLOCK|O_NOFOLLOW plus S_ISREG on the fd (a link, FIFO or folder is refused: NOT CHECKED, exit 2, with a run line); a run log that cannot be written is "NOT CHECKED: run log <path> not written", exit 2; the cron line starts with "timeout -k 10 600".
 (8) with --plan FILE (a json {entries, shortfall} pickup plan, made by another row): after the run line, ONE digest_send.send_digest call with that plan and --digest-deadline; dry unless --apply (0 sends, the messages are printed); with --apply a sender and con are handed in by the caller or by --sender MODULE:FUNC and --outbox FILE (read only with --apply and --plan; the module is imported only then; none: NOT CHECKED; the repo ships no sender). A plan that cannot be read, or a call that fails: "NOT CHECKED: digest not sent (<reason>)", nothing sent; the exit and the log line are the pickup run's. No --plan: no digest, no new line.
-(9) row 2123, the builder signal (needs the --claims input; without it nothing is done or printed): after the run line, ONE order to the claim owner of each row that the run moved to Build (a row with action pick and a `moved` that has applied true and to 2, written and read back; a noop or a failed move sends nothing). The owner is the one lead in the --claims file; no owner, or more than one, sends nothing and prints "NOT SENT: row N has no claim owner ...". The text is the one Jarvis approved on clark-plan #2123 (tools/builder_order.py order_text): "Jarvis (pickup): row <N> '<title>' is yours at stage 2 Build. Branch <branch> in <repo> exists at <sha8>. Ticket: <ticket link>. Build now: commit on the branch, open the PR 'Row <N>: ...' citing the row and Built by: <owner>, run ci_scan first, then tell Jarvis the PR number." Dry (no --apply): nothing is sent and one line "WOULD SEND to <owner>: <text>" is printed per row with action pick. With --apply the sender is handed in by the caller, else builder_order:tower_sender (or --order-sender MODULE:FUNC). A failed send is one "NOT CHECKED: builder order not sent for row N (<reason>)" line, nothing else changes (exit, run line and the next row are not touched). --titles FILE is an optional json {ticket: title} (not passed to pickup_path); a row without a title there reads "(no title in the inputs)". Row 2162: the owner is never trimmed; a name with a space or a control character in it or around it, or (with --builders FILE, a json list of the lead names the tower keeps, not passed to pickup_path) a name that is not exactly in that list, sends nothing and prints "NOT CHECKED: builder order not sent for row N (claim owner is not one known lead name)"; a --builders file that cannot be read is the one NOT CHECKED line of an unreadable input. Without --builders only the shape is checked.
+(9) row 2123, the builder signal (needs the --claims input; without it nothing is done or printed): after the run line, ONE order to the claim owner of each row that the run moved to Build (a row with action pick and a `moved` that has applied true and to 2, written and read back; a noop or a failed move sends nothing). The owner is the one lead in the --claims file; no owner, or more than one, sends nothing and prints "NOT SENT: row N has no claim owner ...". The text is the one Jarvis approved on clark-plan #2123 (tools/builder_order.py order_text): "Jarvis (pickup): row <N> '<title>' is yours at stage 2 Build. Branch <branch> in <repo> exists at <sha8>. Ticket: <ticket link>. Build now: commit on the branch, open the PR 'Row <N>: ...' citing the row and Built by: <owner>, run ci_scan first, then tell Jarvis the PR number." Dry (no --apply): nothing is sent and one line "WOULD SEND to <owner>: <text>" is printed per row with action pick. With --apply the sender is handed in by the caller, else builder_order:tower_sender (or --order-sender MODULE:FUNC). A failed send is one "NOT CHECKED: builder order not sent for row N (<reason>)" line, nothing else changes (exit, run line and the next row are not touched). --titles FILE is an optional json {ticket: title} (not passed to pickup_path); a row without a title there reads "(no title in the inputs)". Row 2162: the owner is never trimmed; a name with a space or a control character in it or around it, or (--builders FILE, a json list of the lead names the tower keeps, not passed to pickup_path; entries that are not one name are ignored) a name that is not exactly in that list, sends nothing and prints "NOT CHECKED: builder order not sent for row N (claim owner is not one known lead name)"; a --builders file that cannot be read is the one NOT CHECKED line of an unreadable input. Without --builders nothing is sent: one NOT CHECKED line per row (no --builders lead registry given).
 LIMIT: not run against the live KV (NOT CHECKED here); the tower python, crontab and timezone are NOT CHECKED; the tower send call of the builder order (tools/builder_order.py) is NOT CHECKED against the live tower."""
 import argparse
 import datetime
@@ -359,6 +359,11 @@ def read_map(path):
     return v
 
 
+def single_name(s):
+    """Row 2162: the shape of one lead name, the same rule as kv_pickup_plan.single_name (1..64 printable characters, no whitespace, no leading dash)."""
+    return isinstance(s, str) and 0 < len(s) <= 64 and s.isprintable() and not any(c.isspace() for c in s) and not s.startswith("-")
+
+
 def read_leads(path):
     """-> None when no --builders file is given, else the list of lead names in it (row 2162); raises ValueError(reason) when it cannot be read or is not a list of texts."""
     if not path:
@@ -372,6 +377,9 @@ def read_leads(path):
         raise ValueError("%s not readable: %s" % (os.path.basename(path), type(e).__name__))
     if not isinstance(v, list) or not v or not all(isinstance(x, str) for x in v):
         raise ValueError("%s is not a non-empty list of names" % os.path.basename(path))
+    v = [x for x in v if single_name(x)]      # a registry entry that is not one name (blank, a space, "--help", zero-width) never matches
+    if not v:
+        raise ValueError("%s has no usable lead name" % os.path.basename(path))
     return v
 
 
@@ -402,8 +410,11 @@ def signal_builders(a, text, out, notify):
         if not (isinstance(own, list) and len(own) == 1 and isinstance(own[0], str) and own[0].strip()):
             out("NOT SENT: row %s has no claim owner in the claims map" % t)
             continue
+        if leads is None:      # row 2162: no tower registry given = no known name = no order
+            out("NOT CHECKED: builder order not sent for row %s (no --builders lead registry given)" % t)
+            continue
         owner = own[0]      # row 2162: never trimmed into a send; one name, no whitespace or control character, and one of the registry when it is given
-        if not (re.fullmatch(r"[^\s\x00-\x1f\x7f]+", owner) and (leads is None or owner in leads)):
+        if not (single_name(owner) and owner in leads):
             out("NOT CHECKED: builder order not sent for row %s (claim owner is not one known lead name)" % t)
             continue
         repo = repos.get(t) if isinstance(repos.get(t), str) and repos.get(t).strip() else "code"

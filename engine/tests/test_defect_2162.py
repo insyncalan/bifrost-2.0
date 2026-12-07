@@ -41,6 +41,27 @@ class Pick(unittest.TestCase):
         self.assertIsNone(kv_pickup_plan.owner_gate({"owner": "Cap"}, ["Cap"]))
         self.assertIsNone(kv_pickup_plan.owner_gate({"owner": "Cap"}, None))      # no claim read: the entry check owns it
 
+    def test_zero_width_and_dash_names_are_not_one_name(self):      # second read, finding 3
+        s = kv_pickup_plan.single_name
+        for bad in ("\u200b", "a\u200bb", "\ufeff", "--help", "-x", "x" * 65):
+            with self.subTest(bad=bad):
+                self.assertFalse(s(bad))
+                self.assertEqual(kv_pickup_plan.owner_gate({"owner": None}, [bad]), {"line": kv_pickup_plan.NC_OWNER_TYPE, "allow": False})
+        for good in ("Cap", "Banner", "x" * 64):
+            self.assertTrue(s(good))
+
+    def test_zero_width_and_dash_claims_are_not_picked(self):      # second read, findings 3 and 5
+        for claim in (["\u200b"], ["--help"], ["a\u200bb"]):
+            for kw in ({"owner": None}, {"owner": ""}):
+                with self.subTest(claim=claim, kw=kw):
+                    out, moves, orders = go({"7": row(1, **kw)}, ["7"], {"7": claim}, "go")
+                    self.assertEqual((out["rows"][0]["action"], moves, orders), ("skip", [], []))
+                    self.assertIn("NOT CHECKED", out["rows"][0]["skipped"])
+
+    def test_two_unequal_claim_entries_are_not_picked(self):      # second read, finding 6
+        out, moves, orders = go({"7": row(1, owner=None)}, ["7"], {"7": ["Cap", "Cap "]}, "go")
+        self.assertEqual((out["rows"][0]["action"], moves, orders), ("skip", [], []))
+
 
 class Order(Base):
     def setUp(self):
@@ -79,8 +100,8 @@ class Order(Base):
                 s = self.run_with(claim)
                 self.assertEqual(s.sent, [])
                 self.assertEqual(self.orders(), ["NOT CHECKED: builder order not sent for row 2123 (claim owner is not one known lead name)"])
-        s = self.run_with(["Parker"], builders=False)      # no registry given: the shape check alone
-        self.assertEqual([x[0] for x in s.sent], ["Parker"])
+        s = self.run_with(["Parker"], builders=False)      # no registry given: nothing is sent (second read, finding 2)
+        self.assertEqual(s.sent, [])
         self.write("builders.json", "{not json")      # a registry that cannot be read: nothing is sent
         s = self.run_with(["Parker"])
         self.assertEqual(s.sent, [])
@@ -91,6 +112,31 @@ class Order(Base):
         self.assertEqual([x[0] for x in s.sent], ["Parker"])
         self.assertEqual(self.orders(), ["SENT builder order for row 2123 to Parker"])
 
+    def test_no_builders_file_sends_nothing(self):      # second read, finding 2: no registry = NOT CHECKED, never an open send
+        for claim in (["Nobody"], ["--help"], ["Parker"], ["Cap\u200b"], ["\u200b"], ["\u0421ap"]):
+            with self.subTest(claim=claim):
+                s = self.run_with(claim, builders=False)
+                self.assertEqual(s.sent, [])
+                self.assertEqual(self.orders(), ["NOT CHECKED: builder order not sent for row 2123 (no --builders lead registry given)"])
+
+    def test_zero_width_and_homoglyph_names_are_refused_with_the_registry(self):      # second read, finding 3
+        for claim in (["Cap\u200b"], ["\u200b"], ["\ufeff"], ["\u0421ap"], ["--help"], ["x" * 65]):
+            with self.subTest(claim=claim):
+                s = self.run_with(claim)
+                self.assertEqual(s.sent, [])
+                self.assertEqual(self.orders(), ["NOT CHECKED: builder order not sent for row 2123 (claim owner is not one known lead name)"])
+
+    def test_registry_entry_with_space_or_dash_is_ignored(self):      # second read, finding 7
+        self.write("builders.json", ["--help", "", "a b", "Cap"])
+        for claim in (["--help"], ["a b"]):
+            with self.subTest(claim=claim):
+                self.assertEqual(self.run_with(claim).sent, [])
+        self.assertEqual([x[0] for x in self.run_with(["Cap"]).sent], ["Cap"])
+        self.write("builders.json", ["--help", "a b"])      # nothing usable left: one NOT CHECKED line, nothing sent
+        s = self.run_with(["Cap"])
+        self.assertEqual(s.sent, [])
+        self.assertTrue(self.orders()[0].startswith("NOT CHECKED: builder order not sent"), self.orders())
+
 
 class Scope(unittest.TestCase):
     def test_the_fix_touches_only_the_named_tools(self):
@@ -99,7 +145,7 @@ class Scope(unittest.TestCase):
         if r.returncode != 0:
             return      # not checked: no git base here (a checkout without origin/main)
         changed = [x for x in r.stdout.split("\n") if x]
-        allowed = {"engine/bifrost/kv_pickup_plan.py", "tools/pickup_tick_run.py", "engine/tests/test_defect_2162.py", "engine/tests/pins/frozen_shas.json", "engine/tests/test_g11_pickup_owner_type.py"}
+        allowed = {"engine/bifrost/kv_pickup_plan.py", "tools/pickup_tick_run.py", "engine/tests/test_defect_2162.py", "engine/tests/pins/frozen_shas.json", "engine/tests/test_g11_pickup_owner_type.py", "engine/tests/test_pickup_builder_signal.py"}
         self.assertEqual([x for x in changed if x not in allowed], [])
 
 
