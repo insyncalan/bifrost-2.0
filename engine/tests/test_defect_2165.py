@@ -232,6 +232,41 @@ class SecondRead(Base):
         self.assertEqual(len([x for x in self.out if "NOT CHECKED: builder order not sent" in x]), 2)
 
 
+class ThirdRead(Base):
+    def test_a_failure_dict_is_not_sent(self):      # 2 returns ({"error"}, {"ok": False}), 2 not sent
+        for ret in ({"error": "x"}, {"ok": False}):
+            with self.subTest(ret=ret):
+                self.out.clear()
+                for f in os.listdir(self.state):
+                    os.remove(os.path.join(self.state, f))
+                self.tick([moved_row("1")], Sender(ret=ret))
+                self.assertFalse(any(x.startswith("SENT") for x in self.out), self.out)
+                self.assertEqual(sorted(self.pending()), ["1"])
+
+    def test_an_ok_dict_is_sent(self):      # 1 return {"ok": True}
+        self.tick([moved_row("1")], Sender(ret={"ok": True}))
+        self.assertTrue(any(x.startswith("SENT builder order for row 1") for x in self.out), self.out)
+
+    def test_a_pending_path_that_is_a_folder_or_link_does_not_lose_a_new_order(self):      # 2 kinds, 2 orders sent
+        for kind in ("dir", "link"):
+            with self.subTest(kind=kind):
+                self.out.clear()
+                p = os.path.join(self.state, PENDING)
+                if os.path.lexists(p):
+                    if os.path.isdir(p) and not os.path.islink(p):
+                        os.rmdir(p)
+                    else:
+                        os.remove(p)
+                if kind == "dir":
+                    os.mkdir(p)
+                else:
+                    os.symlink(self.claims, p)
+                s = Sender()
+                self.tick([moved_row("1")], s)
+                self.assertEqual(s.sent, [("Ann", "builder-order:1:row-1")], self.out)
+                self.assertTrue(any("NOT CHECKED" in x for x in self.out), self.out)
+
+
 class Scope(unittest.TestCase):
     def test_the_fix_touches_only_pickup_tick_run(self):      # AP5: 1 source file, 0 cron changes
         try:

@@ -371,9 +371,11 @@ PENDING = "pickup-tick-pending-orders.json"      # row 2165: in the state dir, {
 
 
 def sent_ok(ret):
-    """a sender signals failure by raising, by returning False (or another falsy value except None) or by returning text that starts with ERROR; None (tower_sender returns nothing) is a send."""
+    """a sender signals failure by raising, by returning False (or another falsy value except None) by returning text that starts with ERROR or a dict with a truthy error or ok False; None (tower_sender returns nothing) is a send."""
     if ret is None:
         return True
+    if isinstance(ret, dict) and (ret.get("error") or ret.get("ok") is False):      # row 2165 (third read): a failure dict is not a send
+        return False
     return bool(ret) and not (isinstance(ret, str) and ret.lstrip().upper().startswith("ERROR"))
 
 
@@ -384,8 +386,10 @@ def read_pending(a, out=None):
         data, _ = read_tail(os.path.join(a.state_dir, PENDING), QUEUE_READ_MAX + 1)
     except FileNotFoundError:
         return {}
-    except OSError as e:
-        raise ValueError("pending orders not readable: %s" % type(e).__name__)
+    except OSError as e:      # row 2165 (third read): a link, FIFO or folder in its place must not lose the new order: said, the run goes on with no old orders
+        if out:
+            out("NOT CHECKED: pending orders file not readable (%s); its orders are not re-sent" % type(e).__name__)
+        return {}
     path = os.path.join(a.state_dir, PENDING)
     try:
         v = json.loads(data.decode("utf-8"))
