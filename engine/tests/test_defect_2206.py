@@ -55,16 +55,18 @@ class Stream:
         return self.lines
 
 
-def line(ticket, frm, to, rev, actor="pickup", role=None, ts=None, drop=None):
+def line(ticket, frm, to, rev, actor="pickup", role=None, ts=None, drop=None, result=None):
     ev = {"ticket": ticket, "from": frm, "to": to, "ts": ts if ts is not None else 1700000000 + rev, "actor": actor, "role": role, "basis": "ledger write rev %d" % rev, "pr": None, "source_rev": rev}
+    if result is not None:
+        ev["result"] = result
     if drop:
         del ev[drop]
     return ("ENGINE_EVENTS.stage.%s" % ticket, json.dumps(ev).encode())
 
 
-def trail(stages=(0, 1, 2, 3, 4, 5, 6), **kw):
-    """one event per stage, revision = position + 1"""
-    return [line(T, None if i == 0 else stages[i - 1], s, i + 1, **kw) for i, s in enumerate(stages)]
+def trail(stages=(0, 1, 2, 3, 4, 5, 6), result="pass", **kw):
+    """one event per stage, revision = position + 1; each carries the result "pass" (None = none recorded)"""
+    return [line(T, None if i == 0 else stages[i - 1], s, i + 1, result=result, **kw) for i, s in enumerate(stages)]
 
 
 def orders(stages=(0, 1, 2, 3, 4, 5, 6)):
@@ -219,7 +221,7 @@ class Run2206(unittest.TestCase):
             self.run_it(lines=bad)
         finally:
             m.v3_acceptance.check = real
-        self.assertEqual([e["result"] for e in calls[0][1]], [None, None, None, "fail", None, None, None])
+        self.assertEqual([e["result"] for e in calls[0][1]], ["pass", "pass", "pass", "fail", "pass", "pass", "pass"])
 
     def test_an_unknown_result_is_not_checked_never_a_pass(self):
         for val in ("FAIL", "weird", 5, ["fail"], True, "not checked"):
@@ -244,6 +246,36 @@ class Run2206(unittest.TestCase):
         os.utime(p, (now - 3600, now - 3600))
         rc, out = self.run_it(files={"items": p})
         self.assertEqual(rc, 0, out)
+
+    def test_no_result_recorded_is_notify_not_checked_never_pass(self):
+        rc, out = self.run_it(lines=trail(result=None))
+        self.assertEqual(rc, 2, out)
+        self.assertTrue(any(x.startswith("NOTIFY NOT CHECKED") for x in out), out)
+        self.assertFalse(any(x.startswith("NOTIFY PASS") for x in out), out)
+        self.assertFalse(any("no failure" in x for x in out), out)
+
+    def test_an_old_or_future_messages_file_is_input_age_not_checked(self):
+        import time
+        self.run_it()
+        p = self.paths["messages"]
+        now = time.time()
+        for name, age in (("7 hours old", 7 * 3600), ("future", -3600)):
+            os.utime(p, (now - age, now - age))
+            rc, out = self.run_it(files={"messages": p})
+            self.assertEqual(rc, 2, (name, out))
+            self.assertTrue(any("input age NOT CHECKED" in x and "messages" in x for x in out), (name, out))
+            self.assertFalse(any(x.startswith("AP2 PASS") for x in out), (name, out))
+        os.utime(p, (now - 3600, now - 3600))
+        rc, out = self.run_it(files={"messages": p})
+        self.assertEqual(rc, 0, out)
+
+    def test_no_event_of_the_ticket_is_not_checked_rc_2_not_a_fail(self):
+        other = [line("9999", None, 0, 1, result="pass")]
+        for name, lines in (("empty", []), ("another ticket", other)):
+            rc, out = self.run_it(lines=lines)
+            self.assertEqual(rc, 2, (name, out))
+            self.assertTrue(any("NOT CHECKED" in x for x in out), (name, out))
+            self.assertFalse(any("FAIL" in x for x in out), (name, out))
 
     def test_the_change_touches_only_the_new_tool_and_its_tests(self):
         # AP6 is a static check (no git state, which would go red on later PRs): the tool imports only read-side modules, opens no file for writing, and never names the judge's rules or the guard file for editing.

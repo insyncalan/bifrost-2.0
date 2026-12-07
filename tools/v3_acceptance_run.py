@@ -8,13 +8,14 @@ Sources (nothing is written, no ledger move, no tick, no GitHub call, no Dum-E c
   the stage events     the stream ENGINE_EVENTS through stage_events.read_events(stage_events_store.open_reader()), the events of this ticket; each becomes {ticket, seq = source_rev, stage = engine stage, source = actor, role} (numbering as tools/sweep_events.py: events before a stage-renumber event by the old numbers, the rest by the row's).
   --items              STATE/items.json, the stored Dum-E project items (tools/board_read.py makes it): the card of the ticket gives the board Status and Release (AP3).
   --board-orders       a json list of the BOARD_SET outbox rows ({ticket, kind, payload, idem_key}) the judge matches to each move.
-  --notifier           a json list of the NOTIFY outbox rows (the tower's notifier.db outbox, exported).
+  --notifier           a json list of the NOTIFY outbox rows (the tower's NOTIFY outbox rows, exported).
   --messages           a json list of the person messages about tickets ([{ticket, ...}]).
 Every file must be a regular file (lstat, O_NONBLOCK|O_NOFOLLOW, fstat: a FIFO cannot hang the run), at most 8 MiB, valid UTF-8 json without NaN, nested at most 100 deep. Wrong types, an unreadable input, a ticket with no KV row or no card are NOT CHECKED, never a pass. The ticket is ASCII digits.
 Output: a first line naming the ticket, one line per AP (AP1 the six moves, AP2 no person message or hand move, AP3 board Status Released and Release set; "closed" is not judged), one NOTIFY line (failures told to a lead), one verdict line.
 Exit 0 = every AP passes, 1 = an AP fails, 2 = anything NOT CHECKED or a bad argument.
 Result: the stage event's own "result" field goes to the judge as it is. Absent or null = no result recorded (ledger.py allows it; the stream's stage events do not store one today, so the NOTIFY check sees a failure only when an event carries "fail"). Anything else than "pass" or "fail" (also "not checked") is NOT CHECKED, rc 2.
-Age: --items must be at most 6 hours old by its mtime; older, or an mtime in the future, is NOT CHECKED. The board orders, notifier and messages files have no age check (a quiet day gives an old export legitimately; NOT checked here).
+Age: --items and --messages must be at most 6 hours old by their mtime; older, or an mtime in the future, is "input age NOT CHECKED", rc 2 (a stale empty messages export must not pass AP2). The board orders and notifier files have no age check: their input age is NOT CHECKED here.
+NOTIFY: a stage event with no result recorded cannot show a failure, so NOTIFY is NOT CHECKED (declared limit), never PASS, unless every event of the ticket carries a result.
 LIMIT: the stored files for the board orders, the notifier events and the messages are NOT wired here: the caller gives them. The BOARD_SET key carries the ledger seq; this tool uses the KV revision (source_rev) as seq: that they are the same number is NOT CHECKED.
 LIMIT: not run against the live KV or the live stream. A pass here is evidence, not the done-check of row 2027."""
 import argparse
@@ -83,6 +84,7 @@ def load(label, path, max_age=None, now=None):
     """-> the json of a regular file. With max_age (seconds), a file whose mtime is older than that, or in the future, raises NotChecked. Raises NotChecked(line)."""
     if not path:
         raise NotChecked("%s: %s: no file given" % (NC, label))
+    nc_age = "%s: %s: input age %s" % (NC, label, NC)
     try:
         fd = open_regular(path)
         try:
@@ -98,9 +100,9 @@ def load(label, path, max_age=None, now=None):
         if max_age is not None:
             age = (time.time() if now is None else now) - mtime
             if age < 0:
-                raise NotChecked("%s: %s: the file time is in the future" % (NC, label))
+                raise NotChecked("%s: the file time is in the future" % nc_age)
             if age > max_age:
-                raise NotChecked("%s: %s: the file is %d hours old, over the %d hour limit" % (NC, label, age // 3600, max_age // 3600))
+                raise NotChecked("%s: the file is %d hours old, over the %d hour limit" % (nc_age, age // 3600, max_age // 3600))
     except OSError:
         raise NotChecked("%s: %s: the file could not be read" % (NC, label)) from None
     if len(data) > MAX_INPUT:
@@ -128,6 +130,8 @@ def engine_stage(to, numbering):
 def ledger_events(ticket, events, row):
     """PURE. The stream events of one ticket (oldest first) as the judge's ledger events. A stage outside the map is kept as the raw number (the judge says FAIL for it). Raises NotChecked when the row's numbering is not readable."""
     mine = [e for e in events if e.get("ticket") == ticket]
+    if not mine:
+        raise NotChecked("%s: the stage event log has no event of the ticket (empty or stale)" % NC)
     row_n = kv_ledger.numbering_of(row)
     if row_n is None:
         raise NotChecked("%s: the row's stage numbering is not readable" % NC)
@@ -155,7 +159,7 @@ def card_of(items, ticket):
     return board[ticket]
 
 
-def aps(res, card):
+def aps(res, card, evs=()):
     """-> [(name, status, text)] from the judge's result and the card. status is PASS, FAIL or NOT CHECKED."""
     groups = {"AP1": [], "AP2": [], "NOTIFY": []}
     for w in res["why"]:
@@ -166,6 +170,8 @@ def aps(res, card):
         ws = groups[name]
         st = "FAIL" if any(w.startswith("FAIL") for w in ws) else NC if ws else "PASS"
         txt = "; ".join(w[len(NC) + 2:] if w.startswith(NC + ": ") else w for w in ws) if ws else {"AP1": "moves 0-1, 1-2, 2-3, 3-4, 4-5, 5-6 in the ledger events and the board orders", "AP2": "0 person messages or hand moves", "NOTIFY": "failures told to a lead: %s" % res["failure_notified"]}[name]
+        if name == "NOTIFY" and st == "PASS" and any(e.get("result") is None for e in evs):
+            st, txt = NC, "a stage event has no result recorded, so a failure cannot be seen (declared limit)"
         out.append((name, st, txt))
     released = board_queue.status_text(6, None)
     rel = card["release"]
@@ -231,13 +237,13 @@ def _run(a, out, opener, reader, now=None):
     try:
         evs = ledger_events(t, events, rows[t])
         card = card_of(load("board items", a.items, MAX_AGE, now), t)
-        inputs = [load(label, p) for label, p in (("board orders", a.board_orders), ("notifier events", a.notifier), ("messages", a.messages))]
+        inputs = [load("board orders", a.board_orders), load("notifier events", a.notifier), load("messages", a.messages, MAX_AGE, now)]
     except NotChecked as e:
         out(str(e))
         return 2
     res = v3_acceptance.check(t, evs, inputs[0], inputs[1], inputs[2])
     out("v3_acceptance ticket %s" % t)
-    lines = aps(res, card)
+    lines = aps(res, card, evs)
     for name, st, txt in lines:
         out("%s %s: %s" % (name, st, txt))
     sts = [s for _, s, _ in lines]
