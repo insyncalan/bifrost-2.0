@@ -1,5 +1,6 @@
 """Row 2169 (Bifrost 2.0 defect): the pickup has no default repo. Romanoff's rule (07-12 07:04): the Bifrost title prefix or the Bifrost 2.0 label gives bifrost-2.0; a body line exactly `Repo: clark` or `Repo: bifrost-2.0` (once) is the only way to clark; the rules disagreeing, two Repo lines or an unknown value is NOT CHECKED; otherwise the row is NOT CHECKED: no repos.json entry, no ref, no builder order."""
 import datetime
+import hashlib
 import json
 import os
 import sys
@@ -217,6 +218,10 @@ class Defect2169(unittest.TestCase):
         b.titles = b.write("titles.json", {t: "Row x" for t in ("2123", "2124", "2125", "2126")})
         b.run_tool([moved_row("2123"), moved_row("2124"), moved_row("2125"), moved_row("2126")])
         self.assertEqual(b.orders(), ["NOT CHECKED: builder order not sent for row %s (no repo in the repos input)" % t for t in ("2123", "2124", "2125", "2126")])
+
+    def test_the_fix_touches_only_the_named_tools_2169(self):      # AP5 (Romanoff 03:36, option b). LIMIT: pins ONE file, tools/pickup_cron.sh, by a sha256 constant (his hash of main 7e8de638); it is NOT a scope test, the other files are listed in the PR body
+        with open(os.path.join(ROOT, "tools", "pickup_cron.sh"), "rb") as f:
+            self.assertEqual(hashlib.sha256(f.read()).hexdigest(), "86ee2925599b383e6f66e688e3f23a92850832759f0a6e4aabdee4998ce4c075")
 
 if __name__ == "__main__":
     unittest.main()
