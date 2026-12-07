@@ -15,6 +15,7 @@ Default: a dry run on a COPY. --apply first replays the plan on a copy and write
 --kv: the stage move runs against a kv_ledger.KVLedger (run_kv(kvl, ticket, to, apply, done_check)); the CLI opens the live bucket (kv_ledger.open_live) and prints NOT CHECKED, exit 2, when it cannot be reached. To 1 only engine stage 2 moves: engine 0, 3, 4, 4R, 5, 6 are refused (exit 1), nothing written; the write carries the key back_move_key and if_rev.
 Exit: 0 done or nothing to do, 1 refused (no legal path, a step not accepted, or the copy does not end at the target), 2 bad input or not checked (no ticket, no db, no --done-check for a forward target, engine failure). Standard library only."""
 import argparse
+import asyncio
 import hashlib
 import json
 import os
@@ -298,10 +299,12 @@ def run_kv(kvl, ticket, to, apply=False, done_check=None, event_id=None):
     if row is not None and not isinstance(row, dict):
         return 2, ["NOT CHECKED: %s: the stored row is a %s, not an object, nothing written" % (ticket, type(row).__name__)]
     key = None
+    if isinstance(event_id, str) and not event_id.strip():
+        event_id = None      # row 2152: an empty --event-id is no id
     if str(to) == "1" and isinstance(row, dict):
         if isinstance(row.get("stage"), bool) or not isinstance(row.get("stage"), int):      # row 2152 AP2: a real int before any duplicate decision (True and 1.0 == 1)
             return 2, ["NOT CHECKED: %s: stage %r is not a whole number, nothing written" % (ticket, row.get("stage"))]
-        if row.get("stage") == 1 and kv_ledger.numbering_of(row) == 2 and row.get("sub_state") is None and row.get(KEY_FIELD) == move_key(ticket, 2, 1, event_id):
+        if row.get("stage") == 1 and kv_ledger.numbering_of(row) == 2 and row.get("sub_state") is None and event_id is not None and row.get(KEY_FIELD) == move_key(ticket, 2, 1, event_id):      # no stop id: a key cannot tell a retry from a new stop, so no duplicate
             return 0, ["%s: duplicate, already moved to KV stage 1 with key %s: nothing written" % (ticket, row.get(KEY_FIELD))]
         try:
             checked, eng = kv_ledger.numbering_of(row) == 2, kv_ledger.engine_view(row)[0] if kv_ledger.numbering_of(row) == 2 else None
@@ -314,14 +317,16 @@ def run_kv(kvl, ticket, to, apply=False, done_check=None, event_id=None):
     if p["move"] is None:
         return p["code"], p["lines"]
     m = p["move"]
-    if apply:
+    if str(to) == "1":
         if isinstance(got[1], bool) or not isinstance(got[1], int) or got[1] <= 0:      # row 2152 AP5: the revision of the read is a positive int
             return 1, ["REFUSED %s: the revision %r of the read is not a positive whole number, nothing written" % (ticket, got[1])]
+    if apply:
         try:
             kvl.move(ticket, m["step"], "back_move", m["reason"], apply=True, fields={KEY_FIELD: key} if key else None, if_rev=got[1])
-        except Exception as e:
+        except (Exception, asyncio.CancelledError) as e:      # row 2152: a cancelled write may have committed too
             code, msg = _kv_refusal(kvl, e)
-            if code == 2 and not isinstance(e, kv_ledger.NotChecked):      # row 2152 AP4: a write that raised may have committed: not 'nothing written'
+            lost = "wrong last sequence" in str(e).lower() or "wronglast" in type(e).__name__.lower()      # the store's stale-revision error: nothing was written
+            if code == 2 and not isinstance(e, kv_ledger.NotChecked) and not lost:      # row 2152 AP4: a write that raised may have committed: not 'nothing written'
                 return code, ["%s: %s (whether the write landed is NOT CHECKED: read the row)" % (ticket, msg)]
             return code, ["%s: %s (nothing written)" % (ticket, msg)]
     return 0, kv_lines(ticket, m, apply)
