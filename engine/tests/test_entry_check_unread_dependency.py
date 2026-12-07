@@ -37,9 +37,8 @@ class Queue(unittest.TestCase):
     def test_a_row_with_only_an_unread_dependency_makes_the_top_not_checked(self):
         rows = [row("1418", depends_on=[UNREAD]), row("1420")]
         got = e.entry_check(facts(ticket="1420", queue_rows=rows))
-        w = why(got, "queue_order")
-        self.assertEqual((len(w), got["skipped"]), (1, []))
-        self.assertTrue(w[0].startswith("not checked: ") and "1418" in w[0], w)
+        self.assertEqual((why(got, "queue_order"), got["skipped"]), ([], []))      # row 2200: 1418 is skipped (named in unread_skipped), 1420 is the top
+        self.assertEqual([u["ticket"] for u in got["unread_skipped"]], ["1418"])
 
     def test_a_row_with_a_real_failure_and_an_unread_dependency_is_skipped(self):
         rows = [row("1418", depends_on=[{"ticket": "1701", "merged": False}, UNREAD]), row("1420")]
@@ -68,9 +67,8 @@ class Facts(unittest.TestCase):
         self.assertEqual(dep["ticket"], "555")
         self.assertTrue(dep["merged"].startswith("not checked: "), dep)
         got = e.entry_check(dict(f, pickup={"by": "Alan"}, claim={"owners": ["cap"]}))
-        w = why(got, "queue_order")
-        self.assertEqual(got["skipped"], [])
-        self.assertTrue(w and w[0].startswith("not checked: ") and "1230" in w[0], w)
+        self.assertEqual((why(got, "queue_order"), got["skipped"]), ([], []))      # row 2200: 1230 is skipped, never picked
+        self.assertEqual([u["ticket"] for u in got["unread_skipped"]], ["1230"])
 
 
 class Kv(unittest.TestCase):
@@ -94,10 +92,11 @@ class Kv(unittest.TestCase):
         r = kvrows({"1": 1, "2": 1})
         d = data(["1", "2"], {"1": ["a.py"], "2": ["z.py"]}, deps={"1": [{"ticket": "555", "merged": "not checked: ticket 555 is not in the KV"}], "2": []})
         out, calls = self.run_kv(["1", "2"], r, d)
-        self.assertEqual(out[1]["action"], "skip")
         w = [x["why"] for x in out[1]["check"]["failing"] if x["check"] == "queue_order"]
-        self.assertTrue(w and w[0].startswith("not checked: ") and "1" in w[0], w)
-        self.assertEqual((out[1]["queue_skipped"], calls), ([], []))
+        self.assertEqual(w, [])      # row 2200: row 1 (unread dependency) is skipped, row 2 (other files) is picked
+        self.assertEqual([u["ticket"] for u in out[1]["check"]["unread_skipped"]], ["1"])
+        self.assertEqual((out[1]["queue_skipped"], out[1]["check"]["result"]), ([], "pass"))      # row 2 passes its own entry check; no client is wired here, so no branch order
+        self.assertEqual((out[1]["action"], calls), ("skip", []))
 
     def test_a_planned_row_with_no_inputs_stays_in_the_walk(self):
         r = kvrows({"1": 1, "2": 1})

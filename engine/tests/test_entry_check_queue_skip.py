@@ -35,12 +35,12 @@ class QueueSkip(unittest.TestCase):
         self.assertIn("no row in the queue passes its gates", why(got, "queue_order")[0])
         self.assertEqual(e.entry_check(facts(ticket="1420", queue_rows=[]))["result"], "fail")
 
-    def test_a_row_whose_gate_was_not_read_is_not_skipped_it_makes_the_top_not_checked(self):
-        rows = [row("1418", busy=None), row("1420")]      # 1418: file clash not read, nothing else failing
+    def test_a_row_whose_gate_was_not_read_is_skipped_never_picked_and_named_not_checked(self):      # row 2200
+        rows = [row("1418", busy=None), row("1420")]      # 1418: file clash not read, nothing else failing; same files as 1420
         got = e.entry_check(facts(ticket="1420", queue_rows=rows))
-        self.assertEqual(got["result"], "fail")
-        self.assertTrue(why(got, "queue_order")[0].startswith(e.NC))
-        self.assertIn("1418", why(got, "queue_order")[0])
+        self.assertEqual(why(got, "queue_order"), [])
+        self.assertEqual(got["not_checked_lines"], [e.NC + "queue row 1418 skipped, its gates were not read (file_clash)"])
+        self.assertEqual((got["result"], got["reason"], [x["check"] for x in got["failing"]]), ("fail", "clash", ["file_clash"]))      # the shared file with the skipped row is a clash
 
     def test_a_row_with_a_real_failure_and_an_unread_gate_is_skipped(self):
         rows = [row("1418", busy=None, depends_on=[{"ticket": "1", "merged": False}]), row("1420")]
@@ -80,8 +80,9 @@ class SkippedRecord(unittest.TestCase):
     def test_a_not_checked_row_is_never_in_skipped(self):
         rows = [row("1", busy=None), row("2")]
         got = e.entry_check(facts(ticket="2", queue_rows=rows))
-        self.assertTrue(why(got, "queue_order")[0].startswith(e.NC))
+        self.assertEqual(why(got, "queue_order"), [])      # row 2200: 1 is skipped, 2 is the top
         self.assertEqual(got["skipped"], [])
+        self.assertEqual([u["ticket"] for u in got["unread_skipped"]], ["1"])
 
     def test_without_queue_rows_skipped_is_an_empty_list_on_result_and_event(self):
         got = e.entry_check(facts())
