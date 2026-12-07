@@ -310,6 +310,21 @@ class ExitTickKv(n1a.Base):
         self.assertEqual(kv.r["1990"]["stage"], 3)
         self.assertIn("exit_tick tickets=1 checked=1 jobs=0 written=1 not_checked=0", self.out)
 
+    def test_exit_tick_missing_facts_row_is_not_checked_and_not_moved(self):      # AP4 follow-up: no facts entry for the PR = NOT CHECKED, 0 moves, 0 writes, rc 2, even with --apply
+        kv = n1a.FakeKV({"1990": dict(n1a.NEW2)})
+        log = self.runlog(n1a.trig("1990", n1a.H1, 7))
+        fp = self.wj("facts.json", {})
+        before = json.dumps(kv.r, sort_keys=True)
+        rc = self.run_main(kv, self.apply_args(log, fp))
+        self.assertEqual(rc, 2, self.out)
+        self.assertTrue(any("NOT CHECKED" in x and "1990" in x for x in self.out), self.out)
+        self.assertEqual([c for c in kv.calls if c.get("apply") is True], [], kv.calls)
+        self.assertEqual(len(kv.calls), 0, kv.calls)
+        self.assertEqual(kv.r["1990"]["stage"], 2)
+        self.assertEqual(json.dumps(kv.r, sort_keys=True), before)
+        self.assertEqual(self.jobs(), [])      # the outbox may be opened, it holds 0 jobs
+        self.assertIsNone(self.done())
+
     def test_the_wrapper_defaults_to_dry_and_refuses_apply_before_3_clean_dry_runs(self):      # AP4: --apply stays Jarvis's word
         with tempfile.TemporaryDirectory() as sd:
             ran, outl = [], []

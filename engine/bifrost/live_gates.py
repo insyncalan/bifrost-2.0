@@ -217,6 +217,20 @@ def _same_pr(a, b):
     return ok(a) and ok(b) and str(a) == str(b)
 
 
+KNOWN_REPOS = ("insyncalan/clark", gh_state_writer.BIFROST_REPO)
+
+
+def _repo_refusal(row, facts):
+    """Row 2179: '' when the pass may be decided, else the reason. facts.repo, when the key is present, must be exactly one of the two known repos (text, no case or space change); an absent key is the clark default as before.
+    A row that names a repo ('repo' key) must name the same one as the facts."""
+    fr = facts["repo"] if "repo" in facts else KNOWN_REPOS[0]
+    if not isinstance(fr, str) or fr not in KNOWN_REPOS:
+        return "facts.repo %r is not one of %s" % (fr, " or ".join(KNOWN_REPOS))
+    if "repo" in row and row["repo"] != fr:
+        return "facts are for repo %r, the row's repo is %r" % (fr, row["repo"])
+    return ""
+
+
 def open_gates(row, facts, now=None, reader_rule=None):
     """PURE. {gates: {ci_scan, pointmap, ci, read, merge, argos}, basis: {gate: one-line reason}} for a row of stage 2 to 6 from the facts of its OPEN PR; {} for any other stage.
     Every gate is NC when its fact is missing, the facts name another PR than the row's, or the head is not a full 40 character sha."""
@@ -280,6 +294,9 @@ def live_gates_patch(row, facts, now=None):
         return None, [read_record.NC + "the row has no pr"]
     if not _same_pr(row["pr"], facts.get("pr")):
         return None, [read_record.REF + "facts are for PR %s, the row's PR is %s" % (facts.get("pr"), row["pr"])]
+    why = _repo_refusal(row, facts)
+    if why:
+        return None, [read_record.REF + why]
     r = open_gates(row, facts, now)
     new = dict(pr=row["pr"], head_sha=facts.get("head_sha"), at=int(now), gates=r["gates"], basis=r["basis"])
     old = row.get("live_gates")
