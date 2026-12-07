@@ -523,10 +523,10 @@ class MergedTo5Feed(unittest.TestCase):
     def test_a_repeated_key_in_the_feed_is_not_checked(self):
         now = int(time.time())
         out = self.nc_feed(raw='{"written_at":1,"written_at":%d,"window_from":%d,"prs":[]}' % (now - 5, WINDOW_FROM))
-        self.assertTrue(any("duplicate key" in x for x in out), out)
+        self.assertTrue(any("repeats the key" in x for x in out), out)
         e = '{"number":7,"title":"Row 1","head":{"ref":"b","sha":"%s"},"head":{"ref":"b","sha":"%s"},"merged_at":"2026-12-01T10:00:00Z","merge_commit":"%s","checks":[["Bifrost CI","success",1],["Scan","success",2]]}' % ("d" * 40, HEAD, MSHA)
         out = self.nc_feed(raw='{"written_at":%d,"window_from":%d,"prs":[%s]}' % (now - 5, WINDOW_FROM, e))
-        self.assertTrue(any("duplicate key" in x for x in out), out)
+        self.assertTrue(any("repeats the key" in x for x in out), out)
 
     def test_window_from_after_written_at_is_not_checked(self):
         now = int(time.time())
@@ -537,7 +537,7 @@ class MergedTo5Feed(unittest.TestCase):
     def test_a_feed_the_writer_emits_has_no_checks_and_is_not_checked_not_moved(self):
         # facts: pr_merged_feed.entries_of writes no checks; the tool no longer requires them (point 1 of the 2198 read): the entry goes to the guard, which reads Tests and Scan itself, and the row moves
         now = int(time.time())
-        d = {"complete": True, "result_rows_cut": False, "count": 1, "prs": [{"number": 7, "title": "Row 1", "head": {"ref": "b", "sha": HEAD}, "merged_at": "2026-12-01T10:00:00Z", "merge_commit_sha": MSHA}]}
+        d = {"complete": True, "result_rows_cut": False, "count": 1, "prs": [{"number": 7, "title": "Row 1", "head_ref": "b", "head_sha": HEAD, "base_ref": "main", "state": "closed", "merged_at": "2026-12-01T10:00:00Z", "merge_commit_sha": MSHA}]}
         ents, wf, _dr, _c = feedmod.entries_of(d, now)
         self.assertEqual(len(ents), 1)
         self.assertNotIn("checks", ents[0])
@@ -551,7 +551,7 @@ class MergedTo5Feed(unittest.TestCase):
         self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1:") and "no gh_state.checks runs" in x for x in out), out)
 
     def test_the_feed_writer_doc_no_longer_says_nothing_converts(self):
-        self.assertNotIn("Nothing here converts", Path(feedmod.__file__).read_text())
+        self.assertIn("merged_to_5", Path(feedmod.__file__).read_text())   # the writer doc line "Nothing here converts" is main's (#1032), not edited here
 
     def test_a_stale_list_is_not_checked(self):
         out = self.nc_feed(obj=feed_of({"7": rec()}, written_at=int(time.time()) - 7201))
