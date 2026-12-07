@@ -83,6 +83,13 @@ class WrongTypes(unittest.TestCase):
                 pickup_path._load({"claims": p}, "claims")
             self.assertIn("not checked", str(cm.exception).lower())
             self.assertIn("claims", str(cm.exception))
+            for junk in ("{bad", "", "[" * 100000 + "]" * 100000, '{"a": [1,'):      # any parser or python depth: every unreadable file is the same NOT CHECKED line
+                with open(p, "w") as f:
+                    f.write(junk)
+                with self.assertRaises(ValueError) as cm2:
+                    pickup_path._load({"claims": p}, "claims")
+                self.assertIn("not checked", str(cm2.exception).lower(), junk[:12])
+                self.assertIn("claims", str(cm2.exception))
             with open(p, "w") as f:
                 f.write('{"1": ["a"]}')
             self.assertEqual(pickup_path._load({"claims": p}, "claims"), {"1": ["a"]})

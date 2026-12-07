@@ -53,8 +53,8 @@ def _load(inputs, key):
         try:
             v = json.load(fh)
             return NULL_FILE if v is None and key == "open_prs" else v      # a PRESENT open-prs file that says null is unread (nothing moves under --apply), not "no file"
-        except (RecursionError, MemoryError) as e:      # row 2164: a nested or huge file is NOT CHECKED (the callers print it, exit 2), never a traceback for every ticket
-            raise ValueError("not checked: input file %s (%s) is too deeply nested or too large (%s)" % (key, p, type(e).__name__))
+        except (RecursionError, MemoryError, ValueError) as e:      # ValueError = json.JSONDecodeError: newer pythons end a 100000-deep file with a decode error, not a RecursionError (CI 47734473761); the same NOT CHECKED line      # row 2164: a nested or huge file is NOT CHECKED (the callers print it, exit 2), never a traceback for every ticket
+            raise ValueError("not checked: input file %s (%s) is not valid JSON, too deeply nested or too large (%s)" % (key, p, type(e).__name__))
 
 
 def _strs(v):
