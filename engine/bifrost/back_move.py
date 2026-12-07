@@ -288,10 +288,19 @@ def run_kv(kvl, ticket, to, apply=False, done_check=None, event_id=None):
     """--kv, thin I/O: read the row, decide with plan_kv, write through KVLedger.move only when apply. -> (exit code, lines).
     To 1 (T10, BUILD_STOPPED): only a row at engine stage 2 moves, any other engine stage (0, 3, 4, 4R, 5, 6) is refused (exit 1, nothing written); the write carries the key move_key(ticket, 2, 1, event_id) in the row field back_move_key
     and passes if_rev, the revision this call read; a row already at 1 holding the same key is a duplicate (exit 0, nothing written). Other targets are as before."""
-    got = kvl.get(ticket)
+    try:
+        got = kvl.get(ticket)
+    except kv_ledger.NotChecked as e:
+        return 2, [str(e) if str(e).startswith("NOT CHECKED") else "NOT CHECKED: %s: %s, nothing written" % (ticket, e)]
+    except Exception as e:      # row 2152 AP1: a stored value that is not JSON, or any other failed read, is one NOT CHECKED line
+        return 2, ["NOT CHECKED: %s: read failed: %s, nothing written" % (ticket, type(e).__name__)]
     row = got[0] if got else None
+    if row is not None and not isinstance(row, dict):
+        return 2, ["NOT CHECKED: %s: the stored row is a %s, not an object, nothing written" % (ticket, type(row).__name__)]
     key = None
     if str(to) == "1" and isinstance(row, dict):
+        if isinstance(row.get("stage"), bool) or not isinstance(row.get("stage"), int):      # row 2152 AP2: a real int before any duplicate decision (True and 1.0 == 1)
+            return 2, ["NOT CHECKED: %s: stage %r is not a whole number, nothing written" % (ticket, row.get("stage"))]
         if row.get("stage") == 1 and kv_ledger.numbering_of(row) == 2 and row.get("sub_state") is None and row.get(KEY_FIELD) == move_key(ticket, 2, 1, event_id):
             return 0, ["%s: duplicate, already moved to KV stage 1 with key %s: nothing written" % (ticket, row.get(KEY_FIELD))]
         try:
@@ -306,10 +315,14 @@ def run_kv(kvl, ticket, to, apply=False, done_check=None, event_id=None):
         return p["code"], p["lines"]
     m = p["move"]
     if apply:
+        if isinstance(got[1], bool) or not isinstance(got[1], int) or got[1] <= 0:      # row 2152 AP5: the revision of the read is a positive int
+            return 1, ["REFUSED %s: the revision %r of the read is not a positive whole number, nothing written" % (ticket, got[1])]
         try:
             kvl.move(ticket, m["step"], "back_move", m["reason"], apply=True, fields={KEY_FIELD: key} if key else None, if_rev=got[1])
         except Exception as e:
             code, msg = _kv_refusal(kvl, e)
+            if code == 2 and not isinstance(e, kv_ledger.NotChecked):      # row 2152 AP4: a write that raised may have committed: not 'nothing written'
+                return code, ["%s: %s (whether the write landed is NOT CHECKED: read the row)" % (ticket, msg)]
             return code, ["%s: %s (nothing written)" % (ticket, msg)]
     return 0, kv_lines(ticket, m, apply)
 
@@ -324,6 +337,7 @@ def main(argv=None):
     ap.add_argument("--bodies", default=None, help="JSON {ticket: issue body}, the seed_stage bodies file: lets a ticket at stage 0 take READY_CHECK_PASSED from its stored body")
     ap.add_argument("--skip-ready-lint", action="store_true", help="only for tickets already merged under the old ledger; needs --bodies and --done-check. The lint verdict is not required; body_hash is the five-item hash of the stored body, or, when it has no five-item section, the sha256 of the WHOLE stored body with evidence hash_basis 'no five-item section; whole-body hash'")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--event-id", default=None, help="--kv --to 1 only: the stop event id, part of the idempotency key, so a new stop is not a duplicate (build_progress_tick passes <ticket>:BUILD_STOPPED:<since>)")
     ap.add_argument("--kv", action="store_true", help="move on the live KV ledger (the NATS bucket ITEMS; dry unless --apply); NOT CHECKED, exit 2, when it cannot be reached; no --db is opened")
     a = ap.parse_args(argv)
     rc = kv_ledger.refuse_cli(a.kv, a.db)
@@ -336,7 +350,7 @@ def main(argv=None):
         worst = 0
         try:
             for t in [x.strip() for x in a.ticket.split(",") if x.strip()] or [a.ticket]:
-                code, lines = run_kv(kvl, t, a.to, apply=a.apply, done_check=a.done_check)
+                code, lines = run_kv(kvl, t, a.to, apply=a.apply, done_check=a.done_check, event_id=a.event_id)
                 for ln in lines:
                     print(ln, file=sys.stderr if code == 2 else sys.stdout)
                 worst = max(worst, code)
