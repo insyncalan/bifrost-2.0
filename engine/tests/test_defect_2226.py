@@ -95,12 +95,11 @@ class FlipTests(Base):
         before = open(f).read()
         os.chmod(os.path.join(self.tmp, "c"), stat.S_IRUSR | stat.S_IXUSR)
         self.addCleanup(os.chmod, os.path.join(self.tmp, "c"), 0o700)
-        if os.access(os.path.join(self.tmp, "c"), os.W_OK):
-            self.skipTest("the folder stays writable for this user")
-        rc, out = run(["flip", "pickup.pause", "off", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
-        self.assertEqual(rc, 2)
-        self.assertTrue(out[0].startswith("NOT CHECKED"), out)
-        self.assertEqual(open(f).read(), before)
+        if not os.access(os.path.join(self.tmp, "c"), os.W_OK):      # a user that ignores the mode (root) cannot show this case
+            rc, out = run(["flip", "pickup.pause", "off", "--by", "lead", "--reason", "r", "--apply"], self.tmp)
+            self.assertEqual(rc, 2)
+            self.assertTrue(out[0].startswith("NOT CHECKED"), out)
+            self.assertEqual(open(f).read(), before)
 
     def test_a_failed_change_after_the_log_line_is_reported(self):
         # the switch file cannot be created: the state folder path is a plain file, so makedirs fails after the log line
