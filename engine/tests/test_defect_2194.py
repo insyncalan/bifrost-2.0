@@ -86,7 +86,7 @@ class AP1(unittest.TestCase):
         d = tempfile.mkdtemp()
         path = os.path.join(d, "l.db")
         con = db.migrate(db.connect(path))
-        con.execute("INSERT INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES ('T1', 1, 7, NULL, NULL, 'x', 1)")
+        con.execute("INSERT INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES ('T1', 1, 7, NULL, 'active', '{}', 1)")
         con.commit()
         con.close()
         bj = os.path.join(d, "b.json")
@@ -99,7 +99,7 @@ class AP1(unittest.TestCase):
         self.assertIn("NOT CHECKED", out.getvalue())
         self.assertIn("unknown stage 7", out.getvalue())
         # board_from_items refuses two cards for one issue
-        self.assertIsNone(sd.board_from_items([card(5, "1 Ready for Build"), card(5, "0 Backlog")]))
+        self.assertIsNone(sd.board_from_items([card(5, "1 Ready for Build"), card(5, "0 Backlog")], unique=True))
         # and drift_hourly turns that into NOT CHECKED rc 2
         d2 = tempfile.mkdtemp()
         bj2 = os.path.join(d2, "b.json")
@@ -112,7 +112,7 @@ class AP1(unittest.TestCase):
 
     def test_a_card_on_another_repo_with_the_same_number_is_no_duplicate(self):
         other = {"type": "Issue", "status": "0 Backlog", "release": None, "content": {"repository": "x/y", "number": 5}}
-        self.assertEqual(sd.board_from_items([card(5), other]), {"5": {"status": "1 Ready for Build", "release": None}})
+        self.assertEqual(sd.board_from_items([card(5), other], unique=True), {"5": {"status": "1 Ready for Build", "release": None}})
 
 
 class AP2(unittest.TestCase):
@@ -184,7 +184,7 @@ class AP3(unittest.TestCase):
             self.run_tick("--facts", f, "--state", self.p("st.json"))
 
     def live(self, f, req="me", write=None):
-        w = write or [PY, "-c", LOGGER, self.p("w.log")]
+        w = write or [PY, "-c", LOGGER + ";import os;open(sys.argv[2],'a').write(os.environ.get('AUTO_STAMP_REQUESTER','')+'\\n')", self.p("w.log"), self.p("env.log")]
         s = [PY, "-c", LOGGER, self.p("s.log")]
         return self.run_tick("--facts", f, "--state", self.p("st.json"), "--kv", "--live", "--requester", req, "--write-cmd", json.dumps(w), "--send-cmd", json.dumps(s))
 
@@ -206,7 +206,7 @@ class AP3(unittest.TestCase):
             self.assertEqual(self.log("w.log"), [], repr(bad))
         # requester is used: the good name is handed to the write command
         self.assertIn(self.live(f, req="me"), (0, 1))
-        self.assertEqual(json.loads(self.log("w.log")[0])["requester"], "me")
+        self.assertEqual(self.log("env.log"), ["me"])
         # write result: a write command that prints a failure on stdout is a failed write, key not marked
         os.remove(self.p("st.json"))
         self.dry3(f)

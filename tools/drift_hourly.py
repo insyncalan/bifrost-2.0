@@ -86,6 +86,9 @@ def kv_hourly(rows, board):
                 skip.add(str(t))
         board = {t: b for t, b in board.items() if str(t) not in skip}
         out["board"] = "checked"
+        if not rows and board:
+            out["not_checked"].append("NOT CHECKED: the KV holds 0 rows but the board has %d cards: a wrong or emptied bucket (row 2194)" % len(board))
+            out["read_failed"] += 1
         rel_board = {t: (dict(b, release=None) if want_rel.get(t, "x") is None and planning_label(b["release"]) else b) for t, b in board.items()}      # row 2056: a planning label on an unreleased ticket is no release
         out["diffs"] = drift.compare({t: v for t, v in want.items() if t not in skip and not (t in released and t not in board)}, board) + drift.compare_release({t: v for t, v in want_rel.items() if t not in skip}, rel_board)
         for d in out["diffs"]:
@@ -119,13 +122,13 @@ def cron_lines(a):
 def read_board_file(path):
     """The board items file through the safe reader (regular file, at most 8 MB, bad UTF-8 and deep nesting are ValueError); None = NOT CHECKED. KeyboardInterrupt and SystemExit pass."""
     try:
-        return shadow_daily.board_from_items(exit_tick._load(path))
+        return shadow_daily.board_from_items(exit_tick._load(path), unique=True)
     except (OSError, ValueError):
         return None
 
 
 def main_kv(a, now, stamp, read_board):
-    board = read_board_file(a.board_json) if a.board_json else (read_board or shadow_daily.read_board_live)(datetime.datetime.fromtimestamp(now, DUBAI))
+    board = read_board_file(a.board_json) if a.board_json else (read_board or (lambda t: shadow_daily.read_board_live(t, unique=True)))(datetime.datetime.fromtimestamp(now, DUBAI))
     if board is None:
         print("drift_hourly %s not_checked (the board could not be read)" % stamp)
         return 2
@@ -194,7 +197,7 @@ def main(argv=None, read_board=None, clock=None):
     if not os.path.isfile(a.db):
         print("drift_hourly %s not_checked (the ledger file is not there)" % stamp)
         return 2
-    board = read_board_file(a.board_json) if a.board_json else (read_board or shadow_daily.read_board_live)(datetime.datetime.fromtimestamp(now, DUBAI))
+    board = read_board_file(a.board_json) if a.board_json else (read_board or (lambda t: shadow_daily.read_board_live(t, unique=True)))(datetime.datetime.fromtimestamp(now, DUBAI))
     if board is None:
         print("drift_hourly %s not_checked (the board could not be read)" % stamp)
         return 2
@@ -213,7 +216,10 @@ def main(argv=None, read_board=None, clock=None):
     print("drift_hourly %s board=%s diffs=%d stale=%d alerts=%d not_checked=%d" % (stamp, out["board"].replace(" ", "_"), len(out["diffs"]), len(out["stale"]), len(out["alerts"]), len(out["not_checked"])))
     for al in out["alerts"]:
         print("ALERT to=%s %s" % (",".join(al["to"]), al["why"]))
-    return 1 if out["alerts"] else 2 if out["board"] != "checked" else 0      # a board that was not checked is never exit 0
+    for x in out["not_checked"]:      # row 2194: every NOT CHECKED but the board read (said by board=not_checked) is a printed line (printable, capped)
+        if x.get("item") != "board":
+            print("NOT CHECKED: %s: %s" % (ascii(str(x.get("item")))[:80], ascii(str(x.get("why")))[:200]))
+    return 2 if out["not_checked"] and not out["alerts"] else 1 if out["alerts"] else 2 if out["board"] != "checked" else 0      # a board that was not checked is never exit 0
 
 
 if __name__ == "__main__":

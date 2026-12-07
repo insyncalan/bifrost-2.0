@@ -39,8 +39,8 @@ EVENTS_NC = "NOT CHECKED: events: the KV holds no event log, the github event co
 HOME = os.path.expanduser("~")
 
 
-def board_from_items(items):
-    """The project items (a list) -> {str(number): {"status", "release"}}; None when the list or an item is not readable. Only Issues of the plan repo are tickets."""
+def board_from_items(items, unique=False):
+    """The project items (a list) -> {str(number): {"status", "release"}}; None when the list or an item is not readable (with unique=True also when two cards hold one issue). Only Issues of the plan repo are tickets."""
     if not isinstance(items, list):
         return None
     out = {}
@@ -56,11 +56,13 @@ def board_from_items(items):
         rel = it.get("release")
         if rel is not None and not isinstance(rel, str):
             return None
+        if unique and str(n) in out:      # row 2194: unique=True (drift_hourly): two cards for one issue are NOT CHECKED, the last must not silently win
+            return None
         out[str(n)] = {"status": it["status"], "release": rel or None}
     return out
 
 
-def read_board_live(now, run=subprocess.run):
+def read_board_live(now, run=subprocess.run, unique=False):
     """Dum-E READ project.items.list, then the full list from the ISSUEBODY copy. None when any step failed (never a guess)."""
     try:
         sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
@@ -71,7 +73,7 @@ def read_board_live(now, run=subprocess.run):
             return None
         r = run([sys.executable, os.path.join(HOME, "wo", "dume_store.py"), "get", "project.items.3"], capture_output=True, text=True, timeout=120)
         doc = json.loads(r.stdout)
-        return board_from_items(json.loads(doc["body"]))
+        return board_from_items(json.loads(doc["body"]), unique)
     except Exception:      # noqa: BLE001  (an unreadable board is not_checked)
         return None
 

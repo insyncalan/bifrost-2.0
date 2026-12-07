@@ -23,13 +23,36 @@ def line(ticket, builder):
     return "ticket %s assigned to builder %s: the row builder is set, no session was started" % (ticket, builder)
 
 
-def _names(builders):
-    out = []
+NAME_MAX = 32
+_NAME_OK = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
+
+
+def name_ok(b):
+    """Row 2194: a builder name is one short plain token (ASCII letters, digits . _ -; first character a letter or digit; at most NAME_MAX). It is written into a KV row and a board order, so a newline, a quote, ESC, a slash or a space never gets in."""
+    return isinstance(b, str) and 0 < len(b) <= NAME_MAX and b[0].isalnum() and all(c in _NAME_OK for c in b)
+
+
+def _names_checked(builders):
+    """-> (names, why_not): the valid names (case-insensitive dedup, first spelling kept) and one text per entry that was dropped. Never echoes a raw value."""
+    out, seen, bad = [], set(), []
     if isinstance(builders, (list, tuple)):
         for b in builders:
-            if isinstance(b, str) and b.strip() and b.strip() not in out:
-                out.append(b.strip())
-    return out
+            if not isinstance(b, str):
+                bad.append("a builder entry of type %s is not a name" % type(b).__name__)
+                continue
+            t = b.strip()
+            if not t:
+                continue
+            if not name_ok(t):
+                bad.append("a builder name is not a plain name (letters, digits . _ -, at most %d)" % NAME_MAX)
+            elif t.lower() not in seen:
+                seen.add(t.lower())
+                out.append(t)
+    return out, bad
+
+
+def _names(builders):
+    return _names_checked(builders)[0]
 
 
 def _ticket(t):
@@ -82,7 +105,7 @@ def assign(rows, picked, builders, live=False, write=None, notify=None, revs=Non
         seen_done = {str(x) for x in done}
     except TypeError:
         seen_done = set()
-    names = _names(builders)
+    names, bad_names = _names_checked(builders)
     load = _load(rows, names)
     revs = revs if isinstance(revs, dict) else {}
     seen = set()
@@ -145,4 +168,6 @@ def assign(rows, picked, builders, live=False, write=None, notify=None, revs=Non
                 notify({"ticket": t, "builder": b, "text": line(t, b)})
             except Exception as e:             # a failed line never undoes the write
                 nc(t, NC + "%s: notify failed: %s: %s" % (t, type(e).__name__, str(e)[:200]))
+    for why in sorted(set(bad_names)):      # row 2194: a dropped entry is listed, never swallowed (after the ticket lines, so a ticket's own reason stays first)
+        nc("?", NC + why)
     return rep
