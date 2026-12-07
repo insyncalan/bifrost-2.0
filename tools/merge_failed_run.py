@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """merge_failed_run: the one scheduled entry that turns a poll of the CODE repo into MERGE_FAILED events and runs tools/merge_failed_tick.py on them (G11 row 1923, after row 1888). It decides nothing itself.
-    python3 tools/merge_failed_run.py --repo OWNER/NAME --state-dir DIR [--plan-repo OWNER/NAME] [--requester NAME] | --print-cron [--python PATH] [--logs-dir DIR] [--repo-dir DIR]
+    python3 tools/merge_failed_run.py --repo OWNER/NAME --state-dir DIR [--plan-repo OWNER/NAME] [--requester NAME] | --print-cron [--python PATH] [--logs-dir DIR] --repo-dir DIR (required, absolute)
 One run: (1) lock DIR/merge-failed.lock (a non-regular lock is refused); (2) one poll with its OWN state file DIR/merge-failed-poll.json; only MERGE_FAILED events go into DIR/merge-failed-events.json (json list, dedup on event_id, newest 500, atomic write); (3) tools/merge_failed_tick.py --kv --events FILE, plus --apply ONLY when DIR/merge-failed.apply exists; (4) one run line:
     merge-failed-run <ts Dubai> poll=<status> events=<n> mode=<dry|apply> exit=<code>[ not run clean]
 An events file that exists and is not a readable json list in a regular file (a symlink, folder or FIFO is refused too) is never overwritten: NOT CHECKED, nothing polled, exit 2. A failed write is NOT CHECKED, exit 2, the tick does not run.
@@ -11,6 +11,7 @@ import datetime
 import fcntl
 import json
 import os
+import re
 import shlex
 import stat
 import sys
@@ -23,6 +24,7 @@ import poll_events  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 KEEP = 500
+ALLOWED_REPOS = ("insyncalan/bifrost-2.0",)      # row 2217: the only repo this entry may poll; any other --repo is REFUSED before anything is read
 TIMEOUT = 600
 
 
@@ -50,6 +52,14 @@ def load_events(path):
     return v
 
 
+_RUN = re.compile(r"mergefail:[0-9]+\Z")
+
+
+def has_run_id(ev):
+    """Row 2217: a MERGE_FAILED event names its Mergify run in its source_id (mergefail:<run id>, as the collector makes it); one without it is NOT CHECKED, never kept."""
+    return isinstance(ev, dict) and isinstance(ev.get("source_id"), str) and bool(_RUN.match(ev["source_id"]))
+
+
 def add_event(pending, ev):
     """Only a MERGE_FAILED event, deduped on its id; the newest KEEP stay. True when it was new."""
     if not isinstance(ev, dict) or "MERGE_FAILED" not in (ev.get("name"), ev.get("type")):
@@ -63,7 +73,7 @@ def add_event(pending, ev):
 
 def cron_lines(a):
     logs = a.logs_dir or os.path.join(a.state_dir, "logs")
-    tool = os.path.join(a.repo_dir or os.path.dirname(HERE), "tools", "merge_failed_run.py")
+    tool = os.path.join(a.repo_dir, "tools", "merge_failed_run.py")
     cmd = "timeout -k 10 %d %s %s --repo %s --state-dir %s" % (TIMEOUT, shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.repo), shlex.quote(a.state_dir))
     line = "*/10 * * * * flock -n %s %s >> %s 2>&1" % (shlex.quote(os.path.join(a.state_dir, "merge-failed.cron.lock")), cmd, shlex.quote(os.path.join(logs, "merge-failed-tick.out")))
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs), line]
@@ -83,7 +93,13 @@ def main(argv=None, poll=None, tick=None, out=print, now=None):
         a = ap.parse_args(argv)
     except SystemExit:
         return 1
+    if a.repo not in ALLOWED_REPOS:
+        out("REFUSED: --repo %s is not an allowed repo (%s): nothing read" % (a.repo[:80], ", ".join(ALLOWED_REPOS)))
+        return 1
     if a.print_cron:
+        if not a.repo_dir or not os.path.isabs(a.repo_dir):
+            out("REFUSED: --print-cron needs --repo-dir, the absolute path of the main checkout (no default: the folder of this file may be an old checkout)")
+            return 1
         for ln in cron_lines(a):
             out(ln)
         return 0
@@ -140,6 +156,11 @@ def _run(a, poll, tick, out, now):
                 ev = json.loads(text)
             except ValueError:
                 out("NOT CHECKED: one poll line is not json, that event skipped")
+                status["nc"] = True
+                return
+            if isinstance(ev, dict) and "MERGE_FAILED" in (ev.get("name"), ev.get("type")) and not has_run_id(ev):
+                out("NOT CHECKED: one MERGE_FAILED event has no run id (source_id), that event skipped")
+                status["nc"] = True
                 return
             if add_event(pending, ev):
                 save()
@@ -167,6 +188,8 @@ def _run(a, poll, tick, out, now):
         trc = 2
     if trc != 0:
         rc = 2 if trc != 1 else max(rc, 1)
+    if status.get("nc"):
+        rc = 2
     return line(status["v"], len(pending), rc)
 
 
