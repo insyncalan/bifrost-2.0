@@ -128,7 +128,7 @@ def create_row(kvl, ticket, row, reason):
         return "exists", None
     return "not_checked", "the create raised %s, nothing written" % err
 
-def apply_creates(kvl, creates, get_title, plan_repo=PLAN_REPO, max_creates=DEFAULT_MAX_CREATES):
+def apply_creates(kvl, creates, get_title, plan_repo=PLAN_REPO, max_creates=DEFAULT_MAX_CREATES, stored_title=None):
     """I/O. For each planned (ticket, event): one issue.get for the title (get_title(ticket) -> reply, may raise), then the guarded create. One bad ticket is listed, the next is still done.
     At most max_creates rows are created; the rest are `deferred` (no issue.get, no write) and the caller keeps its poll state so the next run reads them again.
     -> {created: [(ticket, rev)], exists: [ticket], not_checked: [text], deferred: [ticket], transient: bool} (transient = a read or write failed: the caller keeps its poll state so the event is read again)."""
@@ -143,8 +143,16 @@ def apply_creates(kvl, creates, get_title, plan_repo=PLAN_REPO, max_creates=DEFA
             res["not_checked"].append("NOT CHECKED: ticket %s: issue.get raised %s" % (t, type(e).__name__))
             res["transient"] = True
             continue
+        why = None
+        if title is None and stored_title is not None:      # row 2241: the second source, the fresh stored copy
+            try:
+                title, why = stored_title(t)
+            except Exception:      # noqa: BLE001
+                title, why = None, "not read"
+            if title is not None and not _title_ok(title):
+                title, why = None, "no title"
         if title is None:
-            res["not_checked"].append("NOT CHECKED: ticket %s: issue.get gave no title" % t)
+            res["not_checked"].append("NOT CHECKED: ticket %s: issue.get gave no title%s" % (t, "" if stored_title is None else " (issue.get reply has no title; stored copy: %s)" % (why if isinstance(why, str) and len(why) < 40 else "not read")))
             res["transient"] = True
             continue
         clean = clean_title(title)
