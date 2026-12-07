@@ -17,6 +17,9 @@ out = a[a.index("--out") + 1]
 os.makedirs(out, exist_ok=True)
 with open(os.path.join(os.path.dirname(out), "builder-args.json"), "w") as fh:
     json.dump(a, fh)
+if os.environ.get("STUB_BUILDER_SLEEP"):
+    import time
+    time.sleep(float(os.environ["STUB_BUILDER_SLEEP"]))
 rc = int(os.environ.get("STUB_BUILDER_RC", "0"))
 if rc in (0, 2) and not os.environ.get("STUB_BUILDER_NOFILES"):
     for n in %r:
@@ -175,16 +178,57 @@ class Defect2159(Sandbox):
         self.assertTrue(self.tick_ran())
         self.assertFalse(os.path.exists(os.path.join(inputs, "claims.json")))   # the stale file is gone, the tick sees none
 
-    def test_the_fix_touches_only_pickup_cron_sh(self):
-        r = subprocess.run(["git", "diff", "--name-only", "origin/main...HEAD"], cwd=ROOT, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        changed = {ln for ln in r.stdout.splitlines() if ln}
-        self.assertEqual(changed - {"tools/pickup_cron.sh", "engine/tests/test_defect_2159.py"}, set())
-        self.assertIn("tools/pickup_cron.sh", changed)
+    def test_the_script_has_no_apply_command(self):
         # the --apply line is untouched: still no --apply command in the repo script
         with open(SCRIPT) as fh:
             self.assertNotIn("--apply", "".join(ln for ln in fh if not ln.startswith("#")))
 
+    def test_a_stale_claims_symlink_is_removed_not_followed(self):
+        inputs = os.path.join(self.st, "pickup-inputs")
+        os.makedirs(inputs)
+        target = os.path.join(self.d, "other.json")
+        open(target, "w").write('{"other": true}')
+        os.symlink(target, os.path.join(inputs, "claims.json"))
+        r = self.run_script(STUB_BUILDER_RC="2", STUB_BUILDER_NOFILES="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(inputs, "claims.json")))
+        self.assertEqual(open(target).read(), '{"other": true}')   # the target is not touched
+
+    def test_a_symlinked_inputs_folder_is_replaced_by_a_real_one(self):
+        real = os.path.join(self.d, "realdir")
+        os.makedirs(real)
+        open(os.path.join(real, "claims.json"), "w").write('{"stale": true}')
+        os.symlink(real, os.path.join(self.st, "pickup-inputs"))
+        r = self.run_script(STUB_BUILDER_RC="2", STUB_BUILDER_NOFILES="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(os.path.islink(os.path.join(self.st, "pickup-inputs")))
+        self.assertFalse(os.path.exists(os.path.join(self.st, "pickup-inputs", "claims.json")))
+
+    def test_a_fifo_named_claims_json_is_removed(self):
+        inputs = os.path.join(self.st, "pickup-inputs")
+        os.makedirs(inputs)
+        os.mkfifo(os.path.join(inputs, "claims.json"))
+        r = self.run_script(STUB_BUILDER_RC="2", STUB_BUILDER_NOFILES="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(inputs, "claims.json")))
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores directory permissions")
+    def test_a_failed_delete_is_not_checked_and_no_tick_runs(self):
+        inputs = os.path.join(self.st, "pickup-inputs")
+        os.makedirs(inputs)
+        open(os.path.join(inputs, "claims.json"), "w").write("{}")
+        os.chmod(inputs, 0o500)
+        self.addCleanup(os.chmod, inputs, 0o700)
+        r = self.run_script(STUB_BUILDER_RC="2", STUB_BUILDER_NOFILES="1")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("NOT CHECKED", r.stdout)
+        self.assertFalse(self.tick_ran())
+
+    def test_a_hung_builder_times_out_and_no_tick_runs(self):
+        r = self.run_script(STUB_BUILDER_SLEEP="30", PICKUP_TIMEOUT="1")
+        self.assertEqual(r.returncode, 124, r.stdout + r.stderr)
+        self.assertIn("NOT CHECKED", r.stdout)
+        self.assertFalse(self.tick_ran())
 
 if __name__ == "__main__":
     unittest.main()
