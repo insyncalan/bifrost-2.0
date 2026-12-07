@@ -10,7 +10,7 @@ Steps (each alone; one failing never hides another):
   4 affected  the test modules of the changed files (a changed engine/<x>/<name>.py runs the test files whose name holds <name>; a changed test file runs itself), through the load gate
   5 py39      every changed .py file compiles on Python 3.9 (python3.9 if the box has one, else the 3.9 grammar of the running Python; the step says which)
   6 smoke     one engine decision through decide.mjs (a new ticket goes to stage 0) and the transitions file parses
---post PR (N8): after the run, write the result as ONE comment line `PRE-CI <40 hex head> pass|fail` on that PR of insyncalan/bifrost-2.0 through Dum-E (issue.comment), so the 'tests run' record exists per head with no hook edit. The head must be the one checked out in CLONE; a not_checked run posts nothing (rc 2); a send that is not done/noop is rc 2. read_record() reads it back for exit_check (exact head, trusted authors only, fail wins).
+--post PR (N8): after the run, write the result as ONE comment line `PRE-CI <40 hex head> pass|fail` on that PR of insyncalan/bifrost-2.0 through Dum-E (issue.comment), so the 'tests run' record exists per head with no hook edit. The head must be the one checked out in CLONE; a not_checked run posts nothing (rc 2); a send that is not done/noop is rc 2. read_record() reads it back (exact head, trusted authors only, case-insensitive, fail wins); tools/exit_facts.py fills exit_check's pre_ci fact from the PRE-CI comments gh_facts keeps (pre_ci_comments), trusted logins = read_record.RELAY_LOGINS. DESIGN: a fail on a head is never overridden by a later pass on the same head; a new head is required.
 Output: one JSON line {"head", "base", "result": "pass"|"fail"|"not_checked", "steps": {name: {"result", "why"}}, "pr_size"} (pr_size is information, never a failure).
 Exit 0 pass; 1 ONLY when a step failed, then a `FAIL <step>` line per failed step is printed last; 2 on any internal error or unreadable input (a traceback exits 2, never 1) or a step not checked (never a pass; a load gate that does not start a run, rc 75, is not checked). Each step prints its result line as it lands.
 LIMIT: needs npm ci in engine/xstate first (without it smoke is not_checked; named and affected tests that need node fail with their own error); the tools run are the ones next to this file, so run it from the BASE checkout; the scan is the small port, not the clark scan; "affected" is by file name, not by import."""
@@ -67,13 +67,13 @@ def read_record(comments, head, authors):
         return None
     if not isinstance(authors, (list, tuple, set, frozenset)) or not authors:
         return None
-    ok = {a for a in authors if isinstance(a, str) and a}
+    ok = {a.casefold() for a in authors if isinstance(a, str) and a}      # GitHub logins are case-insensitive
     seen = set()
     for c in comments:
         if not isinstance(c, dict) or not isinstance(c.get("user"), dict):
             continue
         login, body = c["user"].get("login"), c.get("body")
-        if not isinstance(login, str) or login not in ok or not isinstance(body, str) or len(body) > MAX_RECORD:
+        if not isinstance(login, str) or login.casefold() not in ok or not isinstance(body, str) or len(body) > MAX_RECORD:
             continue
         m = RECORD.match(body)
         if m and m.group(1) == head:

@@ -172,6 +172,14 @@ def _reads(d, pr):
     return out
 
 
+def _pre_ci_comments(d):
+    """-> the issue-comment objects whose body starts 'PRE-CI ' (the pre-CI record line of tools/pre_ci.py --post; tools/pre_ci.read_record judges them: exact head, trusted login), or None when the comments were not read. Nothing is judged here."""
+    items = d.get("last") if isinstance(d, dict) and "last" in d else d.get("comments") if isinstance(d, dict) else d
+    if not isinstance(items, list):
+        return None
+    return [c for c in items if isinstance(c, dict) and isinstance(c.get("body"), str) and c["body"].startswith("PRE-CI ")]
+
+
 def _byeyes(d, pr):
     """-> the issue-comment objects whose first line is a BYEYE line (row 1891 part B, read_record.parse_byeye_line) of this PR (empty list = read, none found), or None when the comments were not read."""
     items = d.get("last") if isinstance(d, dict) and "last" in d else d.get("comments") if isinstance(d, dict) else d
@@ -326,7 +334,8 @@ def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None, full_lis
          "merge_state": need("merge_state", ms), "pr_author": need("pr_author", author if isinstance(author, str) else None),
          "checks": need("checks", {"runs": runs, "statuses": sts} if runs is not None else None),
          "reads": reads if reads is not None else NC,
-         "byeyes": _byeyes(rd, number) if rd is not None else NC}
+         "byeyes": _byeyes(rd, number) if rd is not None else NC,
+         "pre_ci_comments": _pre_ci_comments(rd) if rd is not None else NC}
     if reads is None:
         nc.append("reads")
     login = pr.get("user_login")      # the GitHub login (a shared account name): kept apart, never the builder

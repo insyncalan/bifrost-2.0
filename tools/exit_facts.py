@@ -27,9 +27,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import exit_check, gh_facts, gh_state_writer, qa_named  # noqa: E402
 import exit_tick  # noqa: E402
+import pre_ci  # noqa: E402
+from bifrost import read_record  # noqa: E402
 
 MIRROR_REPO = "insyncalan__bifrost-2.0.git"
 MAIN_REF = "refs/mirror/heads/main"
+PRE_CI_AUTHORS = tuple(read_record.RELAY_LOGINS)      # the existing relay accounts (dume, insyncalan) that post for Dum-E; no other login is trusted, no name is invented here
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 READ_AT = re.compile(r"[0-9]{4}-[0-9][0-9]-[0-9][0-9]T")
 MAX_TESTS = 200
@@ -142,7 +145,14 @@ def entry(ticket, signal, facts, body, changed):
     ap = facts.get("approvals")
     if not isinstance(ap, dict) or ap.get("sha") != s["head"]:
         raise NotChecked("the approvals of the facts are not of this head")
-    pre_ci = _record(ap.get("tests"), "pass", "the tests run")
+    pre_ci_res = _record(ap.get("tests"), "pass", "the tests run")
+    if "pre_ci_comments" in facts:      # N8: the PRE-CI record of tools/pre_ci.py --post, exact head, trusted login; a fail on a head is never overridden by a pass on it (a new head is needed)
+        recs = facts["pre_ci_comments"]
+        got = pre_ci.read_record(recs, s["head"], PRE_CI_AUTHORS) if isinstance(recs, list) else None
+        if got is None:
+            raise NotChecked("no PRE-CI record of this head by a trusted login")
+        if got["result"] == "fail":
+            pre_ci_res = "fail"
     scan = _record(ap.get("scan"), "clean", "the scan")
     named = _named(body)
     try:
@@ -154,7 +164,7 @@ def entry(ticket, signal, facts, body, changed):
     if not isinstance(got, list) or not all(isinstance(x, str) and x for x in got):
         raise NotChecked("the tests changed by the head were not a list of names")
     res = {"ticket": str(ticket), "head": s["head"], "ready_for_qa": dict(s), "named_tests": named, "tests_in_change": list(got), "tests_changed": list(got),
-           "pre_ci": {"head": s["head"], "result": pre_ci}, "scan": {"head": s["head"], "result": scan}}
+           "pre_ci": {"head": s["head"], "result": pre_ci_res}, "scan": {"head": s["head"], "result": scan}}
     try:
         json.dumps(res, allow_nan=False)      # what is written must be what dry shows: a value json cannot hold is NOT CHECKED now, not at --write
     except (ValueError, TypeError, RecursionError):

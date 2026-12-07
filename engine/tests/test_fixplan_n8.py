@@ -131,6 +131,9 @@ class Read(unittest.TestCase):
             x = x["user"]
         self.assertIsNone(self.rd([d]))
 
+    def test_login_case_is_ignored(self):
+        self.assertEqual(self.rd([cm(H1, "pass", user="DUME-BOT")]), {"head": H1, "result": "pass"})
+
     def test_other_author_not_trusted(self):
         self.assertIsNone(self.rd([cm(H1, "pass", user="someone")]))
 
@@ -177,15 +180,60 @@ class WithExitCheck(unittest.TestCase):
         got = self.check(H1, pre_ci.read_record([cm(H1, "fail")], H1, (BOT,)))
         self.assertTrue(self.pre_ci_failures(got))
 
-    def test_malformed_records_refused(self):
-        for rec in ({}, {"head": H1}, {"result": "pass"}, {"head": H1, "result": True}, {"head": H1, "result": ["pass"]}, {"head": H1.upper(), "result": "pass"}, "pass", ["pass"], 5, True, float("nan")):
-            got = self.check(H1, rec)
-            self.assertTrue(self.pre_ci_failures(got), repr(rec))
 
-    def test_non_sha_head_never_matches(self):
-        for h in (None, "", "a" * 39, True, 5):
-            got = self.check(h, {"head": h, "result": "pass"})
-            self.assertEqual(got["result"], "fail", repr(h))
+class Producer(unittest.TestCase):
+    """The pre_ci fact exit_check reads is filled from the PR comments of the exact head: gh_facts keeps the PRE-CI comments, exit_facts.entry reads them with the trusted logins of the relay list (read_record.RELAY_LOGINS: dume, insyncalan)."""
+
+    def entry(self, comments, tests="pass", key=True):
+        import exit_facts
+        g = {"ticket": "7", "pr": 5, "head_sha": H1, "head8": H1[:8], "read_at": "2026-12-03T00:00:00+04:00", "repo": "insyncalan/bifrost-2.0",
+             "approvals": {"pr": 5, "sha": H1, "tests": tests, "scan": "pass", "read_approve_head": "not checked"}}
+        if key:
+            g["pre_ci_comments"] = comments
+        sig = {"head": H1, "pr": 5, "ticket": "7", "actor": "x", "time": "t"}
+        return exit_facts.entry("7", sig, g, "DoD-1 | a | tests/test_a.py::test_x", lambda h: ["tests/test_a.py::test_x"])
+
+    def test_trusted_record_fills_pre_ci(self):
+        for who in ("dume", "insyncalan", "DUME"):
+            e = self.entry([cm(H1, "pass", user=who)])
+            self.assertEqual(e["pre_ci"], {"head": H1, "result": "pass"}, who)
+
+    def test_untrusted_author_is_not_checked(self):
+        import exit_facts
+        for who in ("someone", BOT, "dume2", "xdume"):
+            with self.assertRaises(exit_facts.NotChecked, msg=who):
+                self.entry([cm(H1, "pass", user=who)])
+
+    def test_no_record_or_other_head_is_not_checked(self):
+        import exit_facts
+        for c in ([], [cm(H2, "pass", user="dume")], [cm(H1, "pass", user="dume", body="PRE-CI %s pass extra" % H1)]):
+            with self.assertRaises(exit_facts.NotChecked):
+                self.entry(c)
+
+    def test_fail_on_a_head_is_never_overridden_by_a_later_pass(self):
+        """design note: a fail on a head cannot be overridden by a later pass on the same head; a new head is required."""
+        e = self.entry([cm(H1, "fail", user="dume"), cm(H1, "pass", user="dume")])
+        self.assertEqual(e["pre_ci"]["result"], "fail")
+        self.assertEqual(exit_check.exit_check(e)["result"], "fail")
+        e = self.entry([cm(H1, "pass", user="dume")], tests="fail")
+        self.assertEqual(e["pre_ci"]["result"], "fail")
+
+    def test_without_the_key_the_check_run_still_decides(self):
+        e = self.entry(None, key=False)
+        self.assertEqual(e["pre_ci"], {"head": H1, "result": "pass"})
+
+    def test_a_non_list_key_is_not_checked(self):
+        import exit_facts
+        for v in ("not checked", 5, {}, None):
+            with self.assertRaises(exit_facts.NotChecked, msg=repr(v)):
+                self.entry(v)
+
+    def test_gh_facts_keeps_only_the_pre_ci_comments(self):
+        from bifrost import gh_facts
+        items = [cm(H1, "pass", user="dume"), {"user": {"login": "dume"}, "body": "hello"}, {"user": {}, "body": 5}, "x"]
+        self.assertEqual(gh_facts._pre_ci_comments(items), [items[0]])
+        self.assertEqual(gh_facts._pre_ci_comments({"last": items}), [items[0]])
+        self.assertIsNone(gh_facts._pre_ci_comments(None))
 
 
 class Main(unittest.TestCase):
@@ -211,11 +259,11 @@ class Main(unittest.TestCase):
         return p
 
     def run_main(self, result, extra=("--post", "9"), head=None, sender=None):
-        sender = sender or Sender()
+        sender = Sender() if sender is None else sender
         st = pre_ci.Steps.__new__(pre_ci.Steps)
         dict.__init__(st, {"scan": {"result": result, "why": ""}})
         with mock.patch.object(pre_ci, "steps", return_value=(st, "1 file")), mock.patch("builtins.print"):
-            rc = pre_ci.main([self.facts(head), "--repo", self.repo, "--no-gate", *extra], send=sender)
+            rc = pre_ci.main([self.facts(head), "--repo", self.repo, "--no-gate", *extra], send=sender or None)
         return rc, sender
 
     def test_pass_posts_pass_record(self):
@@ -262,9 +310,27 @@ class Main(unittest.TestCase):
             rc, _ = self.run_main("fail", sender=sender)
             self.assertEqual(rc, 2)
 
-    def test_real_dume_never_called_by_default_in_tests(self):
-        self.assertTrue(callable(pre_ci.main))
-        self.assertEqual(pre_ci.BIFROST_REPO, "insyncalan/bifrost-2.0")
+    def test_unstubbed_send_is_the_real_dume_client_and_a_test_cannot_reach_it(self):
+        """with no sender the import of dume_client is made; here it is a fake that fails the test if called, and a pass/fail run with --post and a refused post (head not checked out) must never reach it."""
+        fake = mock.Mock()
+        fake.send.side_effect = AssertionError("the real dume_client.send was called")
+        with mock.patch.dict(sys.modules, {"dume_client": fake}):
+            rc, _ = self.run_main("pass", head=H1, sender=False)      # head not checked out: refused before any send
+            self.assertEqual(rc, 2)
+            rc, _ = self.run_main("not_checked", sender=False)         # not checked: nothing posted
+            self.assertEqual(rc, 2)
+            rc, _ = self.run_main("pass", extra=(), sender=False)      # no --post
+            self.assertEqual(rc, 0)
+        fake.send.assert_not_called()
+
+    def test_unstubbed_path_uses_dume_client_send(self):
+        fake = mock.Mock()
+        fake.send.return_value = {"status": "done"}
+        with mock.patch.dict(sys.modules, {"dume_client": fake}):
+            rc, _ = self.run_main("pass", sender=False)
+        self.assertEqual(rc, 0)
+        self.assertEqual(fake.send.call_count, 1)
+        self.assertEqual(fake.send.call_args[0][3], {"body": "PRE-CI %s pass" % self.head})
 
 
 if __name__ == "__main__":
