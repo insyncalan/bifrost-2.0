@@ -252,12 +252,12 @@ def open_prs(src, notes, branch_prs=None):
     return out
 
 
-REPO_LINE = re.compile(r"^Repo:[ \t]*([^\r\n]*?)[ \t\r]*$", re.M)      # row 2169: one body line, anchored at the line start, ASCII; trailing spaces, tabs and CR are dropped; any other text before `Repo:` or a lookalike letter is not a Repo line
-FENCE = re.compile(r"^[ \t]*(```|~~~)", re.M)      # row 2169: a fence-marker line: any length, any indent, any info string
+REPO_LINE = re.compile(r"^Repo: ([^\r\n]*?)[ \t\r]*$", re.M)      # row 2169: one body line, anchored at the line start, ASCII; trailing spaces, tabs and CR are dropped; any other text before `Repo:` or a lookalike letter is not a Repo line
+FENCE = re.compile(r"^[ \t]*(```|~~~)|^[^\n]*<", re.M)      # row 2169: a cut line: a fence-marker line (any length, any indent, any info string) or any line holding a `<` (html comment, pre, code, details): fail closed
 
 
 def outside_fences(body):
-    """row 2169: fail closed, no toggle state: only the body text BEFORE the first fence-marker line (``` or ~~~).
+    """row 2169: fail closed, no toggle state: only the body text BEFORE the first fence-marker line (``` or ~~~) or line holding `<`.
     Repo lines after the first fence marker are ignored, so the Repo line must come first."""
     m = FENCE.search(body)
     return body if m is None else body[:m.start()]

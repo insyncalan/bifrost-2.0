@@ -68,6 +68,14 @@ class Defect2169(unittest.TestCase):
     def test_repo_line_inside_a_fence_does_not_count(self):
         self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\nRepo: clark\n```\n"))
 
+    def test_repo_line_inside_html_markup_does_not_count(self):
+        for blk in ("<!--\nRepo: clark\n-->", "<pre>\nRepo: clark\n</pre>", "<code>\nRepo: clark\n</code>", "<details>\nRepo: clark\n</details>"):
+            self.assertNotChecked(doc(title="Row 1", body=BODY + "\n" + blk + "\n"))
+
+    def test_repo_line_needs_exactly_one_space_after_the_colon(self):
+        for line in ("Repo:clark", "Repo:\tclark", "Repo:  clark"):
+            self.assertNotChecked(doc(title="Row 1", body=line + "\n" + BODY))
+
     def test_fenced_repo_line_plus_a_real_one_after_it_is_not_checked(self):
         self.assertNotChecked(doc(title="Row 1", body=BODY + "\n```\nRepo: bifrost-2.0\n```\nRepo: clark\n"))
 
