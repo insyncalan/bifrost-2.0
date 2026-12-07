@@ -111,6 +111,7 @@ def files_scoped(body):
     """-> (specs, why). Same paths as files_status, but a path that a Files line gives with a line range (`path:A-B`, `path:A`) or a key or section (`path::key`) is returned as that spec text, one per range or key; a path with no scope on a Files line (or one the body only
     names elsewhere) stays the bare path = the whole file (row 2205: file_clash compares the scopes, a bare path clashes with every row on the file). Read-only, pure."""
     paths, why = files_status(body)
+    known = set(paths)      # membership on a set: a list made this quadratic on a huge Files line (round 5)
     lines = body.split("\n")
     scoped = {}
     for i, ln in enumerate(lines):
@@ -128,7 +129,7 @@ def files_scoped(body):
             for pm in PATHREF.finditer(ex):
                 path = _norm_path(pm.group(2))
                 tail = ex[pm.end():]
-                if "*" in pm.group(2) or "?" in pm.group(2) or path not in paths:
+                if "*" in pm.group(2) or "?" in pm.group(2) or path not in known:
                     continue
                 k = KEYTAIL.match(tail)
                 if k:

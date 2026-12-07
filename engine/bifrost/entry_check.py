@@ -5,6 +5,8 @@ Checks: (1) the pickup came from Alan or from a logged Jarvis relay that quotes 
 A fact that was not gathered fails its check as "not checked": never a pass. A failing check (2)(3)(4)(5)(6) gives reason "blocked", a clash (4) gives "clash" (the two reasons row T05 takes; clash wins).
 
     python3 -m bifrost.entry_check <facts.json>      exit 0 pass, 1 fail, 2 could not run; prints {"result", "reason", "failing", ...} as JSON"""
+import bisect
+import heapq
 import json
 import posixpath
 import re
@@ -96,6 +98,65 @@ def _spec0(e):
     return (head if SPEC_HEAD.fullmatch(head) else None), "bad", "the file entry %s has no readable line range or key" % _esc(e)
 
 
+MAX_ENTRIES = 5000      # row 2205 (round 5): more entries than this on one side are not compared (NOT CHECKED clash)
+MAX_PAIRS = 200000      # overlapping line-range pairs / pathless notes listed per file before the file is NOT CHECKED
+
+
+def _group(specs):
+    """-> (ok, bad, none): ok {path: [whole, {(a, b)}, {key}]} for readable entries; bad {path: {why}}; none {why} for a bad entry with no path. One linear pass."""
+    ok, bad, none = {}, {}, set()
+    for p, sc, w in specs:
+        if sc == "bad":
+            if p is None:
+                none.add(w)
+            else:
+                bad.setdefault(p, set()).add(w)
+            continue
+        g = ok.setdefault(p, [False, set(), set()])
+        if sc is None:
+            g[0] = True
+        elif sc[0] == "lines":
+            g[1].add((sc[1], sc[2]))
+        else:
+            g[2].add(sc[1])
+    return ok, bad, none
+
+
+def _ok_pairs(ga, gb, texts, notes):
+    """The readable-entry pairs of one file, without the a x b loop: -> True when some pair gives a clash line (texts/notes are filled). Sweep for line ranges, prefix tests for keys."""
+    found = False
+    if ga[0] or gb[0]:
+        found = True      # a whole-file entry clashes with every readable entry of the other row
+    la, lb, ka, kb = ga[1], gb[1], ga[2], gb[2]
+    if (la and kb) or (ka and lb):
+        notes.add(NC + "a line range and a key of the same file cannot be compared")
+    ev = sorted([(s, e, 0) for s, e in la] + [(s, e, 1) for s, e in lb])
+    act = ([], [])      # heaps of (end) per side
+    n = 0
+    for s, e, side in ev:
+        other = act[1 - side]
+        while other and other[0] < s:
+            heapq.heappop(other)
+        n += len(other)
+        if n > MAX_PAIRS:
+            notes.add(NC + "too many overlapping line ranges to list (over %d pairs)" % MAX_PAIRS)
+            break
+        for oe in other:
+            texts.add("lines %s-%s" % (s, min(e, oe)))
+            found = True
+        heapq.heappush(act[side], e)
+    for k in ka & kb:
+        texts.add("key " + _esc(k))
+        found = True
+    for x, y in ((ka, sorted(kb)), (kb, sorted(ka))):
+        for k in x:
+            i = bisect.bisect_left(y, k + ".")
+            if i < len(y) and y[i].startswith(k + "."):
+                texts.add("key " + _esc(k))
+                found = True
+    return found
+
+
 def _same(a, b):
     return a == b or a.startswith(b + ".") or b.startswith(a + ".")
 
@@ -105,38 +166,41 @@ def scope_clash(mine, theirs, unreadable=None, whole_theirs=False):
     an entry that cannot be read (no range, a bad range, not text, a file in `unreadable` {path: why}) clashes with every entry of the other row on its file (one with no path: with every entry) and is NOT CHECKED. Pure, read-only."""
     junk = unreadable is not None and not isinstance(unreadable, dict)      # a fact that is not a record is never silently ignored: NOT CHECKED
     unreadable = unreadable if isinstance(unreadable, dict) else {}
-    a = [_spec(e) for e in (mine if isinstance(mine, list) else [])]
-    b = [_spec(e) for e in (theirs if isinstance(theirs, list) else [])]
+    mine, theirs = (mine if isinstance(mine, list) else []), (theirs if isinstance(theirs, list) else [])
+    if len(mine) > MAX_ENTRIES or len(theirs) > MAX_ENTRIES:
+        return [(NC + "too many entries: %d and %d, over %d on one side" % (len(mine), len(theirs), MAX_ENTRIES), True)]
+    a = [_spec(e) for e in mine]
+    b = [_spec(e) for e in theirs]
     if whole_theirs:      # row 2205: the other row's hunks are not read, so each of its files is the whole file (a bad entry stays bad)
         b = [(pb, None if sb != "bad" else "bad", wb) for pb, sb, wb in b]
     out = {}
-    for pa, sa, wa in a:
-        for pb, sb, wb in b:
-            if pa is not None and pb is not None and pa != pb:
-                continue
-            path = pa if pa is not None else pb
-            note = None
-            if sa == "bad" or sb == "bad":
-                note = wa or wb
-            elif junk:
-                note = "the unreadable-files fact was not a record"
+    side_a, side_b = _group(a), _group(b)
+    paths = set(side_a[0]) | set(side_a[1]) | set(side_b[0]) | set(side_b[1])
+    if (len(side_a[2]) * len(side_b[0].keys() | side_b[1].keys()) > MAX_PAIRS) or (len(side_b[2]) * len(side_a[0].keys() | side_a[1].keys()) > MAX_PAIRS):
+        return [(NC + "too many entries without a path to compare", True)]
+    if side_a[2] and side_b[2]:      # a pathless entry on both sides: the pair is on the file "?"
+        out[("?", True)] = {NC + w for w in side_a[2]}
+    for path in paths:
+        ok_a, bad_a, none_a = side_a[0].get(path), side_a[1].get(path, ()), side_a[2]
+        ok_b, bad_b, none_b = side_b[0].get(path), side_b[1].get(path, ()), side_b[2]
+        notes, texts, has_text = set(), set(), False
+        if ok_b or bad_b:
+            notes.update(NC + w for w in none_a)
+        if ok_b or bad_b or none_b:
+            notes.update(NC + w for w in bad_a)
+        if ok_a:
+            notes.update(NC + w for w in list(bad_b) + list(none_b) if w)
+        if ok_a and ok_b:
+            if junk:
+                notes.add(NC + "the unreadable-files fact was not a record")
             elif path in unreadable:
-                note = "the file could not be read: " + _esc(unreadable[path])
-            elif sa is None or sb is None:
-                text = None
-            elif sa[0] == "lines" and sb[0] == "lines":
-                lo, hi = max(sa[1], sb[1]), min(sa[2], sb[2])
-                if lo > hi:
-                    continue
-                text = "lines %s-%s" % (lo, hi)
-            elif sa[0] == "key" and sb[0] == "key":
-                if not _same(sa[1], sb[1]):
-                    continue
-                text = "key " + _esc(sa[1] if len(sa[1]) <= len(sb[1]) else sb[1])
+                notes.add(NC + "the file could not be read: " + _esc(unreadable[path]))
             else:
-                note = "a line range and a key of the same file cannot be compared"
-            path = "?" if path is None else path
-            out.setdefault((path, note is not None), set()).add(NC + note if note else text)
+                has_text = _ok_pairs(ok_a, ok_b, texts, notes)
+        if notes:
+            out[(path, True)] = notes if (path, True) not in out else out[(path, True)] | notes
+        if has_text:
+            out[(path, False)] = texts
     return [(_esc(p, 120) + ((": " + "; ".join(sorted(x for x in v if x))) if any(v) else ""), nc) for (p, nc), v in sorted(out.items())]
 
 

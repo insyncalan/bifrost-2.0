@@ -7,7 +7,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
-from bifrost.entry_check import entry_check  # noqa: E402
+from bifrost.entry_check import entry_check, scope_clash  # noqa: E402
 from bifrost import entry_facts  # noqa: E402
 
 DOC = "docs/design-v2.0.md"
@@ -295,6 +295,7 @@ class Unreadable2205(unittest.TestCase):
 
 
 import multiprocessing  # noqa: E402
+import random  # noqa: E402
 import time  # noqa: E402
 
 N = 5000
@@ -382,6 +383,140 @@ class Redos2205(unittest.TestCase):
         self.assertNotIn("500-600", w)      # the other row's scope is not used
         bad, _ = clash(facts([DOC + ":10-20"], [other("2128", [DOC + ":500-600"])]))      # a row with no open PR: scopes still decide
         self.assertEqual(bad, [])
+
+
+def old_scope_clash(mine, theirs, unreadable=None, whole_theirs=False):
+    """The round-4 nested-loop logic, kept inline as the oracle: -> the same list scope_clash returns."""
+    from bifrost.entry_check import _spec, _same, _esc, NC
+    junk = unreadable is not None and not isinstance(unreadable, dict)
+    unreadable = unreadable if isinstance(unreadable, dict) else {}
+    a = [_spec(e) for e in mine]
+    b = [_spec(e) for e in theirs]
+    if whole_theirs:
+        b = [(pb, None if sb != "bad" else "bad", wb) for pb, sb, wb in b]
+    out = {}
+    for pa, sa, wa in a:
+        for pb, sb, wb in b:
+            if pa is not None and pb is not None and pa != pb:
+                continue
+            path = pa if pa is not None else pb
+            note = None
+            if sa == "bad" or sb == "bad":
+                note = wa or wb
+            elif junk:
+                note = "the unreadable-files fact was not a record"
+            elif path in unreadable:
+                note = "the file could not be read: " + _esc(unreadable[path])
+            elif sa is None or sb is None:
+                text = None
+            elif sa[0] == "lines" and sb[0] == "lines":
+                lo, hi = max(sa[1], sb[1]), min(sa[2], sb[2])
+                if lo > hi:
+                    continue
+                text = "lines %s-%s" % (lo, hi)
+            elif sa[0] == "key" and sb[0] == "key":
+                if not _same(sa[1], sb[1]):
+                    continue
+                text = "key " + _esc(sa[1] if len(sa[1]) <= len(sb[1]) else sb[1])
+            else:
+                note = "a line range and a key of the same file cannot be compared"
+            path = "?" if path is None else path
+            out.setdefault((path, note is not None), set()).add(NC + note if note else text)
+    return [(_esc(p, 120) + ((": " + "; ".join(sorted(x for x in v if x))) if any(v) else ""), nc) for (p, nc), v in sorted(out.items())]
+
+
+class Quadratic2205(unittest.TestCase):
+    def test_files_scoped_60000_distinct_paths(self):
+        body = "Files: " + ", ".join("`d/f%d.py`" % i for i in range(60000)) + "\n"
+        assert len(body) > 700000
+
+        def run():
+            specs, _why = entry_facts.files_scoped(body)
+            return len(specs), specs[:2], specs[-1]
+        (n, head, last), dt = bounded(run)
+        self.assertEqual(n, 60000)
+        self.assertEqual(head, ["d/f0.py", "d/f1.py"])      # sorted, as files_status gives them
+        self.assertEqual(last, sorted("d/f%d.py" % i for i in range(60000))[-1])
+
+    def test_files_scoped_order_and_scopes_unchanged(self):
+        body = "Files: `x/a.py:5-9`, `x/b.py`, `x/a.py:20-30`, `x/c.md::key`\n"
+        specs, _w = entry_facts.files_scoped(body)
+        self.assertEqual(specs, ["x/a.py:20-30", "x/a.py:5-9", "x/b.py", "x/c.md::key"])
+
+    def test_4000_x_4000_disjoint_lines_one_file(self):
+        mine = ["f.py:%d-%d" % (i * 10 + 1, i * 10 + 4) for i in range(4000)]
+        theirs = ["f.py:%d-%d" % (i * 10 + 6, i * 10 + 9) for i in range(4000)]
+        got, dt = bounded(lambda: scope_clash(mine, theirs))
+        self.assertEqual(got, [])
+        self.assertLess(dt, 1.0)
+
+    def test_4000_x_4000_one_overlap_names_it(self):
+        mine = ["f.py:%d-%d" % (i * 10 + 1, i * 10 + 4) for i in range(4000)]
+        theirs = ["f.py:%d-%d" % (i * 10 + 6, i * 10 + 9) for i in range(4000)] + ["f.py:5-5"]
+        mine.append("f.py:5-5")
+        got, dt = bounded(lambda: scope_clash(mine, theirs))
+        self.assertEqual(got, [("f.py: lines 5-5", False)])
+        self.assertLess(dt, 1.0)
+
+    def test_4000_x_4000_keys_and_bare_and_bad(self):
+        mine = ["f.py::k%d" % i for i in range(4000)]
+        theirs = ["f.py::j%d" % i for i in range(4000)]
+        got, dt = bounded(lambda: scope_clash(mine, theirs))
+        self.assertEqual(got, [])
+        self.assertLess(dt, 1.0)
+        got, dt = bounded(lambda: scope_clash(mine, theirs + ["f.py"]))
+        self.assertEqual(len(got), 1)
+        self.assertLess(dt, 1.0)
+        got, dt = bounded(lambda: scope_clash(mine + ["f.py:x"] * 3000, theirs))
+        self.assertEqual([n for _t, n in got], [True])
+        self.assertLess(dt, 1.0)
+
+    def test_4000_x_4000_all_overlapping_answers_in_time(self):
+        mine = ["f.py:%d-%d" % (i + 1, i + 5000) for i in range(4000)]
+        theirs = ["f.py:%d-%d" % (i + 2, i + 6000) for i in range(4000)]
+        got, dt = bounded(lambda: [(len(t), n) for t, n in scope_clash(mine, theirs)])      # a small result: a big one would block the child's pipe
+        self.assertEqual(len(got), 2)      # a clash is answered (the listed pairs are over the budget: a NOT CHECKED line)
+        self.assertLess(dt, 3.0)
+
+    def test_over_5000_entries_on_one_side_is_not_checked(self):
+        many = ["g%d.py" % i for i in range(5001)]
+        for mine, theirs in ((many, ["x.py"]), (["x.py"], many)):
+            got, dt = bounded(lambda: scope_clash(mine, theirs))
+            self.assertEqual(len(got), 1)
+            self.assertTrue(got[0][1])
+            self.assertIn("too many entries", got[0][0])
+            self.assertLess(dt, 1.0)
+        got, _ = bounded(lambda: scope_clash(many[:5000], ["g1.py"]))
+        self.assertEqual(got, [("g1.py", False)])
+
+    def test_the_cap_reaches_the_gate_as_a_clash(self):
+        many = ["g%d.py" % i for i in range(5001)]
+        (r, _), dt = bounded(lambda: clash(facts(many, [other("2128", ["x.py"])])))
+        self.assertEqual(len(r), 1)
+        self.assertIn("too many entries", r[0]["why"])
+
+    def test_random_equivalence_with_the_nested_loop(self):
+        rnd = random.Random(2205)
+        files = ["a.py", "b/c.py", "d.md"]
+        pool_k = ["k", "k.x", "k.x.y", "j", "kk", "k.xy"]
+
+        def entry():
+            t = rnd.random()
+            f = rnd.choice(files)
+            if t < 0.12:
+                return f
+            if t < 0.5:
+                a = rnd.randint(1, 12)
+                return "%s:%d-%d" % (f, a, a + rnd.randint(0, 5)) if rnd.random() < 0.8 else "%s:%d" % (f, a)
+            if t < 0.78:
+                return "%s::%s" % (f, rnd.choice(pool_k))
+            return rnd.choice(["%s:9-2" % f, "%s:zz" % f, ":3-4", "", 7, "x y.py:1-2", "../a.py:1-2", "./a.py"])
+        for i in range(300):
+            mine = [entry() for _ in range(rnd.randint(0, 6))]
+            theirs = [entry() for _ in range(rnd.randint(0, 6))]
+            unread = rnd.choice([None, None, {}, {"a.py": "gone"}, "junk"])
+            wt = rnd.random() < 0.3
+            self.assertEqual(scope_clash(mine, theirs, unread, wt), old_scope_clash(mine, theirs, unread, wt), (i, mine, theirs, unread, wt))
 
 
 if __name__ == "__main__":
