@@ -5,10 +5,10 @@
     python3 tools/pr_merged_feed.py --out FILE --check-fresh [--max-age 7200]      exit 0 only when written_at INSIDE FILE is at most --max-age seconds old
     python3 tools/pr_merged_feed.py --print-cron --state-dir DIR [--checkout DIR]  print the cron line, install nothing
 
-Read: only Dum-E pr.list {"state": "closed", "since": window start, "max_pages": 10} (the path tools/daily_cut.py uses); no gh call, no token. The reply counts only when it says complete True and result_rows_cut False (both keys must be present, and so must count: a reply without them is NOT CHECKED) and `count` equals the entries read (checked by gh_facts.pr_list_why and here). Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old file stays.
+Read: only Dum-E pr.list {"state": "closed", "since": window start, "max_pages": 10} (the path tools/daily_cut.py uses); no gh call, no token. The reply counts only when result_rows_cut is exactly False, `count` is a whole number equal to the entries read (a reply without them is NOT CHECKED), no more-pages marker is set, and one of: (a) complete is True; (b) complete is False and the window is PROVEN covered: the OLDEST time in the reply (the minimum of closed_at and merged_at over every entry, ISO text) is older than window_from. Any other complete value (None, 1, "true") is NOT CHECKED. A complete False reply is never read as complete. Rule (b) is a conservative proof of this file, an open question for the PM: WHY the real closed reply says complete false is NOT CHECKED (the executor is on the tower). A refusal says "closed PR list" in its own words (the shared open-list wording is not used). Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old file stays.
 Shape (ruling WO-M51602): the Dum-E STATE form of pr.list (closed). Each entry holds number, title, merged_at, merge_commit_sha, head_sha, base_ref (must be main, else the entry is dropped and named) and, if present, body (text) and head_ref (display only, text). The webhook shape (head.ref, head.sha, merge_commit) is removed from the reader and the writer. This file never parses a row number and never reads anything from the branch name: the shared loader owns that.
 File: one JSON object {"written_at": int seconds, "window_from": int seconds, "prs": [{"number", "title", "merged_at", "merge_commit_sha", "head_sha", "base_ref", ["body"], ["head_ref"]}]} sorted by number. written_at is the time of the write, inside the file; file mtime is never read.
-Window: WINDOW_DAYS = 14. A closed PR with no merged_at, or merged before window_from, is not in the window. Every other entry of the reply counts in the window count (the source count); an entry that is not a whole PR (number a whole number from 1 to PR_MAX 99999999, the merged_to_5 limit, title text, head_sha 40 lowercase hex, merge_commit_sha 40 lowercase hex, base_ref main, body and head_ref text when present, merged_at an ISO time not in the future, number not repeated) is DROPPED and named in the run line with the dropped count, never guessed. A repeated number is dropped for every copy. written + dropped must equal the window count.
+Window: WINDOW_DAYS = 14. A closed PR with no merged_at (closed, not merged: never an error), or merged before window_from, is not in the window. Every other entry of the reply counts in the window count (the source count); an entry that is not a whole PR (number a whole number from 1 to PR_MAX 99999999, the merged_to_5 limit, title text, head_sha 40 lowercase hex, merge_commit_sha 40 lowercase hex, base_ref main, body and head_ref text when present, merged_at an ISO time not in the future, number not repeated) is DROPPED and named in the run line with the dropped count, never guessed. A repeated number is dropped for every copy. written + dropped must equal the window count.
 Write: a unique temp file in the target's folder (O_CREAT|O_EXCL|O_NOFOLLOW|O_NONBLOCK, mode 0600), fsync, os.replace onto FILE. A symlink, folder, FIFO or any non-regular file at FILE or at the temp path is NOT CHECKED exit 2 without being opened. A regular temp file older than 10 minutes (a killed run) never blocks: it is removed; a younger one at the temp path is NOT CHECKED. Stale temps of this target in the folder are swept before the write.
 Shape note: this file is {written_at, window_from, prs:[...]}; tools/merged_to_5.py (row 2198) reads {"<pr number>": {state, head_sha, merged_at, merge_sha, repo, checks}}. Nothing here converts one to the other (open question, see the PR body).
 Exit 0 = done, 2 = NOT CHECKED.
@@ -89,21 +89,26 @@ def live_reader(wo=None, dume=None):
 
 def entries_of(d, now):
     """-> (entries sorted by number, window_from, dropped [(name, reason)], window count); raises NotChecked when the read is not whole."""
-    why = gh_facts.pr_list_why(d, d) if isinstance(d, dict) else "the closed PR list was not read"
-    if why:
-        raise NotChecked(why)
-    if d.get("complete") is not True:                           # own strict check: a missing key is not complete
-        raise NotChecked("the closed PR list does not say complete true (complete=%r)" % (d.get("complete"),))
-    if d.get("result_rows_cut") is not False:
-        raise NotChecked("the closed PR list does not say result_rows_cut false (result_rows_cut=%r)" % (d.get("result_rows_cut"),))
-    prs, cnt = d.get("prs"), d.get("count")
+    if not isinstance(d, dict):
+        raise NotChecked("the closed PR list was not read")
+    wf = int(now) - WINDOW_DAYS * 86400
+    prs, cnt, comp = d.get("prs"), d.get("count"), d.get("complete")
     if not isinstance(prs, list):
         raise NotChecked("the closed PR list is not a list")
     if "count" not in d:
         raise NotChecked("the closed PR list has no count key")
-    if (not isinstance(cnt, int) or isinstance(cnt, bool) or cnt != len(prs)):
+    if d.get("result_rows_cut") is not False:
+        raise NotChecked("the closed PR list does not say result_rows_cut false (result_rows_cut=%r)" % (d.get("result_rows_cut"),))
+    if comp is not True and comp is not False:
+        raise NotChecked("the closed PR list has an unusable complete value (complete=%r)" % (comp,))
+    if not isinstance(cnt, int) or isinstance(cnt, bool) or cnt != len(prs):
         raise NotChecked("the closed PR list was not read in full (count %s, entries %d)" % (cnt, len(prs)))
-    wf = int(now) - WINDOW_DAYS * 86400
+    if gh_facts.more_marker(d, d):
+        raise NotChecked("the closed PR list shows more pages")
+    if comp is False:                                           # never read as complete: accepted only when the window is proven covered (see the docstring)
+        times = [t for p in prs if isinstance(p, dict) for t in (_secs(p.get("closed_at")), _secs(p.get("merged_at"))) if t is not None]
+        if not times or min(times) >= wf:
+            raise NotChecked("the closed PR list does not reach back to window_from (complete false)")
     cand, dropped, counted = [], [], 0
     for i, p in enumerate(prs):
         if not isinstance(p, dict):

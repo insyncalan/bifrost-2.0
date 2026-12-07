@@ -573,5 +573,115 @@ class Fix2210StateForm(Base):
         self.assertEqual(sorted(self.data()["prs"][0]), ["base_ref", "head_ref", "head_sha", "merge_commit_sha", "merged_at", "number", "title"])
 
 
+def real_entry(n, title, merged_age_days, **over):
+    """FIXTURE FROM THE REAL KEY LIST (Wanda 14:07), real files NOT CHECKED: one closed entry with every listed key, flat, body_len and no body"""
+    ts = iso(time.time() - merged_age_days * DAY)
+    e = {"number": n, "title": title, "state": "closed", "draft": False, "head_sha": sha(n + 1), "head_ref": "lead-%d" % n, "base_ref": "main",
+         "mergeable": None, "mergeable_state": "unknown", "created_at": ts, "labels": [], "updated_at": ts, "closed_at": ts,
+         "merged_at": ts, "merge_commit_sha": sha(n), "html_url": "https://example.invalid/pull/%d" % n, "body_len": 120}
+    e.update(over)
+    return e
+
+
+def real_reply(*prs, **over):
+    """FIXTURE FROM THE REAL KEY LIST (Wanda 14:07): complete FALSE as the real closed reply says"""
+    prs = list(prs)
+    d = {"state": "closed", "count": len(prs), "pages": 1, "complete": False, "mergeable_state_note": "n", "store": "s", "truncated_bodies": 0,
+         "fields_trimmed": False, "trimmed_fields_kept": [], "rows_shown": len(prs), "result_rows_cut": False, "prs": prs}
+    d.update(over)
+    return d
+
+
+class Fix2210ClosedForm(Base):
+    """FIXTURE FROM THE REAL KEY LIST (Wanda 14:07), real files NOT CHECKED. The acceptance rule for complete false is a conservative proof, an open question for the PM."""
+    def two(self, **over):
+        return real_reply(real_entry(2702, "Row 1626: a", 1.0), real_entry(2741, "Row 2122: b", 3.0), **over)
+
+    def deep(self, **over):
+        r = self.two()
+        r["prs"].append(real_entry(2600, "Row 9: old", 20.0))      # merged before window_from: proves the window is covered, is not written
+        r["count"] = r["rows_shown"] = 3
+        r.update(over)
+        return r
+
+    def test_a_complete_false_reply_that_reaches_back_past_the_window_is_written(self):
+        rc, o, e = self.run_feed(lambda repo: self.deep())
+        self.assertEqual(rc, 0, e)
+        a, b = self.data()["prs"]
+        self.assertEqual((a["number"], b["number"]), (2702, 2741))
+        for k in ("body", "body_len", "state", "draft", "mergeable", "labels", "html_url"):
+            self.assertNotIn(k, a)
+        self.assertEqual(sorted(a), ["base_ref", "head_ref", "head_sha", "merge_commit_sha", "merged_at", "number", "title"])
+
+    def test_a_complete_false_reply_that_does_not_reach_window_from_is_not_checked(self):
+        old = self.seed()
+        rc, o, e = self.run_feed(lambda repo: self.two())     # the oldest entry is 3 days old: the window is not proven covered
+        self.assertEqual(rc, 2, o + e)
+        self.assertIn("the closed PR list does not reach back to window_from (complete false)", e)
+        self.assertNotIn("open PR list", e)
+        self.kept(old)
+
+    def test_complete_false_with_a_cut_or_a_bad_count_is_not_checked(self):
+        cases = {"cut true": self.deep(result_rows_cut=True), "cut missing": {k: v for k, v in self.deep().items() if k != "result_rows_cut"},
+                 "cut none": self.deep(result_rows_cut=None), "count bool": self.deep(count=True), "count short": self.deep(count=2, rows_shown=2),
+                 "count missing": {k: v for k, v in self.deep().items() if k != "count"}, "count text": self.deep(count="3"),
+                 "count off": self.deep(count=9)}
+        for name, res in cases.items():
+            old = self.seed()
+            rc, o, e = self.run_feed(lambda repo, res=res: res)
+            self.assertEqual(rc, 2, name)
+            self.assertIn("NOT CHECKED", e, name)
+            self.assertNotIn("Traceback", e, name)
+            self.assertNotIn("open PR list", e, name)
+            self.kept(old)
+
+    def test_an_entry_time_that_is_not_iso_proves_nothing(self):
+        res = self.two()
+        res["prs"].append(real_entry(2601, "Row 8: x", 20.0, merged_at=None, closed_at="garbage"))
+        res["count"] = res["rows_shown"] = 3
+        old = self.seed()
+        rc, o, e = self.run_feed(lambda repo: res)
+        self.assertEqual(rc, 2, o + e)
+        self.assertIn("does not reach back", e)
+        self.kept(old)
+        res["prs"][-1]["closed_at"] = iso(time.time() - 20 * DAY)      # an unmerged close, older than the window, does prove the reach
+        rc, o, e = self.run_feed(lambda repo: res)
+        self.assertEqual(rc, 0, e)
+
+    def test_any_other_complete_value_is_not_checked_and_true_stays_strict(self):
+        for v in (None, 1, "true", 0, "false"):
+            old = self.seed()
+            rc, o, e = self.run_feed(lambda repo, v=v: self.deep(complete=v))
+            self.assertEqual(rc, 2, repr(v))
+            self.assertNotIn("Traceback", e)
+            self.kept(old)
+        rc, o, e = self.run_feed(lambda repo: self.two(complete=True))      # complete true: the strict path, no look-back needed
+        self.assertEqual(rc, 0, e)
+        rc, o, e = self.run_feed(lambda repo: self.two(complete=True, result_rows_cut=True))
+        self.assertEqual(rc, 2)
+
+    def test_a_closed_unmerged_entry_is_not_in_the_window_and_body_is_written_only_as_text(self):
+        res = self.two(complete=True)
+        res["prs"].append(real_entry(2800, "Row 7: z", 1.0, merged_at=None))
+        res["prs"].append(real_entry(2801, "Row 6: y", 1.0, body="text body"))
+        res["count"] = res["rows_shown"] = 4
+        rc, o, e = self.run_feed(lambda repo: res)
+        self.assertEqual(rc, 0, e)
+        got = {p["number"]: p for p in self.data()["prs"]}
+        self.assertEqual(sorted(got), [2702, 2741, 2801])
+        self.assertEqual(got[2801]["body"], "text body")
+        self.assertNotIn("body", got[2702])
+        self.assertIn("dropped 0", o)
+
+    def test_the_refusal_wording_never_says_open_pr_list(self):
+        with open(FEEDER) as fh:
+            src = fh.read()
+        self.assertNotIn("gh_facts.pr_list_why", src)
+        self.assertNotRegex(src, r"(?i)open PR list")
+        rc, o, e = self.run_feed(lambda repo: None)
+        self.assertEqual(rc, 2)
+        self.assertIn("closed PR list", e)
+
+
 if __name__ == "__main__":
     unittest.main()
