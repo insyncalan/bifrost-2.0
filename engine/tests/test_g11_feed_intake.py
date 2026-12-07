@@ -352,7 +352,7 @@ class Reads(Env):
         rc, out, err = self.apply([], fetch=fetch, last_id=1)
         self.assertEqual(rc, 2)
         self.assertIn("NOT CHECKED: events.list gap", out)
-        self.assertIn("last_id 1 ", out)      # row 2237: the gap is a named stop: old last_id and newest seen named
+        self.assertIn("NOT CHECKED: events.list gap: last_id 1 is not in the last 300 events (newest seen ", out)      # row 2237: the one named gap line: old last_id and newest seen
         self.assertEqual(len(self.store), 0)      # row 2237: nothing is created on a gap (the cursor is kept, the same gap comes back)
         # a failed read is not 'no new tickets'
         rc, out, err = self.apply([], fetch=lambda *a, **k: None)

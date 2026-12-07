@@ -266,19 +266,38 @@ class Dry(unittest.TestCase):
         return rc, "\n".join(lines)
 
     def test_a_last_id_outside_the_window_is_a_named_gap_rc_2_on_the_dry_path(self):
+        before = self.read_state()
         for _ in range(3):
             rc, out = self.run_dry()
             self.assertEqual(rc, 2, out)
-            self.assertIn("NOT CHECKED", out)
-            self.assertIn("last_id %d" % OLD, out)
-            self.assertIn("newest seen %d" % NEWEST, out)
-            st = json.loads(self.read_state())      # feed.run_once adds its own empty keys (pr_row, refresh_pending) on every save: the cursor and etag are what must stay
-            self.assertEqual((st["last_id"], st["etag"]), (OLD, "old"))
+            self.assertEqual(len(out.splitlines()), 1, out)      # ONE line, no counters line before it
+            self.assertTrue(out.startswith("NOT CHECKED: events.list gap: last_id %d is not in the last 300 events (newest seen %d)" % (OLD, NEWEST)), out)
+            self.assertNotIn("feed poll=", out)
+            self.assertEqual(self.read_state(), before)      # raw bytes, not only last_id and etag
 
-    def test_reset_cursor_on_the_dry_path_is_refused(self):
+    def test_reset_cursor_on_the_dry_path_moves_once_logs_once_and_hands_nothing_on(self):
+        rc, out = self.run_dry(["--reset-cursor", "why"])
+        self.assertEqual(rc, 2, out)
+        self.assertIn("reset-cursor: last_id %d -> %d, reason: why" % (OLD, NEWEST), out)
+        self.assertIn("NOT CHECKED: not seen: ids %d to %d; read but not handed on: ids %d to %d" % (OLD + 1, OLDEST - 1, OLDEST, NEWEST), out)
+        st = json.loads(self.read_state())
+        self.assertEqual(st["last_id"], NEWEST)
+        with open(os.path.join(self.t.name, "runs.jsonl")) as f:
+            lines = [json.loads(x) for x in f if x.strip()]
+        resets = [x for x in lines if x.get("event") == "reset-cursor"]
+        self.assertEqual(len(resets), 1)
+        self.assertEqual((resets[0]["old_id"], resets[0]["new_id"], resets[0]["reason"]), (OLD, NEWEST, "why"))
+        con = db.connect(self.db)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM inbox").fetchone()[0], 0)
+
+    def test_reset_cursor_on_the_dry_path_with_no_gap_is_refused_and_changes_nothing(self):
+        with open(self.state, "w") as f:
+            f.write(json.dumps({"last_id": 1990, "etag": "old"}))
+        before = self.read_state()
         rc, out = self.run_dry(["--reset-cursor", "why"])
         self.assertEqual(rc, 1, out)
-        self.assertEqual(json.loads(self.read_state()), {"last_id": OLD, "etag": "old"})
+        self.assertIn("REFUSED", out)
+        self.assertEqual(self.read_state(), before)
 
 
 if __name__ == "__main__":

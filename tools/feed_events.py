@@ -4,7 +4,7 @@
     flock-protected:  python3 tools/feed_events.py --repo owner/name --db LEDGER --state-file FILE --lock-file FILE --run-log FILE [--requester poller]
 
 It is the ledger's writer's job (Dum-E identity on the tower): nothing else writes the ledger. The plan issues closed by hand (ISSUE_CLOSED, ruling B) are appended to closed-by-hand.jsonl next to the run log (--closed-log to move it), once each. One run line is printed and ONE JSON line (the counters + ts) is appended to --run-log for the shadow day job.
-A second run while the lock is held does nothing and says so (exit 0). Exit 0 ok/unchanged/skipped, 2 not checked (a failed read, an engine failure or a GAP, row 2237). GAP: a saved last_id that has left the 300-event window is a NAMED stop on every path: `NOT CHECKED: events.list gap: last_id OLD is not in the last 300 events (newest seen NEW) ...`, rc 2, the state file and the KV untouched, nothing created, the same line every run. The cursor moves past it ONLY by one explicit run of `--kv --apply ... --reset-cursor REASON` (REASON 1 to 200 printable characters, else REFUSED rc 1): it moves last_id to the newest id seen, creates nothing, appends ONE json line {ts, old_id, new_id, reason} to --run-log (default STATE.log) and names the ids not seen (rc 2); a failed write of the state or the log keeps both as they were (rc 2). --reset-cursor with no gap, or without --kv --apply, is REFUSED rc 1 and changes nothing.
+A second run while the lock is held does nothing and says so (exit 0). Exit 0 ok/unchanged/skipped, 2 not checked (a failed read, an engine failure or a GAP, row 2237; the dry --db path too: it prints ONE named line, saves no state, and takes --reset-cursor with the same rules, the log line goes to --run-log). GAP: a saved last_id that has left the 300-event window is a NAMED stop on every path: `NOT CHECKED: events.list gap: last_id OLD is not in the last 300 events (newest seen NEW) ...`, rc 2, the state file and the KV untouched, nothing created, the same line every run. The cursor moves past it ONLY by one explicit run of `--kv --apply ... --reset-cursor REASON` (REASON 1 to 200 printable characters, else REFUSED rc 1): it moves last_id to the newest id seen, creates nothing, appends ONE json line {ts, old_id, new_id, reason} to --run-log (default STATE.log) and names the ids not seen (rc 2); a failed write of the state or the log keeps both as they were (rc 2). --reset-cursor with no gap, or with --kv without --apply (or with --events), is REFUSED rc 1 and changes nothing.
 --kv --apply --state-file FILE (row 1918, live ticket intake): polls events.list (GET) with the state file, reads the title with ONE issue.get per NEW ticket, and creates the stage 0 KV row (stage, stage_numbering 2, title, src, by, ts; no owner) through the guarded write (mode create) ONLY, by feed-intake; a key that is there is `exists`, never touched; a failed read or write is NOT CHECKED for that ticket (the next is still done, exit 2, the poll state is kept so the event is read again); an events.list gap is NOT CHECKED. OPT-IN (row 1945): --apply creates rows ONLY when the env BIFROST_FEED_INTAKE_LIVE is exactly 1 (after strip); unset or any other text = dry: nothing polled, read or written, `intake: live switch not set, dry`, exit 0. No cron line with --apply is installed by anyone until this row is merged and the tower owner has set BIFROST_FEED_INTAKE_LIVE=1 on purpose. --max-creates N (default 20, below 1 is REFUSED, exit 1) caps the creates of one run: the rest are `deferred: ticket T` lines and the poll state is NOT advanced, so the next run reads them again. The stored title has control characters replaced by a space and is cut at 256 (NOT CHECKED note, the row is still created). The last line is `intake: created=N deferred=M not_checked=K`. KNOWN LIMIT (poison ticket): a ticket whose issue.get or write keeps failing keeps the poll state at the old last_id, so every run reads again from the same id and exits 2 until it is fixed; the tickets after it are still created (idempotent); a retry cap per ticket is a later row. Lock: STATE.lock (held = nothing done, exit 0). --apply with --events is not built (exit 2). --repo defaults to --plan-repo. Reads on a dry run: the events file and the KV rows (0 issue.get, 0 writes); it prints one `feed intake` shadow line (events, kinds, new, exists, not_checked, the first new ticket numbers).
 --kv without --apply: the live KV (bucket ITEMS, kv_ledger.cli_open('feed-events'); tower python) instead of --db, DRY ONLY: --kv --events FILE (a json list of Collector events, made by the caller from GitHub: the tool never polls or calls GitHub) prints the plan it would make as guarded KV moves, one `plan:` line each, and writes nothing (no ledger, no state file, no lock, no run log, no closed log, no refresh). --kv with --db is REFUSED (exit 2); no readable --events is NOT CHECKED (exit 2). A failed-read key and a row with a stage outside 0..8 or a pair outside the rules are NOT CHECKED (exit 2). The move of an event is read from rules/transitions.json by the engine stage of the row (kv_ledger.row_engine_stage; sub_state rework = 4R): one target = a move (kv_ledger.plan_move), '=' or the same stage = no move, no matching row stage = outside the pipeline (feed.py: github_fact, no move), several targets = NOT CHECKED. The KV holds no event log: the event record itself is not written, a BODY_CHANGED is compared with the row's ready_hash (absent = NOT CHECKED), a TICKET_CREATED with no row is planned as a stage 0 create (row 1918; kv_plan without intake= keeps the old NOT CHECKED).
 --kv --apply --live-flag FILE (row 2209, live intake with an explicit allow-list): the flag FILE is the live switch (a regular file, not empty; a missing file, a symlink, a directory or an empty file = dry: `intake: live flag not set, dry`, nothing polled, read or written; checked at EVERY run, so removing the file stops the writes at the next tick). The allow-list is in code: FLOOR (an issue number: below it nothing is ever written; None = empty list = NOT CHECKED, nothing polled, nothing written; --floor N sets it for a run) and the source set (a plan-repo issue whose labels hold LABEL = 'Bifrost 2.0' is created at stage 0; a MERGED event of CODE_REPO goes to --merge-events FILE, the file merge_tick reads, and no KV row is moved here). Anything else is skipped and named with its reason. A short page, a count that is not the page size, an unreadable source, or items with no readable event are NOT CHECKED (exit 2, nothing written). ONE `feed live events=N writes=W skipped=...` line per run. The legacy env switch of --apply is unchanged and is not read when --live-flag is given.
@@ -739,8 +739,8 @@ def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None, send=N
     a = ap.parse_args(argv)
     if a.reset_cursor is not None:
         why = reset_reason_problem(a.reset_cursor)
-        if why is None and not (a.kv and a.apply and not a.events):
-            why = "is for --kv --apply only"
+        if why is None and not ((a.kv and a.apply and not a.events) or (not a.kv and not a.apply and not a.events)):
+            why = "is for --kv --apply or the --db path only"
         if why:
             out("REFUSED: --reset-cursor %s, nothing polled, nothing changed" % why)
             return 1
@@ -779,23 +779,16 @@ def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None, send=N
             os.replace(tmp, a.state_file)
         con = db.migrate(db.connect(a.db))
         now = int(clock())
-        seen, real_fetch = [], fetch or poll_events.dume_fetch(a.requester)
-
-        def noting_fetch(*fa, **fk):      # the newest id seen, for the named gap line
-            r = real_fetch(*fa, **fk)
-            if isinstance(r, dict) and isinstance(r.get("items"), list):
-                seen.extend(poller._num(i.get("id")) for i in r["items"] if isinstance(i, dict) and poller._num(i.get("id")) is not None)
-            return r
-        old_id = state.get("last_id")
-        c = feed.run_once(con, noting_fetch, a.repo, state, now, save, a.plan_repo, refresh or dume_refresh(a.plan_repo, a.requester))
+        c = feed.run_once(con, fetch or poll_events.dume_fetch(a.requester), a.repo, state, now, save, a.plan_repo, refresh or dume_refresh(a.plan_repo, a.requester), reset=a.reset_cursor is not None)
         closed_log = a.closed_log or os.path.join(os.path.dirname(os.path.abspath(a.run_log)), "closed-by-hand.jsonl")
         append_closed(closed_log, c["closed_by_hand"], now)
         with open(a.run_log, "a") as f:
             f.write(json.dumps(dict(c, ts=now), sort_keys=True) + "\n")
+        if c["poll"] in ("gap", "reset", "refused"):      # row 2237: ONE named line (no counters line before it), the same rules as --kv --apply
+            g = c["gap_ids"]
+            return gap_gate(a, out, state, {"status": c["poll"], "old_id": g["old_id"], "newest_id": g["newest_id"], "oldest_id": g["oldest_id"]}, clock)
         out(feed.line(c))
-        if c["poll"] == "gap":
-            out(gap_line(old_id, max(seen) if seen else "?"))
-        return 2 if c["poll"] in ("not_checked", "gap") or c["engine_error"] else 0
+        return 2 if c["poll"] == "not_checked" or c["engine_error"] else 0
     except Exception as e:      # noqa: BLE001  (a crash is not_checked, never "no change")
         out("feed poll=not_checked (crash: %s)" % type(e).__name__)
         return 2
