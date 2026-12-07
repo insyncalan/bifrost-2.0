@@ -188,8 +188,7 @@ def load_rows(path):
 def _row_list(s):
     out = []
     for x in s.split(","):
-        x = x.strip()
-        if not _digits(x):
+        if not _digits(x):      # no strip: '1\n', ' 1' and '1 ,2' are not ticket numbers
             raise argparse.ArgumentTypeError("--rows is a comma list of ticket numbers")
         out.append(x)
     if not out:

@@ -1,6 +1,7 @@
 """Row 2212: tools/entered_backfill.py gets a command line. No flags = a DRY run (reads, prints one line per row and one count line, writes nothing); --apply writes only the planned `entered` values through the guarded path (guard.write), one row at a time, only for --rows LIST or --all, and only with an --allow-file that is a regular non-empty file (lstat, checked at run time).
 Stubs and tmp dirs only: a fake KVLedger (rows/get/guard.write), nothing live, no network, no real ledger. A test that cannot run prints NOT CHECKED and returns (no skipTest)."""
 import asyncio
+import contextlib
 import copy
 import importlib
 import io
@@ -152,6 +153,12 @@ class Defect2212(unittest.TestCase):
             k4 = Kvl(dict(rows, **{"5": {"stage": 0, "ts": TS}}))
             rc4, out4 = run(["--apply", "--allow-file", a, "--rows", "2,5"], k4)
             self.assertEqual((rc4, [c["key"] for c in k4.guard.calls]), (2, ["2"]))
+
+    def test_rows_list_takes_only_plain_ascii_numbers(self):
+        for bad in ("1\n", " 1", "1 ,2", "1,", ",1", "\u0661", "", "1;2", "-1", "1.0"):
+            with self.assertRaises(SystemExit, msg=repr(bad)), contextlib.redirect_stderr(io.StringIO()):
+                mod().main(["--rows", bad], out=lambda *_a: None)
+        self.assertEqual(mod()._row_list("1,22"), ["1", "22"])
 
     def test_an_existing_or_bad_entered_is_never_written(self):
         with tempfile.TemporaryDirectory() as d:
