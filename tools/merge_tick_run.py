@@ -91,6 +91,7 @@ class _Probe:
         try:
             rows = self._kvl.rows()
             self._probe["done"] = merge_event.kv_done(rows)
+            self._probe["rows"] = rows
             self._probe["merged"] = merged_tickets(rows)
         except Exception:      # noqa: BLE001  (KV not readable after the tick: nothing is dropped)
             self._probe["done"] = None
@@ -175,6 +176,35 @@ def prune(pending, done, merged_rows=(), keep_events=()):
     ci = [e for e in pending if isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github" and e.get("head_sha") not in gone]
     keep = set(map(id, kept + ci + [e for e in keep_events if any(e is p for p in pending)]))
     return [e for e in pending if id(e) in keep]
+
+
+def prune_resolved(pending, probe, keep_events=()):
+    """Row 2197: prune() on the events with the ticket the tick used (the KV row whose pr field equals the event's pr, merge_tick.resolve_tickets), so a merge found by its pr field is dropped once the KV shows it, not kept for ever with no ticket. The pending file keeps the ORIGINAL events (same order); keep_events (row 2220) = PR_REVERTED events the revert step did not finish, kept as in prune(); None when the KV was not read after the tick.
+    A blocked event (disagreement, two rows, no row) was never offered to the writer: it is NOT given to prune() (its own ticket being merged proves nothing) and its CI_RESULT is kept. It stays NOT CHECKED, but is dropped once every row its clash names is merged (probe["merged"]): the PR's merge is then on the KV and the event cannot wedge every tick for ever. A clash that names no row (no row holds the pr) stays."""
+    if probe["done"] is None:
+        return None
+    try:
+        resolved, blocked = merge_tick.resolve_tickets(pending, probe["rows"])
+    except merge_tick.kv_ledger.NotChecked:      # rows that are not a mapping: nothing is dropped
+        return None
+    live = [r for i, r in enumerate(resolved) if i not in blocked]
+    rk = [r for e, r in zip(pending, resolved) if any(e is k for k in keep_events)]      # row 2220: the same events, as prune() sees them (resolved)
+    keep = set(map(id, prune(live, probe["done"], probe["merged"], rk)))
+    stale = {i for i, v in blocked.items() if v.get("rows") and all(t in probe["merged"] for t in v["rows"])}
+    held = {pending[i].get("head_sha") for i in blocked if i not in stale and isinstance(pending[i], dict)}
+    freed = {pending[i].get("head_sha") for i in stale if isinstance(pending[i], dict)} - held - {r.get("head_sha") for r in live if id(r) in keep and _is_merged(r)}
+    out = []
+    for i, (e, r) in enumerate(zip(pending, resolved)):
+        ci = isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github"
+        if i in blocked:
+            ok = i not in stale
+        elif ci:
+            ok = (id(r) in keep and e.get("head_sha") not in freed) or e.get("head_sha") in held      # a blocked event's checks are never dropped
+        else:
+            ok = id(r) in keep
+        if ok:
+            out.append(e)
+    return out
 
 
 def logs_dir(a):
@@ -316,12 +346,12 @@ def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now):
         if send:
             targv.append("--send")
     buf = io.StringIO()
-    probe = {"done": None, "merged": ()}
+    probe = {"done": None, "merged": (), "rows": None}
     with contextlib.redirect_stdout(buf):
         trc = merge_tick.main(targv, opener=lambda name: _Probe((opener or merge_tick.kv_ledger.cli_open)(name), probe), client=client)
     text = buf.getvalue()
     rkeep, rrc = revert_step(sd, pending, opener, out)      # a revert event the step did not finish stays for the next run
-    kept = prune(pending, probe["done"], probe["merged"], rkeep)
+    kept = prune_resolved(pending, probe, rkeep)
     if kept is not None and len(kept) != len(pending):
         atomic_write(pend_p, kept)
     if text:
