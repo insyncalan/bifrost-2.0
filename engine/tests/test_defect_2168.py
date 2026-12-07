@@ -1,4 +1,4 @@
-"""Defect 2168: tools/sweep_events.py. A failed event-log read must not leave a stale clock file behind, a dry run must not beat the cron heartbeat, and hostile events and keys are NOT CHECKED. Stub KV, stub event store, tmp dirs only: no live KV, no stream, no cron."""
+"""Defect 2168: tools/sweep_events.py and the sweep reader. A stale clock file (a failed event-log read keeps the old one) is told by the reader through entered and written, a dry run must not beat the cron heartbeat, and hostile events and keys are NOT CHECKED. Stub KV, stub event store, tmp dirs only: no live KV, no stream, no cron."""
 import json
 import os
 import runpy
@@ -20,8 +20,31 @@ H = 3600
 NOW = 1_000_000
 
 
+class StrayWrite(BaseException):
+    """Not an Exception: main's except Exception cannot swallow a stray write, the test fails."""
+
+
+class KV(N.KV):
+    """The producer tests' stub KV, but a write raises StrayWrite (the old stub's AssertionError was swallowed by main)."""
+    def move(self, *a, **k):
+        self.calls.append("move")
+        raise StrayWrite("the tool is read only")
+
+    def _write(self, *a, **k):
+        self.calls.append("write")
+        raise StrayWrite("the tool is read only")
+
+    put = update = create = delete = guard = _write
+
+
 class Base(N.Base):
-    """The stub store, stub KV and helpers of the producer's own tests."""
+    """The stub store and helpers of the producer's own tests; the stub KV is replaced by the one above here."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(N, "KV", KV)
+        p.start()
+        self.addCleanup(p.stop)
 
     def sweep(self, rows):
         class SKV:
@@ -45,7 +68,7 @@ class Base(N.Base):
 
 class Defect2168(Base):
     def test_a_stale_file_after_reentry_is_not_checked(self):
-        rows = {"10": N.row(3, sub_state="qa")}
+        rows = {"10": N.row(3, sub_state="qa", entered=NOW - 10 * H)}
         self.assertEqual(self.run_tool(rows, [N.ev(10, 2, 3, NOW - 10 * H)], clock=lambda: NOW - 10 * H + 60), 0, self.lines)
         with open(self.out_path) as f:
             first = json.load(f)
@@ -55,6 +78,9 @@ class Defect2168(Base):
         # the ticket went back to Build and into QA again 5 minutes ago; the log is down for the next run
         self.lines.clear()
         self.assertEqual(self.run_tool(rows, store=N.Store(boom=RuntimeError("down")), clock=lambda: NOW), 2)
+        with open(self.out_path) as f:
+            self.assertEqual(json.load(f), first)      # the old file is kept as it was: the READER tells it is old
+        rows = {"10": N.row(3, sub_state="qa", entered=NOW - 300)}
         rc, lines = self.sweep(rows)
         self.assertEqual(rc, 2, lines)
         self.assertFalse([l for l in lines if l.startswith("sweep 10 stage")], lines)
@@ -107,14 +133,14 @@ class Defect2168(Base):
             self.assertTrue(any(l.startswith("NOT CHECKED:") for l in self.lines), self.lines)
 
     def test_a_stray_write_fails_the_suite(self):
-        kv = N.KV({"10": N.row(2)})
+        kv = KV({"10": N.row(2)})
         for name in ("move", "put", "update", "create", "delete", "guard"):
             with self.assertRaises(BaseException) as c:
                 getattr(kv, name)()
             self.assertFalse(isinstance(c.exception, Exception), name)      # main catches Exception: a stray write must not be swallowed
         self.assertEqual(kv.calls, ["move"] + ["write"] * 5)
 
-        class Stray(N.KV):
+        class Stray(KV):
             def rows(self):
                 self.move("10")
                 return self.r
@@ -124,7 +150,7 @@ class Defect2168(Base):
         self.assertFalse(isinstance(c.exception, Exception))
 
     def test_the_fix_touches_only_sweep_events(self):
-        allowed = {"tools/sweep_events.py"}
+        allowed = {"tools/sweep_events.py", "tools/sweep_tick.py"}      # the reader side (PM ruling 07-12): sweep_tick is the reader of the events file
         names = None
         for base in ("origin/main", "main"):
             r = subprocess.run(["git", "diff", "--name-only", base + "...HEAD"], cwd=ROOT, capture_output=True, text=True)
@@ -132,7 +158,7 @@ class Defect2168(Base):
                 names = [n for n in r.stdout.split() if n.startswith(("tools/", "engine/bifrost/", "tower-patch/", "engine/rules/"))]
                 break
         if names is not None:      # no base ref in a shallow checkout: the pure check below still runs
-            self.assertEqual([n for n in names if n not in allowed], [], "the fix reaches past tools/sweep_events.py")
+            self.assertEqual([n for n in names if n not in allowed], [], "the fix reaches past the producer and the reader")
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "tools", "sweep_events.py")))
 
 

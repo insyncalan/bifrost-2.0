@@ -12,7 +12,7 @@ Entry per ticket at engine stage 1, 2, 3, 4 or 5: {ticket, event, ts}. event = t
   Stage 4R (sub_state rework): the clock is merge_failed_seen.at of the row (iso text WITH an offset), event MERGE_FAILED; a rework_job row has no such field and is NOT CHECKED. Stage 0 gives no entry and no line (its clock is the row field `entered`, no tool writes it). Stage 6 has no clock.
 A clock this tool cannot read is a line `NOT CHECKED: ticket T: <why>` and NO entry, never a guessed time. A log and a row that disagree, a ticket with no stage event, a stage outside the map: NOT CHECKED for that ticket, the others are still done.
 DRY is the default: prints the lines and the summary, writes nothing. --write writes the whole file at once (temp file in the same folder, then os.replace, mode 0600). An --out that exists and is a link, folder, FIFO or device is REFUSED (exit 2), dry too.
-A log that cannot be read (the reader raises, a stored line is not an event) or a KV that cannot be opened: one NOT CHECKED line, exit 2, with --write an existing --out file is emptied to [] (row 2168: its clocks cannot be checked against the log, so none is kept; the sweep then says NOT CHECKED), dry it is left as it was. Each entry also carries `entered` (the stage entry its ts is) and `written` (when the file was made); sweep_tick ignores both. A dry run (no --write) writes no heartbeat beat. Events with a time below 1, two events with one ticket and source_rev but different content, and a row key that is not text are NOT CHECKED for that ticket only; a stored line over 8388608 bytes makes the whole log NOT CHECKED.
+A log that cannot be read (the reader raises, a stored line is not an event) or a KV that cannot be opened: one NOT CHECKED line, exit 2, an existing --out file is left exactly as it was (row 2168: the reader, sweep_tick.events_from_file, is what tells an old file from a current one, by entered and written). Each entry also carries `entered` (the stage entry its ts is) and `written` (when the file was made); sweep_tick ignores both. A dry run (no --write) writes no heartbeat beat. Events with a time below 1, two events with one ticket and source_rev but different content, and a row key that is not text are NOT CHECKED for that ticket only; a stored line over 8388608 bytes makes the whole log NOT CHECKED.
 Last line: sweep_events tickets=<n> entries=<n> not_checked=<n> written=<path or ->. Exit 0 = nothing NOT CHECKED, 2 = anything NOT CHECKED or REFUSED or a bad argument. Every printed line is escaped (exit_tick.safe_line).
 LIMIT: not run against the live KV or the stream: whether ENGINE_EVENTS exists on the tower and ledger_guard publishes to it, and the tower python with nats-py, are NOT CHECKED. Without the stream every ticket is NOT CHECKED and the sweep stays as it is today.
 LIMIT: a ticket whose entry move happened before the log existed and was not imported has no event: NOT CHECKED, never guessed from the row ts."""
@@ -229,12 +229,6 @@ def main(argv=None, out=print, opener=None, reader=None, clock=time.time):
 
     def stop(why, n=0):
         out(why)
-        if a.write:      # row 2168: an old file holds clocks the ticket may have left since; with the log down they cannot be told apart, so none stays (no entry = NOT CHECKED in the sweep)
-            try:
-                _write_atomic(path, "[]\n")
-                out("the old clock file was emptied: no clock is kept that cannot be checked")
-            except (NotChecked, OSError):
-                out("NOT CHECKED: the old clock file could not be emptied")
         out("sweep_events tickets=%d entries=0 not_checked=%d written=-" % (n, 1))
         return 2
     try:

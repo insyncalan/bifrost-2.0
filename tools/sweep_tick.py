@@ -67,7 +67,14 @@ def tickets_from_rows(rows, events=None, closed=()):
         if r.get("sub_state") == "rework":
             st = "4R"
         ent = r.get("entered")
-        out[t] = {"stage": st, "events": list((events or {}).get(t, [])), "entered": ent if isinstance(ent, int) and not isinstance(ent, bool) and ent >= 0 else None,
+        evs = list((events or {}).get(t, []))
+        if st != 0 and isinstance(ent, int) and not isinstance(ent, bool) and ent >= 0:      # row 2168: an entry made before the row's current stage entry is no clock
+            old = [e for e in evs if min(e.get("entered", ent), e.get("written", ent)) < ent]
+            if old:
+                notes.append("NOT CHECKED: ticket %s: the events file entry is older than the row's stage entry (%d), no clock" % (t, ent))
+                evs = [e for e in evs if e not in old]
+        evs = [{"event": e["event"], "ts": e["ts"]} for e in evs]
+        out[t] = {"stage": st, "events": evs, "entered": ent if isinstance(ent, int) and not isinstance(ent, bool) and ent >= 0 else None,
                   "closed_by_hand": bool(r.get("closed_by_hand")) or t in closed}
     return out, notes
 
@@ -482,7 +489,7 @@ def events_from_file(path):
     out, bad = {}, 0
     for e in v:
         if isinstance(e, dict) and isinstance(e.get("ticket"), (str, int)) and not isinstance(e.get("ticket"), bool) and isinstance(e.get("event"), str) and isinstance(e.get("ts"), int) and not isinstance(e.get("ts"), bool) and e["ts"] >= 0:
-            out.setdefault(str(e["ticket"]).strip(), []).append({"event": e["event"], "ts": e["ts"]})
+            out.setdefault(str(e["ticket"]).strip(), []).append(dict({"event": e["event"], "ts": e["ts"]}, **{k: e[k] for k in ("entered", "written") if isinstance(e.get(k), int) and not isinstance(e.get(k), bool)}))
         else:
             bad += 1
     return out, ["%d events skipped (each needs a ticket, an event name and a whole ts of 0 or more)" % bad] if bad else []
