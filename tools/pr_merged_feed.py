@@ -31,6 +31,7 @@ from bifrost import gh_facts  # noqa: E402
 REPO = "insyncalan/bifrost-2.0"
 REQUESTER = "pr_merged_feed"
 WINDOW_DAYS = 3
+MAX_PAGES = 10                                           # 2258: the pages value of a complete read is a whole number from 1 to this (the read asks max_pages 10)
 MAX_AGE = 7200
 PR_MAX = 99999999                                        # the same limit as engine/bifrost/merge_event.py PR_MAX (merged_to_5)
 BASE_REF = "main"
@@ -107,8 +108,8 @@ def entries_of(d, now):
         raise NotChecked("the closed PR list was not read in full (count %s, entries %d)" % (cnt, len(prs)))
     if gh_facts.more_marker(d, d):
         raise NotChecked("the closed PR list shows more pages")
-    if "pages" in d and (not isinstance(d["pages"], int) or isinstance(d["pages"], bool) or d["pages"] != 1):
-        raise NotChecked("the closed PR list is not one page (pages=%r)" % (d["pages"],))
+    if "pages" in d and (not isinstance(d["pages"], int) or isinstance(d["pages"], bool) or not 1 <= d["pages"] <= MAX_PAGES):      # 2258: Dum-E pages itself, pages=2 is a complete read; the checks above decide completeness
+        raise NotChecked("the closed PR list pages is not a whole number from 1 to %d (pages=%r)" % (MAX_PAGES, d["pages"]))
     if "rows_shown" in d and (not isinstance(d["rows_shown"], int) or isinstance(d["rows_shown"], bool) or d["rows_shown"] != len(prs)):
         raise NotChecked("the closed PR list rows_shown is not the number of entries (rows_shown=%r, entries %d)" % (d["rows_shown"], len(prs)))
     cand, dropped, counted = [], [], 0
@@ -320,8 +321,8 @@ def main(argv=None, reader=None, tmp_name=_tmp_name):
     except NotChecked as e:
         print(NC + str(e) + "; the old list is kept", file=sys.stderr)
         return 2
-    print("wrote %d merged PRs (window %d, window_from %d) to %s; dropped %d%s" % (
-        len(out), counted, wf, a.out, len(dropped), (": " + "; ".join("%s %s" % x for x in dropped)) if dropped else ""))
+    print("wrote %d merged PRs (window %d, window_from %d, pages %s) to %s; dropped %d%s" % (
+        len(out), counted, wf, d.get("pages", "-"), a.out, len(dropped), (": " + "; ".join("%s %s" % x for x in dropped)) if dropped else ""))
     return 0
 
 
