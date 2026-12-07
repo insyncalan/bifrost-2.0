@@ -6,7 +6,8 @@ stamp_decision(body, hash, lint_results, expected_codes, ticket, lead) -> {"stam
   AP2 fail -> no stamp, one job {ticket, lead, job: "make it compliant", codes: failing codes (L8 never listed)}.
   AP3 stamp_valid(stamp, current_hash): a stamp holds only for the exact five_items_hash it was written on.
   AP4 refuses with ValueError "not checked" when an expected code other than L8 is missing, or has ok that is not True/False, or is marked skipped; when READY is missing; when expected_codes is empty; when hash is not the five_items_hash of the body; when a fail has no lead. L8 alone failing is a pass.
-drive(tickets, live=False, write=None, send=None, done=()) -> {"shadow", "items", "written", "skipped", "done", "not_checked"}
+drive(tickets, live=False, write=None, send=None, done=(), owners=None) -> {"shadow", "items", "written", "skipped", "done", "not_checked"} (+ "lead_mismatch" when owners is given)
+  Row 2214: owners = {ticket: KV row} (None or a missing key = no KV row) turns the KV owner into the lead of a failing ticket: owner_lead(row) is the one rule (a single printable token, no space or control character); no readable owner = not checked with the reason, no job. A facts lead that differs from the KV owner is listed in rep["lead_mismatch"] and the KV owner is used. owners=None: the facts lead, as before. Pure: the caller reads the KV (read only).
   tickets = {ticket: {body, lint, expected, lead}}. One write (and one job) per (ticket, hash): the key goes to "done" after the call returned, the caller hands "done" back next sweep. A failing writer or sender is listed in not_checked, never hidden, its key not marked. Live needs both write(stamp) and send(job): DriverError otherwise.
 LIMIT: not built here: the tower caller that runs ticket_lint and ready_lint and builds lint_results, the install (cron), the board stamp line (the write function). The tower ticket_lint is not importable here; the same code as the stage 0 gate is the caller's duty. NOT CHECKED: any live write."""
 from bifrost import ready
@@ -16,6 +17,8 @@ JOB = "make it compliant"
 READY = "READY"
 SKIP = "L8"
 NC = "not checked"
+MAX_LINT = 1000       # lint entries or expected codes per ticket: more is not a lint list of this tool
+OWNER_MAX = 64
 
 
 class DriverError(RuntimeError):
@@ -38,6 +41,8 @@ def _checked(body, h, lint_results, expected_codes):
         raise _nc("lint results must be a list of {code, ok}")
     if not isinstance(expected_codes, (list, tuple)) or not all(isinstance(c, str) for c in expected_codes):
         raise _nc("expected lint codes must be a list of strings")
+    if len(lint_results) > MAX_LINT or len(expected_codes) > MAX_LINT:
+        raise _nc("more than %d lint results or expected codes" % MAX_LINT)
     if not [c for c in expected_codes if c != SKIP]:
         raise _nc("no expected lint codes")
     if not all(isinstance(r.get("code"), str) for r in lint_results):
@@ -57,13 +62,31 @@ def _checked(body, h, lint_results, expected_codes):
     return got
 
 
-def stamp_decision(body, hash, lint_results, expected_codes, ticket="", lead=None):
+def owner_lead(row):
+    """Row 2214. A KV row -> (lead, None) or (None, why). The lead is the row's `owner` when it is one printable token (a str with no space or control character, at most OWNER_MAX); anything else is (None, why), never a guess. The why never echoes the value."""
+    if row is None:
+        return None, "no KV row for the ticket, the job has nobody to go to"
+    if not isinstance(row, dict):
+        return None, "the KV row is not an object, the job has nobody to go to"
+    o = row.get("owner")
+    if o is None:
+        return None, "the KV row has no owner, the job has nobody to go to"
+    if not isinstance(o, str):
+        return None, "the KV owner is not a string, the job has nobody to go to"
+    if not o:
+        return None, "the KV owner is empty, the job has nobody to go to"
+    if len(o) > OWNER_MAX or any(c.isspace() or not c.isprintable() for c in o):
+        return None, "the KV owner is not a single name (a space, a control character or too long), the job has nobody to go to"
+    return o, None
+
+
+def stamp_decision(body, hash, lint_results, expected_codes, ticket="", lead=None, lead_why=None):
     got = _checked(body, hash, lint_results, expected_codes)
     failing = sorted(c for c, ok in got.items() if not ok and c != SKIP)
     if not failing:
         return {"stamps": [{"ticket": ticket, "hash": hash, "actor": ACTOR}], "jobs": []}
     if not isinstance(lead, str) or not lead:
-        raise _nc("a failing ticket has no lead to send the job to")
+        raise _nc(lead_why or "a failing ticket has no lead to send the job to")
     return {"stamps": [], "jobs": [{"ticket": ticket, "lead": lead, "job": JOB, "codes": failing}]}
 
 
@@ -73,9 +96,11 @@ def stamp_valid(stamp, current_hash):
             and stamp.get("hash") == current_hash)
 
 
-def drive(tickets, live=False, write=None, send=None, done=()):
+def drive(tickets, live=False, write=None, send=None, done=(), owners=None):
     if not isinstance(tickets, dict):
         raise _nc("tickets must be a mapping of ticket to object")
+    if owners is not None and not isinstance(owners, dict):
+        raise _nc("owners must be a mapping of ticket to KV row")
     if not (isinstance(done, (list, tuple, set, frozenset)) and all(isinstance(k, str) for k in done)):
         raise _nc("done must be a list of keys")
     live = live is True
@@ -83,14 +108,22 @@ def drive(tickets, live=False, write=None, send=None, done=()):
         raise DriverError("live needs write(stamp) and send(job)")
     seen = set(done)
     rep = {"shadow": not live, "items": [], "written": [], "skipped": [], "done": list(done), "not_checked": []}
+    if owners is not None:
+        rep["lead_mismatch"] = []
     for t, f in tickets.items():
         try:
             f = f if isinstance(f, dict) else {}
             body = f.get("body")
-            d = stamp_decision(body, ready.five_items_hash(body) if isinstance(body, str) else None, f.get("lint"), f.get("expected"), ticket=str(t), lead=f.get("lead"))
+            lead, why = f.get("lead"), None
+            if owners is not None:
+                lead, why = owner_lead(owners.get(t))
+            d = stamp_decision(body, ready.five_items_hash(body) if isinstance(body, str) else None, f.get("lint"), f.get("expected"), ticket=str(t), lead=lead, lead_why=why)
         except Exception as e:
             rep["not_checked"].append({"ticket": t, "why": str(e)[:120]})
             continue
+        fl = f.get("lead")
+        if owners is not None and d["jobs"] and isinstance(fl, str) and fl and fl != lead:
+            rep["lead_mismatch"].append({"ticket": t, "facts_lead": fl[:40], "kv_owner": lead})
         rep["items"].append({"ticket": t, **d})
         if not live:
             continue

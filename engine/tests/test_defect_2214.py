@@ -1,0 +1,254 @@
+"""Row 2214 (Bifrost 2.0, stage 0): the lint tick takes the lead of the one `make it compliant` job from the KV owner (read only).
+Stub KV, stub facts, tmp dirs, fake write/send commands. No live KV, no network, no real state."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+import auto_stamp_tick as tick  # noqa: E402
+from test_g11_auto_stamp import BODY, CODES, H  # noqa: E402
+
+PY = sys.executable
+LOGGER = "import sys;open(sys.argv[1],'a').write(sys.stdin.read()+'\\n')"
+FAILER = "import sys;sys.exit(3)"
+
+
+def lint(**over):
+    r = {c: True for c in CODES + ["READY"]}
+    r.update(over)
+    return [{"code": c, "ok": ok} for c, ok in r.items()]
+
+
+def fact(ticket="9", body=BODY, **kw):
+    f = {"ticket": ticket, "body": body, "lead": "lead-a", "lint": lint(), "expected": CODES}
+    f.update(kw)
+    return f
+
+
+class StubKV:
+    """a KV handle that records every call; a write method exists so that a call to it is seen"""
+    def __init__(self, rows=None, get_raises=None):
+        self.rows, self.get_raises = rows or {}, get_raises
+        self.gets, self.writes, self.closed = [], [], 0
+
+    def get(self, t):
+        self.gets.append(t)
+        if self.get_raises:
+            raise self.get_raises
+        return (self.rows[t], 7) if t in self.rows else None
+
+    def put(self, *a, **k):
+        self.writes.append(("put", a))
+
+    def write(self, *a, **k):
+        self.writes.append(("write", a))
+
+    def delete(self, *a, **k):
+        self.writes.append(("delete", a))
+
+    def close(self):
+        self.closed += 1
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.p = lambda n: os.path.join(self.d, n)
+        self.lines = []
+
+    def facts(self, items, name="facts.json"):
+        with open(self.p(name), "w") as f:
+            json.dump(items, f)
+        return self.p(name)
+
+    def cmds(self, write_fail=False, send_fail=False):
+        w = [PY, "-c", FAILER if write_fail else LOGGER] + ([] if write_fail else [self.p("w.log")])
+        s = [PY, "-c", FAILER if send_fail else LOGGER] + ([] if send_fail else [self.p("s.log")])
+        return ["--write-cmd", json.dumps(w), "--send-cmd", json.dumps(s)]
+
+    def run_tick(self, *args, kv=None, opener=None):
+        op = opener or ((lambda: kv) if kv is not None else None)
+        return tick.main(list(args), out=self.lines.append, opener=op) if op is not None or "--kv" in args else tick.main(list(args), out=self.lines.append)
+
+    def log(self, n):
+        return open(self.p(n)).read().splitlines() if os.path.exists(self.p(n)) else []
+
+    def dry3(self, facts, kv):
+        for _ in range(3):
+            self.run_tick("--facts", facts, "--state", self.p("st.json"), "--kv", kv=kv)
+
+    def live(self, facts, kv, *extra, **cmd):
+        return self.run_tick("--facts", facts, "--state", self.p("st.json"), "--kv", "--live", "--requester", "me", *self.cmds(**cmd), *extra, kv=kv)
+
+    def state(self):
+        return json.load(open(self.p("st.json")))
+
+    def test_a_failing_row_gets_one_job_to_its_kv_owner(self):
+        f = self.facts([fact("9", lead=None, lint=lint(L1=False, L8=False))])
+        kv = StubKV({"9": {"owner": "parker"}})
+        self.assertEqual(self.run_tick("--facts", f, "--kv", kv=kv), 1)
+        self.assertTrue(any(l.startswith("job 9: make it compliant to parker (L1)") for l in self.lines), self.lines)
+        self.assertFalse(any("L8" in l and l.startswith("job") for l in self.lines))
+        self.dry3(f, kv)
+        self.lines.clear()
+        self.assertEqual(self.live(f, kv), 1)
+        sent = [json.loads(x) for x in self.log("s.log")]
+        self.assertEqual(sent, [{"ticket": "9", "lead": "parker", "job": "make it compliant", "codes": ["L1"]}])
+        self.lines.clear()
+        self.live(f, kv)
+        self.assertEqual(len(self.log("s.log")), 1)      # the second sweep sends nothing more
+        self.assertTrue(any("skipped=1" in l for l in self.lines), self.lines)
+
+    def test_a_missing_or_bad_owner_is_not_checked_with_a_reason(self):
+        rows = {"1": None, "2": {"owner": None}, "3": {"owner": ""}, "4": {"owner": 5}, "5": {"owner": "two words"}, "6": {"owner": "a\x07b"}, "7": {"nope": 1}}
+        rows = {k: v for k, v in rows.items() if k != "1"}      # "1" has no KV row at all
+        f = self.facts([fact(t, lint=lint(L1=False)) for t in ["1"] + list(rows)])
+        kv = StubKV(rows)
+        self.assertEqual(self.run_tick("--facts", f, "--kv", kv=kv), 2)
+        nc = [l for l in self.lines if l.startswith("not checked ")]
+        self.assertEqual(len(nc), 7, self.lines)
+        self.assertFalse([l for l in self.lines if l.startswith("job ") or l.startswith("stamp ")])
+        for l in nc:
+            self.assertIn("KV", l)
+        self.assertIn("no KV row", [l for l in nc if l.startswith("not checked 1:")][0])
+        self.assertTrue(any("jobs=0" in l and "not_checked=7" in l for l in self.lines))
+        self.assertFalse(any("\x07" in l for l in self.lines))
+        # live: nothing is sent or stamped
+        self.dry3(self.facts([fact("1", lint=lint())], "ok.json"), StubKV({"1": {"owner": "x"}}))
+        self.assertEqual(self.live(f, kv), 2)
+        self.assertEqual(self.log("s.log") + self.log("w.log"), [])
+
+    def test_the_kv_owner_wins_over_the_facts_lead(self):
+        f = self.facts([fact("9", lead="lead-a", lint=lint(L2=False))])
+        kv = StubKV({"9": {"owner": "parker"}})
+        self.assertEqual(self.run_tick("--facts", f, "--kv", kv=kv), 1)
+        mism = [l for l in self.lines if "lead-a" in l and "parker" in l and not l.startswith("job")]
+        self.assertEqual(len(mism), 1, self.lines)
+        self.assertTrue(any(l.startswith("job 9: make it compliant to parker") for l in self.lines))
+        self.assertFalse(any(" to lead-a" in l for l in self.lines))
+        # same owner: no mismatch line
+        self.lines.clear()
+        self.run_tick("--facts", f, "--kv", kv=StubKV({"9": {"owner": "lead-a"}}))
+        self.assertFalse([l for l in self.lines if "differ" in l or "mismatch" in l])
+        # the old call (no --kv) still uses the facts lead and never opens a KV
+        self.lines.clear()
+        opened = []
+        self.assertEqual(tick.main(["--facts", f], out=self.lines.append, opener=lambda: opened.append(1)), 1)
+        self.assertEqual(opened, [])
+        self.assertTrue(any(l.startswith("job 9: make it compliant to lead-a") for l in self.lines))
+
+    def test_the_kv_is_only_read_and_an_unreadable_kv_is_not_checked(self):
+        f = self.facts([fact("9", lint=lint(L1=False)), fact("10")])
+        kv = StubKV({"9": {"owner": "parker"}, "10": {"owner": "parker"}})
+        self.dry3(f, kv)
+        self.live(f, kv)
+        self.assertEqual(kv.writes, [])
+        self.assertGreaterEqual(kv.closed, 1)
+        # open fails
+        def boom():
+            raise RuntimeError("nats down SECRET")
+        self.lines.clear()
+        os.remove(self.p("w.log")), os.remove(self.p("s.log"))
+        self.assertEqual(self.live(f, None, opener=boom) if False else self.run_tick("--facts", f, "--state", self.p("st.json"), "--kv", "--live", "--requester", "me", *self.cmds(), opener=boom), 2)
+        self.assertEqual(len([l for l in self.lines if l.startswith("not checked 9:") or l.startswith("not checked 10:")]), 2, self.lines)
+        self.assertFalse(any("SECRET" in l for l in self.lines))
+        self.assertEqual(self.log("s.log") + self.log("w.log"), [])
+        # get raises
+        self.lines.clear()
+        kv2 = StubKV(get_raises=OSError("x"))
+        self.assertEqual(self.run_tick("--facts", f, "--state", self.p("st.json"), "--kv", "--live", "--requester", "me", *self.cmds(), kv=kv2), 2)
+        self.assertEqual(len([l for l in self.lines if l.startswith("not checked ")]) >= 2, True)
+        self.assertEqual(self.log("s.log") + self.log("w.log"), [])
+        self.assertEqual(kv2.writes, [])
+        # a shadow run with an unreadable KV resets clean_dry
+        self.run_tick("--facts", f, "--state", self.p("st.json"), "--kv", kv=kv2)
+        self.assertEqual(self.state()["clean_dry"], 0)
+
+    def test_a_pass_stamps_and_a_failed_send_or_state_write_keeps_old_state(self):
+        f = self.facts([fact("9"), fact("8", lint=lint(L3=False))])
+        kv = StubKV({"9": {"owner": "x"}, "8": {"owner": "parker"}})
+        self.dry3(f, kv)
+        # a failed send: the job key is not done, the next sweep tries again; the stamp is done
+        self.assertEqual(self.live(f, kv, send_fail=True), 2)
+        self.assertEqual([k.split("|")[0] for k in self.state()["done"]], ["stamp"])
+        self.assertEqual(len(self.log("w.log")), 1)
+        self.assertEqual(json.loads(self.log("w.log")[0])["ticket"], "9")
+        self.assertEqual(self.live(f, kv), 1)
+        self.assertEqual(len(self.log("s.log")), 1)
+        self.assertEqual(len(self.log("w.log")), 1)      # the stamp was not written twice
+        # a failed state write keeps the old file and does not raise
+        before = open(self.p("st.json")).read()
+        os.remove(self.p("st.json.tmp")) if os.path.exists(self.p("st.json.tmp")) else None
+        real = tick.json.dump
+        def bad(*a, **k):
+            a[1].write("{partial")
+            raise OSError("disk full")
+        tick.json.dump = bad
+        try:
+            rc = self.run_tick("--facts", f, "--state", self.p("st.json"), "--kv", kv=kv)
+        finally:
+            tick.json.dump = real
+        self.assertEqual(rc, 2)
+        self.assertEqual(open(self.p("st.json")).read(), before)
+        self.assertFalse(os.path.exists(self.p("st.json.tmp")))
+        self.assertTrue(any("state" in l and "not checked" in l.lower() for l in self.lines), self.lines)
+
+    def test_hostile_facts_and_rows_are_refused_without_a_crash(self):
+        def go(items, rows, name="h.json"):
+            self.lines.clear()
+            f = self.facts(items, name)
+            kv = StubKV(rows)
+            rc = self.run_tick("--facts", f, "--kv", kv=kv)
+            self.assertEqual(rc, 2, self.lines)
+            self.assertFalse([l for l in self.lines if l.startswith("job ")])
+            self.assertEqual(kv.writes, [])
+            return kv
+        go([fact("9"), fact("9")], {"9": {"owner": "x"}})                                      # a ticket twice
+        go([fact("a/b", lint=lint(L1=False))], {"a/b": {"owner": "x"}})                         # a slash in the key
+        kv = StubKV({"a/b": {"owner": "x"}})
+        go([fact("9", body=["x"], lint=lint(L1=False))], {"9": {"owner": "x"}})                 # a body that is not a string
+        go([fact("9", lint=[{"code": "L%d" % i, "ok": True} for i in range(100000)])], {"9": {"owner": "x"}})      # a 100000 lint list
+        go([fact("9", lint=lint(L1=False))], {"9": ["owner", "x"]})                               # a KV row that is a list
+        self.assertTrue(any("KV" in l for l in self.lines))
+        # a slash key is never given to the KV
+        self.lines.clear()
+        kv = StubKV({})
+        self.run_tick("--facts", self.facts([fact("a/b")], "s.json"), "--kv", kv=kv)
+        self.assertEqual(kv.gets, [])
+        # path traps for the facts file
+        os.mkdir(self.p("dir"))
+        os.symlink(self.facts([fact("9")], "real.json"), self.p("link.json"))
+        open(self.p("empty.json"), "w").close()
+        for name in ("dir", "link.json", "empty.json", "missing.json"):
+            self.lines.clear()
+            self.assertEqual(self.run_tick("--facts", self.p(name), "--kv", kv=StubKV()), 2, name)
+            self.assertTrue(any("not readable" in l for l in self.lines))
+
+    def test_shadow_is_the_default_and_the_live_gate_is_unchanged(self):
+        f = self.facts([fact("9", lint=lint(L1=False))])
+        kv = StubKV({"9": {"owner": "parker"}})
+        self.assertEqual(self.run_tick("--facts", f, "--state", self.p("st.json"), "--kv", "--send-cmd", json.dumps([PY, "-c", LOGGER, self.p("s.log")]), kv=kv), 1)
+        self.assertTrue(any(l.startswith("summary shadow:") for l in self.lines))
+        self.assertTrue(any("(shadow, not sent)" in l for l in self.lines))
+        self.assertEqual(self.log("s.log"), [])
+        self.assertEqual(self.state()["clean_dry"], 1)
+        # live needs 3 clean dry runs, the requester and both commands
+        self.lines.clear()
+        self.assertEqual(self.live(f, kv), 2)
+        self.assertTrue(any("3 clean dry runs" in l for l in self.lines))
+        self.assertEqual(self.log("s.log"), [])
+        for args in (["--live", "--state", self.p("st.json"), *self.cmds()],                              # no requester
+                     ["--live", "--requester", "me", "--state", self.p("st.json"), "--send-cmd", "[]"],   # no write cmd
+                     ["--live", "--requester", "me", *self.cmds()]):                                      # no state
+            self.lines.clear()
+            self.assertEqual(self.run_tick("--facts", f, "--kv", *args, kv=kv), 2)
+            self.assertTrue(any("--live needs" in l for l in self.lines), self.lines)
+
+
+if __name__ == "__main__":
+    unittest.main()
