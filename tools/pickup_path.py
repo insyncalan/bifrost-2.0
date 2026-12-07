@@ -201,7 +201,9 @@ def queue_rows(con, ticket, head, pickup, data, own, kv=None):
 def _not_a_name(row):
     """row 2131: the KV row has an owner that is not a single name (a list, a record, a number): the claim reads as no owner, and says why"""
     o = row.get("owner") if isinstance(row, dict) else None
-    return o is not None and not isinstance(o, str)
+    if isinstance(o, str):
+        return bool(o.strip()) and kv_plan.owner_name(o) is None      # text with a control character, a space inside, a leading '-' or over 64 chars; blank text is no owner
+    return bool(o)      # a list, a record, a number: not a name; [] / 0 / false / null are no owner
 
 
 def gather(con, ticket, head, pickup, data, kv=None, _row=False):
@@ -239,10 +241,15 @@ def gather(con, ticket, head, pickup, data, kv=None, _row=False):
         ok, _n, codes = ready_lint(body)
         lint = {"pass": ok, "codes": codes}
         tests = [m.group(1) for m in (TESTNAME.search(ln) for ln in (section_lines(body) or [])) if m]
+    own_eff, note = own, False      # row 2131: [None] is what pickup_inputs writes for a claims-map owner that is not a name; blank entries ([""]) are no owner
+    if isinstance(own, list) and own and all(o is None or (isinstance(o, str) and not o.strip()) for o in own):
+        own_eff, note = [], None in own
+    elif own == [] and kv and _not_a_name(kv["rows"].get(ticket)):
+        note = True
     already = sorted(set(adds) & set(on_main)) if isinstance(adds, list) and isinstance(on_main, list) else None
     facts = {**extra, "lint": lint, "stamp": stamp, "tests": tests, "already_on_main": already,
             "ticket": ticket, "head": head, "pickup": pickup, "queue_top": top, "depends_on": _get(deps, ticket), "files": _get(files, ticket), "busy": busy,
-            "claim": {"owners": own, **({"owner_note": "not a single name"} if own == [] and kv and _not_a_name(kv["rows"].get(ticket)) else {})} if own is not None and not (kv and kv_plan.stop_state(kv["rows"].get(ticket)) and isinstance(own, list) and any(isinstance(o, (list, dict)) for o in own)) else None,      # a stopped ticket with a list or a record as owner: the claim is NOT CHECKED, never a traceback
+            "claim": {"owners": own_eff, **({"owner_note": "not a single name"} if note else {})} if own is not None and not (kv and kv_plan.stop_state(kv["rows"].get(ticket)) and isinstance(own, list) and any(isinstance(o, (list, dict)) for o in own)) else None,      # a stopped ticket with a list or a record as owner: the claim is NOT CHECKED, never a traceback
             "five_hash": {"now": five_items_hash(body) if isinstance(body, str) else None,
                           "ready": _get(ready, ticket) or (kv_plan.row_field(kv["rows"].get(ticket), "ready_hash") if kv else ledger_ready_hash(con, ticket))}}
     rows = None if _row else queue_rows(con, ticket, head, pickup, data, dict(facts), kv)

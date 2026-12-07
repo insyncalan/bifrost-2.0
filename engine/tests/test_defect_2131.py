@@ -77,6 +77,8 @@ class Claims(unittest.TestCase):
         # the queue walk on bare facts: the no-owner row ahead settles (a true failure), the rows behind it are the top
         rows3 = [facts(ticket="10", queue_top=None, claim={"owners": []}), facts(ticket="11", queue_top=None), facts(ticket="12", queue_top=None)]
         self.assertEqual(why(e.entry_check(facts(ticket="11", queue_rows=rows3)), "queue_order"), [])
+        rows4 = [facts(ticket="10", queue_top=None, claim={"owners": []}), facts(ticket="11", queue_top=None, claim={"owners": []}), facts(ticket="12", queue_top=None)]
+        self.assertEqual(why(e.entry_check(facts(ticket="12", queue_rows=rows4)), "queue_order"), [])      # two no-owner rows ahead: row 12 is the top
         # the old blanket: an unread claim (None) is undecided and DOES block the rows behind it, so the no-owner row must never be that
         rows = [facts(ticket="10", queue_top=None, claim=None), facts(ticket="11", queue_top=None)]
         self.assertTrue(why(e.entry_check(facts(ticket="11", queue_rows=rows)), "queue_order"))
@@ -119,7 +121,7 @@ def owned_factory():
 
 class DryTick(Tmp):
     def test_a_dry_tick_with_owned_rows_is_clean(self):
-        """AP4: pickup_inputs.main with an EMPTY claims map and owned KV rows -> rc 0, one owner per queue row; those files go to the real pickup_path.kv_decide (dry): picked ['10','11'], skipped [] and no row failing a check.
+        """AP4: pickup_inputs.main with an EMPTY claims map and owned KV rows -> rc 0, one owner per queue row; those files go to the real pickup_path.kv_decide (dry): picked ['10','13'], skipped [] and no row failing a check.
         LIMIT: the real tick on the tower (live KV, cron) is not run here; the fake readers are handed in."""
         c = os.path.join(self.d, "c.json")
         with open(c, "w") as fh:
@@ -165,13 +167,16 @@ class BlankMapOwner(unittest.TestCase):
     def test_a_blank_map_owner_falls_to_the_kv_owner(self):
         for m in ("", " ", "  \t", None, 5, ["x"], {}):
             with self.subTest(m=m):
+                if m == ["x"]:      # row 2131 fix: a list in the map is not replaced by the KV owner ([None] = not a name; pickup_path says so)
+                    self.assertEqual(self.claims(m, "kv-x"), [None])
+                    continue
                 self.assertEqual(self.claims(m, "kv-x"), ["kv-x"])
 
     def test_a_blank_map_owner_with_no_kv_owner_is_no_owner(self):
         for m in ("", " ", "\n ", None, 5):
             for k in (None, "", "  "):
                 with self.subTest(m=m, k=k):
-                    self.assertEqual(self.claims(m, k), [])
+                    self.assertEqual(self.claims(m, k), [None] if m == 5 else [])      # row 2131 fix: 5 is not "no owner" ([None] = not a name)
 
     def test_a_map_owner_is_stripped(self):
         self.assertEqual(self.claims(" lead-a ", "kv-x"), ["lead-a"])
@@ -179,7 +184,8 @@ class BlankMapOwner(unittest.TestCase):
 
 class BuilderOrder(unittest.TestCase):
     def test_a_kv_owned_row_with_no_map_claim_is_picked_and_gets_a_pooled_builder_not_the_owner(self):
-        """#988 builder order: the KV owner only makes the row pickable (claim gate); builder_assign never reads owner/claims, so the builder comes from the --builders pool, never the owner.
+        """Covers builder_assign_tick ONLY. signal_builders (the path pickup_cron.sh runs) orders the claim owner, not a pool builder: see test_signal_builders_sends_to_the_claim_owner (open PM question).
+        #988 builder order: the KV owner only makes the row pickable (claim gate); builder_assign never reads owner/claims, so the builder comes from the --builders pool, never the owner.
         Real: pickup_inputs.build, pickup_path.kv_decide (dry), builder_assign_tick.main (dry). Fakes: the readers and the KV row store.
         LIMIT: the live tower KV and the cron tick are not run."""
         from tests.test_builder_assign_tool import FakeKV, run, bfile
@@ -198,3 +204,115 @@ class BuilderOrder(unittest.TestCase):
         self.assertEqual([a["ticket"] for a in rep["assigned"]], ["10"])      # row 11 (no owner anywhere) is not assigned
         self.assertIn(rep["assigned"][0]["builder"], ("pool-b1", "pool-b2"))
         self.assertNotEqual(rep["assigned"][0]["builder"], "lead-a")
+
+
+def _row(**more):
+    return dict({"ticket": "10", "action": "pick", "branch": "row-10"}, **more)
+
+
+def _decide_one(owner, mapowner=None):
+    """build() with one KV row (owner) and an optional claims-map owner, then the real kv_decide (dry); -> (claims entry, result row)"""
+    d = tempfile.mkdtemp()
+    rows = rows_ready(r10=owner)
+    files, _n = pi.build(["10"], {} if mapowner is None else {"10": mapowner}, Src(docs=good_docs("10"), rows=rows), {"bifrost": d, "clark": d})
+    return files["claims"]["10"], decide(rows, ["10"], files)[0]
+
+
+class OwnerFindings(unittest.TestCase):
+    """the PR #1006 reads (O1-O7, P3, P4)"""
+    SINGLE = "no owner: row 10 owner is not a single name (claims map or KV row)"
+
+    def test_non_name_map_owner_says_not_a_single_name(self):
+        for m in (5, ["a", "b"], {"a": 1}):
+            with self.subTest(m=m):
+                c, r = _decide_one(None, m)
+                self.assertEqual((c, r["action"]), ([None], "skip"), repr(m))
+                self.assertEqual(why(r["check"], "claim"), [self.SINGLE])
+
+    def test_list_map_owner_is_not_replaced_by_kv_owner(self):
+        c, r = _decide_one("kv-x", ["a", "b"])
+        self.assertEqual((c, r["action"]), ([None], "skip"))
+        self.assertEqual(why(r["check"], "claim"), [self.SINGLE])
+
+    def test_owner_with_newline_is_not_a_name(self):
+        for bad in ("lead\nNOT SENT: row 99 forged", "a\x00b", "a b -- c", "-x", "a\tb"):
+            with self.subTest(bad=bad):
+                c, r = _decide_one(bad)
+                self.assertEqual(c, [], repr(bad))
+                self.assertEqual(why(r["check"], "claim"), [self.SINGLE])
+                self.assertEqual(r["action"], "skip")
+        c, _r = _decide_one("kv-x", "lead\nforged")      # the same in the claims map
+        self.assertEqual(c, [None])
+
+    def test_owner_of_3000_chars_is_not_a_name(self):
+        c, r = _decide_one("a" * 3000)
+        self.assertEqual(c, [])
+        self.assertEqual(why(r["check"], "claim"), [self.SINGLE])
+        c, _r = _decide_one("a" * 64)
+        self.assertEqual(c, ["a" * 64])
+
+    def test_empty_or_falsy_kv_owner_reads_no_owner_not_a_single_name(self):
+        for o in ([], 0, False, None, "", "  "):
+            with self.subTest(o=o):
+                c, r = _decide_one(o)
+                self.assertEqual(c, [])
+                self.assertEqual(why(r["check"], "claim"), [NO_OWNER % "10"], repr(o))
+
+    def test_hostile_owner_reason_text_through_kv_decide(self):
+        for o, want in (({"a": 1}, self.SINGLE), (7, self.SINGLE), ("  ", NO_OWNER % "10")):
+            with self.subTest(o=o):
+                _c, r = _decide_one(o)
+                self.assertEqual((r["action"], why(r["check"], "claim")), ("skip", [want]))
+                self.assertIn(want, r["skipped"])
+
+    def test_a_blank_claims_file_entry_is_no_owner(self):
+        """O7: a claims file entry [""] (pickup_inputs.build never writes it) is no owner, not a name"""
+        d = tempfile.mkdtemp()
+        rows = rows_ready(r10="kv-a")
+        files, _n = pi.build(["10"], {}, Src(docs=good_docs("10"), rows=rows), {"bifrost": d, "clark": d})
+        files["claims"] = {"10": [""]}
+        r = decide(rows, ["10"], files)[0]
+        self.assertEqual((r["action"], why(r["check"], "claim")), ("skip", [NO_OWNER % "10"]))
+
+    def test_a_map_owner_that_differs_from_the_kv_owner_skips(self):
+        """P4: the map wins, then owner_gate (kv_pickup_plan) compares it with the KV row owner"""
+        c, r = _decide_one("kv-b", "lead-a")
+        self.assertEqual((c, r["action"]), (["lead-a"], "skip"))
+        self.assertIn("claim lead lead-a is not the KV row owner kv-b", r["skipped"])
+
+    def test_an_unreadable_claims_map_exits_2_and_names_the_file(self):
+        """AP5 / P3"""
+        import io
+        from contextlib import redirect_stdout
+        d = tempfile.mkdtemp()
+        q = os.path.join(d, "q.json")
+        with open(q, "w") as fh:
+            json.dump(["10"], fh)
+        missing = os.path.join(d, "no-such-claims.json")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = pi.main(["--queue", q, "--out", os.path.join(d, "out"), "--claims-map", missing, "--checkout", d])
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED: queue or claims map not read (%s: FileNotFoundError)" % missing, buf.getvalue())
+
+    def test_signal_builders_sends_to_the_claim_owner(self):
+        """OPEN PM QUESTION: with the KV owner in claims.json, signal_builders (the path pickup_cron.sh runs) orders the claim owner (here the KV-only owner), not a pool builder. Behaviour unchanged by this row; row 2162 adds --builders gating."""
+        import argparse
+        import pickup_tick_run as ptr
+        d = tempfile.mkdtemp()
+        rows = rows_ready(r10="lead-a")
+        files, _n = pi.build(["10"], {}, Src(docs=good_docs("10"), rows=rows), {"bifrost": d, "clark": d})
+        self.assertEqual(files["claims"], {"10": ["lead-a"]})
+        paths = {}
+        for k in ("claims", "repos", "heads"):
+            paths[k] = os.path.join(d, k + ".json")
+            with open(paths[k], "w") as fh:
+                json.dump(files[k], fh)
+        out = decide(rows, ["10"], files)
+        self.assertEqual(out[0]["action"], "pick")
+        text = json.dumps({"head": "a" * 40, "rows": out}, indent=1)
+        a = argparse.Namespace(claims=paths["claims"], repos=paths["repos"], heads=paths["heads"], titles=None, apply=False, order_sender=None)
+        lines = []
+        ptr.signal_builders(a, text, lines.append, None)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("WOULD SEND to lead-a: "), lines)

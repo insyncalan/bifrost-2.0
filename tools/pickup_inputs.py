@@ -33,7 +33,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import entry_facts as ef, kv_ledger, points_hash as ph, ready, review_stamp as rs  # noqa: E402
+from bifrost import entry_facts as ef, kv_ledger, kv_pickup_plan as kv_plan, points_hash as ph, ready, review_stamp as rs  # noqa: E402
 
 BIFROST_REPO, CLARK_REPO = "insyncalan/bifrost-2.0", "code"      # the repo names Dum-E accepts (probed by Jarvis 06-12 18:46 as requester pickup_inputs: the short "bifrost-2.0" is refused "not allowed", the long form works for pr.list and pr.diff; "code" = clark)
 REQUESTER = "pickup_inputs"
@@ -333,10 +333,14 @@ def build(queue, cmap, src, checkouts):
         stamps[t] = stamp_of(body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)])
         mo = cmap.get(t)
         if isinstance(mo, str) and mo.strip():
-            claims[t] = [mo.strip()]      # the hand-made map wins (row 2131); a blank or non-text map owner is no map owner
-        else:      # else the KV row owner; a row with none is read as [] ("no owner" in the entry check), never left out (that reads "claim not read" and holds the queue)
+            claims[t] = [kv_plan.owner_name(mo)]      # the hand-made map wins (row 2131); text that is not one name is [None] (pickup_path says "not a single name")
+        elif isinstance(mo, (list, dict)) and mo:
+            claims[t] = [None]      # a list or record in the map is not replaced by the KV owner
+        else:      # a blank map owner: the KV row owner; a row with none is read as [] ("no owner" in the entry check), never left out (that reads "claim not read" and holds the queue)
             own = (rows.get(t) or {}).get("owner") if isinstance(rows.get(t), dict) else None
-            claims[t] = [own.strip()] if isinstance(own, str) and own.strip() else []
+            claims[t] = [own.strip()] if isinstance(own, str) and kv_plan.owner_name(own) else []
+            if not claims[t] and mo and not isinstance(mo, (str, list, dict)):
+                claims[t] = [None]      # a map owner such as 5 and no KV owner: not a name, not "no owner"
         kind = "bifrost" if BIFROST_TITLE.search(d.get("title") or "") else "clark"
         repo = BIFROST_REPO if kind == "bifrost" else CLARK_REPO
         merged[t] = merged_entry(t, body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)], repo, src, notes)
@@ -402,15 +406,17 @@ def main(argv=None):
     ap.add_argument("--clark-checkout", help="the clark checkout, for the rows built in clark")
     ap.add_argument("--sources", help="MODULE:FUNC returning the readers (tests)")
     a = ap.parse_args(argv)
+    path = a.queue
     try:
         with open(a.queue, encoding="utf-8") as fh:
             queue = json.load(fh)
+        path = a.claims_map
         with open(a.claims_map, encoding="utf-8") as fh:
             cmap = {str(k): v for k, v in json.load(fh).items()}
         if not isinstance(queue, list):
             raise ValueError("queue is not a list")
     except (OSError, ValueError, AttributeError) as e:
-        print("NOT CHECKED: queue or claims map not read (%s)" % type(e).__name__)
+        print("NOT CHECKED: queue or claims map not read (%s: %s)" % (path, type(e).__name__))
         return 2
     files, notes = build(queue, cmap, load_sources(a.sources), {"bifrost": a.checkout, "clark": a.clark_checkout})
     write_all(a.out, files)

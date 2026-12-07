@@ -35,6 +35,12 @@ def claim_lead(owners):
     return None
 
 
+def owner_name(v):
+    """PURE (row 2131). The stripped owner when `v` is one name, else None: text, 1 to 64 chars, no whitespace or control character inside, not starting with '-'."""
+    s = v.strip() if isinstance(v, str) else ""
+    return s if s and len(s) <= 64 and s.isprintable() and not any(c.isspace() for c in s) and not s.startswith("-") else None
+
+
 def stopped_gate(row, owners, caller):
     """PURE. The lead tie of a stopped ticket: None when the row is not stopped, else {"line": the words of the skip line, "allow": True only for the claim lead, "refused": True when the line is a refusal of a lead}.
     A malformed stop wins over a bad claim; the lead is compared as exactly the same text with `caller`."""
