@@ -13,5 +13,9 @@ CLARK=()
 [ -n "$PICKUP_CLARK_CHECKOUT" ] && CLARK=(--clark-checkout "$PICKUP_CLARK_CHECKOUT")
 # the builder's exit (2 = some fact NOT CHECKED) does not stop the tick: the tick then says not checked for that fact
 "$PY" "$CK/tools/pickup_inputs.py" --queue "$ST/pickup-queue.json" --out "$I" --claims-map "$ST/pickup-claims-map.json" --checkout "$CK" "${CLARK[@]}" $PICKUP_INPUTS_EXTRA
-exec "$PY" "$CK/tools/pickup_tick_run.py" --queue "$ST/pickup-queue.json" --python "$PY" --state-dir "$ST" --checkout "$CK" --quote "$QUOTE" \
-  --claims "$I/claims.json" --deps "$I/deps.json" --files "$I/files.json" --bodies "$I/bodies.json" --stamps "$I/stamps.json" --adds "$I/adds.json" --on-main "$I/on-main.json" --open-prs "$I/open-prs.json" --repos "$I/repos.json" --heads "$I/heads.json"
+"$PY" "$CK/tools/pickup_tick_run.py" --queue "$ST/pickup-queue.json" --python "$PY" --state-dir "$ST" --checkout "$CK" --quote "$QUOTE" \
+  --claims "$I/claims.json" --deps "$I/deps.json" --files "$I/files.json" --bodies "$I/bodies.json" --stamps "$I/stamps.json" --adds "$I/adds.json" --on-main "$I/on-main.json" --open-prs "$I/open-prs.json" --repos "$I/repos.json" --heads "$I/heads.json" --merged-prs "$I/merged-prs.json"
+# row 2201: the rc of the tick is kept (2 = NOT CHECKED, never turned into 0) and logged in ONE line; the next cron tick still runs
+rc=$?
+echo "pickup-cron $(date '+%Y-%m-%d %H:%M') rc=$rc"
+exit $rc

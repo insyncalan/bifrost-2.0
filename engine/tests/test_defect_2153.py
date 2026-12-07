@@ -11,17 +11,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+import build_results  # noqa: E402
 from bifrost import build_progress, qa, sweep_readers, sweep_runner  # noqa: E402
-from tests.test_sweep_readers_live import Base, HEAD, NAMED, SINCE  # noqa: E402
+from tests.test_sweep_readers_live import BODY, H8, PR, Base, HEAD, NAMED, SINCE, junit  # noqa: E402
 
 STOPPED = "sweep 10 stage 2 hour 5 rung build_progress fail"
 UNREAD = "NOT CHECKED: ticket 10: gather build_progress was not read"
 
 
 def entry(count, hour=5, since=SINCE, history=(1, 1), **kw):
-    """a results-file entry as build_results writes it, with `count` of the 3 named tests passing"""
+    """a results-file entry as build_results writes it (head included, ruling 07-12), with `count` of the 3 named tests passing"""
     res = {n: ("pass" if i < count else "fail") for i, n in enumerate(NAMED)}
-    return dict({"named": list(NAMED), "results": res, "hour": hour, "since": since, "history": list(history)}, **kw)
+    return dict({"named": list(NAMED), "results": res, "hour": hour, "since": since, "head": HEAD, "history": list(history)}, **kw)
 
 
 class Sweep(Base):
@@ -71,12 +72,41 @@ class Defect2153(Sweep):
 
     def test_a_fresh_matching_entry_reads_as_today(self):
         self.assertIn(STOPPED, self.at_hour_5(entry(1, head=HEAD)))                       # fresh, stopped, head matches
-        self.assertIn(STOPPED, self.at_hour_5(entry(1)))                                  # fresh, stopped, no head in the entry (as build_results writes it)
+        self.assertIn(STOPPED, self.at_hour_5(entry(1)))                                  # fresh, stopped, head as build_results writes it
         moving = self.at_hour_5(entry(2))
         self.assertIn("sweep 10 stage 2 hour 5 rung build_progress pass", moving)
         self.assertNotIn(UNREAD, moving)
         # the pure reader without a clock judges the entry as before
         self.assertEqual(sweep_readers.build_data(entry(1, hour=9, since=1))["action"], "stop")
+
+    def test_an_entry_with_no_head_key_is_not_checked(self):
+        ent = entry(1)
+        del ent["head"]
+        lines = self.at_hour_5(ent)
+        self.assertIn(UNREAD, lines)
+        self.assertNotIn(STOPPED, lines)
+        self.assertIsNone(sweep_readers.build_data(ent, (5, SINCE), HEAD))
+
+    def test_a_row_with_no_head_sha_is_not_checked(self):
+        row = self.ticket_row()
+        del row["gh_state"]["head_sha"]
+        self.write("build-results.json", json.dumps({"10": entry(1)}))
+        self.sweep({"10": row}, "10", "BUILD_ENTRY_CHECKED", 5)
+        self.assertIn(UNREAD, self.lines)
+        self.assertNotIn(STOPPED, self.lines)
+        self.assertIsNone(sweep_readers.build_data(entry(1), (5, SINCE), None))
+
+    def test_build_results_writes_the_head_of_each_entry(self):
+        self.write("junit.xml", junit(bad=("test_three",)), os.path.join(self.runs, "%s-%s" % (PR, H8)))
+        self.write("sweep-events.json", json.dumps([{"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE}]))
+        self.write("bodies.json", json.dumps({"10": BODY}))
+        out = []
+        rc = build_results.main(["--events", os.path.join(self.sd, "sweep-events.json"), "--bodies", os.path.join(self.sd, "bodies.json"), "--runs", self.runs,
+                                 "--history", os.path.join(self.sd, "build-history.json"), "--out", os.path.join(self.sd, "build-results.json"), "--write"],
+                                reader=lambda: ({"10": self.ticket_row()}, []), clock=lambda: SINCE + 5 * 3600 + 10, out=out.append)
+        self.assertEqual(rc, 0, out)
+        with open(os.path.join(self.sd, "build-results.json")) as f:
+            self.assertEqual(json.load(f)["10"]["head"], HEAD)
 
     def test_sweep_json_is_unchanged_by_the_fix(self):
         sweep = sweep_runner.load()

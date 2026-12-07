@@ -30,13 +30,15 @@ def build_progress_of(ent):
 
 def build_data(ent, clock=None, head=None):
     """PURE. -> {count, last, action, moved} for the sweep's gather build_progress, or None when the entry cannot be judged (no entry, bad entry).
-    Row 2153: `clock` = (hour, since), the clock the sweep judges the rung at (the whole hours of the stage clock and its latest event time), `head` = the row's gh_state.head_sha. An entry whose hour or since is not the clock's is stale and an entry that names another head is for another PR head: both are None (NOT CHECKED), never a verdict. No clock = judged as before (the entry's own hour); an entry with no head key is not head-checked (build_results does not write one: NOT CHECKED whether it should)."""
+    Row 2153: `clock` = (hour, since), the clock the sweep judges the rung at (the whole hours of the stage clock and its latest event time), `head` = the row's gh_state.head_sha. An entry whose hour or since is not the clock's is stale and an entry that names another head is for another PR head: both are None (NOT CHECKED), never a verdict. No clock = judged as before (the entry's own hour, no head check). With a clock the head check fails closed (ruling 07-12): a row with no head (head None) or an entry with no head key is None (NOT CHECKED), never a pass; build_results writes the entry's head key."""
     if clock is not None:
         if not isinstance(ent, dict) or not isinstance(clock, tuple) or len(clock) != 2 or ent.get("hour") != clock[0] or ent.get("since") != clock[1]:
             return None
         if isinstance(ent.get("hour"), bool) or isinstance(ent.get("since"), bool):
             return None
-    if head is not None and isinstance(ent, dict) and "head" in ent and ent["head"] != head:
+        if not isinstance(head, str) or ent.get("head") != head:
+            return None
+    elif head is not None and isinstance(ent, dict) and "head" in ent and ent["head"] != head:
         return None
     try:
         got = build_progress_of(ent)
@@ -204,6 +206,19 @@ def not_left_out_of_a_cut(data):
     """PURE. Verdict of verify `not_left_out_of_a_cut`: False when in_tag is True (in the cut tag and still Merged: left out), True when in_tag is False (waits for the next cut), None otherwise."""
     v = data.get("in_tag") if isinstance(data, dict) else None
     return (not v) if isinstance(v, bool) else None
+
+
+def branch_data(refs, ticket, pr=None, pr_conflict=False):
+    """Row 2129: -> {"branch_exists": True, "branch": "row-<ticket>"} read from `refs`, the stored Dum-E copy of the repo refs (PROPOSED shape: a dict whose keys are branch names; read once by the caller), or None = not read = NOT CHECKED. It never returns False: an absent branch is NOT CHECKED, never fail (ticket AP3, PM ruling Q2).
+    None when: the copy is not a dict, or is empty (an empty copy is not a read); the ticket is not a plain ASCII number; the key row-<ticket> is absent (the key must match exactly: git branch names are case-sensitive, "Row-1" or "row-1 " is not row-1); the key is present with a null, empty, blank or non-text sha; `pr_conflict` is True (the row names its PR twice with two numbers, or with a malformed value: the row is contradictory, not read). Present with a valid sha string = True. `pr` is the row's PR number, kept for the caller's line, it does not change the result. Pure: no file, no gh."""
+    if not isinstance(refs, dict) or not refs or pr_conflict:
+        return None
+    if not (isinstance(ticket, str) and ticket.isascii() and ticket.isdigit()):
+        return None      # not a plain number: no branch name is built from it
+    name = "row-%s" % ticket
+    if name in refs and isinstance(refs[name], str) and refs[name].strip():
+        return {"branch_exists": True, "branch": name}
+    return None      # absent, or no usable sha under the key: NOT CHECKED, never False
 
 
 def donecheck_data(ticket, comments):

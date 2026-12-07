@@ -65,7 +65,13 @@ def entry(passing, hour=2, history=(1,), since=None):
 
 
 def fresh(passing, hour, history=(1,)):
-    return entry(passing, hour=hour, history=history, since=NOW - hour * H)
+    ent = entry(passing, hour=hour, history=history, since=NOW - hour * H)
+    ent["head"] = HEAD      # row 2153 (ruling 07-12): build_results writes the head the entry was made on
+    return ent
+
+
+def rowh(stage):
+    return row(stage, gh_state={"head_sha": HEAD})      # a row that names its head, so a fresh entry of that head is read
 
 
 def line(check, result, head=HEAD, run_id=1, at="2026-12-01T10:00:00"):
@@ -126,7 +132,7 @@ class Build(Base):
     def test_sweep_tick_rungs_use_the_reader(self):
         path = self.results({"1": fresh(1, 5, [1]), "2": fresh(2, 5, [1])})
         ev = {t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 5 * H}] for t in ("1", "2", "3")}
-        rc = self.go({"1": row(2), "2": row(2), "3": row(2)}, "--build-results", path, events=ev)
+        rc = self.go({"1": rowh(2), "2": rowh(2), "3": rowh(2)}, "--build-results", path, events=ev)
         self.assertEqual(rc, 2)
         self.assertIn("sweep 1 stage 2 hour 5 rung build_progress fail", self.lines)
         self.assertIn("sweep 2 stage 2 hour 5 rung build_progress pass", self.lines)
@@ -137,7 +143,7 @@ class Build(Base):
         # an `always` rung (hour 4) passes with data, is not checked without it
         path = self.results({"1": fresh(1, 4, [1]), "2": fresh(2, 4, [1])})
         ev = {t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 4 * H}] for t in ("1", "3")}
-        self.go({"1": row(2), "3": row(2)}, "--build-results", path, events=ev)
+        self.go({"1": rowh(2), "3": rowh(2)}, "--build-results", path, events=ev)
         self.assertIn("sweep 1 stage 2 hour 4 rung build_progress pass", self.lines)
         self.assertIn("sweep 3 stage 2 hour 4 rung build_progress not checked", self.lines)
 
@@ -322,7 +328,7 @@ class Regress(Base):
 class Lines(Base):
     def test_verbose_gather_lines(self):
         path = self.results({"1": fresh(2, 2, [1]), "2": fresh(1, 2, [])})
-        self.go({"1": row(2), "2": row(2)}, "--verbose", "--build-results", path, events={t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 2 * H}] for t in ("1", "2")})
+        self.go({"1": rowh(2), "2": rowh(2)}, "--verbose", "--build-results", path, events={t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 2 * H}] for t in ("1", "2")})
         self.assertIn("sweep gather 1 build_progress count=2 last=1", self.lines)
         self.assertIn("sweep gather 2 build_progress count=1 last=-", self.lines)
         self.go({"1": qa_row([line("ci", "pass"), line("scope", "pass")])}, "--verbose", events=QA_EV)
