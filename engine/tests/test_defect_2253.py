@@ -298,5 +298,71 @@ class Summary(unittest.TestCase):
         self.assertIn("gstate-failed.json", files)
 
 
+class Unreadable(unittest.TestCase):
+    """Hawkeye CHANGES 2 and 3: a FIFO or symlink named gstate-failed.json is never opened; a file of 100000 '[' is read as empty. Dry and apply."""
+    def go(self, make, argv):
+        import contextlib
+        import io
+        import json
+        import signal
+        import tempfile
+        rows, prs = rows25()
+        k = fk.kvl(rows)
+        with tempfile.TemporaryDirectory() as d:
+            fp = os.path.join(d, "merged.json")
+            with open(fp, "w") as f:
+                json.dump(feed_of(prs), f)
+            make(os.path.join(d, "gstate-failed.json"), d)
+
+            def boom(sig, frm):
+                raise AssertionError("main hung on the state file")
+            old = signal.signal(signal.SIGALRM, boom)
+            signal.alarm(20)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = mg.main(["--kv", "--prs", fp] + argv, opener=lambda name, k=k: k, reader=counting_reader())
+            finally:
+                signal.alarm(0)
+                signal.signal(signal.SIGALRM, old)
+            return rc
+
+    def check(self, make):
+        for argv in ([], ["--apply"]):
+            self.assertIn(self.go(make, argv), (0, 2))
+
+    def test_a_fifo_is_not_opened_dry_and_apply(self):
+        self.check(lambda p, d: os.mkfifo(p))
+
+    def test_a_symlink_is_not_followed_dry_and_apply(self):
+        def mk(p, d):
+            with open(os.path.join(d, "real.json"), "w") as f:
+                f.write('{"1": 3}')
+            os.symlink(os.path.join(d, "real.json"), p)
+        self.check(mk)
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            mk(os.path.join(d, "s.json"), d)
+            self.assertEqual(mg.load_failed(os.path.join(d, "s.json")), {})
+
+    def test_a_deep_bracket_file_is_read_as_empty_dry_and_apply(self):
+        def mk(p, d):
+            with open(p, "w") as f:
+                f.write("[" * 100000)
+        self.check(mk)
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "x.json")
+            mk(p, d)
+            self.assertEqual(mg.load_failed(p), {})
+
+    def test_a_regular_file_is_still_read(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "x.json")
+            with open(p, "w") as f:
+                f.write('{"7": 2, "8": 0}')
+            self.assertEqual(mg.load_failed(p), {"7": 2})
+
+
 if __name__ == "__main__":
     unittest.main()

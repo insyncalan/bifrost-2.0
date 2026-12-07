@@ -9,11 +9,13 @@ AP1, who writes gh_state on origin/main 4a2c30fc (read, not guessed):
   - tools/pr_link_merged.py (the linker, row 2196) writes only the row pr (pr_set.kv_writer, :277), never gh_state.
   - so for a row linked to a MERGED PR nothing wrote gh_state, and tools/merged_to_5.py:171 refused 'the row pr is not the gh_state pr None'. This tool is the missing writer (AP2).
 Facts for one row come from the merged feed entry of row 2210 (pr_merged_feed.read_list, shared with merged_to_5): number, head_sha, merged_at, merge_commit_sha. The write is gh_state_writer.write_gh_state (the guarded path, compare-and-set, logged; no hand KV write). The row link is the title 'Row N' only (merged_to_5.title_row). Only a stage 2 row whose pr IS the entry number is written.
+State file: --state FILE (default gstate-failed.json next to --prs) holds the tickets whose read failed, so they run last next time; it is written in --apply only; a missing, non-regular (FIFO, symlink) or unparsable file is read as empty (NOT CHECKED, no stored marks).
 Dry by default (`WOULD WRITE`), --apply writes. A row whose gh_state names ANOTHER pr, or the same pr on another head, is NOT overwritten: `NOT CHECKED: ticket T: gh_state is for PR a, the row pr is b`. One NOT CHECKED row never stops the others. rc 2 when any row is NOT CHECKED, else 0.
 CHECKS (Hawkeye CHANGES 1, 2): the feed carries no check runs, so the tool reads the Tests ('Bifrost CI', the engine run) and Scan check runs of the merged head through the Dum-E READ op `commit checks` only (dume_checks_reader, injected; tests use a fake) and writes them to gh_state.checks through the writer. A row whose checks cannot be read, are incomplete, or lack Tests and Scan success on the head is NOT CHECKED, rc 2, nothing written. Live checks already on the row are never overwritten: the same Tests/Scan result keeps them, a different one is NOT CHECKED naming both. The repo must be 'insyncalan/bifrost-2.0' exactly. Nothing here invents a check. Not run against the live KV or live Dum-E (NOT CHECKED)."""
 import argparse
 import json
 import os
+import stat
 import sys
 import time
 from pathlib import Path
@@ -163,9 +165,12 @@ def capped_reader(reader, max_rows=MAX_ROWS, max_seconds=MAX_SECONDS, clock=time
 def load_failed(path):
     """-> {ticket: failed reads in a row}; a missing or unreadable file is {} (rows then run in the plain order)"""
     try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode):      # a FIFO, device, directory or symlink is never opened (an open of a FIFO hangs): NOT CHECKED, no stored marks
+            return {}
         d = json.loads(Path(path).read_text())
         return {str(k): int(v) for k, v in d.items() if isinstance(v, int) and v > 0} if isinstance(d, dict) else {}
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, RecursionError):
         return {}
 
 

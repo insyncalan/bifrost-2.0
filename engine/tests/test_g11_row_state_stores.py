@@ -78,6 +78,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "tools/make_rows.py": "rows file made from the ledger rows",
     "tools/merge_failed_run.py": "tick state keyed by event",
     "tools/merge_tick_run.py": "tick state keyed by event",
+    "tools/merged_gh_state.py": "the failed-rows file gstate-failed.json (--state, tickets whose read failed, so the next run orders them last; not row state)",
     "tools/pickup_queue.py": "the pickup list file (write_list: temp file O_EXCL, fsync, os.replace, pickup_queue.py:80)",
     "tools/poll_events.py": "tick state of the poller",
     "tools/qa_tick.py": "tick state apply_done",
