@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import controls as ctl_mod, db, feed, kv_ledger, ledger, notifier, rework, rework_driver  # noqa: E402
+from bifrost import controls as ctl_mod, db, feed, held_row, kv_ledger, ledger, notifier, rework, rework_driver  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "rework_tick"
@@ -211,7 +211,7 @@ def kv_tickets(rows, prs, hold=()):
         r = rows[t]
         if stages[t] != 4 or r.get("sub_state") != "rework":
             continue
-        held = r.get("stopped") is not None or r.get("work") == "hold" or str(t) in hold
+        held = held_row.stopped_or_work_hold(r) or str(t) in hold
         f = prs.get(str(t)) if isinstance(prs.get(str(t)), dict) else {}
         out[str(t)] = {"stage": rework_driver.STAGE, "work": "hold" if held else "active", "lead": f.get("lead")}
     return out, nc
