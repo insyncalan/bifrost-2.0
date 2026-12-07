@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 NOW = datetime.datetime(2026, 12, 2, 16, 40, tzinfo=datetime.timezone(datetime.timedelta(hours=4)))
 WORDS = "pickup 1 and 2, as relayed 02-12 16:40"
 DOC = json.dumps({"head": "a" * 40, "submitted": False, "applied": False, "queue_lines": [], "not_checked_reads": [],
-                  "rows": [{"ticket": "1", "action": "pick"}, {"ticket": "2", "action": "skip"}, {"ticket": "3", "action": "resume"}, {"ticket": "4", "action": "pick"}]}, indent=1)
+                  "rows": [{"ticket": "1", "action": "pick"}, {"ticket": "2", "action": "resume"}, {"ticket": "3", "action": "resume"}, {"ticket": "4", "action": "pick"}]}, indent=1)
 STOP_LINE = "pickup-tick-run stopped: %s is present, nothing run"
 RUN_RE = r"^pickup-tick-run 2026-12-02 16:40 mode=%s tickets=%s picked=%s skipped=%s exit=%d$"
 
@@ -98,6 +98,9 @@ class Build(Base):
     def test_a_dry_run_builds_the_dry_command(self):
         files = os.path.join(self._t.name, "files.json")
         claims = os.path.join(self._t.name, "claims.json")
+        for f in (files, claims):      # row 2201: a given input file must exist and have content
+            with open(f, "w") as fh:
+                fh.write("{}")
         rc, fake = self.run_tool(argv=["--files", files, "--claims", claims])
         self.assertEqual(len(fake.calls), 1)
         argv = fake.calls[0][0]
@@ -116,7 +119,7 @@ class Build(Base):
         self.assertIn("--apply", argv)
         self.assertEqual(argv[argv.index("--quote") + 1], WORDS)
         self.assertEqual(self.log()[-1]["mode"], "apply")
-        self.assertRegex(self.lines[-1], RUN_RE % ("live", 4, 2, 1, 0))
+        self.assertRegex(self.lines[-1], RUN_RE % ("live", 4, 2, 0, 0))
         for quote in (None, "", "   "):
             self.lines.clear()
             rc, fake = self.run_tool(argv=["--apply"], quote=quote)
@@ -162,8 +165,8 @@ class Guard(Base):
     def test_a_tick_with_8_picked_and_1_skipped_exits_1_and_logs_the_counts(self):
         rows = [{"ticket": str(i), "action": "pick"} for i in range(8)] + [{"ticket": "9", "action": "skip", "skipped": "entry check failed"}]
         rc, fake = self.run_tool(Fake((1, json.dumps({"rows": rows}, indent=1))), argv=["--apply"])
-        self.assertEqual(rc, 1)
-        self.assertRegex(self.lines[-1], RUN_RE % ("live", 9, 8, 1, 1))
+        self.assertEqual(rc, 2)      # row 2201: a skipped row is exit 2 (NOT CHECKED), the picks are still counted
+        self.assertRegex(self.lines[-1], RUN_RE % ("live", 9, 8, 1, 2))
         self.assertEqual((self.log()[-1]["picked"], self.log()[-1]["skipped"]), ("8", "1"))
 
     def test_the_kill_switch_file_stops_the_run(self):
@@ -212,7 +215,7 @@ class Run(Base):
             rc, _ = self.run_tool(Fake((code, DOC)))
             self.assertEqual(rc, code)
             self.assertFalse(any(x.startswith("NOT CHECKED") for x in self.lines))
-            self.assertRegex(self.lines[-1], RUN_RE % ("dry", 4, 2, 1, code))
+            self.assertRegex(self.lines[-1], RUN_RE % ("dry", 4, 2, 0, code))
         self.lines.clear()
         rc, _ = self.run_tool(Fake((2, "NOT CHECKED: the KV is not reachable")))      # pickup_path's own line stays, counts unreadable
         self.assertEqual(rc, 2)
@@ -220,7 +223,7 @@ class Run(Base):
         self.assertRegex(self.lines[-1], RUN_RE % ("dry", "-", "-", "-", 2))
         self.lines.clear()
         rc, _ = self.run_tool(Fake((0, "log line\n" + DOC + "\n")))      # a warning before the document does not hide it
-        self.assertRegex(self.lines[-1], RUN_RE % ("dry", 4, 2, 1, 0))
+        self.assertRegex(self.lines[-1], RUN_RE % ("dry", 4, 2, 0, 0))
 
     def test_each_run_appends_one_log_line(self):
         self.seed(dry())

@@ -195,7 +195,7 @@ def main_kv(a, out, fetch=None, send=None, clock=time.time, store_reader=None):
     if a.apply and a.live_flag:
         return main_kv_live(a, out, fetch, send, clock, store_reader)
     if a.apply:
-        return main_kv_apply(a, out, fetch, send, clock)
+        return main_kv_apply(a, out, fetch, send, clock, store_reader)
     try:
         if not a.events:
             raise KeyError("--events not given")
@@ -324,22 +324,39 @@ def _names_in(labels):
     return names
 
 
-def stored_labels(doc, ticket, started):
-    """PURE. The label names of a stored copy, or None: it must be a dict whose row is the ticket (str compare, ASCII digits only), whose labels are a list of str or {name: str}, and, when it has fetched_at, one that is a number not before `started` (the time the request was sent, minus STORE_SLACK; the rule of tools/ready_fix_tick.py)."""
+def _fresh_doc(doc, ticket, started):
+    """PURE. -> (doc, None) when the stored copy is a dict whose row is the ticket (str compare, ASCII digits only) and, when it has fetched_at, one that is a finite number not before `started` minus STORE_SLACK (and not far in the future); else (None, why) with why one of: not read, other ticket, stale."""
     if not isinstance(doc, dict):
-        return None
+        return None, "not read"
     row = doc.get("row")
     if isinstance(row, bool) or not isinstance(row, (int, str)):
-        return None
+        return None, "other ticket"
     r = str(row)
     if not (r.isascii() and r.isdigit() and r == str(ticket)):
-        return None
+        return None, "other ticket"
     at = doc.get("fetched_at")      # a copy without fetched_at, with a non-number, NaN/inf, a time before the request or far in the future is not trusted (fail closed)
     if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
-        return None
+        return None, "stale"
     if not (at >= started - STORE_SLACK) or at > time.time() + STORE_FUTURE:
-        return None
-    return _names_in(doc.get("labels"))
+        return None, "stale"
+    return doc, None
+
+
+def stored_labels(doc, ticket, started):
+    """PURE. The label names of a stored copy, or None: it must be a dict whose row is the ticket (str compare, ASCII digits only), whose labels are a list of str or {name: str}, and, when it has fetched_at, one that is a number not before `started` (the time the request was sent, minus STORE_SLACK; the rule of tools/ready_fix_tick.py)."""
+    d, _ = _fresh_doc(doc, ticket, started)
+    return None if d is None else _names_in(d.get("labels"))
+
+
+def stored_title(doc, ticket, started):
+    """PURE (row 2241). -> (title, None) from a fresh stored copy of THIS ticket (the same rule as stored_labels) whose title passes kv_intake's _title_ok (a str, not blank, at most 256), else (None, why): not read, other ticket, stale or no title."""
+    d, why = _fresh_doc(doc, ticket, started)
+    if d is None:
+        return None, why
+    t = d.get("title")
+    if not kv_intake._title_ok(t):
+        return None, "no title"
+    return t.strip(), None
 
 
 def checked_fetch(fetch, bad):
@@ -465,6 +482,7 @@ def _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader=None)
         return 2
     now = int(clock())
     replies = {}
+    stored = {}      # ticket -> (stored copy or None, request time): the one store read per ticket, also the second source of the title
     allowed = []
     for t, ev in res["creates"]:
         if int(t) < floor:
@@ -478,11 +496,13 @@ def _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader=None)
             transient = True
             continue
         names = None
-        if isinstance(reply, dict) and reply.get("status") in kv_intake.OK:      # the real consumer POPS _data: the labels are in the stored ISSUEBODY copy
+        if isinstance(reply, dict) and reply.get("status") in kv_intake.OK:      # the real consumer POPS _data: the labels (and, row 2241, the title) are in the stored ISSUEBODY copy; one store read per ticket
             try:
-                names = stored_labels(read_store(t), t, started)
+                doc = read_store(t)
             except Exception:      # noqa: BLE001  (an injected reader that raises is an unreadable store)
-                names = None
+                doc = None
+            names = stored_labels(doc, t, started)
+            stored[t] = (doc, started)
         if names is None:
             names = labels_of(reply, t)
         if names is None:
@@ -494,7 +514,11 @@ def _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader=None)
             continue
         replies[t] = reply
         allowed.append((t, ev))
-    ap = kv_intake.apply_creates(kvl, allowed, lambda t: replies[t], a.plan_repo, a.max_creates)
+
+    def from_store(t):
+        doc, started = stored.get(t, (None, 0))
+        return stored_title(doc, t, started)
+    ap = kv_intake.apply_creates(kvl, allowed, lambda t: replies[t], a.plan_repo, a.max_creates, from_store)
     writes += len(ap["created"])
     nc += res["not_checked"] + ap["not_checked"] + kvl.failed_lines()
     merged = [e for e in got if e.get("name") == "MERGED"]
@@ -527,7 +551,7 @@ def _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader=None)
     return 2 if nc else 0
 
 
-def main_kv_apply(a, out, fetch, send, clock):
+def main_kv_apply(a, out, fetch, send, clock, store_reader=None):
     """--kv --apply --state-file FILE: poll events.list (GET), read the title with one issue.get per NEW ticket, create the stage 0 row through guard.write mode create ONLY. Exit 0 clean, 1 REFUSED before anything ran, 2 NOT CHECKED."""
     if not a.state_file:
         out("NOT CHECKED: --apply needs --state-file")
@@ -555,7 +579,7 @@ def main_kv_apply(a, out, fetch, send, clock):
         except OSError:
             out("feed intake busy: another run holds the lock, nothing done")
             return 0
-        return _apply_locked(a, out, fetch, send, clock)
+        return _apply_locked(a, out, fetch, send, clock, store_reader)
     except Exception as e:      # noqa: BLE001  (a crash is NOT CHECKED, never a traceback)
         out("NOT CHECKED: feed intake crashed: %s" % type(e).__name__)
         return 2
@@ -563,7 +587,7 @@ def main_kv_apply(a, out, fetch, send, clock):
         lock.close()
 
 
-def _apply_locked(a, out, fetch, send, clock):
+def _apply_locked(a, out, fetch, send, clock, store_reader=None):
     try:
         state = _read_json(a.state_file) if os.path.isfile(a.state_file) else {}
         if not isinstance(state, dict) or isinstance(state.get("last_id"), bool):
@@ -575,12 +599,12 @@ def _apply_locked(a, out, fetch, send, clock):
     if kvl is None:
         return 2
     try:
-        return _apply_open(a, out, fetch, send, clock, kvl, state)
+        return _apply_open(a, out, fetch, send, clock, kvl, state, store_reader)
     finally:
         _close(kvl)
 
 
-def _apply_open(a, out, fetch, send, clock, kvl, state):
+def _apply_open(a, out, fetch, send, clock, kvl, state, store_reader=None):
     if send is None:
         sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
         import dume_client
@@ -609,12 +633,27 @@ def _apply_open(a, out, fetch, send, clock, kvl, state):
         return 2
     now = int(clock())
     run = [0]
+    read_store = store_reader or default_store_reader
+    sent = {}      # ticket -> (request time, reply)
 
     def get_title(t):
         run[0] += 1
         key = poller.dume_key("intake-get", a.plan_repo, t, now, run[0])
-        return get_send("issue.get", a.plan_repo, str(t), {}, a.requester, key, "feed intake: the title of a new ticket", wait=90)
-    ap = kv_intake.apply_creates(kvl, res["creates"], get_title, a.plan_repo, a.max_creates)
+        started = clock()
+        reply = get_send("issue.get", a.plan_repo, str(t), {}, a.requester, key, "feed intake: the title of a new ticket", wait=90)
+        sent[t] = (started, reply)
+        return reply
+
+    def from_store(t):      # row 2241: the real consumer pops _data, the title is in the fresh stored copy
+        started, reply = sent.get(t, (0, None))
+        if not (isinstance(reply, dict) and reply.get("status") in kv_intake.OK):
+            return None, "not read"
+        try:
+            doc = read_store(t)
+        except Exception:      # noqa: BLE001
+            doc = None
+        return stored_title(doc, t, started)
+    ap = kv_intake.apply_creates(kvl, res["creates"], get_title, a.plan_repo, a.max_creates, from_store)
     lines = nc + res["not_checked"] + ap["not_checked"]      # exit 2 when any
     out(intake_line(len(got), _kinds(got), res, " poll=%s polled=%d mapped=%d" % (r["status"], r["new"], r["mapped"]), "apply created=%d" % len(ap["created"])))
     _print_plan(res, out)
