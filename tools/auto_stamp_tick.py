@@ -6,9 +6,9 @@
 
 --facts F: JSON list of {ticket, body, lead, lint: [{code, ok}], expected: [codes]} as the tower produces it. THIS TICK DOES NOT RUN ticket_lint OR ready_lint ITSELF (ticket_lint is not importable here); the tower side must run the same lint code as the stage 0 gate, with the READY entry, and hand the verdicts in. A missing code is "not checked", never a pass.
 SHADOW is the default: drive(live=False), nothing is written or sent. One line per ticket: stamp / job / not checked, then a summary.
---kv (row 2214): the lead of the one job is the owner of the ticket's row in the live KV, READ ONLY (kv_ledger.open_live, only .get and .close are called; tower python). The KV owner wins over the facts file lead and one line names both when they differ. A failing ticket whose KV row is missing or whose owner is not one plain name is "not checked" with the reason, no job. A KV that cannot be opened or read is "not checked" for every ticket, exit 2, nothing sent, stamped or marked done. Without --kv the lead is the facts file lead and no KV is opened.
+--kv (row 2214): the lead of the one job is the owner of the ticket's row in the live KV, READ ONLY (kv_ledger.open_live, only .get and .close are called; tower python). The KV owner wins over the facts file lead and one line names both when they differ. A failing ticket whose KV row is missing or whose owner is not one plain name is "not checked" with the reason, no job. A KV that cannot be opened or read is "not checked" for every ticket, exit 2, nothing sent, stamped or marked done. Without --kv (dry only; --live without --kv is refused, exit 2) the lead is the facts file lead through safe_code only, and no KV is opened.
 --state F: JSON {done: [keys], clean_dry: n}. Done keys make a ticket+hash stamped (and its job sent) once. A shadow run with --state counts clean_dry (a run with no not-checked ticket and a readable facts file: +1; otherwise back to 0).
-LIVE only with --live and --requester NAME and --state and --write-cmd and --send-cmd and clean_dry >= 3. --write-cmd / --send-cmd are JSON argv lists (never a shell string); the stamp / job is given as one JSON line on stdin; exit code not 0, a timeout or a missing binary = not checked, the key is not marked done.
+LIVE only with --live and --kv and --requester NAME and --state and --write-cmd and --send-cmd and clean_dry >= 3. --write-cmd / --send-cmd are JSON argv lists (never a shell string); the stamp / job is given as one JSON line on stdin; exit code not 0, a timeout or a missing binary = not checked, the key is not marked done.
 Exit 0 nothing owed or all done, 1 some ticket got a job, 2 any not checked / usage / facts or state unreadable / live gate not met (nothing written).
 --print-cron only PRINTS two lines (the mkdir comment and a dry crontab line every 10 minutes, under flock and `timeout -k 10 120`); it installs and writes nothing and the line never has --live, --requester, --write-cmd or --send-cmd.
 The facts and state files are read safely: a regular file of at most 8 MiB (a FIFO, a symlink, a folder, bad UTF-8, NaN, json nested too deep or a bigger file is "not readable", exit 2, never a hang or a traceback; a FIFO state file is left as it is).
@@ -162,6 +162,7 @@ def runner(argv, name):
             raise RuntimeError("%s command did not run (%s)" % (name, type(e).__name__))
         if r.returncode != 0:
             raise RuntimeError("%s command exit %s" % (name, r.returncode))
+        return True
     return call
 
 
@@ -211,6 +212,8 @@ def main(argv=None, out=print, opener=None):
                 raise Refused("--live needs --requester, --state, --write-cmd and --send-cmd")
             if st["clean_dry"] < CLEAN_NEEDED:
                 raise Refused("--live needs %d clean dry runs in the state file (have %d)" % (CLEAN_NEEDED, st["clean_dry"]))
+            if not a.kv:
+                raise Refused("--live needs --kv (the job lead is the KV owner, never the facts file lead)")
             write, send = runner(argv_of(a.write_cmd, "--write-cmd"), "write"), runner(argv_of(a.send_cmd, "--send-cmd"), "send")
         tickets = load_facts(a.facts)
         rows = read_rows(list(tickets), opener or open_kv) if a.kv else None

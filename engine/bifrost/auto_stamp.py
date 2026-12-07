@@ -9,6 +9,7 @@ stamp_decision(body, hash, lint_results, expected_codes, ticket, lead) -> {"stam
 drive(tickets, live=False, write=None, send=None, done=(), owners=None) -> {"shadow", "items", "written", "skipped", "done", "not_checked"} (+ "lead_mismatch" when owners is given)
   Row 2214: owners = {ticket: KV row} (None or a missing key = no KV row) turns the KV owner into the lead of a failing ticket: owner_lead(row) is the one rule (a single printable token, no space or control character); no readable owner = not checked with the reason, no job. A facts lead that differs from the KV owner is listed in rep["lead_mismatch"] and the KV owner is used. owners=None: the facts lead, as before. Pure: the caller reads the KV (read only).
   tickets = {ticket: {body, lint, expected, lead}}. One write (and one job) per (ticket, hash): the key goes to "done" after the call returned, the caller hands "done" back next sweep. A failing writer or sender is listed in not_checked, never hidden, its key not marked. Live needs both write(stamp) and send(job): DriverError otherwise.
+  Row 2214 (R4 10:09): a write/send call counts as done ONLY on a clean return that is not None, not False and not a dict/object carrying an error; None, False, {"error": ..} or a raised exception = failed (key not marked or un-marked, retried next sweep, one not_checked line). Without owners the facts lead goes through safe_code ONLY (no roster check, so a facts lead like "lead-a" stays valid); the KV owner is the roster-checked one. LEAD_ROSTER mirrors ledger_cmds LEADS; the real file is outside this repo, so it is a named constant here, not an import.
 LIMIT (row 2214): a crash between the write-ahead persist and the send loses that job once (named limit, no change).
 LIMIT: not built here: the tower caller that runs ticket_lint and ready_lint and builds lint_results, the install (cron), the board stamp line (the write function). The tower ticket_lint is not importable here; the same code as the stage 0 gate is the caller's duty. NOT CHECKED: any live write."""
 from bifrost import ready
@@ -74,6 +75,16 @@ def _checked(body, h, lint_results, expected_codes):
     return got
 
 
+def call_error(r):
+    """Row 2214: a write/send call's return value -> why text when it is a failure (None, False, a dict or object with a truthy error), else None. The text never echoes a raw value."""
+    if r is None or r is False:
+        return "returned %s" % r
+    e = r.get("error") if isinstance(r, dict) else getattr(r, "error", None)
+    if e:
+        return "returned an error (%s)" % safe_code(e)
+    return None
+
+
 def owner_lead(row):
     """Row 2214. A KV row -> (lead, None) or (None, why). The lead is the row's `owner` only when it is exactly one name of LEAD_ROSTER (ASCII, lower case, exact match); anything else is (None, why), never a guess. The why never echoes the value."""
     if row is None:
@@ -131,6 +142,8 @@ def drive(tickets, live=False, write=None, send=None, done=(), owners=None, pers
             lead, why = f.get("lead"), None
             if owners is not None:
                 lead, why = owner_lead(owners.get(t))
+            elif isinstance(lead, str) and lead:
+                lead = safe_code(lead)               # no KV: the facts lead is made one plain token, nothing else
             d = stamp_decision(body, ready.five_items_hash(body) if isinstance(body, str) else None, f.get("lint"), f.get("expected"), ticket=str(t), lead=lead, lead_why=why)
         except Exception as e:
             rep["not_checked"].append({"ticket": t, "why": str(e)[:120]})
@@ -157,9 +170,11 @@ def drive(tickets, live=False, write=None, send=None, done=(), owners=None, pers
                         rep["not_checked"].append({"ticket": t, "why": "%s not sent: the state could not be saved first" % kind})
                         continue
                 try:
-                    call(x)
+                    err = call_error(call(x))
                 except Exception as e:
-                    rep["not_checked"].append({"ticket": t, "why": "%s write failed: %s" % (kind, str(e)[:80])})
+                    err = str(e)[:80]
+                if err is not None:
+                    rep["not_checked"].append({"ticket": t, "why": "%s write failed: %s" % (kind, err)})
                     if persist is not None:
                         rep["done"].remove(k)
                         try:

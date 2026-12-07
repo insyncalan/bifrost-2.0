@@ -377,5 +377,92 @@ class Hawkeye1060(T):
         self.assertEqual(self.run_tick("--facts", self.facts([fact("a012", lint=lint(L1=False))], "ok2.json"), "--kv", kv=StubKV({"a012": {"owner": "parker"}})), 1)
 
 
+
+class Parker1060(T):
+    """Romanoff R4 10:09: a call counts as sent only on a clean return; live needs --kv; dry without --kv goes through safe_code only"""
+
+    def _drive(self, ret, kind="stamp", persist=None):
+        from bifrost import auto_stamp
+        from test_g11_auto_stamp import results
+        calls = []
+
+        def call(x):
+            calls.append(x)
+            if isinstance(ret, Exception):
+                raise ret
+            return ret
+        lint_res = results() if kind == "stamp" else results(L2=False)
+        t = {"9": {"body": BODY, "lint": lint_res, "expected": CODES, "lead": "lead-a"}}
+        other = (lambda x: True)
+        w, s = (call, other) if kind == "stamp" else (other, call)
+        rep = auto_stamp.drive(t, live=True, write=w, send=s, persist=persist)
+        return rep, calls
+
+    def test_none_false_error_dict_error_obj_and_raise_are_failed_true_counts(self):
+        class Err:
+            error = "x"
+
+        class Fine:
+            error = None
+        for kind in ("stamp", "job"):
+            for ret in (None, False, {"error": "x"}, Err(), OSError("down")):
+                for persist in (None, lambda d: None):
+                    rep, calls = self._drive(ret, kind, persist)
+                    self.assertEqual(len(calls), 1, (kind, ret))
+                    self.assertEqual(rep["done"], [], (kind, ret))
+                    self.assertEqual(rep["written"], [], (kind, ret))
+                    self.assertEqual(len(rep["not_checked"]), 1, (kind, ret))
+                    self.assertIn("write failed", rep["not_checked"][0]["why"])
+                    rep2, calls2 = self._drive(ret, kind, persist)       # next sweep tries again
+                    self.assertEqual(len(calls2), 1)
+            for ret in (True, {"ok": 1}, Fine(), 1, "sent"):
+                rep, calls = self._drive(ret, kind)
+                self.assertEqual((len(rep["done"]), rep["not_checked"]), (1, []), (kind, ret))
+                self.assertEqual(rep["written"], ["9"] if kind == "stamp" else [])
+
+    def test_a_failed_return_is_retried_in_the_next_sweep_by_key(self):
+        from bifrost import auto_stamp
+        from test_g11_auto_stamp import results
+        t = {"9": {"body": BODY, "lint": results(L2=False), "expected": CODES, "lead": "lead-a"}}
+        r1 = auto_stamp.drive(t, live=True, write=lambda x: True, send=lambda x: None)
+        self.assertEqual(r1["done"], [])
+        sent = []
+        r2 = auto_stamp.drive(t, live=True, write=lambda x: True, send=lambda x: sent.append(x) or True, done=r1["done"])
+        self.assertEqual((len(sent), len(r2["done"])), (1, 1))
+
+    def test_live_without_kv_is_refused_rc_2_nothing_sent_or_stamped(self):
+        f = self.facts([fact(), fact("8", lint=lint(L1=False))])
+        for _ in range(3):
+            self.run_tick("--facts", f, "--state", self.p("st.json"))
+        self.lines.clear()
+        r = self.run_tick("--facts", f, "--state", self.p("st.json"), "--live", "--requester", "me", *self.cmds())
+        self.assertEqual(r, 2)
+        self.assertTrue(any("not checked" in l.lower() and "--kv" in l for l in self.lines), self.lines)
+        self.assertEqual((self.log("w.log"), self.log("s.log")), ([], []))
+        self.assertEqual(self.state()["done"], [])
+
+    def test_dry_without_kv_the_facts_lead_goes_through_safe_code_only(self):
+        f = self.facts([fact("9", lead="lead-a", lint=lint(L1=False))])
+        self.run_tick("--facts", f)
+        self.assertTrue(any(l.startswith("job 9: make it compliant to lead-a (L1)") for l in self.lines), self.lines)
+        for raw in ("@everyone\n`id`$(id)", "x" * 10000):
+            self.lines.clear()
+            f = self.facts([fact("9", lead=raw, lint=lint(L1=False))])
+            self.assertEqual(self.run_tick("--facts", f, "--state", self.p("st.json")), 1)
+            job = [l for l in self.lines if l.startswith("job 9:")]
+            self.assertEqual(len(job), 1, self.lines)
+            self.assertLessEqual(len(job[0]), 200)
+            for l in self.lines:
+                for piece in ("@", "`", "$(", "\n", "x" * 33):
+                    self.assertNotIn(piece, l)
+            from bifrost import auto_stamp
+            from test_g11_auto_stamp import results
+            rep = auto_stamp.drive({"9": {"body": BODY, "lint": results(L1=False), "expected": CODES, "lead": raw}})
+            js = json.dumps(rep)
+            self.assertNotIn(raw, js)
+            self.assertNotIn("`", js)
+            self.assertEqual(rep["items"][0]["jobs"][0]["lead"], auto_stamp.safe_code(raw))
+
+
 if __name__ == "__main__":
     unittest.main()
