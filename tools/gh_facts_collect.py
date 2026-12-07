@@ -24,6 +24,7 @@ import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -46,10 +47,43 @@ REPO_MSG = "NOT CHECKED: --repo must be a repo name such as code or insyncalan/b
 READ_OPS = ("pr get", "commit checks", "comments list", "pr list")
 LOCK_NAME, BEAT_NAME, LOG_NAME = "gh-facts-collect.lock", "gh-facts-collect.heartbeat.json", "gh-facts-collect.log"
 DEFAULT_TIMEOUT = 300
+def run_in_group(cmd, capture_output=True, text=True, timeout=None, grace=0.5):
+    """subprocess.run with the child in its OWN process group (start_new_session): on a timeout, or on anything raised while waiting (the run's SIGALRM included), the whole group gets SIGTERM, then SIGKILL after a short grace, and is reaped, so a child that backgrounded a process leaves no orphan. Same result object as subprocess.run."""
+    assert capture_output, "run_in_group always captures"
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=text, start_new_session=True)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except BaseException:
+        _kill_group(p, grace)
+        raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def _kill_group(p, grace):
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+    except OSError:
+        pass
+    try:
+        p.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(p.pid, signal.SIGKILL)      # always: a member that ignored SIGTERM, or outlived the leader, dies too
+    except OSError:
+        pass
+    p.wait()
+    for f in (p.stdout, p.stderr):
+        try:
+            f.close()
+        except Exception:      # noqa: BLE001
+            pass
+
+
 class DumeClient:
     """The real client: shells the dume read commands. Every method returns the dume result object, or {"status": "queued"|"failed"} when no final JSON came back; it may raise."""
 
-    def __init__(self, run=subprocess.run, timeout=120, repo=DEFAULT_REPO, store_get=queue_tick.default_store_get):
+    def __init__(self, run=run_in_group, timeout=120, repo=DEFAULT_REPO, store_get=queue_tick.default_store_get):
         self.run, self.timeout, self.repo, self.store_get = run, timeout, repo, store_get      # store_get: READ of one tower store object (comments full list, row 1902), never a write
 
     def _call(self, args):
@@ -202,6 +236,32 @@ class _Timeout(BaseException):      # BaseException: no `except Exception` of a 
     pass
 
 
+def _mask_alarm(hold, was=None):
+    """hold SIGALRM (hold=True, returns True when it was held by this call) or release it (hold=False, was = that result)"""
+    try:
+        if hold:
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+            return True
+        if was:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+    except (ValueError, OSError):
+        pass
+    return False
+
+
+def irregular_out(paths):
+    """-> the name of the first existing path that is not a regular file (a FIFO, symlink, folder, socket, device), else None. lstat only: nothing is opened."""
+    for p in paths:
+        try:
+            if not stat.S_ISREG(os.lstat(p).st_mode):
+                return os.path.basename(p)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return os.path.basename(p)
+    return None
+
+
 def _commit(items, replace=os.replace):
     """items = [(path, text)]. ALL OR NOTHING: every file is staged as a temp file in its own folder first, then replaced one by one; when anything fails the files already replaced are put back as they were
     (a file that did not exist is removed), every temp file is removed, and the error is raised. Raises on BaseException too (a timeout)."""
@@ -217,11 +277,13 @@ def _commit(items, replace=os.replace):
         for tmp, path in staged:
             old = None
             if os.path.lexists(path):
-                with open(path, "rb") as fh:
+                fd = exit_tick.open_regular(path, os.O_RDONLY)      # lstat, O_NOFOLLOW|O_NONBLOCK, fstat: never blocks on a FIFO, never follows a symlink
+                with os.fdopen(fd, "rb") as fh:
                     old = fh.read()
             replace(tmp, path)
             done.append((path, old))
     except BaseException:
+        masked = _mask_alarm(True)      # the put-back must finish: the alarm is held until it is done, then delivered
         for path, old in reversed(done):      # put back what this run already replaced (the real os.replace: the stub of a test only fails the forward steps)
             try:
                 if old is None:
@@ -236,6 +298,12 @@ def _commit(items, replace=os.replace):
                     os.replace(tmp, path)
             except OSError:
                 pass
+        for tmp, _ in staged:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        _mask_alarm(False, masked)
         raise
     finally:
         for tmp, _ in staged:
@@ -269,7 +337,7 @@ def main(argv=None, client=None, now=None, out=print, replace=os.replace, rows=N
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--repo", type=repo_arg, default=DEFAULT_REPO, help="the dume repo every read goes to (default code = the clark repo; insyncalan/bifrost-2.0 reads bifrost PRs, layout ASSUMED the same as clark's)")
     ap.add_argument("--state-dir", help="folder of the lock, the heartbeat and the run log (a scheduled run)")
-    ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="seconds one run may take (default %d); only with --state-dir" % DEFAULT_TIMEOUT)
+    ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="seconds one run may take (default %d); with or without --state-dir" % DEFAULT_TIMEOUT)
     ap.add_argument("--pre-ci-authors", help="file of the trusted pre-CI logins (default %s)" % gh_facts.PRE_CI_AUTHORS_FILE)
     a = ap.parse_args(argv)
     if bool(a.prs) == bool(a.open):
@@ -283,7 +351,7 @@ def main(argv=None, client=None, now=None, out=print, replace=os.replace, rows=N
     if not a.state_dir:
         if a.write:
             print("NOT CHECKED: no --state-dir: this run has no lock and no heartbeat", file=sys.stderr)
-        return _collect(a, client, started, out, replace, rows, clock)[0]
+        return _timed(a, lambda: _collect(a, client, started, out, replace, rows, clock), out)[0]
     state = os.path.expanduser(a.state_dir)
     try:
         os.makedirs(state, exist_ok=True)
@@ -302,7 +370,8 @@ def main(argv=None, client=None, now=None, out=print, replace=os.replace, rows=N
         os.close(lock_fd)
 
 
-def _locked_run(a, state, client, started, run_at, out, replace, rows, clock):
+def _timed(a, fn, out):
+    """-> (rc, written): fn() under the SIGALRM --timeout alarm (the whole run, the commit and its put-back included); a run over it is NOT CHECKED, rc 2"""
     def on_alarm(*_):
         raise _Timeout()
     old = None
@@ -311,19 +380,23 @@ def _locked_run(a, state, client, started, run_at, out, replace, rows, clock):
         signal.setitimer(signal.ITIMER_REAL, a.timeout)
     except ValueError:      # not the main thread: no timeout can be set
         old = None
+    try:
+        return fn()
+    except _Timeout:
+        msg = "NOT CHECKED: the run took longer than --timeout %s seconds, nothing of it was written" % a.timeout
+        print(msg, file=sys.stderr)
+        out(msg)
+        return 2, 0
+    finally:
+        if old is not None:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
+
+
+def _locked_run(a, state, client, started, run_at, out, replace, rows, clock):
     written = 0
     try:
-        try:
-            rc, written = _collect(a, client, started, out, replace, rows, clock)
-        except _Timeout:
-            rc = 2
-            msg = "NOT CHECKED: the run took longer than --timeout %s seconds, nothing of it was written" % a.timeout
-            print(msg, file=sys.stderr)
-            out(msg)
-        finally:
-            if old is not None:
-                signal.setitimer(signal.ITIMER_REAL, 0)
-                signal.signal(signal.SIGALRM, old)
+        rc, written = _timed(a, lambda: _collect(a, client, started, out, replace, rows, clock), out)
     except Exception as e:      # noqa: BLE001  (a crash is NOT CHECKED with its name, the heartbeat still says rc 2)
         rc = 2
         print("NOT CHECKED: the run failed (%s)" % type(e).__name__, file=sys.stderr)
@@ -389,6 +462,10 @@ def _collect(a, client, started, out, replace, rows, clock):
         else:
             pending.append((name, json.dumps({f["ticket"]: f}, indent=1, sort_keys=True) + "\n", nc))
     if pending:
+        bad = irregular_out([os.path.join(out_dir, name) for name, _, _ in pending])
+        if bad:      # before anything is staged or replaced: a FIFO would block, a symlink or folder is not ours to replace
+            out("NOT CHECKED: %s is not a regular file: nothing written" % printable(bad, 100))
+            return 2, 0
         try:
             _commit([(os.path.join(out_dir, name), text) for name, text, _ in pending], replace)
         except OSError as e:

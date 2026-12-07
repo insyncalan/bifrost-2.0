@@ -417,6 +417,156 @@ def rt_row():
     return b.row()
 
 
+class Hardening(Scratch):
+    """Hawkeye's 2 open points on cd43dc26: an out file that is not a regular file, and an orphan of the dume child."""
+
+    def _two(self):
+        prs = {7: "1881", 8: "1882"}
+        old = {"1881-%s.json" % head_of(7)[:8]: b'{"old": 1}\n'}
+        for n, b in old.items():
+            open(os.path.join(self.out, n), "wb").write(b)
+        return prs, old
+
+    def _irregular_case(self, kind, state):
+        for n in os.listdir(self.out):      # a fresh folder for every case
+            q = os.path.join(self.out, n)
+            os.rmdir(q) if os.path.isdir(q) and not os.path.islink(q) else os.unlink(q)
+        prs, old = self._two()
+        bad = os.path.join(self.out, "1882-%s.json" % head_of(8)[:8])
+        outside = os.path.join(self.tmp, "outside.txt")
+        open(outside, "w").write("keep")
+        if kind == "fifo":
+            os.mkfifo(bad)
+        elif kind == "symlink":
+            os.symlink(outside, bad)
+        elif kind == "dir":
+            os.mkdir(bad)
+        elif kind == "socket":
+            import socket
+            s = socket.socket(socket.AF_UNIX)
+            self.addCleanup(s.close)
+            s.bind(bad)
+        before = snapshot(self.out)
+        t0 = time.monotonic()
+        with deadline(5):
+            rc, lines, err = collect(self.args("--timeout", "3", state=state), Multi(prs), rows_of(prs))
+        self.assertLess(time.monotonic() - t0, 5)
+        self.assertEqual(rc, 2, (kind, state, lines, err))
+        self.assertIn("NOT CHECKED", " ".join(lines) + err)
+        self.assertIn("not a regular file", " ".join(lines) + err)      # refused up front by lstat, not by running into the timeout
+        self.assertEqual(snapshot(self.out), before, (kind, state))      # the old file as it was, the other one not replaced
+        self.assertEqual([n for n in os.listdir(self.out) if n.startswith(".tmp-")], [], (kind, state))
+        self.assertEqual(open(outside).read(), "keep")
+        self.assertEqual(os.path.islink(bad), kind == "symlink")
+        self.assertEqual(os.path.isdir(bad) and not os.path.islink(bad), kind == "dir")
+
+    def test_a_fifo_at_an_out_name_is_refused_with_and_without_a_state_dir(self):
+        for state in (False, True):
+            with self.subTest(state=state):
+                self._irregular_case("fifo", state)
+
+    def test_a_symlink_at_an_out_name_is_refused_with_and_without_a_state_dir(self):
+        for state in (False, True):
+            with self.subTest(state=state):
+                self._irregular_case("symlink", state)
+
+    def test_a_directory_at_an_out_name_is_refused_with_and_without_a_state_dir(self):
+        for state in (False, True):
+            with self.subTest(state=state):
+                self._irregular_case("dir", state)
+
+    def test_a_socket_at_an_out_name_is_refused(self):
+        self._irregular_case("socket", False)
+
+    def test_the_timeout_also_covers_a_run_without_a_state_dir(self):
+        prs = {7: "1881"}
+        t0 = time.monotonic()
+        with deadline(6):
+            rc, lines, err = collect(self.args("--timeout", "0.5", state=False), Multi(prs, sleep=4), rows_of(prs))
+        self.assertLess(time.monotonic() - t0, 3)
+        self.assertEqual(rc, 2, (lines, err))
+        self.assertIn("NOT CHECKED", " ".join(lines) + err)
+        self.assertEqual(os.listdir(self.out), [])
+
+    def test_a_timeout_in_the_commit_puts_the_replaced_files_back_and_leaves_no_temp_file(self):
+        prs = {7: "1881", 8: "1882"}
+        old = {"1881-%s.json" % head_of(7)[:8]: b'{"old": 1}\n', "1882-%s.json" % head_of(8)[:8]: b'{"old": 2}\n'}
+        for n, b in old.items():
+            open(os.path.join(self.out, n), "wb").write(b)
+        calls = {"n": 0}
+
+        def slow_second(a, b):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                time.sleep(4)      # the alarm must break this and the rollback must still finish
+            os.replace(a, b)
+        for state in (False, True):
+            calls["n"] = 0
+            t0 = time.monotonic()
+            with deadline(8):
+                rc, lines, err = collect(self.args("--timeout", "0.5", state=state), Multi(prs), rows_of(prs), replace=slow_second)
+            self.assertLess(time.monotonic() - t0, 4, state)
+            self.assertEqual(rc, 2, (state, lines, err))
+            self.assertEqual(snapshot(self.out), old, state)
+            self.assertEqual([n for n in os.listdir(self.out) if n.startswith(".tmp-")], [], state)
+
+    def _orphan_run(self, state):
+        stubs = os.path.join(self.tmp, "bin")
+        os.makedirs(stubs, exist_ok=True)
+        mark = os.path.join(self.tmp, "pids")
+        with open(os.path.join(stubs, "dume"), "w") as fh:
+            fh.write("#!/bin/sh\nsleep 25 &\necho \"$$ $!\" > '%s'\nsleep 25\n" % mark)
+        os.chmod(os.path.join(stubs, "dume"), 0o755)
+        prs = {7: "1881"}
+        env = dict(os.environ, PATH=stubs + os.pathsep + os.environ["PATH"])
+        args = ["--prs", "7", "--write", "--repo", BIFROST, "--out-dir", self.out, "--timeout", "1.5"] + (["--state-dir", self.state] if state else [])
+        t0 = time.monotonic()
+        err = io.StringIO()
+        lines = []
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(err), deadline(12):
+            rc = c.main(args, now=lambda: WHEN, out=lines.append, rows=lambda: rows_of(prs))
+        took = time.monotonic() - t0
+        self.addCleanup(self._reap, mark)
+        pgid, child = [int(x) for x in open(mark).read().split()]
+        return rc, took, pgid, child, lines, err.getvalue()
+
+    @staticmethod
+    def _reap(mark):
+        try:
+            for x in open(mark).read().split():
+                try:
+                    os.kill(int(x), 9)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+    @staticmethod
+    def _alive(pid):
+        try:
+            with open("/proc/%d/stat" % pid) as fh:
+                return fh.read().rsplit(")", 1)[1].split()[0] != "Z"      # a zombie is dead, only not yet reaped by its parent
+        except OSError:
+            return False
+
+    def test_a_timeout_leaves_no_process_of_the_dume_group_alive(self):
+        for state in (False, True):
+            with self.subTest(state=state):
+                rc, took, pgid, child, lines, err = self._orphan_run(state)
+                self.assertEqual(rc, 2, (lines, err))
+                self.assertLess(took, 6)
+                self.assertEqual(os.listdir(self.out), [])
+                time.sleep(0.3)
+                self.assertFalse(self._alive(child), "the backgrounded sleep of the dume stub is still alive")
+                self.assertFalse(self._alive(pgid))
+                for pid in os.listdir("/proc"):
+                    if pid.isdigit():
+                        try:
+                            self.assertNotEqual(os.getpgid(int(pid)), pgid) if self._alive(int(pid)) else None
+                        except ProcessLookupError:
+                            pass
+
+
 def run_read_tick(argv, rows):
     k = kvfake_merge.kvl(rows)
     out = io.StringIO()
