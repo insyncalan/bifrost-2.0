@@ -249,12 +249,15 @@ class Wrapper(Base):
         self.st = os.path.join(self.d, "st")
         os.makedirs(os.path.join(self.st, "pr-merged"))
         self.list = os.path.join(self.st, "pr-merged", "merged.json")
-        self.flag = os.path.join(self.st, "pr-merged", "apply")
+        self.flag = os.path.join(self.st, "pr-merged", "apply-link")
         self.log = os.path.join(self.st, "pr-merged", "cron.log")
         self.calls = os.path.join(self.d, "calls.txt")
         self.tool = os.path.join(self.d, "tool_stub.py")
         with open(self.tool, "w") as fh:
             fh.write("import sys\nopen(%r, 'a').write('link ' + ' '.join(sys.argv[1:]) + '\\n')\n" % self.calls)
+        self.mover_stub = os.path.join(self.d, "mover_stub.py")
+        with open(self.mover_stub, "w") as fh:       # the 2-to-5 mover step (row 2249): it records "move ..." so link_calls() still counts the linker only
+            fh.write("import sys\nopen(%r, 'a').write('move ' + ' '.join(sys.argv[1:]) + '\\n')\n" % self.calls)
         self.feed_stub = os.path.join(self.d, "feed_stub.py")
         with open(self.feed_stub, "w") as fh:        # a feeder that writes nothing (rc 2), as a failed read does
             fh.write("import sys\nsys.exit(2)\n")
@@ -264,7 +267,7 @@ class Wrapper(Base):
 
     def run_wrapper(self):
         env = dict(os.environ, PR_MERGED_STATE=self.st, PR_MERGED_PYTHON=sys.executable, PR_MERGED_TOOL=self.tool,
-                   PR_MERGED_FEEDER=self.feed_stub, PR_MERGED_FRESH=FEEDER)
+                   PR_MERGED_FEEDER=self.feed_stub, PR_MERGED_FRESH=FEEDER, PR_MERGED_MOVER=self.mover_stub)
         r = subprocess.run(["bash", WRAPPER], env=env, capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout, r.stderr
 
@@ -281,7 +284,7 @@ class Wrapper(Base):
 
 class AP5(Wrapper):
     def test_the_wrapper_is_dry_by_default_and_logs_one_line(self):
-        want = "link --merged %s" % self.list
+        want = "link --prs %s" % self.list
         rc, o, e = self.run_wrapper()                      # no flag
         self.assertEqual(rc, 0, o + e)
         self.assertEqual(self.link_calls(), [want])
