@@ -265,8 +265,8 @@ def open_prs(src, notes, branch_prs=None):
             cur = out.setdefault(row, {"pr": num, "files": []})
             cur["pr"] = max(cur["pr"] or 0, num)
             cur["files"] = sorted(set(cur["files"]) | {n for n in names if isinstance(n, str)})
-    if untold > MAX_NOTES:
-        notes.append("NOT CHECKED: and %d more open PR(s) name no row: each counted as a clash for every ticket" % (untold - MAX_NOTES))
+    if untold:      # row 2187 AP3: the count line is always printed (the per-PR notes stay capped at MAX_NOTES)
+        notes.append("NOT CHECKED: %d open PR(s) name no row%s: each counted as a clash for every ticket" % (untold, (" (%d more than the %d named above)" % (untold - MAX_NOTES, MAX_NOTES)) if untold > MAX_NOTES else ""))
     return out
 
 

@@ -1,7 +1,7 @@
 """Row 2187 (Bifrost 2.0 defect): ONE row whose Files or Depends on section is unreadable stalled every row behind it in a pickup tick (queue_order: not checked on all of them),
 and a PR on a key with a leading zero (row-02182) was an anonymous `names no row` line.
 Now: tools/pickup_path.py skips the unreadable row alone (_settled / _own_unread); tools/pickup_inputs.py names the leading-zero key in its note.
-AP3 (the count line also below the cap) is NOT here: it changes two existing asserts of test_defect_2163 (R4 request in the PR body).
+AP3: the count line is printed whenever a PR names no row, also below the cap (class Count); two asserts of test_defect_2163 moved 1->2 and 2->3 (R4 YES Romanoff 22:15).
 Fixtures only: dicts, the real body readers (pickup_inputs.body_facts), no KV, no network."""
 import os
 import sys
@@ -93,7 +93,7 @@ class Key(unittest.TestCase):
         out = pi.open_prs(Src([pr(88, "Row 02182: x", "row-02182")]), notes)
         self.assertEqual(len(out), 1)
         self.assertTrue(list(out)[0].startswith("unknown:"), out)
-        self.assertEqual(len(notes), 1, notes)
+        self.assertEqual(len(notes), 2, notes)      # 1 per-PR note + the count line (AP3)
         self.assertTrue("02182" in notes[0] and "#88" in notes[0] and "leading zero" in notes[0], notes)
         d = data(["2182"], {"2182": ["engine/x.py"]})
         d["open_prs"] = out
@@ -104,8 +104,21 @@ class Key(unittest.TestCase):
     def test_a_branch_or_title_without_a_leading_zero_keeps_the_old_note(self):
         notes = []
         pi.open_prs(Src([pr(5, "x", "a/b")]), notes)
-        self.assertEqual(len(notes), 1)
+        self.assertEqual(len(notes), 2)      # 1 per-PR note + the count line (AP3)
         self.assertIn("names no row (branch not row-N", notes[0])
+
+
+class Count(unittest.TestCase):
+    def test_the_count_line_is_printed_below_and_above_the_cap(self):      # AP3: cap 10 per-PR notes stays; the count line is always the last note
+        for n in (0, 1, pi.MAX_NOTES, pi.MAX_NOTES + 3):
+            notes = []
+            pi.open_prs(Src([pr(i, "x", "a/b", files=("f%d.py" % i,)) for i in range(1, n + 1)]), notes)
+            if n == 0:
+                self.assertEqual(notes, [], n)
+                continue
+            self.assertEqual(len(notes), min(n, pi.MAX_NOTES) + 1, (n, notes))
+            self.assertTrue(notes[-1].startswith("NOT CHECKED:") and ("%d open PR(s) name no row" % n) in notes[-1], (n, notes[-1]))
+        self.assertIn("%d more" % 3, notes[-1])
 
 
 if __name__ == "__main__":
