@@ -20,7 +20,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import kv_ledger, rework_feed  # noqa: E402
+from bifrost import held_row, kv_ledger, rework_feed  # noqa: E402
+from bifrost.back_move import _one_line  # noqa: E402
 import feed_events  # noqa: E402
 import rework_tick  # noqa: E402
 import exit_tick  # noqa: E402
@@ -83,6 +84,21 @@ def _refuse(row, pr, head):
         return "the row has no recorded head for its pr (gh_state), no move"
     if head != rec:
         return "the event head %s is not the row's head %s, no move" % (head[:8], rec[:8])
+    return None
+
+
+def _refuse_gate(row, ev):
+    """PURE (row 2191 AP3). Why an event may not move the row, or None: the event has no readable time; the row is held or stopped (or its hold cannot be read); its owner is not a name; the run_id is not one line of text or a whole number (it goes into the guard's reason)."""
+    if _ev_time(ev) is None:
+        return "the event time is missing or unreadable, no move"
+    state, why = held_row.reading(row)
+    if state != "free":
+        return "the row is %s (%s), no move" % ("held or stopped" if state == "held" else "not readable for a hold", why)
+    if row.get("owner") is not None and not isinstance(row.get("owner"), str):
+        return "the row owner is not a name, no move"
+    rid = ev.get("run_id")
+    if isinstance(rid, bool) or not (isinstance(rid, int) or (isinstance(rid, str) and rid.strip() and _one_line(rid))):
+        return "the event run_id is not a whole number or one line of text, no move"
     return None
 
 
@@ -154,6 +170,10 @@ def plan(rows, events, now):
             out["outside"].append("outside stage 4: ticket %s is at stage %s, MERGE_FAILED moves nothing" % (t, state))
             continue
         hd = chk["jobs"][0]["head"]
+        no = _refuse_gate(row, ev)      # row 2191 AP3: event time, hold, stopped, owner type and run_id are checked before any move
+        if no:
+            out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, no))
+            continue
         no = _refuse_pr(row, ev.get("pr"))
         if no:
             out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, no))
