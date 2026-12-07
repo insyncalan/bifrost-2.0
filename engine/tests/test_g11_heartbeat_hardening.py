@@ -278,7 +278,7 @@ class Differential(Base):
                 self.assertEqual(heartbeat.last(self.path), old_last(self.path))
                 self.assertEqual(heartbeat._lines(self.path), old_lines(self.path))
                 self.assertEqual(heartbeat.never_seen(self.path, heartbeat.JOBS), old_never_seen(self.path, heartbeat.JOBS))
-                self.assertEqual(panel.pipeline_rows(self.path), old_rows(self.path))
+                self.assertEqual([{k: r[k] for k in ("job", "last_ran", "last_result", "scheduled_dubai")} for r in panel.pipeline_rows(self.path)], old_rows(self.path))
                 a, b = [], []
                 self.assertEqual(heartbeat.check(self.path, now, heartbeat.JOBS, lambda to, t: a.append((list(to), t)), record=False),
                                  old_check(self.path, now, heartbeat.JOBS, lambda to, t: b.append((list(to), t)), record=False))
