@@ -369,3 +369,55 @@ class Defect2219Hawkeye(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Defect2219DefaultOn(Base):
+    """Wanda 15:25 (R4 YES): a tick run WITHOUT --no-done-check executes the done-check (dry and live); only the flag turns it off."""
+    def counting(self):
+        seen = []
+
+        def check(d, pr, t, head=None):
+            seen.append((pr, t, head))
+            return done_check.check_merged(d, pr, t, head=head, repo=PLAN)
+        return seen, check
+
+    def test_the_done_check_runs_by_default_without_the_off_flag(self):
+        seen, check = self.counting()
+        rc, out = self.run_it(check_of=check)      # no --no-done-check, no live flag: dry, but the check is called
+        self.assertEqual(seen, [(11, "7", H)])
+        self.assertIn("DONE-CHECK dry", out)
+        self.assertNotIn("NOT CHECKED: done-check", out)      # (rc 2 here is the dry board sweep with no items)
+        self.assertEqual((self.sent, self.state()), ([], None))
+        self.kv = fk.kvl({"7": krow(pr=11)})
+        self.again()
+        seen2, check2 = self.counting()
+        self.run_it(["--no-done-check"], check_of=check2)      # only the flag turns it off
+        self.assertEqual(seen2, [])
+
+    def test_a_live_default_run_records_a_failing_check_and_a_not_checked_head_blocks_the_record(self):
+        self.docs[11] = doc(UNMET)
+        self.live()
+        seen, check = self.counting()
+        rc, out = self.run_it(check_of=check)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(self.row()["done_check"]["result"], "fail")
+        self.assertEqual(len(self.sent), 1)
+        self.kv = fk.kvl({"7": krow(pr=11)})      # a NOT CHECKED head (the stored doc has no head): nothing recorded, nothing sent, rc 2, event kept
+        self.state_reset()
+        self.sent.clear()
+        self.live()
+        self.pend = Path(self.sd, "merge-events.json")
+        self.pend.write_text(json.dumps([{"event_id": "m", "name": "MERGED", "source": "github", "ticket": "7", "pr": 11, "evidence": MERGE_SHA, "head_sha": "zz", "time": "2026-11-28T10:00:00Z", "actor": "x"}]))
+        self.fetch = Fake([], per_page=30)
+        rc, out = self.run_it(check_of=check)
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED", out)
+        self.assertNotIn("done_check", self.row())
+        self.assertEqual(self.sent, [])
+        self.assertEqual(len(json.loads(self.pend.read_text())), 1)
+
+    def state_reset(self):
+        for n in ("done-check-state.json", "done-check.live"):
+            p = Path(self.sd, n)
+            if p.exists():
+                p.unlink()
