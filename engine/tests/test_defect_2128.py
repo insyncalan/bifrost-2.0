@@ -144,6 +144,40 @@ class Defect2128(n3a.Base):
         self.assertEqual(set(e["results"].values()), {"missing"})
         self.assertEqual(e["branch"], "row-10")
 
+    def test_a_present_but_unusable_run_folder_is_cannot_not_no_run_folder(self):
+        """Only an ABSENT folder is NoRunFolder (zero entry). A folder that is a plain file, unreadable (0o000), holds a junit.xml that is a directory, or sits under an unreadable runs dir is Cannot and NOT CHECKED."""
+        import shutil
+        name = os.path.basename(self.folder())
+        def unit():
+            with self.assertRaises(build_results.Cannot) as cm:
+                build_results.read_junit(self.runs, "row-10", HEAD, name=name)
+            self.assertNotIsInstance(cm.exception, build_results.NoRunFolder)
+        def main_not_checked():
+            rc, lines = self.go(self.write_args())
+            self.assertEqual((rc, len(self.not_checked(lines))), (2, 1), lines)
+            self.assertIn("entries=0", lines[-1])
+            self.assertFalse(os.path.exists(self.out_path))
+        with open(self.folder(), "w") as f:                 # the run folder is a plain file
+            f.write("x")
+        unit(); main_not_checked()
+        os.unlink(self.folder())
+        os.makedirs(os.path.join(self.folder(), "junit.xml"))   # junit.xml is a directory
+        unit(); main_not_checked()
+        shutil.rmtree(self.folder())
+        os.mkdir(self.folder())
+        os.chmod(self.folder(), 0)                          # permission denied on the folder
+        try:
+            self.assertFalse(os.access(self.folder(), os.R_OK | os.X_OK), "permissions not enforced: run as a non-root user")
+            unit(); main_not_checked()
+        finally:
+            os.chmod(self.folder(), 0o700)
+        shutil.rmtree(self.folder())
+        os.chmod(self.runs, 0)                              # permission denied on the runs dir itself
+        try:
+            unit(); main_not_checked()
+        finally:
+            os.chmod(self.runs, 0o700)
+
     def test_hostile_junit_on_branch_only_path_is_not_checked(self):
         import shutil
         # symlinked folder
@@ -152,17 +186,20 @@ class Defect2128(n3a.Base):
         with open(os.path.join(real, "junit.xml"), "w") as f:
             f.write(n3a.junit_text(GOOD, ref="row-10"))
         os.symlink(real, self.folder())
-        rc, lines = self.go()
+        rc, lines = self.go(self.write_args())
         self.assertEqual((rc, len(self.not_checked(lines))), (2, 1), lines)
+        self.assertFalse(os.path.exists(self.out_path))
         os.unlink(self.folder())
         # wrong ref
         self.branch_junit(n3a.junit_text(GOOD, ref="805"))
-        rc, lines = self.go()
+        rc, lines = self.go(self.write_args())
         self.assertEqual((rc, len(self.not_checked(lines))), (2, 1), lines)
+        self.assertFalse(os.path.exists(self.out_path))
         # oversize
         self.branch_junit(n3a.junit_text(GOOD, ref="row-10") + " " * (build_results.MAX_JUNIT + 1))
-        rc, lines = self.go()
+        rc, lines = self.go(self.write_args())
         self.assertEqual((rc, len(self.not_checked(lines))), (2, 1), lines)
+        self.assertFalse(os.path.exists(self.out_path))
         self.assertIn("over", self.not_checked(lines)[0])
         shutil.rmtree(self.folder())
 
