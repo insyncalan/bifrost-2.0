@@ -89,6 +89,8 @@ def fresh_events(t, evs, ent, now=None):
     """PURE (row 2168, fail closed). (the events whose file entry is current, why or None, limit). The file entry carries `entered` (the stage entry its ts is) and `written` (when the file was made). A marked entry (either key present; events_from_file also gives a bare entry of a marked file an `entered` of None) is current only when both are whole numbers of 0 up to MAX_STAMP (no bool, no NaN, no text), neither is after `now` (when given), and neither is before the row's stage entry `ent` (never the row ts; a row with no usable `entered` is not compared). One reason for the ticket, no entry kept.
     LIMIT (ruling WO-M51020 B): an entry with neither key in an UNMARKED file (the old producers), and also a marked entry with good stamps, for a row with no `entered`, are kept as before (the main Chain test of the producer runs the real file against a row with no entered and pins it: failing it closed is an R4 edit of main fixtures, follow-up row); limit is then True and the caller prints `entered missing: LIMIT, not a fresh/stale verdict`. That is no verdict. The row field `entered` is written by no mover yet (follow-up row): until then nothing here may go live (no sweep apply, no row 2198 flip)."""
     limit = False
+    if ent is not None and not _stamp(ent):
+        return [], "the row's entered is not a whole number of 0 up to the limit, no clock", False
     for e in evs:
         if "entered" not in e and "written" not in e:
             if not _stamp(ent):

@@ -219,6 +219,20 @@ class Defect2168(Base):
         self.assertFalse([l for l in lines if l.startswith("NOT CHECKED: ticket 10:")], lines)
         self.assertTrue([l for l in lines if l.startswith("sweep 10 stage")], lines)
 
+    def test_a_present_but_unusable_row_entered_is_not_a_limit(self):
+        # ruling WO-M51194 (a): the LIMIT is only for a row with no entered (a null counts as none, main pins it); a hostile value fails closed, marked or not
+        ev = [{"event": "BUILD_EXIT_CHECKED", "ts": 1600, "entered": 1600, "written": 1700}]
+        for bad in (True, "5", -1, float("nan"), 10 ** 30):
+            with self.subTest(repr(bad)):
+                kept, why, limit = sweep_tick.fresh_events("7", list(ev), bad, 2000)
+                self.assertEqual((kept, limit), ([], False))
+                self.assertTrue(why and "no clock" in why, why)
+                info = []
+                out, notes = sweep_tick.tickets_from_rows({"7": N.row(3, sub_state="qa", entered=bad)}, {"7": list(ev)}, now=2000, info=info)
+                self.assertEqual(info, [])
+                self.assertEqual(out["7"]["events"], [])
+                self.assertTrue(any("ticket 7:" in n and "no clock" in n for n in notes), notes)
+
     def test_build_results_tells_a_stale_file_at_stage_2(self):
         from tests import test_g11_v1_n3a_build_results as B
         d = tempfile.mkdtemp()
