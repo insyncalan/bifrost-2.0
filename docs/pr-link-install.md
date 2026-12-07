@@ -1,0 +1,43 @@
+# pr_link cron and feeder: install and operate (row 2199)
+
+`tools/pr_list_feed.py` writes the open PR list that `tools/pr_link.py` reads. `tools/pr_link_cron.sh` runs the feeder, checks the list age, then runs `pr_link`. This page turns nothing live: the cron line is installed by Wanda only, and the PR installs nothing and edits no crontab.
+
+## What one run does
+
+1. Feeder: ONE Dum-E `pr.list` read (state open, max_pages 10; no gh call, no token). A read that is failed, not complete, cut, or whose `count` is not the number of entries is `NOT CHECKED`, exit 2, and nothing is written: the old list stays.
+2. The list is written through a unique temp file (O_CREAT, O_EXCL, O_NOFOLLOW, 0600), fsync, then renamed over `prs.json`. A symlink or folder at the target, or a temp that cannot be made exclusively, is `NOT CHECKED` exit 2. A temp left by a killed run has another name and never blocks the next run.
+3. Age check: the list's own write time (file mtime). Older than 2 hours (7200 s), in the future or missing is `NOT CHECKED`, the run ends with rc 2 and `pr_link` is never started.
+4. `pr_link --prs LIST`, dry. It gets `--apply` only when the apply flag file is a regular file (a folder, a symlink or no file is dry).
+5. One line is appended to `cron.log` per run: `<UTC time> mode=<dry|apply> feed=<rc> fresh=<rc> link=<rc|skipped> rc=<rc>`. A failed feeder alone (feed=2) does not stop the run while the old list is under 2 hours old.
+
+The list holds open PRs only (see the PR body): `pr_link` links every entry it is given, so a merged PR in that file would be linked.
+
+## Files (default state dir `$HOME/wo/state/bifrost-ticks-main`)
+
+- `pr-link/prs.json` the list
+- `pr-link/apply` the apply flag file: create it (`touch`) to go live, remove it to go dry again
+- `pr-link/cron.log` one line per run
+
+Environment overrides: `PR_LINK_STATE`, `PR_LINK_CHECKOUT`, `PR_LINK_PYTHON`, `PR_LINK_FEEDER`, `PR_LINK_TOOL`.
+
+## Print the cron line (for Wanda to install)
+
+    python3 tools/pr_list_feed.py --print-cron --state-dir STATE [--checkout DIR]
+
+It prints 2 lines and writes nothing: a `mkdir -p` comment (run it once) and the cron line, which looks like this (Wanda picks the minute):
+
+    */10 * * * * flock -n STATE/cron.lock timeout -k 10 300 bash CHECKOUT/tools/pr_link_cron.sh >> STATE/cron.out 2>&1
+
+The line never carries the apply flag; going live is the file `STATE/pr-link/apply`.
+
+## Before the first run
+
+The Dum-E requester `pr_list_feed` needs an allow rule for `pr.list` on `insyncalan/bifrost-2.0` (the long repo name; as tools/pickup_inputs.py). Not checked: whether it exists.
+
+## Removal
+
+Delete the cron line. The files `prs.json`, `cron.log`, `cron.lock` and `cron.out` stay; remove them by hand if wanted.
+
+## NOT CHECKED
+
+The live Dum-E read and its reply layout for this repo, the crontab, the tower python and the state paths, a run against the live KV.
