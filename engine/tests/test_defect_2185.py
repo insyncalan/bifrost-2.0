@@ -47,9 +47,8 @@ class Runner(unittest.TestCase):
         path = os.path.join(self.sd, "cut.json")
         with open(path, "w") as f:
             json.dump(cut, f)
-        if age_days:
-            old = NOW.timestamp() - age_days * 86400
-            os.utime(path, (old, old))
+        old = NOW.timestamp() - age_days * 86400      # 2256: the file time is the test's now (minus the age), never the real clock
+        os.utime(path, (old, old))
         flag = os.path.join(self.sd, "release-tick.apply")
         if apply:
             open(flag, "w").close()
