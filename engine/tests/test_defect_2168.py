@@ -88,6 +88,16 @@ class Defect2168(Base):
         self.assertTrue(any(l.startswith("NOT CHECKED: ticket 10:") for l in lines), lines)
         self.assertFalse([l for l in lines if "escalat" in l.lower()], lines)
 
+    def test_every_written_entry_carries_entered_equal_ts_and_an_int_written(self):
+        rows = {"10": N.row(2), "11": N.row(3)}
+        self.assertEqual(self.run_tool(rows, [N.ev(10, 1, 2, NOW - 100), N.ev(11, 2, 3, NOW - 50)], clock=lambda: NOW), 0, self.lines)
+        with open(self.out_path) as f:
+            got = json.load(f)
+        self.assertTrue(got)
+        for e in got:
+            self.assertEqual(e["entered"], e["ts"])
+            self.assertIsInstance(e["written"], int)
+
     def beats(self, argv):
         path = os.path.join(self.dir, "beats-%d.jsonl" % len(os.listdir(self.dir)))
         rows = {"10": N.row(2)}

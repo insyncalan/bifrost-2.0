@@ -106,11 +106,7 @@ class Base(unittest.TestCase):
 
     def written(self):
         with open(self.out_path) as f:
-            got = json.load(f)
-        for e in got:      # row 2168: every entry also carries entered (= ts) and written (a time); the rest is what these tests pin
-            self.assertEqual(e.pop("entered"), e["ts"])
-            self.assertIsInstance(e.pop("written"), int)
-        return got
+            return [{k: v for k, v in e.items() if k not in ("entered", "written")} for e in json.load(f)]
 
 
 class Entries(Base):
@@ -361,7 +357,7 @@ class Cron(Base):
         mod = tool()
         beats = os.path.join(self.dir, "beats.jsonl")
         calls = []
-        with mock.patch.object(heartbeat, "run_exit1_ok", lambda job, fn, path, **k: calls.append((job, fn, path)) or 0), mock.patch.object(sys, "exit", lambda c: calls.append(("exit", c))), mock.patch.dict(os.environ, {"BIFROST_HEARTBEATS": beats}), mock.patch.object(sys, "argv", ["sweep_events.py", "--out", os.path.join(self.dir, "e.json"), "--write"]):      # row 2168: only a write run beats
+        with mock.patch.object(heartbeat, "run_exit1_ok", lambda job, fn, path, **k: calls.append((job, fn, path)) or 0), mock.patch.object(sys, "exit", lambda c: calls.append(("exit", c))), mock.patch.dict(os.environ, {"BIFROST_HEARTBEATS": beats}), mock.patch.object(sys, "argv", ["sweep_events.py", "--out", os.path.join(self.dir, "o.json"), "--write"]):
             import runpy
             runpy.run_path(os.path.join(ROOT, "tools", "sweep_events.py"), run_name="__main__")
         self.assertEqual(calls[0][0], "sweep_events")
