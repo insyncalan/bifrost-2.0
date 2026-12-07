@@ -59,7 +59,7 @@ class Recheck(unittest.TestCase):
         kv = kv or FakeKV()
         out = []
         rc = recheck.main(argv, kv_open=lambda by: kv, ts=lambda: "T", out=out.append)
-        log = os.path.join(d, "c", "controls-log.jsonl")
+        log = os.path.join(d, "c", "recheck-log.jsonl")
         lines = open(log).read().splitlines() if os.path.exists(log) else []
         return rc, out, lines, kv
 

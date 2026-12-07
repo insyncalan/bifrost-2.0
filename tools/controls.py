@@ -14,8 +14,8 @@ NAME = "controls"
 
 def main(argv=None, opener=None, clock=None, out=print, env=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["pause", "resume", "hold", "release", "switch"])
-    ap.add_argument("args", nargs="+", help="pause|resume JOB; hold TICKET LEAD; release TICKET; switch JOB live|shadow")
+    ap.add_argument("cmd", choices=["pause", "resume", "hold", "release", "switch", "flip", "archive-test-lines"])
+    ap.add_argument("args", nargs="*", help="pause|resume JOB; hold TICKET LEAD; release TICKET; switch JOB live|shadow; flip NAME on|off; archive-test-lines (none)")
     ap.add_argument("--by")
     ap.add_argument("--reason")
     ap.add_argument("--apply", action="store_true")
@@ -34,11 +34,15 @@ def main(argv=None, opener=None, clock=None, out=print, env=None):
     if bad:
         out(bad)
         return 2
-    if len(a.args) != {"hold": 2, "switch": 2}.get(a.cmd, 1):
+    if len(a.args) != {"hold": 2, "switch": 2, "flip": 2, "archive-test-lines": 0}.get(a.cmd, 1):
         out(controls.REF + "wrong number of arguments for " + a.cmd)
         return 2
     if a.cmd in ("pause", "resume"):
         rc, lines = controls.pause(ctl, a.args[0], a.by, a.reason, a.apply, now, resume=a.cmd == "resume")
+    elif a.cmd == "flip":
+        rc, lines = controls.flip(ctl, a.state_dir, a.args[0], a.args[1], a.by, a.reason, a.apply, now)
+    elif a.cmd == "archive-test-lines":
+        rc, lines = controls.archive_test_lines(ctl, a.by, a.reason, a.apply, now)
     elif a.cmd == "switch":
         rc, lines = controls.switch(ctl, a.state_dir, a.repo, a.args[0], a.args[1], a.by, a.reason, a.evidence, a.apply, now)
     else:

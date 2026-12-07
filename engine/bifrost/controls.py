@@ -16,6 +16,13 @@ SWITCH_JOBS = {
     "queue-tick": ("state", "queue-tick.send", "tools/queue_tick_run.py"),
     "merge-failed": ("state", "merge-failed.apply", "tools/merge_failed_run.py"),
 }
+# the 8 switch files flip accepts, taken from this module (SWITCH_JOBS files, the two .pause files) and the stop file of pickup_tick_run.py: name -> folder ("controls" or "state"). Nothing else is accepted.
+FLIP_FILES = {
+    "controls.live": "controls", "sweep.pause": "controls", "pickup.pause": "controls",
+    "cut.apply": "state", "release-tick.apply": "state", "queue-tick.send": "state", "merge-failed.apply": "state",
+    "pickup-tick.stop": "state",
+}
+ARCHIVE = "controls-log.test-archive.jsonl"
 NO_LIVE_FILE = ("sweep-tick", "merge-tick", "ready-driver")      # go live by a flag today; each gets its own row
 MIN_EVIDENCE = 3
 
@@ -52,7 +59,12 @@ def _do(ctl, now, cmd, target, by, reason, before, after, change, apply, **more)
     try:
         change()
     except Exception as ex:
-        return 2, [NC + "the change failed (%s: %s) after its log line" % (type(ex).__name__, ex)]
+        why = "%s: %s" % (type(ex).__name__, ex)
+        try:
+            append_log(ctl, dict(e, reason="change failed (%s): nothing was changed" % why))
+        except OSError:
+            pass
+        return 2, [NC + "the change failed (%s) after its log line" % why]
     return 0, ["DONE %s %s: %s -> %s" % (cmd, target, before, after)] + ([] if os.path.exists(os.path.join(ctl, LIVE)) else [RECORDED])
 
 
@@ -99,6 +111,94 @@ def hold(kvl, ctl, ticket, value, by, reason, apply, now, release=False):
     def change():
         kvl._run(kvl.guard.write(kvl.b, t, new, by=by.strip(), cmd="release" if release else "hold", mode="update", last=rev, old=old, reason=reason.strip(), log_path=kvl.log_path))
     return _do(ctl, now, "release" if release else "hold", t, by, reason, cur, value, change, apply)
+
+
+def flip(ctl, state, name, onoff, by, reason, apply, now):
+    """create (on) or remove (off) ONE named switch file; only the names of FLIP_FILES; a link in place of the file is refused."""
+    if not isinstance(name, str) or name not in FLIP_FILES:
+        return 2, [REF + "%r is not one of the switch files (%s)" % (name if isinstance(name, str) and len(name) < 60 else "that name", ", ".join(FLIP_FILES))]
+    if onoff not in ("on", "off"):
+        return 2, [REF + "the state is on or off"]
+    base = ctl if FLIP_FILES[name] == "controls" else state
+    if not base:
+        return 2, [REF + "%s needs --state-dir" % name]
+    path = os.path.join(base, name)
+    if os.path.islink(path):
+        return 2, [REF + "%s is a link, not a switch file" % name]
+    on = os.path.lexists(path)
+    if on and not os.path.isfile(path):
+        return 2, [REF + "%s is not a plain file" % name]
+    state_now = "on" if on else "off"
+    if state_now == onoff:
+        if not apply:
+            return 0, ["noop: %s is already %s" % (name, onoff)]
+        rc, lines = _do(ctl, now, "flip-noop", name, by, reason, state_now, onoff, lambda: None, True)
+        return rc, ["noop: %s is already %s" % (name, onoff)]
+
+    def change():
+        if onoff == "on":
+            os.makedirs(base, exist_ok=True)
+            with open(path, "w") as f:
+                json.dump(dict(by=by.strip(), reason=reason.strip(), at=now), f)
+        else:
+            os.remove(path)
+    return _do(ctl, now, "flip", name, by, reason, state_now, onoff, change, apply)
+
+
+def _count_lines(path):
+    with open(path) as f:
+        return sum(1 for x in f if x.strip())
+
+
+def _is_test_line(raw):
+    try:
+        e = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(e, dict) and e.get("by") == "X" and e.get("cmd") == "recheck"
+
+
+def archive_test_lines(ctl, by, reason, apply, now, count=None):
+    """ONE-TIME move of the test lines (by X, cmd recheck) from controls-log.jsonl to controls-log.test-archive.jsonl, ending with a count line. The count read back must equal the count moved, else the log stays whole."""
+    log, arch = os.path.join(ctl, LOG), os.path.join(ctl, ARCHIVE)
+    try:
+        with open(log) as f:
+            rows = [x for x in f.read().splitlines() if x.strip()]
+    except OSError as ex:
+        return 2, [NC + "the log could not be read (%s)" % type(ex).__name__]
+    tests = [x for x in rows if _is_test_line(x)]
+    if not tests:
+        return 0, ["noop: no test lines in the log"]
+    if os.path.lexists(arch):
+        return 2, [REF + "the archive file exists already: not overwritten"]
+    if not apply:
+        return 0, ["WOULD archive-test-lines: %d of %d lines -> %s" % (len(tests), len(rows), ARCHIVE)]
+    tmp_a, tmp_l = arch + ".tmp", log + ".tmp"
+    try:
+        with open(tmp_a, "w") as f:
+            f.write("\n".join(tests + [json.dumps(dict(count_in=len(tests), count_out=len(tests)), sort_keys=True)]) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        got = (count or _count_lines)(tmp_a) - 1
+        if got != len(tests):
+            os.remove(tmp_a)
+            return 2, [NC + "the archive holds %d lines, %d were moved: the log is left whole" % (got, len(tests))]
+        keep = [x for x in rows if not _is_test_line(x)]
+        e = dict(ts=now, cmd="archive-test-lines", target=ARCHIVE, by=by.strip(), reason=reason.strip(), before=len(rows), after=len(keep) + 1)
+        with open(tmp_l, "w") as f:
+            f.write("\n".join(keep + [json.dumps(e, sort_keys=True)]) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_a, arch)
+        os.replace(tmp_l, log)
+    except OSError as ex:
+        for p in (tmp_a, tmp_l):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        return 2, [NC + "the archive failed (%s): the log is left whole" % type(ex).__name__]
+    return 0, ["DONE archive-test-lines: %d in, %d out, log now %d lines" % (len(tests), len(tests), len(keep) + 1)]
 
 
 def read_evidence(path):
