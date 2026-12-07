@@ -27,9 +27,10 @@ NAME = "merged-to-5"
 _HEAD = re.compile(r"\A[0-9a-f]{40}\Z")
 
 
-_ROW_LEAD = re.compile(r"\ARow ((?:0|[1-9][0-9]*))(?![0-9])")
+_ROW_LEAD = re.compile(r"\ARow ((?:0|[1-9][0-9]*))(?![0-9A-Za-z]|\.[0-9])")
+_SECOND = re.compile(r"\A\s*(?:[-\u2013\u2014,/&+]|and\b|or\b|row\b)\s*(?:row\s*)?[0-9]", re.I)
 _ROW_ANY = re.compile(r"(?<![A-Za-z0-9])Row\s+[0-9]+")
-_CTRL = re.compile(r"[\x00-\x1f\x7f]")
+_CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
 def title_row(title):
@@ -41,6 +42,8 @@ def title_row(title):
     m = _ROW_LEAD.match(title)
     if not m:
         return None, "the title does not start with Row N (N a whole number, no leading zero)"
+    if _SECOND.match(title[m.end():]):
+        return None, "the title names two rows"
     for o in _ROW_ANY.findall(title):
         if o.split()[-1] != m.group(1):
             return None, "the title names two rows"

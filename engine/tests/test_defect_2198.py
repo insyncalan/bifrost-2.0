@@ -742,6 +742,18 @@ class MergedTo5TitleLink(unittest.TestCase):
     def test_a_title_with_two_rows_is_not_checked(self):
         self.not_checked("two rows", title="Row 1 and Row 2: bundle")
 
+    def test_a_title_naming_a_second_row_without_the_word_row_is_not_checked(self):
+        for t in ("Row 1-2", "Row 1 and 2", "Row 1, 2", "Row 1/2", "Row 1 / 2", "Row 1 row 2", "Row 1 ROW 2", "Row 1 & 2"):
+            self.not_checked("two rows", title=t)
+
+    def test_a_row_number_glued_to_text_or_a_decimal_or_a_c1_control_names_no_row(self):
+        for t in ("Row 1abc", "Row 1.2", "Row 1\x85", "Row 1 x"):
+            self.not_checked("", title=t)
+
+    def test_a_row_number_followed_by_plain_words_still_links(self):
+        self.moved(title="Row 1 add 6 tests")
+        self.moved(title="Row 1.")
+
     def test_row_with_a_leading_zero_names_no_row(self):
         self.not_checked("does not start with Row N", title="Row 05: x")
         self.not_checked("does not start with Row N", title="Row 01: x")
