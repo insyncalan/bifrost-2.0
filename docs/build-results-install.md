@@ -15,7 +15,11 @@ It prints one `NOT CHECKED: ticket <t>: <why>` line per ticket left out, then:
 
     build_results tickets=<n> entries=<n> not_checked=<n> written=<path or ->
 
-A ticket with no `junit.xml` yet, an unreadable or hostile file, or a file of another head is `NOT CHECKED`, never `missing` and never a pass. A run that makes 0 entries never replaces a good `build-results.json`.
+A row with a `row-<N>` branch and no PR (pr null, no head on the row) has no PR number to name a run folder. Its head comes only from an injected `head_reader(ticket, row)` (`main(head_reader=...)`); the KV row is never the source. Its junit is read from `RUNS/row-<N>-<head8>/junit.xml` (root `ref` = `row-<N>`). If the row carries a `branch` field it must be `row-<N>`, else NOT CHECKED; a row with no `branch` field is read through the reader alone. When that folder is absent, no test has run on that head, so every named test is `missing` (count 0) and the row counts as no movement (this is the branch-only path only; for a PR row an absent folder is NOT CHECKED). An absent folder replaces a previous count with 0 for that row; a folder that exists without `junit.xml` (run started or crashed) is NOT CHECKED, never 0. The reader default is None and no live head source is wired: without a wired reader a branch-only row is NOT CHECKED ("no pr or head on the row"), and an unreadable head is NOT CHECKED "branch head not read". The live head source is NOT wired here; it is tracked in clark-plan #2143. Wiring a source is a ruling for Wanda and Romanoff.
+
+`--write` makes the `--runs` folder when it is absent (`os.makedirs`, mode 0700).
+
+A PR row with no `junit.xml` yet, an unreadable or hostile file, or a file of another head is `NOT CHECKED`, never `missing` and never a pass. A run that makes 0 entries never replaces a good `build-results.json`.
 
 ## The state folder
 
@@ -43,6 +47,8 @@ Run `mkdir -p LOGS` once by hand, then print the line with `python3 tools/build_
     2-57/5 * * * * flock -n STATE/build-results.cron.lock timeout -k 10 120 PYTHON CHECKOUT/tools/build_results.py --events STATE/sweep-events.json --bodies STATE/bodies.json --runs RUNS --history STATE/build-history.json --out STATE/build-results.json >> LOGS/build-results.out 2>&1
 
 The printed line does not carry `--write`; a person adds it when the first dry run reads right. The job is watched by the heartbeat key `build_results` (every 5 minutes).
+
+An entry of a branch-only row (no PR) also carries `"branch": "row-<ticket>"` (build_progress_tick --apply of #1002 reads it to bundle the branch); an entry of a row with a PR has no `branch` field. The readers (`build_progress_of`, `build_results_of`) ignore it.
 
 ## Exit codes
 

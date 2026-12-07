@@ -8,7 +8,7 @@
 CONTROLS: --controls DIR (else env BIFROST_CONTROLS_DIR, else ~/wo/state/bifrost-controls); with controls.live in it, sweep.pause stops the run (one line "sweep paused by <by>: <reason>", exit 0; an unreadable pause file is NOT CHECKED, exit 2; no lock, KV, gather or write) and a held ticket gets no rung and no write (listed on one "sweep held:" line).
 DRY (shadow) by default: run(live=False), no writer, nothing written; one line per ticket and a last line
     sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True
-A fact this tool cannot read is None and is listed NOT CHECKED, never a pass. The KV row has no event log, so the stage clocks of stages 1 to 5 come from --events FILE: a json list of {"ticket": "<n>", "event": "<NAME>", "ts": <whole seconds>} made by the caller (read only, at most MAX_EVENTS_BYTES). Without --events, or when the file is missing, too big, not json, too deeply nested or has bad entries, the stage 1 to 5 tickets (and every ticket with no clock event) are NOT CHECKED, exit 2. Stage 0 counts from the row field `entered` (a whole number of 0 or more) when a tool has written it; none does yet, so stage 0 is NOT CHECKED. Output is bounded (SHOW lines of each kind, a count and the reasons for the rest) unless --verbose. Without a gather or verify passed in, the default ones read ONLY the KV rows: intake_check (stages 0, 1) and branch_exists (a PR number in the row); every other gather and verify returns None until a reader exists (each is its own row). With --verbose a `sweep gather <ticket> ...` line is printed per gathered ticket.
+A fact this tool cannot read is None and is listed NOT CHECKED, never a pass. The KV row has no event log, so the stage clocks of stages 1 to 5 come from --events FILE: a json list of {"ticket": "<n>", "event": "<NAME>", "ts": <whole seconds>} made by the caller (read only, at most MAX_EVENTS_BYTES). Without --events, or when the file is missing, too big, not json, too deeply nested or has bad entries, the stage 1 to 5 tickets (and every ticket with no clock event) are NOT CHECKED, exit 2. Stage 0 counts from the row field `entered` (a whole number of 0 or more) when a tool has written it; none does yet, so stage 0 is NOT CHECKED. Output is bounded (SHOW lines of each kind, a count and the reasons for the rest) unless --verbose. Without a gather or verify passed in, the default ones read ONLY the KV rows: intake_check (stages 0, 1) and branch_exists (the row-<ticket> branch in the stored refs copy STATE/branch-refs.json; absent = NOT CHECKED, never fail); every other gather and verify returns None until a reader exists (each is its own row). With --verbose a `sweep gather <ticket> ...` line is printed per gathered ticket.
 The rework row is made "4R" from sub_state; a row with a truthy closed_by_hand is skipped by the runner. A gather or verify that raises skips that ticket only. Anything else that raises (the opener, the rows, the runner) is NOT CHECKED, exit 2, never a traceback.
 LIVE needs --apply AND --state FILE (a json file of the keys already written). Writes go only through guard.write of the one opened ledger, once per key ticket:hour:kind:value; ALLOWED lists the writes that may happen, an item it does not cover is listed NOT CHECKED and not written (ALLOWED ships empty).
 KILL SWITCH: the file STATE/sweep-tick.off or the env BIFROST_SWEEP_OFF=1 forces dry for that run even with --apply; it is read FIRST, so with it set no --state file is read or created (the lock file is still created by flock).
@@ -103,9 +103,9 @@ def build_results_of(path):
     return v, None
 
 
-def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None, run=None, queue_read=None, comments=None):
+def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None, run=None, queue_read=None, refs=None, comments=None):
     """The real gather of a shadow run: -> gather(name, ticket) reading ONLY the KV rows (no GitHub, no file, no write). Returns exactly the facts the existing rungs read that a row holds:
-    intake_check = intake_check.kv_decide for the ticket (flags, not_checked); branch_exists = True when the row holds a PR number (a row with none is not read, never False).
+    intake_check = intake_check.kv_decide for the ticket (flags, not_checked); branch_exists = sweep_readers.branch_data of `refs` (the stored Dum-E copy of the repo refs, read once by the caller: a json object whose keys are branch names; PROPOSED shape, row 2129) for the branch "row-<ticket>": there = True; not there = None = NOT CHECKED, never False (ticket AP3, PM ruling Q2); no copy, one that is not an object, or an empty one (an empty copy is not a read) = None too. A row that names its PR twice with two numbers, or with a malformed value, is None too (contradictory row). No gh call.
     build_progress = sweep_readers.build_data of the entry of `build_results` ({ticket: entry}, read once by the caller; None = no file) for the ticket; checks = sweep_readers.checks_data of the row (gh_state.head_sha and row["qa"]).
     merge_queue = sweep_readers.queue_data of a FRESH `kv.get(ticket)` plus pr_of; queued/queue_reason = sweep_readers.queue_state of `queue_read(pr)` (an injected reader of the stored Dum-E checks copy of the PR head; None or a failing reader = NOT CHECKED, never not queued); cut = sweep_readers.cut_data of the `cut` object (the --cut file, read once by the caller), the row and `repo`, git only through in_tag.check_tag with `run`, at most one call per ticket.
     donecheck = sweep_readers.donecheck_data of the stored `comments` ({ticket: [comment bodies]}, read once by the caller from --comments; no gh call); no stored copy of the ticket = None.
@@ -118,10 +118,12 @@ def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None
             return data
         if name == "branch_exists":
             pr = pr_of(rows.get(t))
-            if pr is None:
-                return None
-            facts.append("sweep gather %s branch_exists pr=%d" % (t, pr))
-            return {"branch_exists": True, "pr": pr}
+            r = rows.get(t)
+            vals = ([r.get("pr")] + [r[k].get("pr") for k in ("gh_state", "live_gates") if isinstance(r.get(k), dict)]) if isinstance(r, dict) else []
+            data = sweep_readers.branch_data(refs, t, pr, pr_conflict=pr is None and any(v is not None for v in vals))
+            if data is not None:
+                facts.append("sweep gather %s branch_exists branch=%s exists=%s pr=%s" % (t, data["branch"], "yes" if data["branch_exists"] else "no", "-" if pr is None else pr))
+            return data
         if name == "build_progress":
             data = sweep_readers.build_data(build_results.get(t)) if isinstance(build_results, dict) else None
             if data is not None:
@@ -510,6 +512,7 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     ap.add_argument("--state")
     ap.add_argument("--events", help="a json list of {ticket, event, ts}: the stage clocks (made by the caller)")
     ap.add_argument("--build-results", help="--build-results FILE: the named-test results of the Build tickets (default STATE/build-results.json)")
+    ap.add_argument("--refs", help="--refs FILE: the stored Dum-E copy of the repo refs, a json object keyed by branch name (default STATE/branch-refs.json); branch_exists reads row-<ticket> in it")
     ap.add_argument("--comments", help="--comments FILE: the stored issue comments, a json object {ticket: [comment body, ...]} (default STATE/issue-comments.json; never in the cron line)")
     ap.add_argument("--cut", help="--cut FILE: the cut file of tools/cut_run.py (a stage 5 ticket is read against it)")
     ap.add_argument("--repo", help="--repo DIR: the git checkout that holds the cut tag")
@@ -648,6 +651,15 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
         if why is not None and why != "missing":
             out(exit_tick.safe_line("NOT CHECKED: --build-results %s: %s" % (a.build_results or os.path.join(a.state_dir, "build-results.json"), why)))
             rc = 2
+    refs = None
+    if gather is None:      # the stored copy of the repo refs is read once per run, only for the default gather
+        rp = getattr(a, "refs", None) or os.path.join(a.state_dir, "branch-refs.json")
+        refs, why = build_results_of(rp)
+        if why == "missing":
+            out(exit_tick.safe_line("no refs copy at %s" % rp))      # branch_exists is NOT CHECKED for every ticket
+        elif why is not None:
+            out(exit_tick.safe_line("NOT CHECKED: --refs %s: %s" % (rp, why)))
+            rc = 2
     cutobj = None
     if gather is None and a.cut:      # the cut file is read once per run, only for the default gather
         try:
@@ -672,7 +684,7 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
             out(exit_tick.safe_line("NOT CHECKED: --comments %s: %s: %s" % (cpath, type(e).__name__, e)))
             rc = 2
     recorded = {}
-    g = recording(gather or default_gather(rows, facts, bres, kv=kv, cut=cutobj, repo=a.repo, comments=cmts), recorded)
+    g = recording(gather or default_gather(rows, facts, bres, kv=kv, cut=cutobj, repo=a.repo, refs=refs, comments=cmts), recorded)
     v = verify or default_verify
     wr = None
     if live:
