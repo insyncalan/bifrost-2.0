@@ -5,7 +5,7 @@
     python3 tools/pr_merged_feed.py --out FILE --check-fresh [--max-age 7200]      exit 0 only when written_at INSIDE FILE is at most --max-age seconds old
     python3 tools/pr_merged_feed.py --print-cron --state-dir DIR [--checkout DIR]  print the cron line, install nothing
 
-Read: only Dum-E pr.list {"state": "closed", "since": window start, "max_pages": 10} (the path tools/daily_cut.py uses); no gh call, no token. The reply counts only when it says complete True and result_rows_cut False (both keys must be present: a reply without them is NOT CHECKED) and `count` equals the entries read (checked by gh_facts.pr_list_why and here). Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old file stays.
+Read: only Dum-E pr.list {"state": "closed", "since": window start, "max_pages": 10} (the path tools/daily_cut.py uses); no gh call, no token. The reply counts only when it says complete True and result_rows_cut False (both keys must be present, and so must count: a reply without them is NOT CHECKED) and `count` equals the entries read (checked by gh_facts.pr_list_why and here). Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old file stays.
 File: one JSON object {"written_at": int seconds, "window_from": int seconds, "prs": [{"number", "title", "head": {"ref", "sha"}, "merged_at", "merge_commit"}]} sorted by number. written_at is the time of the write, inside the file; file mtime is never read.
 Window: WINDOW_DAYS = 14. A closed PR with no merged_at, or merged before window_from, is not in the window. Every other entry of the reply counts in the window count (the source count); an entry that is not a whole PR (number a whole number from 1 to PR_MAX 99999999, the merged_to_5 limit, title text, head ref text, head sha 40 lowercase hex, merge commit 40 lowercase hex, merged_at an ISO time not in the future, number not repeated) is DROPPED and named in the run line with the dropped count, never guessed. A repeated number is dropped for every copy. written + dropped must equal the window count.
 Write: a unique temp file in the target's folder (O_CREAT|O_EXCL|O_NOFOLLOW|O_NONBLOCK, mode 0600), fsync, os.replace onto FILE. A symlink, folder, FIFO or any non-regular file at FILE or at the temp path is NOT CHECKED exit 2 without being opened. A regular temp file older than 10 minutes (a killed run) never blocks: it is removed; a younger one at the temp path is NOT CHECKED. Stale temps of this target in the folder are swept before the write.
@@ -96,7 +96,9 @@ def entries_of(d, now):
     prs, cnt = d.get("prs"), d.get("count")
     if not isinstance(prs, list):
         raise NotChecked("the closed PR list is not a list")
-    if cnt is not None and (not isinstance(cnt, int) or isinstance(cnt, bool) or cnt != len(prs)):
+    if "count" not in d:
+        raise NotChecked("the closed PR list has no count key")
+    if (not isinstance(cnt, int) or isinstance(cnt, bool) or cnt != len(prs)):
         raise NotChecked("the closed PR list was not read in full (count %s, entries %d)" % (cnt, len(prs)))
     wf = int(now) - WINDOW_DAYS * 86400
     cand, dropped, counted = [], [], 0
@@ -150,6 +152,16 @@ def entries_of(d, now):
     return sorted(out, key=lambda x: x["number"]), wf, dropped, counted
 
 
+def _dup_free(pairs):
+    """object_pairs_hook: a repeated key at any depth is NOT CHECKED, never last-one-wins."""
+    seen = set()
+    for k, _ in pairs:
+        if k in seen:
+            raise NotChecked("the PR list repeats the key %r" % (k,))
+        seen.add(k)
+    return dict(pairs)
+
+
 def read_list(path, now=None, max_age=MAX_AGE):
     """the reader: -> the file's object, or NotChecked. The age is written_at INSIDE the file (mtime is never used)."""
     now = time.time() if now is None else now
@@ -159,11 +171,13 @@ def read_list(path, now=None, max_age=MAX_AGE):
             raise NotChecked("the PR list %s is not a regular file" % path)
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "r", encoding="utf-8") as fh:
-            doc = json.load(fh)
+            doc = json.loads(fh.read(), object_pairs_hook=_dup_free)
     except NotChecked:
         raise
-    except (OSError, ValueError):
+    except (OSError, ValueError, UnicodeError):
         raise NotChecked("the PR list %s cannot be read" % path)
+    except RecursionError:
+        raise NotChecked("the PR list %s is nested too deeply to read" % path)
     if not isinstance(doc, dict) or not isinstance(doc.get("prs"), list):
         raise NotChecked("the PR list %s is not an object with prs" % path)
     w, wf = doc.get("written_at"), doc.get("window_from")

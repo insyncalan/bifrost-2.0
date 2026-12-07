@@ -469,5 +469,51 @@ class Fix2210Round4(Base):
         self.assertEqual(feed()._secs(wide), None)
 
 
+class Fix2210Round5(Base):
+    def test_a_repeated_key_in_the_list_file_is_not_checked(self):
+        now = int(time.time())
+        text = '{"written_at": %d, "window_from": %d, "prs": [], "prs": [{"number": 1}]}' % (now, now - DAY)
+        with open(self.out, "w") as fh:
+            fh.write(text)
+        with self.assertRaises(feed().NotChecked) as cm:
+            feed().read_list(self.out, now=now)
+        self.assertIn("prs", str(cm.exception))
+        nested = '{"written_at": %d, "window_from": %d, "prs": [{"number": 1, "number": 2}]}' % (now, now - DAY)
+        with open(self.out, "w") as fh:
+            fh.write(nested)
+        with self.assertRaises(feed().NotChecked) as cm:
+            feed().read_list(self.out, now=now)
+        self.assertIn("number", str(cm.exception))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            rc = feed().main(["--out", self.out, "--check-fresh"])
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED", err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+
+    def test_a_deeply_nested_list_file_is_not_checked_not_a_traceback(self):
+        with open(self.out, "w") as fh:
+            fh.write("[" * 100000 + "]" * 100000)
+        with self.assertRaises(feed().NotChecked):
+            feed().read_list(self.out)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            rc = feed().main(["--out", self.out, "--check-fresh"])
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED", err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+
+    def test_a_reply_with_the_count_key_missing_writes_nothing_and_is_not_checked(self):
+        old = self.seed()
+        d = good(pr(1), pr(2))
+        del d["count"]
+        rc, o, e = self.run_feed(lambda repo: d)
+        self.assertEqual(rc, 2, o + e)
+        self.assertIn("NOT CHECKED", e)
+        self.assertIn("count", e)
+        self.assertNotIn("Traceback", e)
+        self.kept(old)
+
+
 if __name__ == "__main__":
     unittest.main()
