@@ -13,6 +13,7 @@ Dry by default (`WOULD WRITE`), --apply writes. A row whose gh_state names ANOTH
 CHECKS (Hawkeye CHANGES 1, 2): the feed carries no check runs, so the tool reads the Tests ('Bifrost CI', the engine run) and Scan check runs of the merged head through the Dum-E READ op `commit checks` only (dume_checks_reader, injected; tests use a fake) and writes them to gh_state.checks through the writer. A row whose checks cannot be read, are incomplete, or lack Tests and Scan success on the head is NOT CHECKED, rc 2, nothing written. Live checks already on the row are never overwritten: the same Tests/Scan result keeps them, a different one is NOT CHECKED naming both. The repo must be 'insyncalan/bifrost-2.0' exactly. Nothing here invents a check. Not run against the live KV or live Dum-E (NOT CHECKED)."""
 import argparse
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
@@ -22,6 +23,8 @@ import merged_to_5 as m5  # noqa: E402
 
 NAME = "merged-gh-state"
 REPO = gh_state_writer.BIFROST_REPO
+MAX_ROWS = 10        # row 2253: Dum-E reads per run (builder's pick, the ticket default)
+MAX_SECONDS = 600    # row 2253: seconds in all for the Dum-E reads of one run
 
 
 def dume_checks_reader(client=None):
@@ -93,6 +96,12 @@ def plan_row(t, row, prs, reader=None):
         return "not_checked", None, "NOT CHECKED: ticket %s: gh_state head %s is not the merged head %s of PR %s; not overwritten" % (t, g.get("head_sha"), head, pr)
     if g.get("repo") not in (None, "", REPO):
         return "not_checked", None, "NOT CHECKED: ticket %s: gh_state repo %r is not %s; not overwritten" % (t, g.get("repo"), REPO)
+    live0 = g.get("checks")
+    if ck is None and g.get("merge_sha") == sha and g.get("merged_at") == ma and g.get("pr") is not None and isinstance(live0, dict) and live0.get("runs"):
+        # row 2253 AP3: gh_state already written for this head with checks: no Dum-E read, the next run does not read it again
+        lr, _lw = gh_state_writer._ordered_checks(live0["runs"])
+        if lr is not None and m5._row_gate({"checks": {"runs": lr}}, head) is None:
+            ck = live0["runs"]
     if ck is None:
         if reader is None:
             return "not_checked", None, "NOT CHECKED: ticket %s: the feed has no checks and no checks reader is given, Tests and Scan of head %s not read, no gh_state written" % (t, head[:8])
@@ -117,8 +126,28 @@ def plan_row(t, row, prs, reader=None):
     return "write", facts, "ticket %s: gh_state pr %s head %s merged_at %s" % (t, pr, head[:8], ma)
 
 
-def run(kvl, rows, prs, apply=False, reader=None):
-    """-> (lines, not_checked, written). One bad row never stops the rest."""
+def capped_reader(reader, max_rows=MAX_ROWS, max_seconds=MAX_SECONDS, clock=time.monotonic):
+    """row 2253 AP2: wrap a checks reader: at most max_rows reads and max_seconds in all per run; a read over the cap is not made and answers (None, why with the word cap). .over counts the rows left."""
+    t0 = clock()
+    st = {"n": 0}
+
+    def read(head):
+        if st["n"] >= max_rows:
+            st["over"] = st.get("over", 0) + 1
+            return None, "cap: %d reads per run reached, picked up by a later run" % max_rows
+        if clock() - t0 >= max_seconds:
+            st["over"] = st.get("over", 0) + 1
+            return None, "cap: %d s per run reached, picked up by a later run" % max_seconds
+        st["n"] += 1
+        return reader(head)
+    read.state = st
+    return read
+
+
+def run(kvl, rows, prs, apply=False, reader=None, max_rows=MAX_ROWS, max_seconds=MAX_SECONDS, clock=time.monotonic):
+    """-> (lines, not_checked, written). One bad row never stops the rest. The reader is capped per run (row 2253)."""
+    if reader is not None:
+        reader = capped_reader(reader, max_rows, max_seconds, clock)
     lines, nc, w = [], 0, 0
     for t in sorted(rows, key=lambda x: (len(x), x)):
         try:
@@ -149,12 +178,14 @@ def run(kvl, rows, prs, apply=False, reader=None):
     return lines, nc, w
 
 
-def main(argv=None, opener=None, reader=None):
+def main(argv=None, opener=None, reader=None, clock=time.monotonic):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kv", action="store_true")
     ap.add_argument("--db")
     ap.add_argument("--prs")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--max-rows", type=int, default=MAX_ROWS, help="Dum-E reads per run (default %d)" % MAX_ROWS)
+    ap.add_argument("--max-seconds", type=int, default=MAX_SECONDS, help="seconds for the Dum-E reads of one run (default %d)" % MAX_SECONDS)
     a = ap.parse_args(argv)
     if not a.kv:
         print("usage: --kv is required (this tool has no sqlite mode)", file=sys.stderr)
@@ -178,7 +209,7 @@ def main(argv=None, opener=None, reader=None):
         if not isinstance(rows, dict) or not all(isinstance(k, str) for k in rows):
             print("NOT CHECKED: the KV rows are not an object keyed by ticket text (nothing written)")
             return 2
-        lines, nc, w = run(kvl, rows, prs, apply=a.apply, reader=reader or dume_checks_reader())
+        lines, nc, w = run(kvl, rows, prs, apply=a.apply, reader=reader or dume_checks_reader(), max_rows=a.max_rows, max_seconds=a.max_seconds, clock=clock)
     except kv_ledger.NotChecked as e:
         print(str(e))
         return 2
