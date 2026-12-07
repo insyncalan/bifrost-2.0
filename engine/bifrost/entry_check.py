@@ -6,6 +6,7 @@ A fact that was not gathered fails its check as "not checked": never a pass. A f
 
     python3 -m bifrost.entry_check <facts.json>      exit 0 pass, 1 fail, 2 could not run; prints {"result", "reason", "failing", ...} as JSON"""
 import json
+import posixpath
 import re
 import sys
 
@@ -29,19 +30,32 @@ def _esc(v, n=60):
     return t if len(t) <= n else t[:n] + "..."
 
 
-def _np(p):
-    """A path without leading ./ (the same file spelled ./docs/x.md and docs/x.md is one file; case is left alone)."""
-    while p.startswith("./"):
-        p = p[2:]
-    return p
+CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def norm_path(p):
+    """-> (path, why). The ONE path normaliser (row 2205): '//' and '/./' collapsed, '..' resolved lexically (posixpath.normpath), a leading './' dropped; case is left alone.
+    why is set (path None) for a path that is empty, has a control character, is absolute or escapes the repo ('..' left after normalising): a bad entry, never compared."""
+    if not isinstance(p, str) or not p:
+        return None, "a file entry with an empty path"
+    if CTRL.search(p):
+        return None, "the path %s has a control character" % _esc(p)
+    if p.startswith("/"):
+        return None, "the path %s is absolute" % _esc(p)
+    n = posixpath.normpath(p)
+    if n == "." or not n:
+        return None, "a file entry with an empty path"
+    if n == ".." or n.startswith("../"):
+        return None, "the path %s escapes the repo" % _esc(p)
+    return n, None
 
 
 def _spec(e):
     path, scope, why = _spec0(e)
     if isinstance(path, str):
-        path = _np(path)
-        if not path:
-            return None, "bad", "a file entry with an empty path"
+        path, nwhy = norm_path(path)
+        if nwhy:
+            return None, "bad", nwhy
     return path, scope, why
 
 

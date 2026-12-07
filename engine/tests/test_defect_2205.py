@@ -236,6 +236,57 @@ class Unreadable2205(unittest.TestCase):
         bad, _ = clash(facts(["./" + DOC + ":1-2"], [other("2128", [DOC + ":5-6"])], files_unreadable={DOC: "missing"}))
         self.assertEqual(len(bad), 1)
 
+    def test_path_aliases_are_one_file(self):
+        for a, b in (("docs/../docs/a.md:1-2", "docs/a.md:1-2"), ("docs//a.md:1-2", "docs/a.md:1-2"), ("docs/./a.md:1-2", "docs/a.md:1-2"),
+                     ("docs/a.md:1-2", "docs/x/../a.md:1-2"), ("docs/../docs/a.md::k", "docs/a.md::k"), ("docs//a.md", "docs/a.md:1-2")):
+            bad, _ = clash(facts([a], [other("2128", [b])]))
+            self.assertEqual(len(bad), 1, (a, b))
+        bad, _ = clash(facts(["docs/../docs/a.md:1-2"], [other("2128", ["docs/a.md:5-6"])]))      # same file, disjoint lines
+        self.assertEqual(bad, [])
+        bad, _ = clash(facts(["docs/A.md:1-2"], [other("2128", ["docs/a.md:1-2"])]))      # case untouched
+        self.assertEqual(bad, [])
+
+    def test_a_path_that_escapes_or_is_absolute_or_empty_is_a_bad_entry(self):
+        for e in ("../x.md:1-2", "docs/../../x.md:1-2", "/etc/x.md:1-2", "docs/..:1-2", "./:1-2", "/abs.md", "../up.md"):
+            bad, _ = clash(facts([e], [other("2128", ["docs/other.md:1-2"])]))
+            self.assertEqual(len(bad), 1, e)
+            self.assertIn("not checked", bad[0]["why"], e)
+            bad, _ = clash(facts(["docs/other.md:1-2"], [other("2128", [e])]))
+            self.assertEqual(len(bad), 1, e)
+            self.assertIn("not checked", bad[0]["why"], e)
+
+    def test_the_unreadable_key_is_the_normalised_path(self):
+        w = os.path.join(tempfile.mkdtemp(), "r")
+        os.makedirs(os.path.join(w, "docs"))
+        subprocess.run(["git", "init", "-q", w], check=True)
+        got = entry_facts.unreadable_scopes(w, ["docs/../docs/gone.md:1-2", "docs//gone2.md:1-2"])
+        self.assertEqual(sorted(got), ["docs/gone.md", "docs/gone2.md"])
+        f = facts(["docs/../docs/gone.md:1-2"], [other("2128", ["docs/gone.md:50-60"])], files_unreadable={"docs/gone.md": "missing"})
+        bad, _ = clash(f)
+        self.assertEqual(len(bad), 1)
+        self.assertIn("not checked", bad[0]["why"])
+
+    def test_the_git_read_uses_the_normalised_path(self):
+        calls = []
+        orig = entry_facts._show
+        entry_facts._show = lambda repo, p: calls.append(p) or (False, "x")
+        try:
+            entry_facts.unreadable_scopes("/nonexistent", ["docs/../docs/a.md:1-2", "docs//a.md:3", "../out.md:1-2"])
+        finally:
+            entry_facts._show = orig
+        self.assertEqual(calls, ["docs/a.md"])
+
+    def test_a_control_character_path_is_a_clash_not_checked_and_the_lookup_matches(self):
+        for e in ("docs/x\x01y.md:1-2", "docs/x\x7fy.md::k"):
+            for mine, theirs in ((e, "docs/x\x01y.md:50-60"), (e, "docs/other.md:1-2")):
+                bad, _ = clash(facts([mine], [other("2128", [theirs])]))
+                self.assertEqual(len(bad), 1, (mine, theirs))
+                self.assertIn("not checked", bad[0]["why"])
+                self.assertTrue(bad[0]["why"].isprintable())
+        bad, _ = clash(facts(["docs/x\x01y.md:1-2"], [other("2128", ["docs/x\x01y.md:50-60"])], files_unreadable={"docs/x\\x01y.md": "the path has a control character"}))
+        self.assertEqual(len(bad), 1)
+        self.assertIn("not checked", bad[0]["why"])
+
 
 if __name__ == "__main__":
     unittest.main()

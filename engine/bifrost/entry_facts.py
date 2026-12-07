@@ -414,9 +414,13 @@ def unreadable_scopes(repo, specs):
     One git read per distinct path, read-only. Reasons are escaped and capped; nothing raises on hostile content."""
     want = {}
     for e in specs if isinstance(specs, list) else []:
-        path, scope, _why = entry_check._spec(e)
-        if isinstance(path, str) and scope not in (None, "bad"):
-            want.setdefault(path, []).append(scope)
+        raw, scope, _why = entry_check._spec0(e)
+        if isinstance(raw, str) and scope not in (None, "bad"):
+            path, nwhy = entry_check.norm_path(raw)
+            if path:
+                want.setdefault(path, []).append(scope)
+            elif CTRL.search(raw):      # scope_clash treats it as a bad entry (a clash); the escaped key stays for the readers of this fact
+                want.setdefault(raw, []).append(scope)
     out = {}
     for path, scopes in want.items():
         if CTRL.search(path):
