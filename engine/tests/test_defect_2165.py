@@ -168,7 +168,7 @@ class SenderReturn(Base):
                 self.assertTrue(any("NOT CHECKED: builder order not sent for row 1" in x for x in self.out), self.out)
                 self.assertEqual(sorted(self.pending()), ["1"])
 
-    def test_none_is_not_sent(self):      # row 2165 fifth read: strict, tower_sender now returns True
+    def test_none_is_sent(self):      # row 2165 fifth read: R4, NOW asserts the reverse: a None answer is NOT sent (strict sent_ok)
         self.tick([moved_row("1")], Sender(ret=None))
         self.assertFalse(any(x.startswith("SENT") for x in self.out))
         self.assertEqual(sorted(self.pending()), ["1"])
