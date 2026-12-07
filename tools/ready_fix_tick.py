@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -155,7 +156,23 @@ def tower_board_of(wo=None):
     return board_of
 
 
-def gather(rows, getdoc, board_of, skipped=None):
+LEAD_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,31}\Z")
+NOT_NAMES = frozenset(("none", "null", "nil", "nobody", "unknown", "unassigned", "tbd", "todo", "true", "false", "na", "no", "n"))
+
+
+def lead_of(owner):
+    """Row N4. The KV `owner` -> (lead name, None) or (None, why). A job goes only to a trimmed plain lead name (letter first, at most 32 of letters, digits, _ . -); no owner, a non-str, a placeholder word or anything else is (None, why): NOT CHECKED, never a guess. The why never echoes more than 20 characters of the value."""
+    if owner is None or (isinstance(owner, str) and not owner.strip()):
+        return None, "no owner in the KV row, the job has nobody to go to"
+    if not isinstance(owner, str):
+        return None, "the KV owner is not a lead name (a %s), the job has nobody to go to" % type(owner).__name__
+    name = owner.strip()
+    if not LEAD_NAME.match(name) or name.lower() in NOT_NAMES:
+        return None, "the KV owner %r is not a lead name, the job has nobody to go to" % (name[:20] + ("..." if len(name) > 20 else ""))
+    return name, None
+
+
+def gather(rows, getdoc, board_of, skipped=None, owner_why=None):
     """PURE over its inputs. rows = {ticket: KV row}; getdoc(ticket) -> doc dict | None. -> ({ticket: drive ticket dict}, [NOT CHECKED line]). Only engine stage 0-1 rows; a row outside the stage rules, a body not read or a board lint that cannot run is NOT CHECKED, never a pass. A stage-0 row whose KV `hold` is set is left out and its ticket appended to `skipped` (row 2140); a row that is not a dict has no readable hold: NOT CHECKED, not moved."""
     tickets, nc = {}, []
     for t in sorted(rows, key=lambda x: (len(str(x)), str(x))):
@@ -188,8 +205,10 @@ def gather(rows, getdoc, board_of, skipped=None):
                 verdict = board_of(doc)
             except Exception as e:
                 nc.append("NOT CHECKED: ticket %s: the board lint failed (%s)" % (t, type(e).__name__))
-        owner = rows[t].get("owner")
-        tickets[str(t)] = {"stage": st, "body": doc["body"], "lead": owner if isinstance(owner, str) else None, "lint": verdict, "stored_hash": rows[t].get("ready_hash") or None, "created": None}
+        lead, why = lead_of(rows[t].get("owner"))
+        if why and owner_why is not None:
+            owner_why[str(t)] = why
+        tickets[str(t)] = {"stage": st, "body": doc["body"], "lead": lead, "lint": verdict, "stored_hash": rows[t].get("ready_hash") or None, "created": None}
     return tickets, nc
 
 
@@ -235,6 +254,10 @@ def wo_sender(requester, runner=None):
 def job_sender(outbox_path, sender, now):
     """send(job): the one job to the owner through notifier.notify (one note, one message per ticket and Dubai day). Raises when it was not sent (drive then lists it NOT CHECKED)."""
     def send(job):
+        lead, why = lead_of(job.get("lead"))
+        if lead is None:
+            raise RuntimeError(why)
+        job = dict(job, lead=lead)
         os.makedirs(os.path.dirname(os.path.abspath(outbox_path)), exist_ok=True)
         con = notifier.open_outbox(outbox_path)
         try:
@@ -259,6 +282,13 @@ def make_notify(outbox_path, sender, now):
     return notify
 
 
+def why_owner(rep, owner_why):
+    """Row N4: the driver's generic 'no lead named' NOT CHECKED line gets the reason the owner was not read."""
+    for n in rep["not_checked"]:
+        if n.get("why", "").startswith("no lead named") and str(n.get("ticket")) in owner_why:
+            n["why"] = owner_why[str(n["ticket"])]
+
+
 def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, out=print):
     """One sweep. -> (report, nc lines, Live or None). items / hist = KVLedger-like handles, dume = send callable, a = parsed args."""
     rows = items.rows()
@@ -267,18 +297,20 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
         def stored(t):
             got = hist.get(str(t))
             return got[0] if got else None
-        skipped = []
-        tickets, more = gather(rows, stored, board_of, skipped)
+        skipped, owner_why = [], {}
+        tickets, more = gather(rows, stored, board_of, skipped, owner_why)
         rep = ready_driver.drive(tickets, now(), live=False, open_jobs=())
+        why_owner(rep, owner_why)
         rep["skipped"] = skipped
         return rep, nc + more, None
     reader = Reader(dume, hist, a.requester, a.wait, clock)
-    skipped = []
-    tickets, more = gather(rows, reader.doc, board_of, skipped)
+    skipped, owner_why = [], {}
+    tickets, more = gather(rows, reader.doc, board_of, skipped, owner_why)
     notify = make_notify(a.outbox, sender, now)
     live = ready_fix_live.Live(dume, hist, items, BY, now, state=state, requester=a.requester, wait=a.wait, fresh_body=reader.fresh_body, notify=notify)
     live.ad = review_stamp.StampAdapters(dume, hist, items, BY, now, a.requester, a.wait, reader.fresh_body, notify=notify, doc_of=reader.doc, board_of=board_of)      # the restamp also writes the board REVIEW stamp (PM ruling 01-12)
     rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=make_move(dume, a), open_jobs=(), fix=live.fix)
+    why_owner(rep, owner_why)
     rep["skipped"] = skipped
     return rep, nc + more, live
 
