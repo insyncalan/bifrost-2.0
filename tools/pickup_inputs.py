@@ -78,10 +78,13 @@ class Live:
             return None
         try:
             r = subprocess.run([sys.executable, store, "get", str(t)], capture_output=True, text=True, timeout=120)
+            # NO PIPE LIMIT: capture_output buffers all output, so the cap bounds parsing, not memory; the streamed read (Popen, read(limit+1)) is a separate row (ruled in 2147)
+            if r.returncode != 0 or not isinstance(r.stdout, str):      # #2158: a failed read or a non-text stdout is not a document
+                return None
             if len(r.stdout.encode()) > MAX_DOC_BYTES:      # UTF-8 bytes of the text-mode stdout; over the cap is not parsed (NOT CHECKED for every caller)
                 return None
             d = json.loads(r.stdout)
-        except (OSError, subprocess.SubprocessError, ValueError):
+        except (OSError, subprocess.SubprocessError, ValueError, RecursionError, MemoryError):      # #2158: hostile input gives None for this ticket, never aborts the run
             return None
         return d if isinstance(d, dict) else None
 
@@ -240,7 +243,7 @@ def open_prs(src, notes, branch_prs=None):
                     notes.append("NOT CHECKED: files of PR #%s (%s) were not read (pr.diff): open-prs.json not written" % (p.get("number"), repo))
                     return None
                 files = [f.get("filename") for f in d["file_list"] if isinstance(f, dict)]
-            names = {f.get("filename") if isinstance(f, dict) else f for f in files}
+            names = [f.get("filename") if isinstance(f, dict) else f for f in files]      # a list or dict entry is no name (row 2164); a set would raise on it
             num = p.get("number")
             num = num if isinstance(num, int) and not isinstance(num, bool) else (int(num) if isinstance(num, str) and re.fullmatch(r"[0-9]{1,12}", num) else 0)      # a text number is read, never a TypeError
             cur = out.setdefault(row, {"pr": num, "files": []})
