@@ -103,10 +103,16 @@ def build_results_of(path):
     return v, None
 
 
-def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None, run=None, queue_read=None, comments=None):
+def _head_of(row):
+    gs = row.get("gh_state") if isinstance(row, dict) else None
+    h = gs.get("head_sha") if isinstance(gs, dict) else None
+    return h if isinstance(h, str) else None
+
+
+def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None, run=None, queue_read=None, comments=None, clocks=None):
     """The real gather of a shadow run: -> gather(name, ticket) reading ONLY the KV rows (no GitHub, no file, no write). Returns exactly the facts the existing rungs read that a row holds:
     intake_check = intake_check.kv_decide for the ticket (flags, not_checked); branch_exists = True when the row holds a PR number (a row with none is not read, never False).
-    build_progress = sweep_readers.build_data of the entry of `build_results` ({ticket: entry}, read once by the caller; None = no file) for the ticket; checks = sweep_readers.checks_data of the row (gh_state.head_sha and row["qa"]).
+    build_progress = sweep_readers.build_data of the entry of `build_results` ({ticket: entry}, read once by the caller; None = no file) for the ticket, with the sweep clock `clocks` ({ticket: (hour, since)}, row 2153; a ticket with none, or no `clocks`, is judged as before) and the row's head; checks = sweep_readers.checks_data of the row (gh_state.head_sha and row["qa"]).
     merge_queue = sweep_readers.queue_data of a FRESH `kv.get(ticket)` plus pr_of; queued/queue_reason = sweep_readers.queue_state of `queue_read(pr)` (an injected reader of the stored Dum-E checks copy of the PR head; None or a failing reader = NOT CHECKED, never not queued); cut = sweep_readers.cut_data of the `cut` object (the --cut file, read once by the caller), the row and `repo`, git only through in_tag.check_tag with `run`, at most one call per ticket.
     donecheck = sweep_readers.donecheck_data of the stored `comments` ({ticket: [comment bodies]}, read once by the caller from --comments; no gh call); no stored copy of the ticket = None.
     Anything else is None = not read = NOT CHECKED. A line per gathered ticket is appended to `facts`."""
@@ -123,7 +129,7 @@ def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None
             facts.append("sweep gather %s branch_exists pr=%d" % (t, pr))
             return {"branch_exists": True, "pr": pr}
         if name == "build_progress":
-            data = sweep_readers.build_data(build_results.get(t)) if isinstance(build_results, dict) else None
+            data = sweep_readers.build_data(build_results.get(t), (clocks or {}).get(t), _head_of(rows.get(t))) if isinstance(build_results, dict) else None
             if data is not None:
                 facts.append("sweep gather %s build_progress count=%d last=%s" % (t, data["count"], "-" if data["last"] is None else data["last"]))
             return data
@@ -672,7 +678,13 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
             out(exit_tick.safe_line("NOT CHECKED: --comments %s: %s: %s" % (cpath, type(e).__name__, e)))
             rc = 2
     recorded = {}
-    g = recording(gather or default_gather(rows, facts, bres, kv=kv, cut=cutobj, repo=a.repo, comments=cmts), recorded)
+    clocks = {}
+    for t, d in tickets.items():
+        h = sweep_runner.hour_of(sw, d, t_now)
+        ts = [e["ts"] for e in d.get("events") or [] if isinstance(e, dict) and e.get("event") in sw["clocks"].get(str(d.get("stage")), []) and isinstance(e.get("ts"), int)]
+        if h is not None and ts:
+            clocks[t] = (h, max(ts))
+    g = recording(gather or default_gather(rows, facts, bres, kv=kv, cut=cutobj, repo=a.repo, comments=cmts, clocks=clocks), recorded)
     v = verify or default_verify
     wr = None
     if live:
