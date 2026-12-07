@@ -355,7 +355,7 @@ class Verdict(Base):
 
 
 class Strict(Base):
-    """Hawkeye 05:05: a body with CR or a Unicode line/bidi/zero-width control, a verdict line with words after PASS, a verdict.txt of 1970 or of the future, and a missing honesty or ci file
+    """a body with CR or a Unicode line/bidi/zero-width control, a verdict line with words after PASS, a verdict.txt of 1970 or of the future, and a missing honesty or ci file
     are all NOT CHECKED (exit 2, a NOT CHECKED line, no write, no move)"""
 
     def one(self, bodies=None, **kw):

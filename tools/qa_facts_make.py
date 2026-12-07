@@ -97,7 +97,7 @@ def _server_line(word, names, ticket, head, run_id, finished_at):
     return line
 
 
-MAX_AGE = 24 * 3600      # Hawkeye 05:05: verdict.txt older than 24 h before `now`, or dated after `now` (60 s of clock skew allowed), is not a fresh run of this head
+MAX_AGE = 24 * 3600      # verdict.txt older than 24 h before `now`, or dated after `now` (60 s of clock skew allowed), is not a fresh run of this head
 SKEW = 60
 
 

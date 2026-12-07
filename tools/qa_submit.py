@@ -213,7 +213,7 @@ def run_kv_runs(kvl, tickets, apply, runs, bodies, repo, state, now, merge_base,
                 raise ValueError("the ticket body is over %d characters or has a control character" % MAX_BODY)
             e = qa_facts_make.build_entry(t, rows[t], body, runs, repo, merge_base, changed, now=int(time.time()) if now is None else now)
             have = {x.get("check"): x.get("result") for x in e["order"]["lines"] if isinstance(x, dict)}
-            for chk, fname in (("test_honesty", "test_honesty.json"), ("ci", "ci_runs.json")):      # Hawkeye 05:05: a missing file or a skipped/unfinished CI is NOT CHECKED with a line, never a quiet no-move
+            for chk, fname in (("test_honesty", "test_honesty.json"), ("ci", "ci_runs.json")):      # a missing file or a skipped/unfinished CI is NOT CHECKED with a line, never a quiet no-move
                 if "fail" not in have.values() and have.get(chk) not in ("pass", "fail"):      # a run that already failed stays a QA_FAILED (a fail never passes anything)
                     raise ValueError("the %s result is %s (%s missing, unreadable or without a finished run): nothing submitted" % (chk, have.get(chk, "missing"), fname))
             line, _word = qa_scope._ticket(t, e, int(time.time()) if now is None else now, merge_base, numstat)
