@@ -285,5 +285,61 @@ class PickupCronGuards(PickupCron):
         self.assertIn("unbound variable", r.stderr)
 
 
+class LoadGateEdges(Tmp):
+    def env(self, la=None):
+        e = dict(os.environ, LOADGATE_CORES="4", LOADGATE_SLEEP="0", LOADGATE_LOG=os.path.join(self.d, "lg.log"))
+        if la:
+            e["LOADGATE_LOADAVG"] = la
+        return e
+
+    def test_loadgate_refuses_a_number_too_big_or_not_ascii(self):
+        ran = os.path.join(self.d, "ran")
+        la = os.path.join(self.d, "la")
+        with open(la, "w") as fh:
+            fh.write("0.1 0 0\n")
+        for argv in (["-p", "99999999999999999999"], ["-p", "\u0663"], ["-w", "99999999999999999999"], ["-w", "\u0663"]):
+            r = subprocess.run(["bash", LOADGATE, *argv, "--", "touch", ran], capture_output=True, text=True, env=self.env(la), timeout=10)
+            self.assertEqual(r.returncode, 2, "%s: %r %r" % (argv, r.stdout, r.stderr))
+            self.assertNotIn("integer expression", r.stderr)
+            self.assertIn("usage", r.stderr)
+            self.assertFalse(os.path.exists(ran), argv)
+
+    def test_loadgate_refuses_a_reading_of_22_digits_or_a_fifo(self):
+        ran = os.path.join(self.d, "ran")
+        la = os.path.join(self.d, "la")
+        with open(la, "w") as fh:
+            fh.write("9999999999999999999999 0 0\n")
+        r = subprocess.run(["bash", LOADGATE, "-p", "70", "-w", "2", "--", "touch", ran], capture_output=True, text=True, env=self.env(la), timeout=20)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn("integer expression", r.stderr)
+        self.assertIn("NOT CHECKED", r.stderr)
+        self.assertFalse(os.path.exists(ran))
+        fifo = os.path.join(self.d, "fifo")
+        os.mkfifo(fifo)
+        r = subprocess.run(["bash", LOADGATE, "-p", "70", "-w", "2", "--", "touch", ran], capture_output=True, text=True, env=self.env(fifo), timeout=20)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("NOT CHECKED", r.stderr)
+        self.assertFalse(os.path.exists(ran))
+
+
+class PickupCronEdges(PickupCron):
+    def test_pickup_cron_refuses_a_lock_that_is_not_a_plain_file(self):
+        os.mkfifo(os.path.join(self.st, "pickup-cron.lock"))
+        r = self.run_cron(0)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("NOT CHECKED", r.stdout)
+        self.assertNotIn("TICK RAN", r.stdout)
+
+    def test_pickup_cron_refuses_a_timeout_that_is_not_a_positive_whole_number(self):
+        for bad in ("0", "abc", "-5", "", "1.5", "99999999999999999999"):
+            env = dict(os.environ, PICKUP_STATE=self.st, PICKUP_CHECKOUT=self.ck, PICKUP_PYTHON=self.py, PICKUP_QUOTE="test words 07-12 10:00", PICKUP_TIMEOUT=bad)
+            env.pop("PICKUP_CLARK_CHECKOUT", None)
+            env.pop("PICKUP_INPUTS_EXTRA", None)
+            r = subprocess.run(["bash", PICKUP_CRON], capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(r.returncode, 2, "%r: %r %r" % (bad, r.stdout, r.stderr))
+            self.assertIn("NOT CHECKED", r.stdout, bad)
+            self.assertNotIn("TICK RAN", r.stdout, bad)
+
+
 if __name__ == "__main__":
     unittest.main()

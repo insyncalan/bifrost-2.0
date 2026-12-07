@@ -75,6 +75,11 @@ def sweep(rows, board, item_by_ticket, status_field, options, client, send):
             continue      # board_apply.kv_plan would list it too; the KV tick lists a bad row
         if st not in (5, 6):
             continue
+        g0 = r.get("gh_state") if isinstance(r.get("gh_state"), dict) else {}
+        sha0 = g0.get("merge_sha")
+        if sha0 is not None and not (isinstance(sha0, str) and 8 <= len(sha0) <= 40 and all(c in "0123456789abcdef" for c in sha0)):      # row 2242: a PRESENT merge sha is a str of 8 to 40 lowercase hex characters, whatever the board card says; anything else is NOT CHECKED (the type is named, never the value), no order
+            out["not_checked"].append("NOT CHECKED: ticket %s: the merge sha is not 8 to 40 lowercase hex characters (type %s) (no order)" % (t, type(sha0).__name__))
+            continue
         b = board.get(t) if isinstance(board, dict) else None
         bs = b.get("status") if isinstance(b, dict) else None
         cs = seed_stage.DIRECT.get(bs) if isinstance(bs, str) else None      # the card's engine stage through seed_stage.DIRECT (old and live names); an unmapped text = None = the order is built as before
@@ -95,7 +100,7 @@ def sweep(rows, board, item_by_ticket, status_field, options, client, send):
         t = o["ticket"]
         g = merged[t].get("gh_state") if isinstance(merged[t].get("gh_state"), dict) else {}
         sha = g.get("merge_sha")
-        if not isinstance(sha, str) or len(sha) < 8:
+        if sha is None:
             if merged[t].get("pr") is None and g.get("pr") is None:      # a shipped record row: no PR, so no file change and no merge sha is expected; no order, not a NOT CHECKED line
                 continue
             out["not_checked"].append("NOT CHECKED: ticket %s: no merge sha on the row (no order)" % t)

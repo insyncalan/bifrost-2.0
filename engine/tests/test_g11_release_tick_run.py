@@ -117,7 +117,7 @@ class Cron(Base):
         line = self.lines[1]
         self.assertTrue(line.startswith("20 * * * * flock -n %s " % os.path.join(self.state, "release-tick-run.cron.lock")), line)
         self.assertIn("/x/py /x/co/tools/release_tick_run.py --state-dir %s --repo-dir /x/co" % self.state, line)
-        self.assertTrue(line.endswith(">> %s 2>&1" % os.path.join(self.state, "logs", "release-tick.out")), line)
+        self.assertTrue(line.endswith(">> %s 2>&1 || echo \"NOT CHECKED: release-tick did not run or did not finish (lock held, timeout or error)\" >> %s" % (os.path.join(self.state, "logs", "release-tick.out"), os.path.join(self.state, "logs", "release-tick.out"))), line)
         self.assertNotIn("CRON_TZ", line)
         self.assertNotIn("--apply", "\n".join(self.lines))
         self.assertEqual(os.listdir(self.state), [])
