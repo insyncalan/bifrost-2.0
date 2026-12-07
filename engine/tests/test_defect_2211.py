@@ -51,6 +51,11 @@ class Defect2211(unittest.TestCase):
         r = judge([{"ticket": None}, {"ticket": " 12"}])                  # a seen message still fails the run
         self.assertEqual(r["verdict"], "FAIL")
 
+    def test_stage_0_entered_twice_fails(self):
+        r = judge(l=led((0, 0, 1, 2, 3, 4, 5, 6)), b=brd((0, 0, 1, 2, 3, 4, 5, 6)))
+        self.assertEqual(r["verdict"], "FAIL", r["why"])
+        self.assertTrue(any("stage 0 is entered twice" in w for w in r["why"]), r["why"])
+
     def test_an_exact_repeat_fails(self):
         r = judge(l=led((0, 1, 2, 3, 3, 4, 5, 6)), b=brd((0, 1, 2, 3, 3, 4, 5, 6)))
         self.assertEqual(r["verdict"], "FAIL", r["why"])
@@ -90,7 +95,7 @@ class Defect2211(unittest.TestCase):
 
     def test_the_same_stage_twice_fails_whatever_the_event_but_not_stage_4(self):
         base = (0, 1, 2, 3, 3, 4, 5, 6)
-        for over in ({4: {"kind": "Y"}}, {4: {"source": "other"}}, {4: {"role": "Jarvis"}}, {4: {"result": "pass"}}):
+        for over in ({4: {"kind": "Y"}}, {4: {"source": "other"}}, {4: {"role": "Dum-E"}}, {4: {"result": "pass"}}):
             r = judge(l=led(base, over), b=brd(base))
             self.assertTrue(any("move 2 -> 3 is repeated" in w for w in r["why"]), (over, r["why"]))
             self.assertEqual(r["verdict"], "FAIL", over)

@@ -176,8 +176,8 @@ def check(ticket, ledger_events, board_rows, notifier_events, messages, read_at=
                         moves.append(extra)
                         why.append("FAIL: a move %d -> %d is not the next stage" % (cur, st))
                         fail = True
-                elif st != 4 and cur is not None and st == cur and st in seen:      # the same entered stage twice in a row, whatever kind, source, role or result (4/4R exempt). A stage never entered from the one before (0,2,2) stays one skip failure: test_repeat_stage_is_not_a_move_but_skip_is asserts that exact list
-                    why.append("FAIL: the move %d -> %d is repeated (seq %r after seq %r)" % (st - 1, st, e["seq"], prev["seq"]))
+                elif st != 4 and cur is not None and st == cur and (st in seen or st == 0):      # the same entered stage twice in a row, whatever kind, source, role or result (4/4R exempt). A stage never entered from the one before (0,2,2) stays one skip failure: test_repeat_stage_is_not_a_move_but_skip_is asserts that exact list
+                    why.append("FAIL: the move %d -> %d is repeated (seq %r after seq %r)" % (st - 1, st, e["seq"], prev["seq"]) if st else "FAIL: stage 0 is entered twice (seq %r after seq %r)" % (e["seq"], prev["seq"]))
                     fail = True
                 cur, prev = st, e
             for a, b in zip(PATH, PATH[1:]):
