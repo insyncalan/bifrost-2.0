@@ -537,7 +537,7 @@ class MergedTo5Feed(unittest.TestCase):
     def test_a_feed_the_writer_emits_has_no_checks_and_is_not_checked_not_moved(self):
         # facts: pr_merged_feed.entries_of writes no checks; the tool no longer requires them (point 1 of the 2198 read): the entry goes to the guard, which reads Tests and Scan itself, and the row moves
         now = int(time.time())
-        d = {"complete": True, "result_rows_cut": False, "count": 1, "prs": [{"number": 7, "title": "Row 1", "head_ref": "b", "head_sha": HEAD, "base_ref": "main", "state": "closed", "merged_at": "2026-12-01T10:00:00Z", "merge_commit_sha": MSHA}]}
+        d = {"complete": True, "result_rows_cut": False, "count": 1, "prs": [{"number": 7, "title": "Row 1", "head_ref": "b", "head_sha": HEAD, "base_ref": "main", "state": "closed", "merged_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 3600)), "merge_commit_sha": MSHA}]}
         ents, wf, _dr, _c = feedmod.entries_of(d, now)
         self.assertEqual(len(ents), 1)
         self.assertNotIn("checks", ents[0])
