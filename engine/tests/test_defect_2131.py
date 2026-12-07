@@ -63,12 +63,12 @@ class Claims(unittest.TestCase):
     def test_a_row_with_no_owner_is_one_skip_and_blocks_nothing(self):
         """AP3: three queue rows, the no-owner row first and TWO rows behind it. Facts built by pickup_inputs.build (real), decided by pickup_path.kv_decide (real, pure); the readers (KV, Dum-E store, git) are fakes.
         LIMIT: the live readers and the tower KV are not run."""
-        rows = rows_ready(r10="", r11="lead-b", r12="lead-c")
-        files, notes = pi.build(["10", "11", "12"], {}, Src(docs=good_docs("10", "11", "12"), rows=rows), self.co)
+        rows = rows_ready(r10="", r13="lead-b", r14="lead-c")
+        files, notes = pi.build(["10", "13", "14"], {}, Src(docs=good_docs("10", "13", "14"), rows=rows), self.co)
         self.assertEqual(notes, [])
-        self.assertEqual(files["claims"], {"10": [], "11": ["lead-b"], "12": ["lead-c"]})      # read, none; never an absent entry
-        out = decide(rows, ["10", "11", "12"], files)
-        self.assertEqual([(r["ticket"], r["action"]) for r in out], [("10", "skip"), ("11", "pick"), ("12", "pick")])
+        self.assertEqual(files["claims"], {"10": [], "13": ["lead-b"], "14": ["lead-c"]})      # read, none; never an absent entry
+        out = decide(rows, ["10", "13", "14"], files)
+        self.assertEqual([(r["ticket"], r["action"]) for r in out], [("10", "skip"), ("13", "pick"), ("14", "pick")])
         self.assertEqual([x["check"] for x in out[0]["check"]["failing"]], ["claim"])      # one skip, one reason
         self.assertEqual(why(out[0]["check"], "claim"), [NO_OWNER % "10"])
         self.assertIn(NO_OWNER % "10", out[0]["skipped"])
@@ -114,7 +114,7 @@ class Claims(unittest.TestCase):
 
 
 def owned_factory():
-    return Src(docs=good_docs("10", "11"), rows=rows_ready(r10="kv-a", r11="kv-b"))
+    return Src(docs=good_docs("10", "13"), rows=rows_ready(r10="kv-a", r13="kv-b"))
 
 
 class DryTick(Tmp):
@@ -126,14 +126,14 @@ class DryTick(Tmp):
             json.dump({}, fh)
         q = os.path.join(self.d, "q.json")
         with open(q, "w") as fh:
-            json.dump(["10", "11"], fh)
+            json.dump(["10", "13"], fh)
         rc = pi.main(["--queue", q, "--out", os.path.join(self.d, "out"), "--claims-map", c, "--checkout", self.d, "--clark-checkout", self.d, "--sources", "%s:owned_factory" % __name__])
         self.assertEqual(rc, 0)
         claims = self.out("claims")
-        self.assertEqual(claims, {"10": ["kv-a"], "11": ["kv-b"]})
+        self.assertEqual(claims, {"10": ["kv-a"], "13": ["kv-b"]})
         files = {n: self.out(n) for n in pi.NAMES if os.path.exists(os.path.join(self.d, "out", n + ".json"))}
-        out = decide(rows_ready(r10="kv-a", r11="kv-b"), ["10", "11"], files)
-        self.assertEqual([r["ticket"] for r in out if r["action"] == "pick"], ["10", "11"])      # picked 2
+        out = decide(rows_ready(r10="kv-a", r13="kv-b"), ["10", "13"], files)
+        self.assertEqual([r["ticket"] for r in out if r["action"] == "pick"], ["10", "13"])      # picked 2
         self.assertEqual([(r["ticket"], r.get("skipped")) for r in out if r["action"] == "skip"], [])      # skipped 0
         for r in out:
             self.assertEqual(r["check"]["failing"], [], r["ticket"])
