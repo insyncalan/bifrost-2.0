@@ -74,11 +74,28 @@ class OsOpenWriters(unittest.TestCase):
             self.assertEqual(rss.scan(d), (["tools/s.py"], []))
 
     def test_a_missing_writer_and_a_stale_entry_both_fail(self):
-        found, nc = writers({"w.py": osopen("os.O_WRONLY")})
-        self.assertEqual(nc, [])
-        allow = {"tools/gone.py": "stale"}
-        self.assertEqual(sorted(set(found) - set(allow)), ["tools/w.py"])
-        self.assertEqual(sorted(set(allow) - set(found)), ["tools/gone.py"])
+        # the same two assertions as g11 test_state_file_writers_are_exactly_the_allow_list, run on a temp tree
+        def gate(sources, allow):
+            with tempfile.TemporaryDirectory() as d:
+                (Path(d) / "tools").mkdir()
+                for n, t in sources.items():
+                    (Path(d) / "tools" / n).write_text(t)
+                found, nc = rss.scan(d, (), rss.WRITER, True)
+            self.assertEqual(nc, [])
+            self.assertEqual(sorted(set(found) - set(allow)), [], g11.MSG)
+            self.assertEqual(sorted(set(allow) - set(found)), [], "stale entry: no file writes it any more")
+        gate({"w.py": osopen("os.O_WRONLY")}, {"tools/w.py": "ok"})            # listed: passes
+        with self.assertRaises(AssertionError) as m:
+            gate({"w.py": osopen("os.O_WRONLY")}, {})                          # missing writer: fails, file named
+        self.assertIn("tools/w.py", str(m.exception))
+        with self.assertRaises(AssertionError) as m:
+            gate({}, {"tools/gone.py": "stale"})                               # stale entry: fails, file named
+        self.assertIn("tools/gone.py", str(m.exception))
+
+    def test_a_flag_from_a_call_result_is_a_writer_and_a_named_o_rdonly_is_not(self):
+        self.assertEqual(writers({"w.py": "import os\ndef flags():\n    return 0\nfd = os.open('s.json', flags())\n"}), (["tools/w.py"], []))
+        self.assertEqual(writers({"r.py": "import os\nF = os.O_RDONLY\nfd = os.open('s.json', F)\n"}), ([], []))
+        self.assertEqual(writers({"w.py": "import os\nF = os.O_WRONLY\nG = F\nfd = os.open('s.json', G)\n"}), (["tools/w.py"], []))
 
     def test_headless_watch_is_in_the_allow_list_and_nothing_else_changed(self):
         self.assertIn("tools/headless_watch.py", g11.STATE_WRITERS)
