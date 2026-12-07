@@ -1,0 +1,223 @@
+"""Row 2206: tools/v3_acceptance_run.py reads ONE ticket's stage events (the ENGINE_EVENTS stream through stage_events.read_events), its KV row and the stored board files, and feeds v3_acceptance.check. READ ONLY.
+Everything is injected: a stub KV opener that raises on any write, a stub event reader, temp files. No live KV, no stream, no Dum-E, no tick. No test is skipped."""
+import ast
+import importlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "engine"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from bifrost import board_queue  # noqa: E402
+
+TOOL = os.path.join(ROOT, "tools", "v3_acceptance_run.py")
+T = "2027"
+PLAN = "insyncalan/clark-plan"
+
+
+def tool():
+    return importlib.import_module("v3_acceptance_run")
+
+
+class KV:
+    """A stand-in for the opened KVLedger: reads work, every write path raises."""
+    def __init__(self, rows, boom=None):
+        self.r, self.boom, self.closed = rows, boom, 0
+
+    def rows(self):
+        if self.boom is not None:
+            raise self.boom
+        return self.r
+
+    def failed_lines(self):
+        return []
+
+    def close(self):
+        self.closed += 1
+
+    def _no(self, *a, **k):
+        raise AssertionError("the KV was written to")
+    move = back_move = set_p_rank = set = put = write = delete = _no
+
+
+class Stream:
+    """A stand-in for the stream reader: read_all() -> [(subject, bytes)]."""
+    def __init__(self, lines=None, boom=None):
+        self.lines, self.boom = lines or [], boom
+
+    def read_all(self):
+        if self.boom is not None:
+            raise self.boom
+        return self.lines
+
+
+def line(ticket, frm, to, rev, actor="pickup", role=None, ts=None, drop=None):
+    ev = {"ticket": ticket, "from": frm, "to": to, "ts": ts if ts is not None else 1700000000 + rev, "actor": actor, "role": role, "basis": "ledger write rev %d" % rev, "pr": None, "source_rev": rev}
+    if drop:
+        del ev[drop]
+    return ("ENGINE_EVENTS.stage.%s" % ticket, json.dumps(ev).encode())
+
+
+def trail(stages=(0, 1, 2, 3, 4, 5, 6), **kw):
+    """one event per stage, revision = position + 1"""
+    return [line(T, None if i == 0 else stages[i - 1], s, i + 1, **kw) for i, s in enumerate(stages)]
+
+
+def orders(stages=(0, 1, 2, 3, 4, 5, 6)):
+    return [{"ticket": T, "kind": "BOARD_SET", "payload": {"field": "status", "value": board_queue.status_text(s, None)}, "idem_key": "BOARD_SET:%s:status:seq%d" % (T, i + 1)} for i, s in enumerate(stages) if i]
+
+
+def item(number=2027, status=None, release="v1.2.3"):
+    return {"type": "Issue", "id": "i%d" % number, "status": status or board_queue.status_text(6, None), "release": release, "content": {"repository": PLAN, "number": number}}
+
+
+class Run2206(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.paths = {}
+
+    def put(self, name, data, raw=False):
+        p = os.path.join(self.tmp.name, name + ".json")
+        with open(p, "w") as f:
+            f.write(data if raw else json.dumps(data))
+        self.paths[name] = p
+        return p
+
+    def run_it(self, ticket=T, lines=None, rows=None, items=None, board=None, notifier=None, messages=None, kv_boom=None, stream_boom=None, opener=True, files=None):
+        """-> (rc, output lines). A file given as None is not passed; otherwise its default is the good one."""
+        good = {"items": [item()], "board": orders(), "notifier": [], "messages": []}
+        for k, v in (("items", items), ("board", board), ("notifier", notifier), ("messages", messages)):
+            if v is not None:
+                good[k] = v
+        args = [ticket]
+        for k, flag in (("items", "--items"), ("board", "--board-orders"), ("notifier", "--notifier"), ("messages", "--messages")):
+            p = (files or {}).get(k) or self.put(k, good[k])
+            args += [flag, p]
+        out = []
+        rows = {T: {"stage": 6, "stage_numbering": 2, "sub_state": None}} if rows is None else rows
+        opn = (lambda by: KV(rows, kv_boom)) if opener else (lambda by: None)
+        rc = tool().main(args, out=out.append, opener=opn, reader=lambda: Stream(trail() if lines is None else lines, stream_boom))
+        return rc, out
+
+    def test_the_script_reads_events_and_calls_check(self):
+        calls = []
+        m = tool()
+        real = m.v3_acceptance.check
+        m.v3_acceptance.check = lambda *a, **k: calls.append(a) or real(*a, **k)
+        try:
+            rc, out = self.run_it()
+        finally:
+            m.v3_acceptance.check = real
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], T)
+        self.assertEqual([e["stage"] for e in calls[0][1]], [0, 1, 2, 3, 4, 5, 6])
+        text = "\n".join(out)
+        self.assertIn(T, out[0])
+        for ap in ("AP1", "AP2", "AP3"):
+            self.assertEqual(len([x for x in out if x.startswith(ap + " ")]), 1, text)
+        self.assertTrue(all(x.split()[1] == "PASS:" for x in out if x.startswith("AP")), text)
+
+    def test_the_script_imports_no_move_and_writes_nothing(self):
+        src = open(TOOL).read()
+        tree = ast.parse(src)
+        bad = []
+        for n in ast.walk(tree):
+            if isinstance(n, (ast.Import, ast.ImportFrom)):
+                names = [a.name for a in n.names] + ([n.module] if isinstance(n, ast.ImportFrom) and n.module else [])
+                bad += [x for x in names if "tick" in x or "back_move" in x or x.split(".")[-1] == "move"]
+            if isinstance(n, ast.Attribute) and n.attr in ("move", "back_move", "set_p_rank", "write", "put"):
+                bad.append("." + n.attr)
+        self.assertEqual(bad, [])
+        # a KV whose every write raises is opened, read and closed; the run still passes
+        made = []
+        self.run_it()      # makes the input files
+        kv = KV({T: {"stage": 6, "stage_numbering": 2}})
+        out = []
+        rc = tool().main([T, "--items", self.paths["items"], "--board-orders", self.paths["board"], "--notifier", self.paths["notifier"], "--messages", self.paths["messages"]], out=out.append, opener=lambda by: made.append(by) or kv, reader=lambda: Stream(trail()))
+        self.assertEqual((rc, kv.closed), (0, 1), out)
+        self.assertEqual(len(made), 1)
+
+    def test_an_unreadable_input_is_not_checked_rc_2(self):
+        cases = {
+            "kv does not open": dict(opener=False),
+            "kv rows raise": dict(kv_boom=OSError("down")),
+            "no row for the ticket": dict(rows={"9": {"stage": 1, "stage_numbering": 2}}),
+            "events are not a list": dict(files={"board": None}, board={"a": 1}),
+            "board items missing": dict(files={"items": os.path.join(self.tmp.name, "nope.json")}),
+            "stream raises": dict(stream_boom=OSError("down")),
+        }
+        for name, kw in cases.items():
+            if kw.get("files", {}).get("board", 1) is None:
+                kw = dict(board={"a": 1})      # the board orders file holds an object, not a list
+            rc, out = self.run_it(**kw)
+            self.assertEqual(rc, 2, (name, out))
+            self.assertTrue(any("NOT CHECKED" in x for x in out), (name, out))
+            self.assertFalse(any(x.startswith("AP") and " PASS:" in x and x.split()[0] == "AP1" for x in out), (name, out))
+
+    def test_six_moves_pass_and_a_bad_trail_fails_naming_the_move(self):
+        rc, out = self.run_it()
+        self.assertEqual(rc, 0, out)
+        for name, stages, named in (
+                ("missing 3 -> 4", (0, 1, 2, 3, 5, 6), "3 -> 4"),
+                ("out of order", (0, 1, 3, 2, 4, 5, 6), "1 -> 3"),
+                ("repeated", (0, 1, 2, 3, 2, 3, 4, 5, 6), "3 -> 2")):
+            rc, out = self.run_it(lines=trail(stages), board=orders(stages))
+            self.assertEqual(rc, 1, (name, out))
+            ap1 = [x for x in out if x.startswith("AP1 ")][0]
+            self.assertIn("FAIL", ap1)
+            self.assertIn(named, ap1, name)
+
+    def test_hostile_events_are_never_a_pass_or_a_crash(self):
+        deep = "[" * 100000 + "]" * 100000
+        fifo = os.path.join(self.tmp.name, "fifo.json")
+        os.mkfifo(fifo)
+        cases = {
+            "non-int stage": dict(lines=trail()[:3] + [line(T, 2, "x", 4)]),
+            "bool stage": dict(lines=trail()[:3] + [line(T, 2, True, 4)]),
+            "huge stage": dict(lines=trail()[:3] + [line(T, 2, 10 ** 40, 4)]),
+            "nan stage": dict(lines=trail()[:3] + [("ENGINE_EVENTS.stage.%s" % T, b'{"ticket": "2027", "from": 2, "to": NaN, "ts": 1, "actor": "a", "role": null, "basis": "b", "pr": null, "source_rev": 4}')]),
+            "missing ts": dict(lines=trail()[:3] + [line(T, 2, 3, 4, drop="ts")]),
+            "duplicate event ids": dict(lines=trail() + [line(T, 5, 6, 7), line(T, 0, 6, 7)]),
+            "person is the cause": dict(messages=[{"ticket": T, "text": "move it"}]),
+            "person role on a move": dict(lines=trail(role="Alan")),
+            "release unset": dict(items=[item(release=None)]),
+            "release blank": dict(items=[item(release="")]),
+            "deep json": dict(files={"messages": self.put("deep", deep, raw=True)}),
+            "fifo": dict(files={"notifier": fifo}),
+            "not json": dict(files={"items": self.put("junk", "{not json", raw=True)}),
+        }
+        for name, kw in cases.items():
+            try:
+                rc, out = self.run_it(**kw)
+            except Exception as e:      # noqa: BLE001  a traceback is the failure this test is for
+                self.fail("%s: raised %r" % (name, e))
+            self.assertIn(rc, (1, 2) if name != "duplicate event ids" else (0, 1, 2), (name, out))
+            if name == "duplicate event ids":
+                continue      # the stream keeps one per key: the second copy is read once, the trail is the good one
+            self.assertFalse(any(x.startswith("AP") and " PASS" in x for x in out) and rc == 0, (name, out))
+
+    def test_the_change_touches_only_the_new_tool_and_its_tests(self):
+        # AP6 is a static check (no git state, which would go red on later PRs): the tool imports only read-side modules, opens no file for writing, and never names the judge's rules or the guard file for editing.
+        src = open(TOOL).read()
+        tree = ast.parse(src)
+        mods = set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Import):
+                mods |= {a.name for a in n.names}
+            elif isinstance(n, ast.ImportFrom):
+                mods |= {(n.module or "") + "." + a.name for a in n.names}
+        allowed = {"argparse", "json", "os", "re", "stat", "sys", "shadow_daily", "bifrost.board_queue", "bifrost.kv_ledger", "bifrost.stage_events", "bifrost.stage_events_store", "bifrost.v3_acceptance"}
+        self.assertEqual(mods - allowed, set())
+        for bad in ("O_WRONLY", "O_RDWR", "O_CREAT", "os.replace", "os.rename", "os.remove", "os.unlink", "mkstemp", "'w'", '"w"', "'a'", '"a"'):
+            self.assertNotIn(bad, src)
+        self.assertTrue(os.path.isfile(TOOL) and os.path.isfile(os.path.join(HERE, "test_defect_2206.py")))
+
+
+if __name__ == "__main__":
+    unittest.main()
