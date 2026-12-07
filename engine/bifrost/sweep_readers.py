@@ -4,6 +4,8 @@ A fact that was not read is None = NOT CHECKED, never a pass and never "no movem
 LIMIT: whether a `read` or `by_eye` check is also owed (qa.required) is not on the row, so the QA verdict is False or None, never True; whether live rows carry gh_state.head_sha is NOT CHECKED.
 Row 2016 adds the Ready to Merge and Rework readers (gather merge_queue, verify left_stage) and the Merged reader (gather cut, verify not_left_out_of_a_cut). The Mergify queue state is read from the stored Dum-E commit-checks copy of the PR head (queue_state): a reader the caller injects; without one the gather says `queue=not read`.
 The cut reader runs git only through the `check` callable the caller hands in (in_tag.check_tag with an injected run)."""
+import json
+import os
 import re
 
 from . import build_progress, qa, kv_ledger
@@ -196,21 +198,71 @@ def not_left_out_of_a_cut(data):
     return (not v) if isinstance(v, bool) else None
 
 
+DONECHECK_FORMAT = 2
+DONECHECK_RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rules", "donecheck.json")
+_TICKET = re.compile(r"[0-9]+", re.ASCII)
+_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)$")
+_LINE_END = re.compile(r"\r\n|\r|\n")
+
+
+def donecheck_rules(path=None):
+    """-> (authors, by) from engine/rules/donecheck.json, or None when the file is missing or malformed (NOT CHECKED)."""
+    try:
+        with open(path or DONECHECK_RULES) as f:
+            cfg = json.load(f)
+        authors, by = cfg["authors"], cfg["by"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    if not isinstance(authors, list) or not authors or not all(isinstance(a, str) and a for a in authors):
+        return None
+    if not isinstance(by, str) or not re.fullmatch(r"[A-Za-z]+", by):
+        return None
+    return authors, by
+
+
+def _verdict_lines(body):
+    """PURE. The lines of one comment body that are outside a fenced code block, split on \\n, \\r\\n and \\r only (U+2028 and the other unicode breaks are NOT line ends here)."""
+    fence = None
+    for line in _LINE_END.split(body):
+        m = _FENCE.match(line)
+        if fence is None:
+            if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+                fence = m.group(1)
+                continue
+            yield line
+        elif m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip(" \t"):
+            fence = None
+
+
 def donecheck_data(ticket, comments):
-    """PURE (row 2134). -> {"verdict": "pass" | "fail" | None} for the sweep's gather donecheck, or None when there is no stored copy of the comments of `ticket` (NOT CHECKED).
-    `comments` = {ticket: [comment body, oldest first]}, a copy the caller read once; no gh call is made here. A done-check line is a line that starts with APPROVE-DONECHECK or NOT-COMPLETE-DONECHECK and has the bare ticket id as the FIRST token after the verb (not part of a longer word, number, decimal or id-with-dash; '#id' is not the bare form). The NEWEST such line for the ticket wins (the last comment, then the last line of it): APPROVE = "pass", NOT-COMPLETE = "fail". No such line (another ticket's id, a sha-first line) = verdict None."""
-    if not isinstance(comments, dict) or not isinstance(ticket, str) or not ticket.strip() or ticket not in comments:
+    """PURE (rows 2134, 2157). -> {"verdict": "pass" | "fail" | None} for the sweep's gather donecheck, or None (NOT CHECKED) when the comments of `ticket` are not readable.
+    `comments` = {"version": 2, "comments": {ticket: [{"author", "created_at", "body"}, ...]}} oldest first (tools/sweep_comments.py writes it); a file of any other version, including the old {ticket: [body, ...]} form, is None. No gh call is made here.
+    `ticket` is stripped and must be ASCII digits, else None. Only a comment whose author is in engine/rules/donecheck.json counts; the rules file unreadable = None.
+    A verdict line starts at the START of a line (at most 3 spaces of indent, no other whitespace), outside a fenced code block, and reads exactly: APPROVE-DONECHECK or NOT-COMPLETE-DONECHECK, one or more spaces, the bare ticket id, an optional commit sha (7 to 40 lowercase hex), `by <name from the rules file>`, an optional (parenthesised note with no nested parentheses). Anything else on the line, any non-ASCII whitespace outside the note, and a line without `by <name>` does not count.
+    The NEWEST counted line wins (the last comment, then the last line of it): APPROVE = "pass", NOT-COMPLETE = "fail". No counted line = verdict None."""
+    if not isinstance(ticket, str):
         return None
-    bodies = comments[ticket]
-    if not isinstance(bodies, list):
+    ticket = ticket.strip(" \t\r\n")      # ASCII whitespace only: a no-break space is not stripped and fails the digit test
+    if not _TICKET.fullmatch(ticket):
         return None
-    pat = re.compile(r"^\s*(APPROVE|NOT-COMPLETE)-DONECHECK\s+" + re.escape(ticket) + r"(?![\w.-])")
+    if not isinstance(comments, dict) or comments.get("version") != DONECHECK_FORMAT or isinstance(comments.get("version"), bool):
+        return None
+    by_ticket = comments.get("comments")
+    if not isinstance(by_ticket, dict) or ticket not in by_ticket or not isinstance(by_ticket[ticket], list):
+        return None
+    if not all(isinstance(c, dict) for c in by_ticket[ticket]):      # a body-only entry is the old form
+        return None
+    rules = donecheck_rules()
+    if rules is None:
+        return None
+    authors, by = rules
+    pat = re.compile(r"(APPROVE|NOT-COMPLETE)-DONECHECK +" + ticket + r"(?: +[0-9a-f]{7,40})? +by +" + re.escape(by) + r"(?: +\((?:[^()\s\x00-\x1f\x7f]| )*\))? *")
     verdict = None
-    for body in bodies:
-        if not isinstance(body, str):
+    for c in by_ticket[ticket]:
+        if not isinstance(c, dict) or not isinstance(c.get("body"), str) or c.get("author") not in authors:
             continue
-        for line in body.splitlines():
-            m = pat.match(line)
+        for line in _verdict_lines(c["body"]):
+            m = pat.fullmatch(line.lstrip(" ")) if len(line) - len(line.lstrip(" ")) <= 3 else None
             if m:
                 verdict = "pass" if m.group(1) == "APPROVE" else "fail"
     return {"verdict": verdict}

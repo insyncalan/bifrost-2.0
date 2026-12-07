@@ -58,7 +58,7 @@ class Dume:
 
 
 def doc(*bodies):
-    return {"body": "ticket text", "comments": [{"body": b, "id": i, "user": "x", "created_at": "2026-12-06T10:%02d:00Z" % i} for i, b in enumerate(bodies)]}
+    return {"body": "ticket text", "comments": [{"body": b, "id": i, "user": "insyncalan", "created_at": "2026-12-06T10:%02d:00Z" % i} for i, b in enumerate(bodies)]}
 
 
 def run(rows, reader, out_path, *extra, boom=None):
@@ -83,7 +83,7 @@ class Defect2144(unittest.TestCase):
         rd = Dume({"11": doc("first", "APPROVE-DONECHECK 11 abc"), "12": doc()})
         rc, lines = run({"11": row(5), "12": row(2)}, rd, self.out, "--write")
         self.assertEqual(rc, 0, lines)
-        self.assertEqual(json.loads(slurp(self.out)), {"11": ["first", "APPROVE-DONECHECK 11 abc"], "12": []})
+        self.assertEqual(json.loads(slurp(self.out)), {"version": 2, "comments": {"11": [{"author": "insyncalan", "created_at": "2026-12-06T10:00:00Z", "body": "first"}, {"author": "insyncalan", "created_at": "2026-12-06T10:01:00Z", "body": "APPROVE-DONECHECK 11 abc"}], "12": []}})
         self.assertTrue(stat.S_ISREG(os.lstat(self.out).st_mode))
         self.assertEqual(stat.S_IMODE(os.lstat(self.out).st_mode), 0o600)
         self.assertIn("sweep_comments tickets=2 entries=2 not_checked=0 written=%s" % self.out, lines[-1])
@@ -96,7 +96,7 @@ class Defect2144(unittest.TestCase):
         rd = Dume({"11": {"comments": cs}, "12": bad})
         rc, lines = run({"11": row(5), "12": row(5)}, rd, self.out, "--write")
         self.assertEqual(rc, 2)
-        self.assertEqual(json.loads(slurp(self.out)), {"11": ["a", "b1", "b2", "c"]})      # a, b1 (14:00+04:00) and b2 are all 10:00Z: stored order kept
+        self.assertEqual(json.loads(slurp(self.out)), {"version": 2, "comments": {"11": [{"author": None, "created_at": "2026-12-06T10:00:00Z", "body": b} for b in ("a", "b1", "b2")] + [{"author": None, "created_at": "2026-12-06T12:00:00Z", "body": "c"}]}})      # a, b1 (14:00+04:00) and b2 are all 10:00Z: stored order kept
         self.assertEqual(len([x for x in lines if "ticket 12:" in x]), 1)
 
     def test_unreadable_ticket_is_absent_and_not_checked(self):
@@ -104,7 +104,7 @@ class Defect2144(unittest.TestCase):
         rd = Dume({"11": doc("a"), "13": doc("b", 7)}, boom=["12"])      # 12 raises, 13 has a comment that is no text, 14 has no stored copy
         rc, lines = run({"11": row(5), "12": row(5), "13": row(5), "14": row(5)}, rd, self.out, "--write")
         self.assertEqual(rc, 2)
-        self.assertEqual(json.loads(slurp(self.out)), {"11": ["a"]})
+        self.assertEqual(json.loads(slurp(self.out)), {"version": 2, "comments": {"11": [{"author": "insyncalan", "created_at": "2026-12-06T10:00:00Z", "body": "a"}]}})
         nc = [x for x in lines if x.startswith("NOT CHECKED: ticket")]
         self.assertEqual(len(nc), 3, lines)
         for t in ("12", "13", "14"):
@@ -153,24 +153,25 @@ class Defect2144(unittest.TestCase):
 
     def test_sweep_reads_the_written_file_for_a_stage_5_row(self):
         """AP5: the file the tool writes is what the sweep's done-check reader takes for a stage 5 row (the reader is row 2134's donecheck_data once it is on main; the file contract is checked either way)."""
-        rd = Dume({"21": doc("note", "APPROVE-DONECHECK 21 deadbeef"), "22": doc("NOT-COMPLETE-DONECHECK 22 deadbeef")})
+        rd = Dume({"21": doc("note", "APPROVE-DONECHECK 21 deadbeef by Romanoff"), "22": doc("NOT-COMPLETE-DONECHECK 22 deadbeef by Romanoff")})
         rc, lines = run({"21": row(5), "22": row(5)}, rd, self.out, "--write")
         self.assertEqual(rc, 0, lines)
         st = os.lstat(self.out)
         self.assertTrue(stat.S_ISREG(st.st_mode) and st.st_size <= MAX_BYTES)
         got = json.loads(slurp(self.out))
         self.assertIsInstance(got, dict)
-        for t, bodies in got.items():
+        self.assertEqual(got["version"], 2)
+        for t, entries in got["comments"].items():
             self.assertIsInstance(t, str)
-            self.assertIsInstance(bodies, list)
-            self.assertTrue(all(isinstance(b, str) for b in bodies))
+            self.assertIsInstance(entries, list)
+            self.assertTrue(all(isinstance(e["body"], str) and isinstance(e["created_at"], str) and e["author"] == "insyncalan" for e in entries))
         from bifrost import sweep_readers
         reader = getattr(sweep_readers, "donecheck_data", None)
         if reader is not None:
             self.assertEqual(reader("21", got), {"verdict": "pass"})
             self.assertEqual(reader("22", got), {"verdict": "fail"})
         else:
-            self.assertIn("APPROVE-DONECHECK 21", got["21"][1])      # row 2134 is not on this base: the reader is not there yet
+            self.assertIn("APPROVE-DONECHECK 21", got["comments"]["21"][1]["body"])      # row 2134 is not on this base: the reader is not there yet
 
 
 if __name__ == "__main__":

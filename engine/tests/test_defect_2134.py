@@ -14,10 +14,15 @@ NOW = 5000000
 SHA = "0123abcd"
 
 
+def v2(old):
+    """Row 2157: the old test shape {ticket: [bodies]} in the versioned file format, every comment by the approved author."""
+    return {"version": 2, "comments": {t: [{"author": "insyncalan", "created_at": "2026-12-07T10:%02d:00Z" % (i % 60), "body": b} for i, b in enumerate(bs)] for t, bs in old.items()}}
+
+
 def run_rung(ticket, comments):
     """The real sweep_runner.run over the real sweep.json, stage 5 hour 0, with the real default gather and verify."""
     facts = []
-    gather = sweep_tick.default_gather({}, facts, comments=comments)
+    gather = sweep_tick.default_gather({}, facts, comments=v2(comments))
     tickets = {ticket: {"stage": 5, "events": [{"event": "MERGED", "ts": NOW}], "entered": None, "closed_by_hand": False}}
     return sweep_runner.run(tickets, NOW, gather, sweep_tick.default_verify), facts
 
@@ -35,29 +40,29 @@ class Defect2134(unittest.TestCase):
 
     def test_stage_5_gather_reads_stored_comments(self):
         calls = []
-        g = sweep_tick.default_gather({}, [], comments={"2134": ["x", "APPROVE-DONECHECK 2134 %s by R" % SHA]}, run=lambda *a, **k: calls.append(a))
+        g = sweep_tick.default_gather({}, [], comments=v2({"2134": ["x", "APPROVE-DONECHECK 2134 %s by Romanoff" % SHA]}), run=lambda *a, **k: calls.append(a))
         data = g("donecheck", "2134")
         self.assertIsNotNone(data)
         self.assertEqual(calls, [])                                  # no gh or git call
         self.assertIsNone(g("donecheck", "9999"))                    # a ticket with no stored copy is not read
 
     def test_approve_donecheck_gives_pass(self):
-        rep, _ = run_rung("2134", {"2134": ["noise", "APPROVE-DONECHECK 2134 %s by R" % SHA]})
+        rep, _ = run_rung("2134", {"2134": ["noise", "APPROVE-DONECHECK 2134 %s by Romanoff" % SHA]})
         self.assertEqual(result_of(rep, "2134"), "pass")
         self.assertEqual(rep["not_checked"], [])
 
     def test_not_complete_donecheck_gives_fail(self):
-        rep, _ = run_rung("2134", {"2134": ["NOT-COMPLETE-DONECHECK 2134 %s by R" % SHA]})
+        rep, _ = run_rung("2134", {"2134": ["NOT-COMPLETE-DONECHECK 2134 %s by Romanoff" % SHA]})
         self.assertEqual(result_of(rep, "2134"), "fail")
 
     def test_newest_line_wins(self):
-        a, n = "APPROVE-DONECHECK 2134 %s by R" % SHA, "NOT-COMPLETE-DONECHECK 2134 %s by R" % SHA
+        a, n = "APPROVE-DONECHECK 2134 %s by Romanoff" % SHA, "NOT-COMPLETE-DONECHECK 2134 %s by Romanoff" % SHA
         self.assertEqual(result_of(run_rung("2134", {"2134": [a, n]})[0], "2134"), "fail")
         self.assertEqual(result_of(run_rung("2134", {"2134": [n, a]})[0], "2134"), "pass")
 
     def test_no_donecheck_line_is_not_checked(self):
-        for comments in ({"2134": ["looks fine", "VERIFIED 2134"]}, {"2134": []}, {"2134": ["APPROVE-DONECHECK 2135 %s by R" % SHA]},
-                         {"2134": ["%s APPROVE-DONECHECK 2134 by R" % SHA]}, {}):
+        for comments in ({"2134": ["looks fine", "VERIFIED 2134"]}, {"2134": []}, {"2134": ["APPROVE-DONECHECK 2135 %s by Romanoff" % SHA]},
+                         {"2134": ["%s APPROVE-DONECHECK 2134 by Romanoff" % SHA]}, {}):
             rep, _ = run_rung("2134", comments)
             self.assertEqual(result_of(rep, "2134"), "not checked", comments)
             self.assertEqual(len(rep["not_checked"]), 1, comments)
@@ -65,8 +70,8 @@ class Defect2134(unittest.TestCase):
     def test_1458_and_2118_read_pass(self):
         # synthetic fixture in the real comment form; no network, no live copy
         stored = {
-            "1458": ["noise", "APPROVE-DONECHECK 1458 7e8a6ec0 by R (head 7e8a6ec0, 5 of 5 done)"],
-            "2118": ["APPROVE-DONECHECK 2118 5d1c9f20 by R (the done list is met)"],
+            "1458": ["noise", "APPROVE-DONECHECK 1458 7e8a6ec0 by Romanoff (head 7e8a6ec0, 5 of 5 done)"],
+            "2118": ["APPROVE-DONECHECK 2118 5d1c9f20 by Romanoff (the done list is met)"],
         }
         for t in ("1458", "2118"):
             rep, _ = run_rung(t, stored)
@@ -75,11 +80,11 @@ class Defect2134(unittest.TestCase):
 
     def test_id_must_be_the_first_token_after_the_verb(self):
         for line in ("APPROVE-DONECHECK 1458.5", "APPROVE-DONECHECK 1458-x", "APPROVE-DONECHECK 2118 not 1458", "APPROVE-DONECHECK v1.1458",
-                     "NOT-COMPLETE-DONECHECK 2118 not 1458", "APPROVE-DONECHECK 14580 by R"):
+                     "NOT-COMPLETE-DONECHECK 2118 not 1458", "APPROVE-DONECHECK 14580 by Romanoff"):
             rep, _ = run_rung("1458", {"1458": [line]})
             self.assertEqual(result_of(rep, "1458"), "not checked", line)
-        for line, want in (("APPROVE-DONECHECK 1458", "pass"), ("APPROVE-DONECHECK 1458 %s by R" % SHA, "pass"), ("  APPROVE-DONECHECK   1458", "pass"),
-                           ("NOT-COMPLETE-DONECHECK 1458 %s" % SHA, "fail")):
+        for line, want in (("APPROVE-DONECHECK 1458 by Romanoff", "pass"), ("APPROVE-DONECHECK 1458 %s by Romanoff" % SHA, "pass"), ("  APPROVE-DONECHECK   1458 by Romanoff", "pass"),
+                           ("NOT-COMPLETE-DONECHECK 1458 %s by Romanoff" % SHA, "fail")):
             self.assertEqual(result_of(run_rung("1458", {"1458": [line]})[0], "1458"), want, line)
         # a '#1458' id: the old pattern did not match it either, and the new one does not (the bare id is the form)
         self.assertEqual(result_of(run_rung("1458", {"1458": ["APPROVE-DONECHECK #1458 %s" % SHA]})[0], "1458"), "not checked")
