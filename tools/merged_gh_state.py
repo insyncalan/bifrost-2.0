@@ -10,7 +10,7 @@ AP1, who writes gh_state on origin/main 4a2c30fc (read, not guessed):
   - so for a row linked to a MERGED PR nothing wrote gh_state, and tools/merged_to_5.py:171 refused 'the row pr is not the gh_state pr None'. This tool is the missing writer (AP2).
 Facts for one row come from the merged feed entry of row 2210 (pr_merged_feed.read_list, shared with merged_to_5): number, head_sha, merged_at, merge_commit_sha. The write is gh_state_writer.write_gh_state (the guarded path, compare-and-set, logged; no hand KV write). The row link is the title 'Row N' only (merged_to_5.title_row). Only a stage 2 row whose pr IS the entry number is written.
 Dry by default (`WOULD WRITE`), --apply writes. A row whose gh_state names ANOTHER pr, or the same pr on another head, is NOT overwritten: `NOT CHECKED: ticket T: gh_state is for PR a, the row pr is b`. One NOT CHECKED row never stops the others. rc 2 when any row is NOT CHECKED, else 0.
-LIMIT (checks): the feed of row 2210 carries no check runs, so gh_state.checks stays EMPTY and tools/merged_to_5.py (lines 188-195, unchanged) stays NOT CHECKED 'the row has no gh_state.checks runs' on every row. The 2 to 5 move can complete ONLY when the feed entry carries `checks` [[name, conclusion, ts], ...] with Bifrost CI and Scan success (they are then recorded by the writer), or when something else records Tests and Scan on the row head. Nothing here invents a check. Not run against the live KV (NOT CHECKED)."""
+CHECKS (Hawkeye CHANGES 1, 2): the feed carries no check runs, so the tool reads the Tests ('Bifrost CI', the engine run) and Scan check runs of the merged head through the Dum-E READ op `commit checks` only (dume_checks_reader, injected; tests use a fake) and writes them to gh_state.checks through the writer. A row whose checks cannot be read, are incomplete, or lack Tests and Scan success on the head is NOT CHECKED, rc 2, nothing written. Live checks already on the row are never overwritten: the same Tests/Scan result keeps them, a different one is NOT CHECKED naming both. The repo must be 'insyncalan/bifrost-2.0' exactly. Nothing here invents a check. Not run against the live KV or live Dum-E (NOT CHECKED)."""
 import argparse
 import sys
 from pathlib import Path
@@ -21,9 +21,45 @@ from bifrost import gh_state_writer, kv_ledger, merge_event as me  # noqa: E402
 import merged_to_5 as m5  # noqa: E402
 
 NAME = "merged-gh-state"
+REPO = gh_state_writer.BIFROST_REPO
 
 
-def plan_row(t, row, prs):
+def dume_checks_reader(client=None):
+    """The real checks reader: reader(head) -> (runs [[name, conclusion, ts]], None) or (None, why). ONLY the Dum-E READ op `commit checks` (tools/gh_facts_collect.DumeClient.checks, read-only by assertion); layout rules and the bifrost name table (engine -> Bifrost CI) are gh_facts' own. Not run against live Dum-E in tests: the layout is the one gh_facts documents (NOT CHECKED live)."""
+    def read(head):
+        try:
+            c = client
+            if c is None:
+                import gh_facts_collect as gfc
+                c = gfc.DumeClient(repo=REPO)
+            from bifrost import gh_facts
+            res = c.checks(head)
+            cd = gh_facts.detail_of(res)
+            why = gh_facts.checks_why(res, cd)
+            if why:
+                return None, why
+            if isinstance(cd, dict) and cd.get("sha") not in (None, head):
+                return None, "the checks read is for commit %s, not the head %s" % (cd.get("sha"), head)
+            runs, _sts = gh_facts._runs(cd)
+            if runs is None:
+                return None, "the check runs layout is not readable"
+            table = gh_facts.CHECK_NAMES.get(REPO, {})
+            return [[table.get(r[0], r[0])] + r[1:] for r in runs], None
+        except Exception as e:      # noqa: BLE001
+            return None, "the checks read failed (%s)" % type(e).__name__
+    return read
+
+
+def _norm(runs):
+    """the Tests and Scan runs as the writer records them (Bifrost CI -> Tests passed), first three items, as comparable tuples"""
+    out = []
+    for r in runs or []:
+        if isinstance(r, (list, tuple)) and len(r) >= 2 and r[0] in ("Bifrost CI", "Tests passed", "Scan"):
+            out.append(("Tests passed" if r[0] == "Bifrost CI" else r[0], r[1], str(r[2]) if len(r) > 2 else None))
+    return sorted(out, key=str)
+
+
+def plan_row(t, row, prs, reader=None):
     """PURE. -> ("write", facts, line) | ("not_checked", None, line) | ("skip", None, None)"""
     if not isinstance(row, dict):
         return "not_checked", None, "NOT CHECKED: ticket %s: the row is not an object" % t
@@ -44,6 +80,9 @@ def plan_row(t, row, prs):
     ma = rec.get("merged_at")
     if head is None or sha is None or not (isinstance(ma, str) and m5._merged_at_ok(ma)):
         return "not_checked", None, "NOT CHECKED: ticket %s: the MERGED record of PR %s is partial (head_sha, merge_sha, merged_at with a timezone), no gh_state written" % (t, pr)
+    repo = rec.get("repo")
+    if repo != REPO:
+        return "not_checked", None, "NOT CHECKED: ticket %s: the repo of PR %s is %r, not %s, no gh_state written" % (t, pr, repo, REPO)
     ck = rec.get("checks")
     if ck is not None and not m5._checks_ok(ck):
         return "not_checked", None, "NOT CHECKED: ticket %s: the checks of PR %s are not [name, conclusion, ts], no gh_state written" % (t, pr)
@@ -52,18 +91,38 @@ def plan_row(t, row, prs):
         return "not_checked", None, "NOT CHECKED: ticket %s: gh_state is for PR %s, the row pr is %s; not overwritten" % (t, g["pr"], pr)
     if g.get("head_sha") not in (None, "", head):
         return "not_checked", None, "NOT CHECKED: ticket %s: gh_state head %s is not the merged head %s of PR %s; not overwritten" % (t, g.get("head_sha"), head, pr)
-    facts = {"pr": pr, "head_sha": head, "merged_at": ma, "merge_sha": sha, "repo": rec.get("repo")}
-    if ck is not None:
+    if g.get("repo") not in (None, "", REPO):
+        return "not_checked", None, "NOT CHECKED: ticket %s: gh_state repo %r is not %s; not overwritten" % (t, g.get("repo"), REPO)
+    if ck is None:
+        if reader is None:
+            return "not_checked", None, "NOT CHECKED: ticket %s: the feed has no checks and no checks reader is given, Tests and Scan of head %s not read, no gh_state written" % (t, head[:8])
+        ck, why = reader(head)
+        if ck is None or not m5._checks_ok(ck):
+            return "not_checked", None, "NOT CHECKED: ticket %s: the Tests and Scan runs of head %s could not be read (%s), no gh_state written" % (t, head[:8], why or "not [name, conclusion, ts]")
+    runs, _w = gh_state_writer._ordered_checks(ck)
+    gate = m5._row_gate({"checks": {"runs": runs}}, head) if runs is not None else "the checks are not usable"
+    if gate is not None:
+        return "not_checked", None, "NOT CHECKED: ticket %s: PR %s head %s: %s; nothing written" % (t, pr, head[:8], gate)
+    live = g.get("checks")
+    keep = False
+    if isinstance(live, dict) and live.get("runs"):
+        if _norm(live["runs"]) != _norm(runs):
+            return "not_checked", None, "NOT CHECKED: ticket %s: the row already has checks %s for head %s, the fetched checks are %s; live checks are never overwritten" % (t, _norm(live["runs"]), head[:8], _norm(runs))
+        keep = True      # same Tests and Scan result: the live checks stay as they are
+    elif live not in (None, {}, []):
+        return "not_checked", None, "NOT CHECKED: ticket %s: the row checks are not readable, not overwritten" % t
+    facts = {"pr": pr, "head_sha": head, "merged_at": ma, "merge_sha": sha, "repo": repo}
+    if not keep:
         facts["checks"] = ck
     return "write", facts, "ticket %s: gh_state pr %s head %s merged_at %s" % (t, pr, head[:8], ma)
 
 
-def run(kvl, rows, prs, apply=False):
+def run(kvl, rows, prs, apply=False, reader=None):
     """-> (lines, not_checked, written). One bad row never stops the rest."""
     lines, nc, w = [], 0, 0
     for t in sorted(rows, key=lambda x: (len(x), x)):
         try:
-            kind, facts, line = plan_row(t, rows[t], prs)
+            kind, facts, line = plan_row(t, rows[t], prs, reader)
         except Exception as e:      # noqa: BLE001
             kind, facts, line = "not_checked", None, "NOT CHECKED: ticket %s: the row could not be read (%s)" % (t, type(e).__name__)
         if kind == "skip":
@@ -87,12 +146,10 @@ def run(kvl, rows, prs, apply=False):
             continue
         w += 1
         lines.append("%s %s" % ("WROTE" if r["applied"] else "WOULD WRITE", line))
-        if "checks" not in facts:
-            lines.append("ticket %s: checks empty: merged_to_5 stays NOT CHECKED until Tests and Scan are on the row head" % t)
     return lines, nc, w
 
 
-def main(argv=None, opener=None):
+def main(argv=None, opener=None, reader=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kv", action="store_true")
     ap.add_argument("--db")
@@ -121,7 +178,7 @@ def main(argv=None, opener=None):
         if not isinstance(rows, dict) or not all(isinstance(k, str) for k in rows):
             print("NOT CHECKED: the KV rows are not an object keyed by ticket text (nothing written)")
             return 2
-        lines, nc, w = run(kvl, rows, prs, apply=a.apply)
+        lines, nc, w = run(kvl, rows, prs, apply=a.apply, reader=reader or dume_checks_reader())
     except kv_ledger.NotChecked as e:
         print(str(e))
         return 2
