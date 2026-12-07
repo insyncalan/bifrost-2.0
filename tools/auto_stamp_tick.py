@@ -170,14 +170,13 @@ def runner(argv, name, requester=None, deadline=None):
             raise RuntimeError("%s command did not run (%s)" % (name, type(e).__name__))
         if r.returncode != 0:
             raise RuntimeError("%s command exit %s" % (name, r.returncode))
-        out = (r.stdout or "").strip()
-        if out:      # row 2194: a command that says it failed is a failed write, whatever its exit code
+        if name == "write":      # row 2194 (Romanoff 15:11): a write command that prints no valid success result ({"ok": true}) is a failed write, whatever its exit code
             try:
-                got = json.loads(out)
+                got = json.loads((r.stdout or "").strip())
             except ValueError:
                 got = None
-            if isinstance(got, dict) and (got.get("error") or got.get("ok") is False):
-                raise RuntimeError("%s command reported a failure" % name)
+            if not (isinstance(got, dict) and got.get("ok") is True and not got.get("error")):
+                raise RuntimeError("write command printed no valid success result")
         return True
     return call
 

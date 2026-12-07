@@ -24,6 +24,7 @@ from test_g11_auto_stamp import BODY, CODES  # noqa: E402
 from test_defect_2214 import StubKV, fact, lint, PY, LOGGER  # noqa: E402
 
 PLAN = "insyncalan/clark-plan"
+OK_PRINT = ";print('{\"ok\": true}')"      # the valid success result of a write command
 
 
 def card(n, status="1 Ready for Build"):
@@ -126,7 +127,7 @@ class AP2(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             b = os.path.join(d, "b.json")
             with open(b, "w") as f:
-                json.dump(["B1"], f)
+                json.dump(["cap"], f)
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 rc = bat.main(["1901", "9999", "--builders", b], kvl=FakeKV({"1901": {"stage": 1, "stage_numbering": 2}}), picked=["1901"])
@@ -146,7 +147,7 @@ class AP2(unittest.TestCase):
         k = fk.kvl({"7": dict(row, stage=2)})
         _, rev = k.get("7")
         with self.assertRaises(kv_ledger.NotChecked):
-            bat.guarded_writer(k)({"ticket": "7", "builder": "B1", "rev": rev})
+            bat.guarded_writer(k)({"ticket": "7", "builder": "cap", "rev": rev})
         self.assertEqual(k.bucket.updates, [])
         # 4. hostile builder names are never assigned (newline, quote, ESC, path, inner space, too long, empty after strip)
         for bad in ("Wanda\n--apply", "a'b; rm -rf ~", "\x1b[2J", "../../x", "a b", "x" * 200, "B1;B2", "١"):
@@ -155,11 +156,12 @@ class AP2(unittest.TestCase):
             self.assertTrue(r["not_checked"], repr(bad))
             self.assertEqual(r["assigned"], [], repr(bad))
         # non-strings next to a good name are listed NOT CHECKED, the good name still works
-        r, calls = self.go({"1901": {"stage": 1, "stage_numbering": 2}}, ["1901"], [None, 5, ["B"], {"a": 1}, "B3"])
-        self.assertEqual([c["builder"] for c in calls], ["B3"])
+        r, calls = self.go({"1901": {"stage": 1, "stage_numbering": 2}}, ["1901"], [None, 5, ["B"], {"a": 1}, "stark"])
+        self.assertEqual([c["builder"] for c in calls], ["stark"])
         self.assertTrue(any("not a name" in x["why"] for x in r["not_checked"]), r["not_checked"])
-        # a, A and ' a ' are one builder
-        self.assertEqual(builder_assign._names(["a", "A", " a "]), ["a"])
+        # surrounding blanks are stripped, a repeat is one builder; 'Cap' is NOT lower-cased and is dropped NOT CHECKED (the roster is lower case, exact)
+        self.assertEqual(builder_assign._names([" cap ", "cap"]), ["cap"])
+        self.assertEqual(builder_assign._names(["Cap", "CAP", "B1", "a"]), [])
 
 
 class AP3(unittest.TestCase):
@@ -184,7 +186,7 @@ class AP3(unittest.TestCase):
             self.run_tick("--facts", f, "--state", self.p("st.json"))
 
     def live(self, f, req="me", write=None):
-        w = write or [PY, "-c", LOGGER + ";import os;open(sys.argv[2],'a').write(os.environ.get('AUTO_STAMP_REQUESTER','')+'\\n')", self.p("w.log"), self.p("env.log")]
+        w = write or [PY, "-c", LOGGER + OK_PRINT + ";import os;open(sys.argv[2],'a').write(os.environ.get('AUTO_STAMP_REQUESTER','')+'\\n')", self.p("w.log"), self.p("env.log")]
         s = [PY, "-c", LOGGER, self.p("s.log")]
         return self.run_tick("--facts", f, "--state", self.p("st.json"), "--kv", "--live", "--requester", req, "--write-cmd", json.dumps(w), "--send-cmd", json.dumps(s))
 
@@ -227,6 +229,44 @@ class AP3(unittest.TestCase):
         self.assertEqual(self.log("w.log") + self.log("s.log"), [])
 
 
+class Round2(AP3):
+    """Round 2 (Romanoff 15:11): one roster in one place, and a write command that prints no valid success result is a failed write."""
+
+    def test_roster_is_one_place_exact_lower_case(self):
+        self.assertEqual(builder_assign.ROSTER, ("cap", "banner", "stark", "parker", "wanda"))
+        for n in builder_assign.ROSTER:
+            self.assertTrue(builder_assign.roster_ok(n), n)
+        for n in ("Cap", "CAP", " cap", "B1", "", None, 5, "cap\n", "capx"):
+            self.assertFalse(builder_assign.roster_ok(n), repr(n))
+        self.assertFalse(hasattr(bat, "ROSTER"))      # not a second copy in the tool
+        r, calls = AP2.go(self, {"1901": {"stage": 1, "stage_numbering": 2}}, ["1901"], ["Cap", "B1", "wanda"])
+        self.assertEqual([c["builder"] for c in calls], ["wanda"])
+        self.assertTrue(any("roster" in x["why"] for x in r["not_checked"]), r["not_checked"])      # one line for the dropped entries (same text is listed once)
+        with tempfile.TemporaryDirectory() as d:      # through the tool
+            b = os.path.join(d, "b.json")
+            with open(b, "w") as f:
+                json.dump(["Cap", "parker"], f)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = bat.main(["1901", "--builders", b], kvl=FakeKV({"1901": {"stage": 1, "stage_numbering": 2}}), picked=["1901"])
+            rep = json.loads(out.getvalue())
+            self.assertEqual((rc, rep["assigned"]), (2, [{"ticket": "1901", "builder": "parker"}]))
+            self.assertTrue(any("roster" in x["why"] for x in rep["not_checked"]), rep)
+
+    def test_a_bare_true_write_is_a_failed_write(self):
+        f = self.facts([fact("9")])
+        self.dry3(f)
+        for bad in ([PY, "-c", "pass"], [PY, "-c", "import sys;sys.stdin.read();print('written')"], [PY, "-c", "print('{\"ok\": 1}')"], [PY, "-c", "print('[true]')"]):
+            self.lines.clear()
+            self.assertEqual(self.live(f, write=bad), 2, bad)
+            self.assertTrue(any("write failed" in l for l in self.lines), self.lines)
+            self.assertEqual(json.load(open(self.p("st.json")))["done"], [], bad)      # the key is not kept
+            self.assertFalse(any("written=1" in l for l in self.lines), self.lines)
+        self.lines.clear()
+        self.assertEqual(self.live(f, write=[PY, "-c", "import sys;sys.stdin.read();print('{\"ok\": true}')"]), 0)
+        self.assertTrue(any("written=1" in l for l in self.lines), self.lines)
+
+
 class AP4(unittest.TestCase):
     def test_valid_inputs_still_pass_2194(self):
         # a KV with rows and the same tickets on the board: clean, rc 0
@@ -238,7 +278,7 @@ class AP4(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             b = os.path.join(d, "b.json")
             with open(b, "w") as f:
-                json.dump(["parker", "B1"], f)
+                json.dump(["parker", "wanda"], f)
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 rc = bat.main(["1901", "--builders", b], kvl=FakeKV({"1901": {"stage": 1, "stage_numbering": 2}}), picked=["1901"])
@@ -260,7 +300,7 @@ class AP5(unittest.TestCase):
         st, f = os.path.join(d, "st.json"), os.path.join(d, "f.json")
         json.dump([fact("9")], open(f, "w"))
         seen = []
-        probe = "import sys,json;sys.stdin.read();print(open(%r).read(),file=sys.stderr);open(%r,'a').write(open(%r).read()+'\\n')" % (st, os.path.join(d, "seen.log"), st)
+        probe = "import sys,json;sys.stdin.read();print(open(%r).read(),file=sys.stderr);open(%r,'a').write(open(%r).read()+'\\n');print('{\"ok\": true}')" % (st, os.path.join(d, "seen.log"), st)
         with mock.patch.object(tick, "open_kv", lambda: StubKV({"9": {"owner": "cap"}})):
             for _ in range(3):
                 tick.main(["--facts", f, "--state", st], out=seen.append)

@@ -23,13 +23,12 @@ def line(ticket, builder):
     return "ticket %s assigned to builder %s: the row builder is set, no session was started" % (ticket, builder)
 
 
-NAME_MAX = 32
-_NAME_OK = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
+ROSTER = ("cap", "banner", "stark", "parker", "wanda")      # row 2194 (Romanoff 15:11, R4 YES; shared with row 2188): the ONE roster of builder names, lower case, exact
 
 
-def name_ok(b):
-    """Row 2194: a builder name is one short plain token (ASCII letters, digits . _ -; first character a letter or digit; at most NAME_MAX). It is written into a KV row and a board order, so a newline, a quote, ESC, a slash or a space never gets in."""
-    return isinstance(b, str) and 0 < len(b) <= NAME_MAX and b[0].isalnum() and all(c in _NAME_OK for c in b)
+def roster_ok(b):
+    """Row 2194: a builder name is on the roster, spelled exactly (lower case). 'Cap' is NOT lower-cased: it is not on the roster. The one check, used by _names_checked (and so by tools/builder_assign_tick.py)."""
+    return isinstance(b, str) and b in ROSTER
 
 
 def _names_checked(builders):
@@ -43,8 +42,8 @@ def _names_checked(builders):
             t = b.strip()
             if not t:
                 continue
-            if not name_ok(t):
-                bad.append("a builder name is not a plain name (letters, digits . _ -, at most %d)" % NAME_MAX)
+            if not roster_ok(t):
+                bad.append("a builder name is not on the roster (%s, lower case)" % ", ".join(ROSTER))
             elif t.lower() not in seen:
                 seen.add(t.lower())
                 out.append(t)
