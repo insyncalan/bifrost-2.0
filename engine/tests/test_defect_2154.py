@@ -83,6 +83,16 @@ class Defect2154(unittest.TestCase):
         self.assertEqual(only(dry, "7")["action"], "resume")
         self.assertEqual(orders, [])
 
+    def test_a_blank_entry_head_is_not_checked_with_no_ref(self):
+        for apply in (False, True):
+            for blank in ("", None):
+                with self.subTest(apply=apply, head=blank):
+                    out, orders = run({"7": row(2, entry_head=blank)}, ["7"], apply)
+                    r = only(out, "7")
+                    self.assertEqual(r["action"], "skip")
+                    self.assertIn(NC, r["skipped"])
+                    self.assertEqual(orders, [])
+
     def test_the_fix_touches_only_the_two_tools(self):
         root = os.path.abspath(os.path.join(HERE, "..", ".."))
         try:
