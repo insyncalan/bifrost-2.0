@@ -261,7 +261,7 @@ def _lock_ok(path):
     return _state_ok(path)
 
 
-FLOOR = None      # row 2209: the lowest plan issue number the live intake may write; None = the allow-list is empty, nothing is written (the number is Jarvis's to name)
+FLOOR = 2196      # row 2209: the lowest plan issue number the live intake may write (Jarvis 07-12 07:15: 2196, the first row filed in this run; lowering it needs a stamped decision); None = the allow-list is empty, nothing is written
 LABEL = "Bifrost 2.0"      # the plan-repo label an issue needs to be written
 CODE_REPO = "insyncalan/bifrost-2.0"      # the code repo whose merged PRs may be written for merge_tick
 FLAG_TEXT = "intake: live flag not set, dry"

@@ -132,8 +132,12 @@ class Tests(Live):
 
     def test_an_empty_allow_list_writes_nothing_and_old_numbers_are_skipped(self):
         self.set_flag()
-        self.assertIsNone(fe.FLOOR)      # shipped empty: Jarvis names the number
-        rc, out, err = self.run_live([opened(2, 12)], floor=None, fetch=self.boom, send=self.boom)
+        self.assertEqual(fe.FLOOR, 2196)      # Jarvis 07-12 07:15 named the floor
+        old, fe.FLOOR = fe.FLOOR, None      # the empty list: no floor named
+        try:
+            rc, out, err = self.run_live([opened(2, 12)], floor=None, fetch=self.boom, send=self.boom)
+        finally:
+            fe.FLOOR = old
         self.assertEqual(rc, 2, out)
         self.assertIn("NOT CHECKED: the allow-list is empty", out)
         self.assertEqual((self.ops, self.store, self.kvl.guard.calls), ([], {}, []))
