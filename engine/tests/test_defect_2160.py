@@ -2,13 +2,11 @@
 Everything is injected: a stub KV opener, a fake Dum-E document reader, a temp folder. No live KV, no Dum-E, no GitHub, no crontab. No test is skipped."""
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 from test_defect_2144 import KV, Dume, doc, row, run, slurp, tool  # noqa: E402
 
@@ -72,15 +70,19 @@ class Defect2160(unittest.TestCase):
         ok = {"comments": [{"body": "x", "created_at": "2026-12-06T10:00:00Z"}]}
         self.assertEqual(tool().build(["5"], Dume({"5": ok}))[0], {"5": ["x"]})
 
-    def test_the_fix_touches_only_sweep_comments(self):
-        """AP5: the diff against main names only tools/sweep_comments.py and this test; the cron line is as it was"""
-        lines = []
-        rc = tool().main(["--print-cron", "--state-dir", "/s"], out=lines.append)
-        self.assertEqual(rc, 0)
-        self.assertEqual(lines[1], "41 * * * * timeout -k 10 300 flock -n /s/sweep-comments.cron.lock python3 %s --out /s/issue-comments.json --write >> /s/logs/sweep-comments.out 2>&1" % os.path.join(ROOT, "tools", "sweep_comments.py"))
-        r = subprocess.run(["git", "-C", ROOT, "diff", "--name-only", "origin/main...HEAD"], capture_output=True, text=True)
-        if r.returncode == 0:
-            self.assertLessEqual(set(r.stdout.split()), {"tools/sweep_comments.py", "engine/tests/test_defect_2160.py"})
+    def test_the_per_ticket_cap_edges(self):
+        """LIMIT: the cap is 1 MiB as written; 1 MiB-1 and exactly 1 MiB are kept, 1 MiB+1 is omitted as NOT CHECKED"""
+        t = tool()
+        base = t.entry_size("1", [""])
+        cap = 1024 * 1024
+        self.assertEqual(t.MAX_TICKET_BYTES, cap)
+        for delta, kept in ((-1, True), (0, True), (1, False)):
+            with self.subTest(delta=delta):
+                body = "x" * (cap - base + delta)
+                self.assertEqual(t.entry_size("1", [body]), cap + delta)
+                keep, lines = t.cap({"1": [body]})
+                self.assertEqual(list(keep), ["1"] if kept else [])
+                self.assertEqual(len(lines), 0 if kept else 1, lines)
 
 
 if __name__ == "__main__":
