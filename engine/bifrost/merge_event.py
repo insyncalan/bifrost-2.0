@@ -485,3 +485,127 @@ def send_stale_alerts(con, now, flags, sender, deadline):
     """Each flag through notifier.notify with its key (a second sweep sends nothing new). -> {ticket: status}."""
     from . import notifier
     return {f["ticket"]: notifier.notify(con, {"ticket": f["ticket"], "reason": f["reason"], "lead": f["lead"]}, now, sender, deadline=deadline, key=f["key"])["status"] for f in flags}
+
+
+# ---- row 2219: the done-check after a recorded merge (T28). Never before the merge write, never able to block or undo it.
+
+DC_DEADLINE = "T28 listed"
+DC_MAX_TRIES = 48      # a NOT CHECKED merge is read again at each live run, this many times
+
+
+def kv_done_check_writer(kvl):
+    """-> record(ticket, payload): ONE compare-and-set write of the row's `done_check` key, nothing else of the row changes (stage, merge_event, gh_state stay). The same payload again writes nothing. A missing row or a refusal raises."""
+    def record(ticket, payload):
+        got = kvl.get(str(ticket))
+        row, rev = got if got else (None, None)
+        if not isinstance(row, dict):
+            raise RuntimeError("NOT CHECKED: ticket %s has no row in the KV" % ticket)
+        if row.get("done_check") == payload:
+            return {"applied": False}
+        kvl._run(kvl.guard.write(kvl.b, str(ticket), dict(row, done_check=payload), by="merge-done-check", cmd="merge-done-check", mode="update", last=rev, old=row,
+                                 reason="done-check of the merge of PR %s" % payload.get("pr"), log_path=kvl.log_path))
+        return {"applied": True}
+    return record
+
+
+def _dc_eval(ent, doc_of, check_of):
+    """-> (status, aps, reason): status pass | fail | not_checked. Every failure to read is NOT CHECKED."""
+    try:
+        d = doc_of(ent["pr"])
+        res = check_of(d, ent["pr"], ent["ticket"], head=ent.get("head"))
+        st = res["verdict"] if res["verdict"] in ("pass", "fail", "not_checked") else "not_checked"
+        return st, [list(a) for a in res.get("aps") or []], str(res.get("reason") or "")
+    except Exception as e:      # noqa: BLE001
+        return "not_checked", [], "%s: %s" % (type(e).__name__, " ".join(str(e).split())[:200])
+
+
+def _dc_reason(ent):
+    aps = "; ".join("AP%s %s %s" % (a[0] or "map", a[1], a[2]) for a in ent["aps"])
+    return "DONE-CHECK PR %s row %s merged %.8s: %s" % (ent["pr"], ent["ticket"], ent["sha"], aps or ent["reason"])
+
+
+def _dc_payload(ent):
+    p = {"result": ent["status"], "pr": ent["pr"], "sha": ent["sha"]}
+    if ent["status"] == "fail":
+        from . import merge_done_check
+        p["envelope"] = merge_done_check.failed_envelope({"ticket": ent["ticket"], "event": {"pr": ent["pr"], "sha": ent["sha"]}, "ts": ent.get("ts")})
+        p["aps"] = ent["aps"]
+    return p
+
+
+def done_check_wire(merged, state, doc_of, check_of, live=False, record=None, notify=None, save=None):
+    """The merge events that were just recorded (collector MERGED events) -> the done-check of each from its stored pr doc. -> {"lines": [...], "not_checked": n}.
+    state {"<ticket>:<merge sha>": entry} is the dedup (row + merge sha) and the retry list; entry = {ticket, pr, sha, head, ts, status pass|fail|not_checked, aps, reason, recorded, sent, tries}. dry (live False): the lines say what would be written and sent; state, KV and sender are not touched.
+    live: the entry is saved (save(state)) BEFORE the KV write, the KV write (record(ticket, payload)) comes before the send, a failed send leaves sent False and is tried again at the next run, notify(ticket, reason, key) -> status 'sent'|'duplicate' is the notifier's.
+    A pass is recorded and sends nothing. NOT CHECKED (unreadable doc, mirror pending, hostile input) is listed with its reason, never recorded as a pass, never sent; it is read again at the next live run up to DC_MAX_TRIES."""
+    lines, nc = [], [0]
+
+    def say_nc(why):
+        nc[0] += 1
+        lines.append("NOT CHECKED: done-check %s" % why)
+
+    def step(key, ent, new):
+        if ent["status"] == "not_checked" and not new:
+            if ent["tries"] >= DC_MAX_TRIES:
+                return
+            ent["tries"] += 1
+            ent["status"], ent["aps"], ent["reason"] = _dc_eval(ent, doc_of, check_of)
+        if ent["status"] == "not_checked":
+            say_nc("PR %s row %s merge %.8s: %s" % (ent["pr"], ent["ticket"], ent["sha"], ent["reason"]))
+            return
+        if live and save is not None:
+            save(state)
+        if not ent["recorded"]:
+            try:
+                record(ent["ticket"], _dc_payload(ent))
+            except Exception as e:      # noqa: BLE001
+                say_nc("PR %s row %s: the row was not written (%s), tried again at the next run" % (ent["pr"], ent["ticket"], " ".join(str(e).split())[:200]))
+                return
+            ent["recorded"] = True
+            if save is not None:
+                save(state)
+            lines.append("done-check %s: PR %s row %s merge %.8s recorded on the row" % (ent["status"], ent["pr"], ent["ticket"], ent["sha"]))
+        if ent["status"] == "fail" and not ent["sent"]:
+            try:
+                st = notify(ent["ticket"], _dc_reason(ent), key)
+            except Exception as e:      # noqa: BLE001
+                st = "failed (%s)" % type(e).__name__
+            ent["sent"] = st in ("sent", "duplicate")
+            if save is not None:
+                save(state)
+            lines.append("DONE-CHECK to Wanda: PR %s row %s: %s" % (ent["pr"], ent["ticket"], st))
+            if not ent["sent"]:
+                say_nc("PR %s row %s: the send to Wanda failed, the event stays, sent again at the next run" % (ent["pr"], ent["ticket"]))
+
+    seen = set()
+    for c in merged:
+        x = event_of_collector(c) if isinstance(c, dict) else {}
+        ticket, pr, sha = (c.get("ticket") if isinstance(c, dict) else None), x.get("pr"), x.get("merge_sha")
+        if not isinstance(ticket, str) or not ticket.strip() or not _pr(pr) or sha is None:
+            say_nc("a merge event with ticket %r pr %r merge sha %r cannot be keyed" % (ticket, pr, sha))
+            continue
+        key = "%s:%s" % (ticket, sha)
+        if key in state or key in seen:
+            continue      # the dedup: row + merge sha
+        seen.add(key)
+        ent = {"ticket": ticket, "pr": pr, "sha": sha, "head": x.get("head_sha"), "ts": x.get("ts"), "status": "not_checked", "aps": [], "reason": "", "recorded": False, "sent": False, "tries": 1}
+        ent["status"], ent["aps"], ent["reason"] = _dc_eval(ent, doc_of, check_of)
+        if not live:
+            if ent["status"] == "not_checked":
+                say_nc("PR %s row %s merge %.8s: %s" % (pr, ticket, sha, ent["reason"]))
+            elif ent["status"] == "pass":
+                lines.append("DONE-CHECK dry: PR %s row %s merge %.8s would be recorded as a pass, nothing sent" % (pr, ticket, sha))
+            else:
+                lines.append("DONE-CHECK dry: PR %s row %s would get one MERGE_DONE_CHECK_FAILED and send: %s" % (pr, ticket, _dc_reason(ent)))
+            continue
+        state[key] = ent
+        step(key, ent, True)
+    if live:
+        for key, ent in sorted(state.items()):
+            if key in seen or not isinstance(ent, dict):
+                continue
+            if ent.get("status") == "not_checked" or not ent.get("recorded") or (ent.get("status") == "fail" and not ent.get("sent")):
+                step(key, ent, False)
+        if save is not None:
+            save(state)
+    return {"lines": lines, "not_checked": nc[0]}

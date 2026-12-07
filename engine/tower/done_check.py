@@ -149,6 +149,54 @@ def evaluate(body, repo, sha, ref, pr_files, at_head=False):
     ok = all(v == "ON MAIN" for _, v, _ in out)
     return out, ok
 
+MAX_BODY_LINES = 5000      # row 2219: a longer body is NOT CHECKED, never read
+_SHA40 = re.compile(r"[0-9a-f]{40}")
+_TICKET = re.compile(r"[0-9A-Za-z._-]{1,40}")
+_VERDICT_LINE = re.compile(r"(?im)^\s*(?:Closes allowed|Part of only)\b")
+
+
+def check_merged(doc, pr, ticket, head=None, repo=DEFAULT_REPO, ref="main"):
+    """Row 2219: the done-check of a MERGED pr from its stored Dum-E pr doc (a dict, already read by the caller); no GitHub call and no Dum-E read here (the cited files come from the mirror through file_at, as in main).
+    -> {"verdict": "pass" | "fail" | "not_checked", "aps": [(ap, verdict, note)] of the points that are not ON MAIN (or all points on a pass), "reason": text}.
+    NOT CHECKED (never a pass, never a fail): a pr that is not a positive int (a bool too), a ticket that is not a plain id, a doc that is not a dict or not a merged pr, a head that is not 40 hex or is not `head`, no body or one over MAX_BODY_LINES,
+    a body line that fakes a verdict (`Closes allowed` / `Part of only`), a mirror read pending (a note starting NOT_CHECKED:), any exception."""
+    def nc(why):
+        return {"verdict": "not_checked", "aps": [], "reason": why}
+    if isinstance(pr, bool) or not isinstance(pr, int) or pr <= 0:
+        return nc("the pr number is not a positive whole number")
+    if not isinstance(ticket, str) or not _TICKET.fullmatch(ticket):
+        return nc("the ticket is not a plain id")
+    if not isinstance(doc, dict):
+        return nc("the stored pr doc is not readable")
+    if doc.get("pr_merged") is not True:
+        return nc("the stored pr doc does not say merged")
+    sha, body = doc.get("head_sha"), doc.get("pr_body")
+    if not isinstance(sha, str) or not _SHA40.fullmatch(sha):
+        return nc("the stored head sha is not 40 hex")
+    if head is not None and head != sha:
+        return nc("the stored head %s is not the merged head %.8s" % (sha[:8], str(head)))
+    if not isinstance(body, str) or not body.strip():
+        return nc("the pr body is missing")
+    if body.count("\n") >= MAX_BODY_LINES:
+        return nc("the pr body is over %d lines" % MAX_BODY_LINES)
+    if _VERDICT_LINE.search(body):
+        return nc("the pr body holds a line that looks like a verdict")
+    files = doc.get("comments")
+    pr_files = [f["filename"] for f in files if isinstance(f, dict) and isinstance(f.get("filename"), str)] if isinstance(files, list) else []
+    _cache.clear()
+    _nc.clear()
+    _ctx.update(pr=pr, by="merge_done_check", wait=0)
+    try:
+        res, ok = evaluate(body, repo, sha, ref, pr_files, False)
+    except Exception as e:      # noqa: BLE001  (any failure is NOT CHECKED, never a verdict)
+        return nc("the done-check did not run (%s)" % type(e).__name__)
+    pending = [note for _, _, note in res if note.startswith("NOT_CHECKED:")]
+    if pending:
+        return nc(pending[0])
+    if ok:
+        return {"verdict": "pass", "aps": list(res), "reason": "all points ON MAIN"}
+    return {"verdict": "fail", "aps": [r for r in res if r[1] != "ON MAIN"], "reason": "Part of only"}
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="done check of a PR point map (report only)")

@@ -23,7 +23,9 @@ import json
 import os
 import re
 import shlex
+import stat
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
@@ -131,6 +133,96 @@ def prune(pending, done, merged_rows=()):
     return [e for e in pending if id(e) in keep]
 
 
+LIVE_FLAG = "done-check.live"
+DC_STATE = "done-check-state.json"
+SAY_ENV = "DONE_CHECK_SAY_SH"
+
+
+def live_flag(sd):
+    """Row 2219: True only when DIR/done-check.live is a regular, non-empty file (checked at every run; a symlink, a directory, an empty file or a missing file is dry)."""
+    try:
+        st = os.lstat(os.path.join(sd, LIVE_FLAG))
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_size > 0
+
+
+def _dc_doc_of(repo):
+    """The stored Dum-E pr doc (prdiff_reader, as engine/tower/done_check.py reads it): no GitHub call here; a doc that is not there is NOT CHECKED."""
+    def doc_of(pr):
+        sys.path.insert(0, os.path.expanduser("~/wo"))
+        import prdiff_reader  # noqa: E402
+        d, note = prdiff_reader.pr_doc(pr, "merge_tick_run", repo=repo)
+        if d is None:
+            raise RuntimeError(note)
+        return d
+    return doc_of
+
+
+def _dc_sender(env=None):
+    """The existing say.sh sender of rework_notify_run (every notice goes to wanda), named by DONE_CHECK_SAY_SH; None when it is unset or not an executable file."""
+    path = (os.environ if env is None else env).get(SAY_ENV) or ""
+    if not (path and os.path.isfile(path) and os.access(path, os.X_OK)):
+        return None
+    import rework_notify_run  # noqa: E402
+    return rework_notify_run.say_sender(path)
+
+
+def _done_check(a, sd, merged, opener, sender, doc_of, check_of, out, now):
+    """Row 2219 (T28): after the merge write, the done-check of each merge this run recorded. -> True when a LIVE run has something NOT CHECKED (a dry run only lists). Dry unless live_flag; --no-done-check turns it off. It never touches the merge: the merge is already on the KV."""
+    from bifrost import notifier
+    from tower import done_check
+    live = live_flag(sd)
+    state_p = os.path.join(sd, DC_STATE)
+    state = {}
+    if live:
+        try:
+            state = load_state(state_p)
+        except (OSError, ValueError) as e:
+            out("NOT CHECKED: done-check state file %s: %s (not overwritten, nothing checked)" % (state_p, e))
+            return True
+        if sender is None:
+            sender = _dc_sender()
+        if sender is None:
+            out("NOT CHECKED: done-check is live but no sender (%s unset or not an executable file): nothing written, nothing sent" % SAY_ENV)
+            return True
+    kvl = con = None
+    try:
+        record = notify = None
+        if live:
+            kvl = (opener or merge_tick.kv_ledger.cli_open)(merge_tick.NAME)
+            if kvl is None:
+                out("NOT CHECKED: done-check: the KV is not reachable, nothing written")
+                return True
+            record = merge_event.kv_done_check_writer(kvl)
+            con = notifier.open_outbox(os.path.join(sd, "done-check-outbox.db"))
+            ts = int((now or datetime.datetime.now(DUBAI)).timestamp())
+
+            def notify(ticket, reason, key):
+                return notifier.notify(con, {"ticket": ticket, "reason": reason, "lead": "Wanda"}, ts, sender, deadline=merge_event.DC_DEADLINE, key=key)["status"]
+        rep = merge_event.done_check_wire(merged, state, doc_of or _dc_doc_of(a.repo), check_of or (lambda d, pr, t, head=None: done_check.check_merged(d, pr, t, head=head, repo=a.repo)),
+                                          live=live, record=record, notify=notify, save=(lambda s: atomic_write(state_p, s)) if live else None)
+    finally:
+        if con is not None:
+            con.close()
+        if kvl is not None:
+            kvl.close()
+    for ln in rep["lines"]:
+        out(ln)
+    return live and rep["not_checked"] > 0      # a dry run only lists: its NOT CHECKED lines do not change the exit code
+
+
+def load_state(path):
+    """-> the done-check state dict, {} when the file is not there; raises ValueError when it is there and not a json object (never overwritten then)."""
+    if not os.path.isfile(path):
+        return {}
+    with open(path) as f:
+        v = json.load(f)
+    if not isinstance(v, dict):
+        raise ValueError("not an object")
+    return v
+
+
 def logs_dir(a):
     return a.logs_dir or os.path.join(a.state_dir, "logs")
 
@@ -154,7 +246,7 @@ def counters(text):
     return (w.group(1) if w else "-", s.group(1) if s else "-", s.group(2) if s else "-")
 
 
-def main(argv=None, fetch=None, opener=None, client=None, out=print, now=None):
+def main(argv=None, fetch=None, opener=None, client=None, out=print, now=None, sender=None, doc_of=None, check_of=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--repo", required=True, help="the repo whose events are polled")
     ap.add_argument("--state-dir", required=True)
@@ -165,6 +257,7 @@ def main(argv=None, fetch=None, opener=None, client=None, out=print, now=None):
     ap.add_argument("--status-field", type=int)
     ap.add_argument("--send", action="store_true")
     ap.add_argument("--max-board-age-min", type=int, default=90, help="with --send: the oldest items file (minutes) a sweep may use")
+    ap.add_argument("--no-done-check", action="store_true", help="row 2219: the done-check after a recorded merge is off")
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--python", default="python3")
     ap.add_argument("--logs-dir")
@@ -196,12 +289,12 @@ def main(argv=None, fetch=None, opener=None, client=None, out=print, now=None):
         lock.close()
         return 0
     try:
-        return _run(a, a.send, pend_p, board_p, opt_p, fetch, opener, client, out, now)
+        return _run(a, a.send, pend_p, board_p, opt_p, fetch, opener, client, out, now, sender, doc_of, check_of)
     finally:
         lock.close()
 
 
-def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now):
+def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now, sender=None, doc_of=None, check_of=None):
     sd = a.state_dir
     rc = 0
     sweep_on = True
@@ -279,6 +372,14 @@ def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now):
         atomic_write(pend_p, kept)
     if text:
         out(text.rstrip("\n"))
+    if kept is not None and not a.no_done_check:      # row 2219: after the merge write, before the run line; a problem here never changes the merge
+        recorded = [e for e in pending if _is_merged(e) and e not in kept]
+        try:
+            if _done_check(a, sd, recorded, opener, sender, doc_of, check_of, out, now):
+                rc = 2
+        except Exception as e:      # noqa: BLE001
+            out("NOT CHECKED: done-check did not run (%s: %s), the merge stays recorded" % (type(e).__name__, " ".join(str(e).split())[:200]))
+            rc = 2
     if trc == 1:
         rc = max(rc, 1)
     elif trc != 0:
