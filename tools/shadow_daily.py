@@ -95,6 +95,12 @@ def _open_regular(path):
     return open(exit_tick.open_regular(path, os.O_RDONLY))
 
 
+def _safe(x):
+    """row 2193: one printable line (a newline in a board Status text must not forge a second summary line): the repo helper exit_tick.safe_line"""
+    import exit_tick
+    return exit_tick.safe_line(x)
+
+
 def load_json(path, default=None):
     try:
         with _open_regular(path) as f:
@@ -113,7 +119,7 @@ def history(state_dir, day):
     """The day results in the state dir before `day`, in date order."""
     out = []
     try:
-        names = sorted(n for n in os.listdir(state_dir) if n.endswith(".json") and n[:-5] < day and n[:4].isascii() and n[:4].isdigit())
+        names = sorted(n for n in os.listdir(state_dir) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.json", n) and n[:-5] < day)      # row 2193: only a regular <YYYY-MM-DD>.json counts (a copy file does not)
     except OSError:
         return out
     for n in names:
@@ -145,6 +151,8 @@ def kv_engine_side(rows, board):
     tickets, want, skip, nc = {}, {}, set(), []
     for t, r in sorted(rows.items(), key=lambda kv: (len(str(kv[0])), str(kv[0]))):
         if not isinstance(r, dict):
+            nc.append("NOT CHECKED: ticket %s: the KV row is not a dict" % t)      # row 2193: said, as event_writers_tick does
+            skip.add(str(t))
             continue
         try:
             st = kv_ledger.row_engine_stage(r, t)[0]
@@ -211,11 +219,11 @@ def main_kv(a):
     st = shadow.status(history(a.state_dir, day) + [{"day": day, "status": out["status"], "diffs": out["diffs"]}], drills if isinstance(drills, list) else [])
     why = [n for n, v in (("board", board), ("keeper side", keeper)) if v is None]
     odd = sorted({b["status"] for b in (board or {}).values() if b["status"] not in drift.STATUS.values()})
-    print("shadow %s kv %s diffs=%d unexplained=%d streak=%d/%d drills_missing=%s%s%s not_checked=%d read-only" % (
+    print(_safe("shadow %s kv %s diffs=%d unexplained=%d streak=%d/%d drills_missing=%s%s%s not_checked=%d read-only" % (
         day, out["status"].upper(), len(out["diffs"]), sum(1 for d in out["diffs"] if d["explained"] is None), st["streak"], st["needed"], ",".join(st["drills_missing"]) or "none",
-        (" not_read=" + ",".join(why)) if why else "", (" unknown_status=" + "|".join(odd)) if odd else "", len(out["not_checked"])))
+        (" not_read=" + ",".join(why)) if why else "", (" unknown_status=" + "|".join(odd)) if odd else "", len(out["not_checked"]))))
     for x in out["not_checked"]:
-        print(x)
+        print(_safe(x))
     return 2
 
 
@@ -233,6 +241,16 @@ def run(args, now=None, read_board=None):
     explained = {tuple(k.split("|", 1)): v for k, v in reasons.items() if isinstance(k, str) and "|" in k} if isinstance(reasons, dict) else {}
     result = shadow.compare_day(day, engine, keeper, explained)
     why = [n for n, v in (("ledger", con), ("board", board), ("keeper side", keeper)) if v is None]
+    empty = []      # row 2193: an input that holds nothing proves nothing: never CLEAN (a real difference stays unexplained)
+    if engine is not None and not engine["tickets"]:
+        empty.append("empty ledger")
+    if board is not None and not board:
+        empty.append("empty board")
+    if keeper is not None and isinstance(keeper.get("tickets"), dict) and not keeper["tickets"]:
+        empty.append("empty keeper side")
+    if empty and result["status"] == "clean":
+        result = dict(result, status="not_checked")
+        why = empty
     if result["status"] == "not_checked" and not why:
         why = ["a side with a null or unreadable events/writes/tickets"]
     results = history(args.state_dir, day) + [result]
@@ -240,19 +258,26 @@ def run(args, now=None, read_board=None):
     st = shadow.status(results, drills if isinstance(drills, list) else [])
     odd = sorted({b["status"] for b in (board or {}).values() if b["status"] not in drift.STATUS.values()})
     unexplained = sum(1 for d in result["diffs"] if d["explained"] is None)
-    line = "shadow %s %s diffs=%d unexplained=%d streak=%d/%d drills_missing=%s%s%s" % (
+    line = _safe("shadow %s %s diffs=%d unexplained=%d streak=%d/%d drills_missing=%s%s%s" % (
         day, result["status"].upper(), len(result["diffs"]), unexplained, st["streak"], st["needed"], ",".join(st["drills_missing"]) or "none",
-        (" not_read=" + ",".join(why)) if why else "", (" unknown_status=" + "|".join(odd)) if odd else "")
+        (" not_read=" + ",".join(why)) if why else "", (" unknown_status=" + "|".join(odd)) if odd else ""))
     result = dict(result, verdict=line, status_of_shadow=st)
     os.makedirs(args.state_dir, exist_ok=True)
-    old = load_json(os.path.join(args.state_dir, day + ".json"))
+    day_path = os.path.join(args.state_dir, day + ".json")
+    old = load_json(day_path)
+    if os.path.lexists(day_path) and not isinstance(old, dict):
+        print("shadow %s NOT_RECORDED day file exists but cannot be read" % day)      # row 2193: a cut-short day file is never silently rebuilt as CLEAN
+        return 2
     result = dict(result, recorded_at=now.strftime("%H:%M"))
     if isinstance(old, dict) and old.get("status") == "not_checked" and result["status"] == "clean":
         result["replaced"] = "not_checked at %s" % (old.get("recorded_at") or "unknown time")      # ruling: a blip must not cost the day, so ONE clean same-day re-run replaces a not_checked day (and says so)
+    elif isinstance(old, dict) and old.get("status") == "clean" and result["status"] == "not_checked":
+        print("shadow %s NOT_RECORDED day already recorded as clean, this run was not_checked (%s)" % (day, ",".join(why) or "a side unreadable"))      # row 2193: a clean day is not overwritten by a transient failure
+        return 2
     elif isinstance(old, dict) and old.get("status") in ("unexplained", "not_checked") and (old.get("status"), old.get("diffs")) != (result["status"], result["diffs"]):
         print("shadow %s NOT_RECORDED day already recorded as %s" % (day, old["status"]))      # a day is recorded ONCE: an unexplained day is final, a not_checked day only gives way to a clean re-run (an identical re-run and a clean day are allowed)
         return 2
-    tmp = os.path.join(args.state_dir, day + ".json.tmp")
+    tmp = os.path.join(args.state_dir, "%s.json.%d.tmp" % (day, os.getpid()))      # row 2193: the pid, so two overlapping runs never share a temp file
     with open(tmp, "w") as f:
         json.dump(result, f, indent=1, sort_keys=True)
     os.replace(tmp, os.path.join(args.state_dir, day + ".json"))

@@ -100,6 +100,10 @@ def due_events(rows, evs, written, now, hours, nc=None):
             if nc is not None:
                 nc.append("NOT CHECKED: ticket %s: %s" % (t, e))
             continue
+        if not evs and stage in (2, 3):      # row 2193: a purged or lost stream reads as nothing due, so it is said (rc 2), never a pass
+            if nc is not None:
+                nc.append("NOT CHECKED: ticket %s: the ENGINE_EVENTS stream holds no stage move, a due event cannot be told" % t)
+            continue
         mine = [e for e in evs if e["ticket"] == t]
         if stage == 2:
             start, fails = None, []
@@ -168,7 +172,9 @@ def main_kv(a, out, now, hours, source):
         if a.apply:
             rec = {"ticket": t, "source": "event-writers", "source_id": sid, "event": ev, "actor": "engine", "role": event_writers.ROLE, "ts": ts, "basis": BASIS}
             try:
-                store.append(EVENT_SUBJECT % t, json.dumps(rec, sort_keys=True).encode(), "event-writers:" + sid)
+                if store.append(EVENT_SUBJECT % t, json.dumps(rec, sort_keys=True).encode(), "event-writers:" + sid) is False:      # row 2193: False = not written (a held msg id): not counted, said
+                    rep["not_written"].append({"ticket": t, "event": key, "why": "the append returned False (the message id is already held)"})
+                    continue
             except Exception as e:      # noqa: BLE001
                 rep["not_written"].append({"ticket": t, "event": key, "why": "%s: %s" % (type(e).__name__, str(e)[:200])})
                 continue
