@@ -1,0 +1,181 @@
+"""Row 2222: tools/notifier_tick.py, one scheduled notifier entry (dry by default). Every handle is a fake: a recording sender, tmp files, a fixed clock. No network, no live KV, no tower."""
+import json
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+ENGINE = HERE.parent
+sys.path.insert(0, str(ENGINE))
+sys.path.insert(0, str(ENGINE.parent / "tools"))
+from bifrost import notifier  # noqa: E402
+import notifier_tick as tick  # noqa: E402
+
+NOW = 1_800_000_000
+SWEEP = ENGINE / "rules" / "sweep.json"
+TRANS = ENGINE.parent / "rules" / "transitions.json"
+FAILED = {"result": "fail", "reason": "entry", "failing": [{"check": "files", "why": "no Files list"}]}
+
+
+class Sender:
+    def __init__(self, bad=()):
+        self.calls, self.bad = [], set(bad)
+
+    def __call__(self, to, text, key):
+        self.calls.append((to, text, key))
+        if "*" in self.bad or to in self.bad:
+            raise RuntimeError("no route")
+
+    def plain(self):
+        return [c for c in self.calls if not c[2].startswith("DIGEST:") and ":ESC:" not in c[2]]
+
+    def digests(self):
+        return [c for c in self.calls if c[2].startswith("DIGEST:") and ":ESC:" not in c[2]]
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+
+    def f(self, name, data):
+        p = os.path.join(self.d, name)
+        with open(p, "w") as fh:
+            fh.write(data if isinstance(data, str) else json.dumps(data))
+        return p
+
+    def run_tick(self, rows=None, checks=None, jobs=None, events=None, sender=None, live=True, now=NOW, sweep=None, extra=()):
+        argv = ["--sweep", sweep or str(SWEEP), "--transitions", str(TRANS), "--outbox", os.path.join(self.d, "outbox.db")]
+        for flag, name, val in (("--rows", "rows.json", rows), ("--checks", "checks.json", checks), ("--jobs", "jobs.json", jobs), ("--events", "events.json", events)):
+            if val is not None:
+                argv += [flag, self.f(name, val)]
+        if live:
+            argv += ["--send", "--requester", "notifier-test"]
+        argv += list(extra)
+        lines = []
+        rc = tick.main(argv, out=lines.append, sender=sender, now=lambda: now)
+        return rc, lines
+
+    def test_an_entry_fail_sends_once_to_the_lead(self):
+        s = Sender()
+        rows, checks = {"2301": {"owner": "Stark"}, "2302": {"owner": "Parker"}}, {"2301": FAILED, "2302": {"result": "pass"}}
+        rc, _ = self.run_tick(rows=rows, checks=checks, sender=s)
+        self.assertEqual(rc, 0)
+        self.assertEqual([c[0] for c in s.plain()], ["Stark"])
+        self.assertIn("files", s.plain()[0][1])
+        self.assertIn("2301", s.plain()[0][1])
+        self.run_tick(rows=rows, checks=checks, sender=s)
+        self.assertEqual(len(s.plain()), 1)
+
+    def test_make_it_compliant_goes_to_the_kv_owner_or_is_not_checked(self):
+        s = Sender()
+        rc, lines = self.run_tick(rows={"2310": {"owner": "Parker"}, "2311": {}}, jobs=[{"ticket": "2310", "codes": ["L1", "L3"]}, {"ticket": "2311", "codes": ["L2"]}], sender=s)
+        self.assertEqual([c[0] for c in s.plain()], ["Parker"])
+        self.assertIn("make it compliant", s.plain()[0][1])
+        self.assertIn("L1", s.plain()[0][1])
+        self.assertIn("L3", s.plain()[0][1])
+        self.assertTrue([x for x in lines if x.startswith("NOT CHECKED") and "2311" in x and "owner" in x])
+        self.assertEqual(rc, 1)
+
+    def test_t09_t40_and_build_stopped_escalate_once_each(self):
+        s = Sender()
+        ev = [{"ticket": "2321", "event": "BUILD_ROUND_LIMIT_HIT"}, {"ticket": "2322", "event": "QA_TIMEOUT"}, {"ticket": "2323", "event": "BUILD_STOPPED"}]
+        self.run_tick(events=ev, sender=s)
+        self.assertEqual(len(s.plain()), 6)
+        self.assertEqual(sorted(c[0] for c in s.plain()), ["Jarvis"] * 3 + ["Wanda"] * 3)
+        self.run_tick(events=ev, sender=s)
+        self.assertEqual(len(s.plain()), 6)
+
+    def test_the_daily_digest_sends_once_and_an_empty_day_sends_nothing(self):
+        e = Sender()
+        self.run_tick(sender=e)
+        self.assertEqual(e.calls, [])
+        s = Sender(bad={"Stark"})
+        inputs = dict(rows={"2301": {"owner": "Stark"}}, checks={"2301": FAILED})
+        self.run_tick(sender=s, **inputs)
+        self.assertEqual(len(s.digests()), 1)
+        self.assertEqual(s.digests()[0][0], "Jarvis")
+        self.assertIn("2301", s.digests()[0][1])
+        self.run_tick(sender=s, **inputs)
+        self.assertEqual(len(s.digests()), 1)
+
+    def test_a_failed_send_escalates_and_is_retried(self):
+        rows, checks = {"2301": {"owner": "Stark"}}, {"2301": FAILED}
+        s = Sender(bad={"Stark"})
+        rc, _ = self.run_tick(rows=rows, checks=checks, sender=s)
+        esc = [c for c in s.calls if ":ESC:" in c[2]]
+        self.assertEqual(sorted(c[0] for c in esc), ["Jarvis", "Wanda"])
+        self.assertTrue(all("send failed" in c[1] for c in esc))
+        self.assertEqual(rc, 1)
+        good = Sender()
+        self.run_tick(rows=rows, checks=checks, sender=good)
+        self.assertEqual([c[0] for c in good.plain()], ["Stark"])
+        dead = Sender(bad={"*"})
+        rc, lines = self.run_tick(rows={"2399": {"owner": "Stark"}}, checks={"2399": FAILED}, sender=dead)
+        self.assertEqual(rc, 2)
+        self.assertTrue([x for x in lines if "escalation failed" in x])
+
+    def test_hostile_flag_input_is_cleaned_or_not_checked(self):
+        s = Sender()
+        calls = [
+            dict(events=[{"ticket": "12\n34", "event": "QA_TIMEOUT"}]),
+            dict(rows={"2320": {"owner": ["a", "b"]}}, checks={"2320": FAILED}),
+            dict(rows={"2321": {"owner": "   "}}, checks={"2321": FAILED}),
+            dict(rows={"2322": {"owner": "Stark"}}, checks={"2322": {"result": "fail", "failing": [{"check": "files", "why": "x" * 100000}]}}),
+            dict(checks="[1, 2]", rows="[3]", events="\"text\"", jobs="{\"a\": 1}"),
+        ]
+        for c in calls:
+            rc, lines = self.run_tick(sender=s, **c)
+            self.assertIn(rc, (0, 1))
+            self.assertFalse([x for x in lines if "Traceback" in x])
+        self.assertEqual([c[0] for c in s.plain()], ["Stark"])
+        self.assertLess(len(s.plain()[0][1]), 1000)
+        self.assertNotIn("\n", s.plain()[0][1])
+
+    def test_dry_is_default_and_a_failed_outbox_write_keeps_the_old_file(self):
+        rows, checks = {"2301": {"owner": "Stark"}}, {"2301": FAILED}
+        rc, lines = self.run_tick(rows=rows, checks=checks, live=False)
+        self.assertEqual(len([x for x in lines if x.startswith("would send to Stark")]), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.d, "outbox.db")))
+        lines2 = []
+        self.assertEqual(tick.main(["--send"], out=lines2.append, now=lambda: NOW), 2)
+        self.assertTrue([x for x in lines2 if "REFUSED" in x])
+        self.run_tick(rows=rows, checks=checks, sender=Sender())
+        db = os.path.join(self.d, "outbox.db")
+        with open(db, "rb") as fh:
+            old = fh.read()
+        os.chmod(db, 0o444)
+        os.chmod(self.d, 0o555)
+        self.addCleanup(os.chmod, self.d, 0o755)
+        s = Sender()
+        patch = mock.patch.object(notifier, "open_outbox", side_effect=sqlite3.OperationalError("attempt to write a readonly database")) if os.access(self.d, os.W_OK) else mock.patch.object(os, "getpid", os.getpid)
+        with patch:
+            rc, lines = self.run_tick(rows={"2302": {"owner": "Parker"}}, checks={"2302": FAILED}, sender=s)
+        os.chmod(self.d, 0o755)
+        self.assertEqual(rc, 2)
+        self.assertEqual(s.calls, [])
+        with open(db, "rb") as fh:
+            self.assertEqual(fh.read(), old)
+
+    def test_flags_come_from_the_rule_files_not_the_code(self):
+        sw = json.loads(SWEEP.read_text())
+        sw["rungs"].append({"stage": 2, "hour": 9, "gather": "build_progress", "act": "measure", "verify": "movement", "action": {"fail": {"event": "NEW_FLAG", "escalate": ["Jarvis"]}}})
+        tmp = self.f("sweep-copy.json", sw)
+        ev = [{"ticket": "2330", "event": "NEW_FLAG"}]
+        s = Sender()
+        self.run_tick(events=ev, sender=s, sweep=tmp)
+        self.assertEqual([c[0] for c in s.plain()], ["Jarvis"])
+        s2 = Sender()
+        rc, lines = self.run_tick(events=ev, sender=s2)
+        self.assertEqual(s2.calls, [])
+        self.assertTrue([x for x in lines if x.startswith("NOT CHECKED") and "NEW_FLAG" in x])
+        self.assertEqual(rc, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
