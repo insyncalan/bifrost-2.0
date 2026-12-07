@@ -103,11 +103,12 @@ def build_results_of(path):
     return v, None
 
 
-def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None, run=None):
+def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None, run=None, queue_read=None, comments=None):
     """The real gather of a shadow run: -> gather(name, ticket) reading ONLY the KV rows (no GitHub, no file, no write). Returns exactly the facts the existing rungs read that a row holds:
     intake_check = intake_check.kv_decide for the ticket (flags, not_checked); branch_exists = True when the row holds a PR number (a row with none is not read, never False).
     build_progress = sweep_readers.build_data of the entry of `build_results` ({ticket: entry}, read once by the caller; None = no file) for the ticket; checks = sweep_readers.checks_data of the row (gh_state.head_sha and row["qa"]).
-    merge_queue = sweep_readers.queue_data of a FRESH `kv.get(ticket)` plus pr_of (the Mergify queue state is not read); cut = sweep_readers.cut_data of the `cut` object (the --cut file, read once by the caller), the row and `repo`, git only through in_tag.check_tag with `run`, at most one call per ticket.
+    merge_queue = sweep_readers.queue_data of a FRESH `kv.get(ticket)` plus pr_of; queued/queue_reason = sweep_readers.queue_state of `queue_read(pr)` (an injected reader of the stored Dum-E checks copy of the PR head; None or a failing reader = NOT CHECKED, never not queued); cut = sweep_readers.cut_data of the `cut` object (the --cut file, read once by the caller), the row and `repo`, git only through in_tag.check_tag with `run`, at most one call per ticket.
+    donecheck = sweep_readers.donecheck_data of the stored `comments` ({ticket: [comment bodies]}, read once by the caller from --comments; no gh call); no stored copy of the ticket = None.
     Anything else is None = not read = NOT CHECKED. A line per gathered ticket is appended to `facts`."""
     def gather(name, t):
         if name == "intake_check":
@@ -136,10 +137,24 @@ def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None
                 got = kv.get(t) if kv is not None else None
             except Exception:      # noqa: BLE001  (a failed read is not read)
                 return None
+            pr = pr_of(got[0]) if isinstance(got, tuple) and len(got) == 2 and isinstance(got[0], dict) else None
             data = sweep_readers.queue_data(got)
-            if data is not None:
-                data["pr"] = pr_of(got[0])
-                facts.append("sweep gather %s merge_queue stage=%s pr=%s queue: not read" % (t, data["stage"], "-" if data["pr"] is None else data["pr"]))
+            if data is None:
+                return None
+            data["pr"] = pr
+            in_lane = data["stage"] == 4 or data["stage"] == "4R"
+            if in_lane and queue_read is not None and pr is not None:
+                try:
+                    qd = queue_read(pr)
+                except Exception:      # noqa: BLE001  (a failed read is not read)
+                    qd = None
+                data = dict(sweep_readers.queue_data(got, qd), pr=pr)
+            elif in_lane and queue_read is not None:
+                data["queue_reason"] = "no PR"
+            line = "sweep gather %s merge_queue stage=%s pr=%s" % (t, data["stage"], "-" if pr is None else pr)
+            if in_lane:      # a PR that left stage 4 is not judged by the queue: no queue words, no queue read
+                line += " " + sweep_readers.queue_words(data)
+            facts.append(line)
             return data
         if name == "cut":
             if t not in seen:
@@ -147,6 +162,11 @@ def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None
                 if seen[t] is not None:
                     facts.append("sweep gather %s cut tag=%s in_tag=%s" % (t, seen[t]["tag"], "yes" if seen[t]["in_tag"] else "no"))
             return seen[t]
+        if name == "donecheck":
+            data = sweep_readers.donecheck_data(t, comments)
+            if data is not None:
+                facts.append("sweep gather %s donecheck verdict=%s" % (t, data["verdict"] or "none"))
+            return data
         return None
     seen = {}
     return gather
@@ -167,6 +187,8 @@ def default_verify(name, t, data):
         return sweep_readers.left_stage(data)
     if name == "not_left_out_of_a_cut":
         return sweep_readers.not_left_out_of_a_cut(data)
+    if name == "done_check_passes":
+        return sweep_readers.donecheck_verdict(data)
     return None
 
 
@@ -488,6 +510,7 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     ap.add_argument("--state")
     ap.add_argument("--events", help="a json list of {ticket, event, ts}: the stage clocks (made by the caller)")
     ap.add_argument("--build-results", help="--build-results FILE: the named-test results of the Build tickets (default STATE/build-results.json)")
+    ap.add_argument("--comments", help="--comments FILE: the stored issue comments, a json object {ticket: [comment body, ...]} (default STATE/issue-comments.json; never in the cron line)")
     ap.add_argument("--cut", help="--cut FILE: the cut file of tools/cut_run.py (a stage 5 ticket is read against it)")
     ap.add_argument("--repo", help="--repo DIR: the git checkout that holds the cut tag")
     ap.add_argument("--verbose", action="store_true", help="print every ticket line (default: the first %d of each kind, then a count)" % SHOW)
@@ -632,8 +655,24 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
         except (OSError, ValueError, RecursionError, MemoryError) as e:
             out(exit_tick.safe_line("NOT CHECKED: --cut %s: %s: %s" % (a.cut, type(e).__name__, e)))
             rc = 2
+    cmts = None
+    if gather is None:      # the stored comments are read once per run, only for the default gather
+        cpath = a.comments or os.path.join(a.state_dir, "issue-comments.json")
+        try:
+            cmts = exit_tick._load(cpath)
+            if not isinstance(cmts, dict):
+                raise ValueError("not a json object")
+        except FileNotFoundError:
+            cmts = None      # not there: its own line, and the donecheck rung is NOT CHECKED per ticket
+            out(exit_tick.safe_line("NOT CHECKED: --comments %s: missing" % cpath))
+            if a.comments:      # a file a person named and that is not there: exit 2; the default path missing (nothing writes it yet) is the line only, so the hourly dry run is not an error
+                rc = 2
+        except (OSError, ValueError, RecursionError, MemoryError) as e:
+            cmts = None
+            out(exit_tick.safe_line("NOT CHECKED: --comments %s: %s: %s" % (cpath, type(e).__name__, e)))
+            rc = 2
     recorded = {}
-    g = recording(gather or default_gather(rows, facts, bres, kv=kv, cut=cutobj, repo=a.repo), recorded)
+    g = recording(gather or default_gather(rows, facts, bres, kv=kv, cut=cutobj, repo=a.repo, comments=cmts), recorded)
     v = verify or default_verify
     wr = None
     if live:

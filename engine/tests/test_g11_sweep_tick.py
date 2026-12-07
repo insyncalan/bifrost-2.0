@@ -119,13 +119,13 @@ class Dry(Base):
         env = dict(os.environ, GIT_CONFIG_COUNT="0")
         have = subprocess.run(["git", "rev-parse", "--verify", "-q", "origin/main"], cwd=ROOT, env=env, capture_output=True).returncode == 0
         compared = []
-        for f in ("engine/rules/sweep.json", "engine/tests/test_p2_sweep_runner.py"):
+        for f in ("engine/tests/test_p2_sweep_runner.py",):      # row 2134 changed engine/rules/sweep.json (stage 5 hour 0 gather)
             r = subprocess.run(["git", "diff", "--quiet", "origin/main", "--", f], cwd=ROOT, env=env)
             if r.returncode == 128 or not have:
                 continue      # no origin/main ref here (CI checkout): the runner files cannot be compared
             self.assertEqual(r.returncode, 0, f)
             compared.append(f)
-        self.assertEqual(len(compared), 2 if have else 0)      # every runner file was compared when the ref exists
+        self.assertEqual(len(compared), 1 if have else 0)      # every runner file was compared when the ref exists
         doc = (ROOT / "docs" / "sweep-tick-install.md").read_text()
         for word in ("What one run does", "State folder", "Install", "Shadow phase", "live command", "Exit codes", "NOT CHECKED"):
             self.assertIn(word, doc)
@@ -147,6 +147,7 @@ class Volume(Base):
 
 
     def test_read_failed_and_outside_the_rules_lines_are_bounded_too(self):
+        Path(self.sd, "issue-comments.json").write_text("{}")      # row 2134: the stored comments copy is present
         rows = {str(i): row(9) for i in range(1, 301)}
         rows.update({str(i): row(2, sub_state="hold") for i in range(301, 601)})
         kv = Stub(rows)
@@ -252,6 +253,21 @@ class Cron(Base):
         self.lines.clear()
         sweep_tick.main(["--print-cron", "--state-dir", "/s", "--checkout", "/c", "--events", "/e/ev.json"], out=self.lines.append)
         self.assertIn("--state-dir /s --events /e/ev.json >> ", self.lines[1])
+
+    def test_print_cron_carries_cut_and_repo_only_when_given(self):
+        head = "17 * * * * flock -n /s/sweep-tick.cron.lock python3 /c/tools/sweep_tick.py --state-dir /s --events /s/sweep-events.json"
+        tail = " >> /s/logs/sweep-tick.out 2>&1"
+        base = ["--print-cron", "--state-dir", "/s", "--checkout", "/c"]
+        sweep_tick.main(base + ["--cut", "/s/cut.json", "--repo", "/r"], out=self.lines.append)
+        self.assertEqual(self.lines[1], head + " --cut /s/cut.json --repo /r" + tail)
+        self.lines.clear()
+        sweep_tick.main(base + ["--cut", "/s/cut.json"], out=self.lines.append)
+        self.assertEqual(self.lines[1], head + " --cut /s/cut.json" + tail)
+        self.lines.clear()
+        sweep_tick.main(base, out=self.lines.append)
+        self.assertEqual(self.lines[1], head + tail)
+        self.assertNotIn("--cut", self.lines[1])
+        self.assertNotIn("--repo", self.lines[1])
 
 
 class Skip(Base):
@@ -381,6 +397,7 @@ class Raises(Base):
             self.lines.clear()
             self.assertEqual(self.go(None, kv=kv), 2)
             self.assertEqual(self.lines, [line])
+        Path(self.sd, "issue-comments.json").write_text("{}")      # row 2134: the stored comments copy is present
         old = sweep_tick.sweep_runner.run
         self.addCleanup(setattr, sweep_tick.sweep_runner, "run", old)
         for fake in (lambda *a, **k: (_ for _ in ()).throw(ValueError("x")), lambda *a, **k: None, lambda *a, **k: {"items": 1}):
