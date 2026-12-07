@@ -90,11 +90,19 @@ class RepoAndSha(unittest.TestCase):
             self.assertEqual(f.log, [])
             self.assertTrue(out["rows"][0]["skipped"].startswith("NOT CHECKED:"))
 
-    def test_without_the_repos_input_nothing_is_ordered_no_default_repo(self):      # row 2171 AP3 (was: the old one-repo path is kept)
+    # row 2171 AP3: the name is kept, the old one-repo path is GONE: with no repos input nothing is ordered (R4 YES Romanoff 22:56)
+    def test_without_the_repos_input_the_old_one_repo_path_is_kept(self):
         f = Fake()
         out = run(["1"], f)
         self.assertEqual(f.log, [])
         self.assertTrue(out["rows"][0]["skipped"].startswith("NOT CHECKED:"))
+
+    def test_without_the_repos_input_nothing_is_ordered_no_default_repo(self):      # row 2171 AP3, added: a ticket with no repo is not ordered even when another ticket has one
+        f = Fake()
+        out = run(["1", "2"], f, kvdata={"repos": {"1": "insyncalan/bifrost-2.0"}, "heads": HEADS})
+        self.assertEqual([e[3] for e in f.log if e[0] == "order"], ["refs/heads/row-1"])      # only ticket 1 is ordered
+        self.assertTrue(out["rows"][1]["skipped"].startswith("NOT CHECKED:"))
+        self.assertNotIn("moved", out["rows"][1])
 
     def test_a_move_that_fails_after_the_order_says_the_branch_was_created(self):
         f = Fake()
