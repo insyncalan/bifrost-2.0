@@ -29,7 +29,7 @@
   {"stage": 4, "hour": 6, "gather": "merge_queue", "act": "none", "verify": "left_stage", "action": {"fail": {"event": null, "escalate": ["Jarvis", "Wanda"]}}},
   {"stage": "4R", "hour": 2, "gather": "merge_queue", "act": "none", "verify": "left_stage", "action": {"fail": {"event": null, "escalate": ["Jarvis"]}}},
   {"stage": "4R", "hour": 4, "gather": "merge_queue", "act": "none", "verify": "left_stage", "action": {"fail": {"event": null, "escalate": ["Jarvis", "Wanda"]}}},
-  {"stage": 5, "hour": 0, "gather": "none", "act": "none", "verify": "done_check_passes", "action": {"fail": {"event": null, "escalate": ["Wanda"]}}},
+  {"stage": 5, "hour": 0, "gather": "donecheck", "act": "none", "verify": "done_check_passes", "action": {"fail": {"event": null, "escalate": ["Wanda"]}}},
   {"stage": 5, "hour": {"every": 1, "from": 1}, "gather": "cut", "act": "none", "verify": "not_left_out_of_a_cut", "action": {"fail": {"event": null, "escalate": ["Jarvis", "Wanda"], "once": true}}}
  ]
 }
