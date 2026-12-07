@@ -6,7 +6,7 @@ that field is the only way the lead hears of the job (tools/rework_tick.py --kv 
   python3 tools/merge_failed_tick.py --kv --events FILE [--apply]     (no --apply: dry, prints `would move <ticket> 4 -> 4R`, writes nothing)
 
 Same event twice: the row is 4R after the first, the second finds it and writes 0. A move that writes no new rework_job (no builder, an open job kept) sets merge_failed_seen {at}; an event not after `at` moves nothing. An event whose pr is not the row's, or whose head is not gh_state.head_sha of the row's pr, is NOT CHECKED (plan and write time). A row at another stage is listed (`outside stage 4`, exit 0). A ticket-less event, no full-sha head, a pr that is not a number, a ticket with no KV row,
-an unreadable rework_job: `NOT CHECKED: ...`, no move, exit 2. A row with no builder still moves (no job record), listed NOT CHECKED. A job that is already open on the row is kept (the move happens, no second record).
+an unreadable rework_job: `NOT CHECKED: ...`, no move, exit 2. Row 2191 AP3: the row's owner must equal its builder; a row with no owner or no builder field is NOT CHECKED and is not moved (rc 2). A job that is already open on the row is kept (the move happens, no second record).
 Exit: 0 done or nothing to do, 1 a write was refused or lost its compare-and-set (the row is unchanged, the next run takes it again), 2 anything NOT CHECKED or the KV not reachable (2 wins over 1).
 No halving: this tool does not import merge_driver. The KV is opened with kv_ledger.cli_open('merge-failed-tick') (tower python); no KV = one line, exit 2, no fallback. Never calls GitHub.
 LIMIT: not run against the live KV, whether the tower guard accepts the rework_job field, and the real name of the Mergify queue check are NOT CHECKED."""
@@ -88,14 +88,19 @@ def _refuse(row, pr, head):
 
 
 def _refuse_gate(row, ev):
-    """PURE (row 2191 AP3). Why an event may not move the row, or None: the event has no readable time; the row is held or stopped (or its hold cannot be read); its owner is not a name; the run_id is not one line of text or a whole number (it goes into the guard's reason)."""
+    """PURE (row 2191 AP3). Why an event may not move the row, or None: the event has no readable time; the row is held or stopped (or its hold cannot be read); its owner is not a name, is missing, or is not the row's builder (builder missing = NOT CHECKED); the run_id is not one line of text or a whole number (it goes into the guard's reason)."""
     if _ev_time(ev) is None:
         return "the event time is missing or unreadable, no move"
     state, why = held_row.reading(row)
     if state != "free":
         return "the row is %s (%s), no move" % ("held or stopped" if state == "held" else "not readable for a hold", why)
-    if row.get("owner") is not None and not isinstance(row.get("owner"), str):
+    own, bld = row.get("owner"), kv_ledger.field_of(row, "builder")
+    if own is not None and not isinstance(own, str):
         return "the row owner is not a name, no move"
+    if not (isinstance(own, str) and own.strip()) or not (isinstance(bld, str) and bld.strip()):
+        return "the row has no owner or no builder field, owner==builder NOT CHECKED, no move"
+    if own != bld:
+        return "the row owner %s is not its builder %s, no move" % (own[:40], bld[:40])
     rid = ev.get("run_id")
     if isinstance(rid, bool) or not (isinstance(rid, int) or (isinstance(rid, str) and rid.strip() and _one_line(rid))):
         return "the event run_id is not a whole number or one line of text, no move"

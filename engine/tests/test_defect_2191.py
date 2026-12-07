@@ -13,7 +13,13 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 from bifrost import back_move as bm  # noqa: E402
 from bifrost import cutover, kv_ledger, seed_stage  # noqa: E402
 import reentry_tick  # noqa: E402
-from tests.test_g11_merge_failed_tick import ev, kvl, row4, tick  # noqa: E402
+from tests.test_g11_merge_failed_tick import ev, kvl, tick  # noqa: E402
+from tests.test_g11_merge_failed_tick import row4 as _row4  # noqa: E402
+
+
+def row4(**kw):
+    """the shared fixture with owner == builder (row 2191 AP3 enforces it; the shared fixture has owner "o", builder "dev-a")"""
+    return _row4(**dict({"owner": "dev-a"}, **kw))
 
 
 def row(stage, **kw):
@@ -89,6 +95,26 @@ class MergeFailed(unittest.TestCase):
             rc, lines, k = self.run_one(row4(), ev(run_id=7, **{}) | {"run_id": rid})
             self.assertEqual((rc, k.bucket.updates), (2, []), repr(rid))
             self.assertTrue(any("run_id" in x for x in lines), lines)
+
+    def test_merge_failed_tick_enforces_owner_equals_builder(self):
+        rc, lines, k = self.run_one(row4(), ev())      # owner == builder: moves
+        self.assertEqual((rc, k.bucket.updates), (0, ["1"]))
+        rc, lines, k = self.run_one(row4(owner="o"), ev())      # owner is not the builder: refused
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertTrue(any("is not its builder" in x for x in lines), lines)
+        r = row4()
+        del r["owner"]      # no owner field: NOT CHECKED, never applied
+        rc, lines, k = self.run_one(r, ev())
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertTrue(any("owner==builder NOT CHECKED" in x for x in lines), lines)
+        r = row4()
+        del r["builder"]      # no builder field: NOT CHECKED, never applied
+        rc, lines, k = self.run_one(r, ev())
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertTrue(any("owner==builder NOT CHECKED" in x for x in lines), lines)
+        for blank in ("", " ", None):
+            rc, lines, k = self.run_one(row4(builder=blank), ev())
+            self.assertEqual((rc, k.bucket.updates), (2, []), repr(blank))
 
     def test_reentry_tick_reads_a_bad_stop_time_as_a_bad_row(self):
         def stop(at):
