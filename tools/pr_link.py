@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "engine"))
 sys.path.insert(0, str(HERE))
 from bifrost import kv_ledger, pr_set  # noqa: E402
-BRANCH_ROW = re.compile(r"^row-(\d+)\Z")
+BRANCH_ROW = re.compile(r"^row-([0-9]+)\Z", re.ASCII)
 
 NAME = "pr-link"
 STAGES = (2, 3, 4)

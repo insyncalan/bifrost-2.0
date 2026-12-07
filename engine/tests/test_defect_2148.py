@@ -87,21 +87,36 @@ class Defect2148(Base):
             self.assertEqual(k.bucket.updates, [])
             self.assertFalse(any(x.startswith("LINKED") for x in out), out)
 
-    def test_the_four_non_link_names_still_do_not_link(self):      # AP4: 4 names, 0 links
-        for i, name in enumerate(("row-12.5", "row-12-fix", "Revert row-12", "Row-12")):
+    def test_the_four_non_link_names_still_do_not_link(self):      # AP4: 4 names, 0 links, next to the newline name the old match linked
+        names = ("row-12.5", "row-12-fix", "Revert row-12", "Row-12", "row-12\n")
+        for i, name in enumerate(names):
             k = fk.kvl({"12": row(row=12)})
             rc, out, err = self.run_tool(k, [pr(i + 1, name)], apply=True)
             self.assertEqual((rc, k.bucket.updates, k.bucket.row("12")["pr"]), (0, [], None), name)
-            self.assertEqual(out, ["PR %d: not linked: no row-N head branch" % (i + 1)])
+            self.assertEqual(out, ["PR %d: not linked: no row-N head branch" % (i + 1)], name)
+        k = fk.kvl({"12": row(row=12)})
+        rc, out, err = self.run_tool(k, [pr(i + 1, n) for i, n in enumerate(names)])
+        self.assertEqual(out, ["PR %d: not linked: no row-N head branch" % (i + 1) for i in range(5)])
 
-    def test_the_fix_adds_no_write_path(self):      # AP5: 0 new write paths; the one write stays pr_set.kv_writer
+    def test_only_ascii_digits_name_a_row(self):      # an Arabic-Indic number is not a row number
+        arabic = "row-\u0661\u0662"
+        k = fk.kvl({"12": row(row=12)})
+        rc, out, err = self.run_tool(k, [pr(1, arabic)], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (0, []))
+        self.assertEqual(out, ["PR 1: not linked: no row-N head branch"])
+
+    def test_the_fix_adds_no_write_path(self):      # AP5: 0 new write paths; the dry run asks pr_set's own decision, the one write stays pr_set.kv_writer
         with open(os.path.join(ROOT, "tools", "pr_link.py"), encoding="utf-8") as fh:
             src = fh.read()
+        self.assertEqual(len(re.findall(r"pr_set\.plan\(", src)), 1)
         self.assertEqual(len(re.findall(r"kv_writer\(", src)), 1)
         self.assertEqual(len(re.findall(r"write\(\{", src)), 1)
         self.assertEqual(len(re.findall(r"\bopen\(", src)), 1)      # read_prs only
         for word in ("guard.write", "subprocess", "urlopen", "requests", "os.system", "kvl.put", "kvl.set"):
             self.assertNotIn(word, src)
+        k = fk.kvl({"7": row(row=7, pr=77)})
+        self.run_tool(k, [pr(1, "row-7")])
+        self.assertEqual(k.bucket.updates, [])
 
 
 if __name__ == "__main__":
