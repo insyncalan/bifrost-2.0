@@ -206,6 +206,7 @@ class Defect2220Hawkeye(unittest.TestCase):
         d, kv, req, rc, text = self._run({"7": merged_row()}, txt)
         self.assertEqual(rc, 2, text)
         self.assertIn("NOT CHECKED", text)
+        self.assertIn("revert events kept: request file", text)
         self.assertNotIn("Traceback", text)
         self.assertEqual((kv.bucket.updates, req.calls), ([], []))
         self.assertEqual(Path(d, "revert-requests.json").read_text(), txt)
