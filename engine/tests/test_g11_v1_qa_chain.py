@@ -62,7 +62,7 @@ class Chain(unittest.TestCase):
     def collect(self):
         """step 1: the PR facts of the fake client, written to the temp folder (the real collector, a fake client, a fake KV rows reader)"""
         fake, lines = Fake(), []
-        rc = gh_facts_collect.main(["--prs", str(PR), "--out-dir", self.gh, "--write"], client=fake, now=at(10), out=lines.append, rows=lambda: {T: row()}, clock=lambda: NOW)
+        rc = gh_facts_collect.main(["--prs", str(PR), "--out-dir", self.gh, "--repo", "code", "--write"], client=fake, now=at(10), out=lines.append, rows=lambda: {T: row()}, clock=lambda: NOW)
         self.assertEqual((rc, os.listdir(self.gh)), (0, ["%s-%s.json" % (T, H[:8])]), lines)
 
     def produce(self, kvl, scope=True):
