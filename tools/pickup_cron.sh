@@ -12,14 +12,16 @@ QUOTE=${QUOTE#"${QUOTE%%[![:space:]]*}"}
 QUOTE=${QUOTE%"${QUOTE##*[![:space:]]}"}
 if [ -z "$QUOTE" ]; then echo "NOT CHECKED: no pickup words: set PICKUP_QUOTE or write $ST/pickup-quote.txt"; exit 2; fi
 case $QUOTE in *$'\n'*) echo "NOT CHECKED: the pickup words must be one line: fix PICKUP_QUOTE or $ST/pickup-quote.txt"; exit 2;; esac
+case $QUOTE in *$'\r'*) echo "NOT CHECKED: the pickup words must be one line (carriage return inside): fix PICKUP_QUOTE or $ST/pickup-quote.txt"; exit 2;; esac
 I=$ST/pickup-inputs
 CLARK=()
 [ -n "$PICKUP_CLARK_CHECKOUT" ] && CLARK=(--clark-checkout "$PICKUP_CLARK_CHECKOUT")
 # PICKUP_INPUTS_EXTRA is split on purpose, on spaces (hand-set env only); read -a splits without globbing
+case $PICKUP_INPUTS_EXTRA in *$'\n'*|*$'\r'*) echo "NOT CHECKED: PICKUP_INPUTS_EXTRA must be one line: fix the env"; exit 2;; esac
 EXTRA=()
 read -r -a EXTRA <<< "$PICKUP_INPUTS_EXTRA"
 # the old inputs go first: the tick can never read the previous tick's files
-rm -f "$I"/*.json
+find "$I" -mindepth 1 -maxdepth 1 -type f -delete 2>/dev/null   # every plain file, dotfiles and other-case names too
 # the builder's exit 2 (some fact NOT CHECKED) does not stop the tick: the tick then says not checked for that fact; any other non-zero exit stops here and fails the script
 "$PY" "$CK/tools/pickup_inputs.py" --queue "$ST/pickup-queue.json" --out "$I" --claims-map "$ST/pickup-claims-map.json" --checkout "$CK" "${CLARK[@]}" "${EXTRA[@]}"
 RC=$?

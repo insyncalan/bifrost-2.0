@@ -18,7 +18,7 @@ os.makedirs(out, exist_ok=True)
 with open(os.path.join(os.path.dirname(out), "builder-args.json"), "w") as fh:
     json.dump(a, fh)
 rc = int(os.environ.get("STUB_BUILDER_RC", "0"))
-if rc in (0, 2):
+if rc in (0, 2) and not os.environ.get("STUB_BUILDER_NOFILES"):
     for n in %r:
         with open(os.path.join(out, n + ".json"), "w") as fh:
             fh.write("{}")
@@ -28,7 +28,7 @@ sys.exit(rc)
 STUB_TICK = '''import json, os, sys
 a = sys.argv[1:]
 sd = a[a.index("--state-dir") + 1]
-rec = {"quote": a[a.index("--quote") + 1], "claims": open(a[a.index("--claims") + 1]).read() if os.path.exists(a[a.index("--claims") + 1]) else None}
+rec = {"argv": a, "quote": a[a.index("--quote") + 1], "claims": open(a[a.index("--claims") + 1]).read() if os.path.exists(a[a.index("--claims") + 1]) else None}
 with open(os.path.join(sd, "tick-ran.json"), "w") as fh:
     json.dump(rec, fh)
 print("stub tick ran")
@@ -113,6 +113,67 @@ class Defect2159(Sandbox):
         self.assertEqual(tail, ["--sources", "mod:factory", pattern])      # split on spaces on purpose, never globbed
         with open(SCRIPT) as fh:
             self.assertIn("split on purpose", fh.read())
+
+    def test_a_multiline_inputs_extra_is_not_checked(self):
+        r = self.run_script(PICKUP_INPUTS_EXTRA="--a 1\n--b 2")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("NOT CHECKED", r.stdout)
+        self.assertFalse(self.tick_ran())
+        self.assertFalse(os.path.exists(os.path.join(self.st, "builder-args.json")))
+
+    def test_inputs_extra_quotes_are_literal(self):
+        import json
+        r = self.run_script(PICKUP_INPUTS_EXTRA='--x "a b" y\\ z')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(os.path.join(self.st, "builder-args.json")) as fh:
+            args = json.load(fh)
+        self.assertEqual(args[args.index("--x"):], ["--x", '"a', 'b"', "y\\", "z"])   # no shell quoting: split on spaces only
+
+    def test_a_quote_with_an_interior_cr_is_not_checked(self):
+        r = self.run_script(quote="a\rb")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("NOT CHECKED", r.stdout)
+        self.assertFalse(self.tick_ran())
+        r = self.run_script(quote="words 1\r\n")      # a CR at the end is trimmed, as before
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_stale_dotfiles_in_inputs_are_cleared(self):
+        inputs = os.path.join(self.st, "pickup-inputs")
+        os.makedirs(inputs)
+        for n in (".x.json", "claims.JSON", "claims.json", "notes.txt"):
+            open(os.path.join(inputs, n), "w").close()
+        r = self.run_script(STUB_BUILDER_RC="1")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(os.listdir(inputs), [])
+
+    def test_builder_rc_3_is_propagated_with_one_not_checked_line(self):
+        r = self.run_script(STUB_BUILDER_RC="3")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual(len([ln for ln in r.stdout.splitlines() if ln.startswith("NOT CHECKED")]), 1, r.stdout)
+        self.assertFalse(self.tick_ran())
+
+    def test_the_tick_gets_the_full_argument_list(self):
+        import json
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(os.path.join(self.st, "tick-ran.json")) as fh:
+            argv = json.load(fh)["argv"]
+        i = os.path.join(self.st, "pickup-inputs")
+        for flag, name in (("--claims", "claims"), ("--deps", "deps"), ("--files", "files"), ("--bodies", "bodies"), ("--stamps", "stamps"), ("--adds", "adds"), ("--on-main", "on-main"), ("--open-prs", "open-prs"), ("--repos", "repos"), ("--heads", "heads"), ("--merged-prs", "merged-prs")):
+            self.assertEqual(argv[argv.index(flag) + 1], os.path.join(i, name + ".json"), flag)
+        self.assertEqual(argv[argv.index("--quote") + 1], "pickup test words 06-12 17:00")
+        self.assertEqual(argv[argv.index("--queue") + 1], os.path.join(self.st, "pickup-queue.json"))
+        self.assertEqual(argv[argv.index("--state-dir") + 1], self.st)
+        self.assertEqual(argv[argv.index("--checkout") + 1], self.ck)
+
+    def test_builder_rc_2_with_no_files_still_runs_the_tick(self):
+        inputs = os.path.join(self.st, "pickup-inputs")
+        os.makedirs(inputs)
+        open(os.path.join(inputs, "claims.json"), "w").write('{"stale": true}')
+        r = self.run_script(STUB_BUILDER_RC="2", STUB_BUILDER_NOFILES="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(self.tick_ran())
+        self.assertFalse(os.path.exists(os.path.join(inputs, "claims.json")))   # the stale file is gone, the tick sees none
 
     def test_the_fix_touches_only_pickup_cron_sh(self):
         r = subprocess.run(["git", "diff", "--name-only", "origin/main...HEAD"], cwd=ROOT, capture_output=True, text=True)
