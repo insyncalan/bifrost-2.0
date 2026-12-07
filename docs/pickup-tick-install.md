@@ -62,7 +62,7 @@ Files: the lock, the run log, the queue and the stop file are each checked with 
 
 ## The queue run (row NEW-N5)
 
-`tools/pickup_queue_run.py` is the scheduled caller of `tools/pickup_queue.py`, like `pickup_tick_run.py` is for the tick. It runs ONE command under `timeout 240`: `PYTHON CHECKOUT/tools/pickup_queue.py`, and adds `--write QUEUEFILE` (default `STATE/pickup-queue.json`, made absolute) only while the file `STATE/pickup-queue.write` is a plain file. A person makes that file, after 3 clean dry runs; the tool never creates, edits or removes it, and the cron line never names it. Without the file the run is dry and writes nothing. Remove the file to go back to dry.
+`tools/pickup_queue_run.py` is the scheduled caller of `tools/pickup_queue.py`, like `pickup_tick_run.py` is for the tick. It runs ONE command under `timeout 240`: `PYTHON CHECKOUT/tools/pickup_queue.py`, and adds `--write QUEUEFILE` (default `STATE/pickup-queue.json`, made absolute) only while the file `STATE/pickup-queue.write` is a plain file. A person makes that file (no dry-run count, row 2132); the tool never creates, edits or removes it, and the cron line never names it. Without the file the run is dry and writes nothing. Remove the file to go back to dry.
 
 Print the line, then install it by hand (the tool installs nothing):
 
