@@ -29,6 +29,7 @@ import os
 import re
 import subprocess
 import sys
+import stat
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -334,13 +335,11 @@ def build(queue, cmap, src, checkouts):
         mo = cmap.get(t)
         if isinstance(mo, str) and mo.strip():
             claims[t] = [kv_plan.owner_name(mo)]      # the hand-made map wins (row 2131); text that is not one name is [None] (pickup_path says "not a single name")
-        elif isinstance(mo, (list, dict)) and mo:
-            claims[t] = [None]      # a list or record in the map is not replaced by the KV owner
+        elif (isinstance(mo, (list, dict)) and mo) or (mo is not None and not isinstance(mo, (str, list, dict))):
+            claims[t] = [None]      # a list, record, number or bool in the map is not a name and is not replaced by the KV owner
         else:      # a blank map owner: the KV row owner; a row with none is read as [] ("no owner" in the entry check), never left out (that reads "claim not read" and holds the queue)
             own = (rows.get(t) or {}).get("owner") if isinstance(rows.get(t), dict) else None
             claims[t] = [own.strip()] if isinstance(own, str) and kv_plan.owner_name(own) else []
-            if not claims[t] and mo and not isinstance(mo, (str, list, dict)):
-                claims[t] = [None]      # a map owner such as 5 and no KV owner: not a name, not "no owner"
         kind = "bifrost" if BIFROST_TITLE.search(d.get("title") or "") else "clark"
         repo = BIFROST_REPO if kind == "bifrost" else CLARK_REPO
         merged[t] = merged_entry(t, body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)], repo, src, notes)
@@ -408,14 +407,18 @@ def main(argv=None):
     a = ap.parse_args(argv)
     path = a.queue
     try:
+        if not stat.S_ISREG(os.stat(a.queue).st_mode):      # a FIFO or device would block the read
+            raise OSError("not a regular file")
         with open(a.queue, encoding="utf-8") as fh:
             queue = json.load(fh)
         path = a.claims_map
+        if not stat.S_ISREG(os.stat(a.claims_map).st_mode):
+            raise OSError("not a regular file")
         with open(a.claims_map, encoding="utf-8") as fh:
             cmap = {str(k): v for k, v in json.load(fh).items()}
         if not isinstance(queue, list):
             raise ValueError("queue is not a list")
-    except (OSError, ValueError, AttributeError) as e:
+    except (OSError, ValueError, AttributeError, RecursionError) as e:
         print("NOT CHECKED: queue or claims map not read (%s: %s)" % (path, type(e).__name__))
         return 2
     files, notes = build(queue, cmap, load_sources(a.sources), {"bifrost": a.checkout, "clark": a.clark_checkout})

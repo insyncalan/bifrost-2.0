@@ -36,9 +36,9 @@ def claim_lead(owners):
 
 
 def owner_name(v):
-    """PURE (row 2131). The stripped owner when `v` is one name, else None: text, 1 to 64 chars, no whitespace or control character inside, not starting with '-'."""
+    """PURE (row 2131). The stripped owner when `v` is one name, else None: text, 1 to 64 ASCII chars, no whitespace or control character inside, not starting with '-'."""
     s = v.strip() if isinstance(v, str) else ""
-    return s if s and len(s) <= 64 and s.isprintable() and not any(c.isspace() for c in s) and not s.startswith("-") else None
+    return s if s and len(s) <= 64 and s.isascii() and s.isprintable() and not any(c.isspace() for c in s) and not s.startswith("-") else None
 
 
 def stopped_gate(row, owners, caller):

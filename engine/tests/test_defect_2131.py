@@ -165,9 +165,9 @@ class BlankMapOwner(unittest.TestCase):
         return files["claims"]["10"]
 
     def test_a_blank_map_owner_falls_to_the_kv_owner(self):
-        for m in ("", " ", "  \t", None, 5, ["x"], {}):
+        for m in ("", " ", "  \t", None, 5, True, float("nan"), ["x"], {}):
             with self.subTest(m=m):
-                if m == ["x"]:      # row 2131 fix: a list in the map is not replaced by the KV owner ([None] = not a name; pickup_path says so)
+                if m in (["x"], 5, True) or m != m:      # row 2131 fix (read 3): a list, number, bool or NaN in the map is not replaced by the KV owner ([None] = not a name; pickup_path says so)
                     self.assertEqual(self.claims(m, "kv-x"), [None])
                     continue
                 self.assertEqual(self.claims(m, "kv-x"), ["kv-x"])
@@ -350,3 +350,41 @@ class OwnerFindings(unittest.TestCase):
         ptr.signal_builders(a, text, lines.append, None)
         self.assertEqual(len(lines), 1, lines)
         self.assertTrue(lines[0].startswith("WOULD SEND to lead-a: "), lines)
+
+
+class ReadThreeFindings(unittest.TestCase):
+    def test_a_look_alike_letter_owner_is_not_a_name(self):
+        from bifrost import kv_pickup_plan as kp
+        self.assertIsNone(kp.owner_name("W\u0430nda"))      # Cyrillic a
+        self.assertEqual(kp.owner_name("wanda"), "wanda")
+
+    def test_a_fifo_claims_map_is_not_read_and_does_not_hang(self):
+        import io
+        from contextlib import redirect_stdout
+        d = tempfile.mkdtemp()
+        q = os.path.join(d, "q.json")
+        with open(q, "w") as fh:
+            json.dump(["10"], fh)
+        fifo = os.path.join(d, "map.fifo")
+        os.mkfifo(fifo)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = pi.main(["--queue", q, "--out", os.path.join(d, "out"), "--claims-map", fifo, "--checkout", d])
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED: queue or claims map not read", buf.getvalue())
+
+    def test_a_deeply_nested_claims_map_is_not_checked_not_a_crash(self):
+        import io
+        from contextlib import redirect_stdout
+        d = tempfile.mkdtemp()
+        q = os.path.join(d, "q.json")
+        with open(q, "w") as fh:
+            json.dump(["10"], fh)
+        m = os.path.join(d, "m.json")
+        with open(m, "w") as fh:
+            fh.write("[" * 100000)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = pi.main(["--queue", q, "--out", os.path.join(d, "out"), "--claims-map", m, "--checkout", d])
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED", buf.getvalue())
