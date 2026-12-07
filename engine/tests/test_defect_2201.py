@@ -50,7 +50,7 @@ class Base(unittest.TestCase):
 class Defect2201(Base):
     def test_a_blocked_queue_exits_2(self):
         for apply in (False, True):
-            rc = self.tick((0, doc("skip", "skip")), apply=apply)
+            rc = self.tick((2, doc("skip", "skip")), apply=apply)
             self.assertEqual(rc, 2, apply)
             self.assertEqual(len(self.nc()), 1, self.lines)
         # an unreadable answer (no json document) is blocked too, never a pass
@@ -63,12 +63,37 @@ class Defect2201(Base):
         self.assertEqual(rc, 0)
         self.assertEqual(self.nc(), [])
 
-    def test_a_skipped_row_exits_2_and_the_picks_are_kept(self):
-        rc = self.tick((1, doc("skip", "pick")))
-        self.assertEqual(rc, 2)
-        self.assertEqual(len(self.nc()), 1, self.lines)
-        self.assertEqual(len([x for x in "\n".join(self.lines).splitlines() if '"action": "pick"' in x]), 1)
-        self.assertTrue(any("picked=1 skipped=1 exit=2" in x for x in self.lines), self.lines)
+    def test_a_row_skipped_for_a_known_reason_is_a_decision_and_not_exit_2(self):
+        reasons = ["not picked: no free slot (limit 8)", "stopped: only the claim lead A may re-enter this ticket (caller B)",
+                   "claim lead A is not the KV row owner B", "held: controls", "stage 3, not 1"]
+        for why in reasons:
+            body = json.loads(doc("skip", "pick"))
+            body["rows"][0]["skipped"] = why
+            self.calls.clear()
+            rc = self.tick((1, json.dumps(body, indent=1)))
+            self.assertEqual(rc, 1, why)      # pickup_path's own rc is kept, no NOT CHECKED line is added
+            self.assertEqual(self.nc(), [], why)
+            self.assertTrue(any("picked=1 skipped=1 exit=1" in x for x in self.lines), self.lines)
+        # a failed entry check whose gates were read (unmet depends, a clash) is a decision too
+        for gate, why in (("depends", "77 is not merged"), ("file_clash", "clashes with row 9 on a.py")):
+            body = json.loads(doc("skip", "pick"))
+            body["rows"][0]["skipped"] = "entry check failed (blocked): " + why
+            body["rows"][0]["check"] = {"result": "fail", "failing": [{"check": gate, "why": why}]}
+            self.assertEqual(self.tick((1, json.dumps(body))), 1, gate)
+        self.assertEqual(self.nc(), [])
+
+    def test_a_row_the_run_could_not_decide_exits_2_and_the_picks_are_kept(self):
+        for why, extra in (("NOT CHECKED: the open-prs input is not wholly readable: the row is not moved", None),
+                           ("not picked", [{"ticket": "1", "failing": [{"check": "file_clash", "why": "not checked: open pull requests not read"}]}])):
+            body = json.loads(doc("skip", "pick"))
+            body["rows"][0]["skipped"] = why
+            if extra:
+                body["rows"][0]["queue_skipped"] = extra
+            rc = self.tick((1, json.dumps(body, indent=1)))
+            self.assertEqual(rc, 2, why)
+            self.assertEqual(len(self.nc()), 1, self.lines)
+            self.assertEqual(len([x for x in "\n".join(self.lines).splitlines() if '"action": "pick"' in x]), 1)
+            self.assertTrue(any("picked=1 skipped=1 exit=2" in x for x in self.lines), self.lines)
 
     def test_a_missing_input_exits_2_with_no_plan(self):
         empty = os.path.join(self._t.name, "empty.json")

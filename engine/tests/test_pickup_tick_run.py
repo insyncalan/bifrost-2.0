@@ -162,7 +162,7 @@ class Guard(Base):
             rc, fake = self.run_tool(Fake((want, DOC)), argv=["--apply"])
             self.assertEqual((rc, len(fake.calls)), (want, 1))
 
-    def test_a_tick_with_8_picked_and_1_skipped_exits_1_and_logs_the_counts(self):
+    def test_a_tick_with_8_picked_and_1_skipped_exits_2_and_logs_the_counts(self):
         rows = [{"ticket": str(i), "action": "pick"} for i in range(8)] + [{"ticket": "9", "action": "skip", "skipped": "entry check failed"}]
         rc, fake = self.run_tool(Fake((1, json.dumps({"rows": rows}, indent=1))), argv=["--apply"])
         self.assertEqual(rc, 2)      # row 2201: a skipped row is exit 2 (NOT CHECKED), the picks are still counted

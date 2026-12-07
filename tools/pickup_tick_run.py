@@ -416,16 +416,33 @@ def bad_input(a):
     return None
 
 
+KNOWN_SKIPS = ("not picked: no free slot", "stopped: ", "claim lead ", "held: ")      # decided for a known reason: no free slot, another lead's claim or stop, a held row
+
+
+def unread_skip(r):
+    """row 2201: True when a skipped row was NOT decided: its reason says not checked, a failing check behind it says not checked, or the reason is not one of the known decided ones. Decided (False): no free slot, another lead's claim, a held row, a stage past 1, a failed entry check whose failing gates (unmet depends, a clash that was read) were all read."""
+    why = str(r.get("skipped") or "")
+    fails = []
+    for q in (r.get("queue_skipped") or []) + [{"failing": (r.get("check") or {}).get("failing")}]:
+        if isinstance(q, dict):
+            fails += [f for f in q.get("failing") or [] if isinstance(f, dict)]
+    if "not checked" in " ".join([why] + [str(f.get("why")) for f in fails]).lower():
+        return True
+    if why.startswith(KNOWN_SKIPS) or re.match(r"stage \d+.*, not 1", why):
+        return False
+    return not (why.startswith("entry check failed") and fails)
+
+
 def undecided(rc, text, c):
-    """row 2201: -> the one NOT CHECKED line when the run did not decide every row (no readable result, a skipped row, a blocked queue, an unread fact), else None."""
+    """row 2201: -> the one NOT CHECKED line when the run could not decide a row (no readable result, a row skipped because a fact was unread, a blocked queue), else None."""
     if rc == 2 and re.search(r"NOT CHECKED|REFUSED", text):
         return None
-    if c[0] == "-":
+    if c[0] == "-" and rc == 0:      # an exit 1 with no readable result stays 1 (the main test of row 2164 pins it); an exit 0 with none is never a pass
         return "NOT CHECKED: pickup_path gave no readable result, the queue is not decided"
     rows, _ = pickup_rows(text)
-    skipped = [r for r in rows if r.get("action") == "skip"]
+    skipped = [r for r in rows if r.get("action") == "skip" and unread_skip(r)]
     if skipped:
-        return "NOT CHECKED: %d of %d rows skipped (%s), the queue is not fully decided" % (len(skipped), len(rows), ", ".join(str(r.get("ticket")) for r in skipped))
+        return "NOT CHECKED: %d of %d rows not decided (%s), the queue is not fully decided" % (len(skipped), len(rows), ", ".join(str(r.get("ticket")) for r in skipped))
     if rc == 2:
         return "NOT CHECKED: pickup_path exit 2, the queue is blocked"
     return None
