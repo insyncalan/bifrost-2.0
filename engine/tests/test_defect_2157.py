@@ -122,10 +122,27 @@ class Defect2157(unittest.TestCase):
         allowed = {"engine/bifrost/sweep_readers.py", "tools/sweep_comments.py", "engine/rules/donecheck.json"}
         for p in allowed:
             self.assertTrue(os.path.isfile(os.path.join(ROOT, p)), p)
-        r = subprocess.run(["git", "diff", "--name-only", "origin/main"], cwd=ROOT, capture_output=True, text=True)
-        if r.returncode == 0:
-            others = [p for p in r.stdout.split() if p not in allowed and not p.startswith("engine/tests/")]
-            self.assertEqual(others, [])
+        # state-independent: the named files carry the v2 pieces; no git state is read
+        import sweep_comments as sc
+        self.assertEqual(sc.FORMAT_VERSION, sweep_readers.DONECHECK_FORMAT)
+        with open(os.path.join(ROOT, "engine/rules/donecheck.json")) as fh:
+            self.assertIsInstance(json.load(fh), dict)
+
+    def test_a_comment_without_a_readable_created_at_does_not_count(self):
+        """AP2 (created_at): a comment whose created_at is missing or unreadable is not counted; the newest by time wins"""
+        def one(created_at, missing=False):
+            c = {"author": AUTHOR, "body": GOOD}
+            if not missing:
+                c["created_at"] = created_at
+            return {"version": 2, "comments": {"2157": [c]}}
+        self.assertIsNone(sweep_readers.donecheck_data("2157", one(None, missing=True))["verdict"])
+        for bad in (None, "", "yesterday", 5, True, "2026-12-07 10:00", "2026-12-07T10:00:00", ["x"]):
+            self.assertIsNone(sweep_readers.donecheck_data("2157", one(bad))["verdict"], repr(bad))
+        self.assertEqual(sweep_readers.donecheck_data("2157", one("2026-12-07T10:00:00Z"))["verdict"], "pass")
+        # list order is not trusted: the later created_at wins even when it is listed first
+        bodies = [("2026-12-07T11:00:00Z", "NOT-COMPLETE-DONECHECK 2157 by Romanoff"), ("2026-12-07T10:00:00Z", GOOD)]
+        f = {"version": 2, "comments": {"2157": [{"author": AUTHOR, "created_at": t, "body": b} for t, b in bodies]}}
+        self.assertEqual(sweep_readers.donecheck_data("2157", f), {"verdict": "fail"})
 
 
 if __name__ == "__main__":

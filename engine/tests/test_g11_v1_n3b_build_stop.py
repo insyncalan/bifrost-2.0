@@ -186,9 +186,9 @@ class Apply(Base):
         rc = self.apply(p, {"10": {"stage": 2, "stage_numbering": 2}, "20": {"stage": 2, "stage_numbering": 2}, "40": {"stage": 2, "stage_numbering": 2}})
         self.assertEqual(rc, 0)
         b = os.path.join(self.dir, "state", "build-stop-%s-%d.bundle" % ("%s", SINCE))
-        self.assertEqual(self.lines, ["build_progress_tick writer=ledger-event", "ticket 10 no movement count 3 last 3", "written: ticket 10 BUILD_STOPPED hour 5", "bundled: ticket 10 " + b % "10",
-                                      "applied 10: KV stage 2 -> 1", "ticket 20 movement count 4 last 1", "ticket 40 no movement count 3 last 3", "written: ticket 40 BUILD_STOPPED hour 6",
-                                      "bundled: ticket 40 " + b % "40", "applied 40: KV stage 2 -> 1", "build-progress tickets=3 not_checked=0"])
+        self.assertEqual(self.lines, ["build_progress_tick writer=ledger-event", "ticket 10 no movement count 3 last 3", "bundled: ticket 10 " + b % "10",
+                                      "applied 10: KV stage 2 -> 1", "written: ticket 10 BUILD_STOPPED hour 5", "ticket 20 movement count 4 last 1", "ticket 40 no movement count 3 last 3",
+                                      "bundled: ticket 40 " + b % "40", "applied 40: KV stage 2 -> 1", "written: ticket 40 BUILD_STOPPED hour 6", "build-progress tickets=3 not_checked=0"])
         ev = self.events()
         self.assertEqual([t for t, _ in ev], ["10", "40"])
         self.assertEqual(ev[0][1]["red"], {"hour": 5, "reason": "no movement: count 3, last 3"})

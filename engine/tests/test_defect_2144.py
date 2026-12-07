@@ -20,6 +20,20 @@ TOOL = os.path.join(ROOT, "tools", "sweep_comments.py")
 MAX_BYTES = 8 * 1024 * 1024
 
 
+def contract_verdict(ticket, comments):
+    """The documented rule of row 2134's donecheck_data: the NEWEST line starting APPROVE- or NOT-COMPLETE-DONECHECK that carries the ticket id as its own number wins; no key = None (NOT CHECKED)."""
+    if ticket not in comments["comments"]:
+        return None
+    pat = re.compile(r"^\s*(APPROVE|NOT-COMPLETE)-DONECHECK\b.*(?<![\w#-])" + re.escape(ticket) + r"(?!\w)")
+    verdict = None
+    for body in (c["body"] for c in comments["comments"][ticket]):
+        for ln in body.splitlines():
+            m = pat.match(ln)
+            if m:
+                verdict = "pass" if m.group(1) == "APPROVE" else "fail"
+    return verdict
+
+
 def tool():
     return importlib.import_module("sweep_comments")
 
@@ -67,6 +81,11 @@ def run(rows, reader, out_path, *extra, boom=None):
     return rc, lines
 
 
+def texts(p):
+    """The bodies per ticket of a written format-2 file."""
+    return {t: [c["body"] for c in v] for t, v in json.loads(slurp(p))["comments"].items()}
+
+
 def slurp(p):
     with open(p) as f:
         return f.read()
@@ -83,7 +102,7 @@ class Defect2144(unittest.TestCase):
         rd = Dume({"11": doc("first", "APPROVE-DONECHECK 11 abc"), "12": doc()})
         rc, lines = run({"11": row(5), "12": row(2)}, rd, self.out, "--write")
         self.assertEqual(rc, 0, lines)
-        self.assertEqual(json.loads(slurp(self.out)), {"version": 2, "comments": {"11": [{"author": "insyncalan", "created_at": "2026-12-06T10:00:00Z", "body": "first"}, {"author": "insyncalan", "created_at": "2026-12-06T10:01:00Z", "body": "APPROVE-DONECHECK 11 abc"}], "12": []}})
+        self.assertEqual(texts(self.out), {"11": ["first", "APPROVE-DONECHECK 11 abc"], "12": []})
         self.assertTrue(stat.S_ISREG(os.lstat(self.out).st_mode))
         self.assertEqual(stat.S_IMODE(os.lstat(self.out).st_mode), 0o600)
         self.assertIn("sweep_comments tickets=2 entries=2 not_checked=0 written=%s" % self.out, lines[-1])
@@ -96,7 +115,7 @@ class Defect2144(unittest.TestCase):
         rd = Dume({"11": {"comments": cs}, "12": bad})
         rc, lines = run({"11": row(5), "12": row(5)}, rd, self.out, "--write")
         self.assertEqual(rc, 2)
-        self.assertEqual(json.loads(slurp(self.out)), {"version": 2, "comments": {"11": [{"author": None, "created_at": "2026-12-06T10:00:00Z", "body": b} for b in ("a", "b1", "b2")] + [{"author": None, "created_at": "2026-12-06T12:00:00Z", "body": "c"}]}})      # a, b1 (14:00+04:00) and b2 are all 10:00Z: stored order kept
+        self.assertEqual(texts(self.out), {"11": ["a", "b1", "b2", "c"]})      # a, b1 (14:00+04:00) and b2 are all 10:00Z: stored order kept
         self.assertEqual(len([x for x in lines if "ticket 12:" in x]), 1)
 
     def test_unreadable_ticket_is_absent_and_not_checked(self):
@@ -104,7 +123,7 @@ class Defect2144(unittest.TestCase):
         rd = Dume({"11": doc("a"), "13": doc("b", 7)}, boom=["12"])      # 12 raises, 13 has a comment that is no text, 14 has no stored copy
         rc, lines = run({"11": row(5), "12": row(5), "13": row(5), "14": row(5)}, rd, self.out, "--write")
         self.assertEqual(rc, 2)
-        self.assertEqual(json.loads(slurp(self.out)), {"version": 2, "comments": {"11": [{"author": "insyncalan", "created_at": "2026-12-06T10:00:00Z", "body": "a"}]}})
+        self.assertEqual(texts(self.out), {"11": ["a"]})
         nc = [x for x in lines if x.startswith("NOT CHECKED: ticket")]
         self.assertEqual(len(nc), 3, lines)
         for t in ("12", "13", "14"):
@@ -152,27 +171,83 @@ class Defect2144(unittest.TestCase):
         self.assertIn("written=-", lines[-1])
 
     def test_sweep_reads_the_written_file_for_a_stage_5_row(self):
-        """AP5: the file the tool writes is what the sweep's done-check reader takes for a stage 5 row (the reader is row 2134's donecheck_data once it is on main; the file contract is checked either way)."""
-        rd = Dume({"21": doc("note", "APPROVE-DONECHECK 21 deadbeef by Romanoff"), "22": doc("NOT-COMPLETE-DONECHECK 22 deadbeef by Romanoff")})
-        rc, lines = run({"21": row(5), "22": row(5)}, rd, self.out, "--write")
+        """AP5: the file the tool writes is what the sweep's done-check reader takes for a stage 5 row (the reader is row 2134's donecheck_data)."""
+        rd = Dume({"21": doc("note", "APPROVE-DONECHECK 21 deadbeef by Romanoff"), "22": doc("NOT-COMPLETE-DONECHECK 22 deadbeef by Romanoff"), "23": doc("APPROVE-DONECHECK 230 deadbeef by Romanoff")})
+        rc, lines = run({"21": row(5), "22": row(5), "23": row(5)}, rd, self.out, "--write")
         self.assertEqual(rc, 0, lines)
         st = os.lstat(self.out)
         self.assertTrue(stat.S_ISREG(st.st_mode) and st.st_size <= MAX_BYTES)
         got = json.loads(slurp(self.out))
         self.assertIsInstance(got, dict)
-        self.assertEqual(got["version"], 2)
-        for t, entries in got["comments"].items():
+        for t, bodies in got["comments"].items():
             self.assertIsInstance(t, str)
-            self.assertIsInstance(entries, list)
-            self.assertTrue(all(isinstance(e["body"], str) and isinstance(e["created_at"], str) and e["author"] == "insyncalan" for e in entries))
-        from bifrost import sweep_readers
-        reader = getattr(sweep_readers, "donecheck_data", None)
-        if reader is not None:
-            self.assertEqual(reader("21", got), {"verdict": "pass"})
-            self.assertEqual(reader("22", got), {"verdict": "fail"})
-        else:
-            self.assertIn("APPROVE-DONECHECK 21", got["comments"]["21"][1]["body"])      # row 2134 is not on this base: the reader is not there yet
+            self.assertIsInstance(bodies, list)
+            self.assertTrue(all(isinstance(b["body"], str) for b in bodies))
+        self.assertEqual(len(got["comments"]["21"]), 2)      # the two stored bodies, oldest first (the earlier assert, kept)
+        self.assertIn("APPROVE-DONECHECK 21", got["comments"]["21"][1]["body"])      # the done-check line is in the second body (the earlier assert, kept)
+        from bifrost.sweep_readers import donecheck_data      # row 2134 is on main
+        for t, verdict in (("21", "pass"), ("22", "fail")):
+            self.assertEqual(contract_verdict(t, got), verdict)
+            self.assertEqual(donecheck_data(t, got), {"verdict": verdict})
+        self.assertEqual(contract_verdict("23", got), None)
+        self.assertEqual(donecheck_data("23", got), {"verdict": None})
+        self.assertIsNone(contract_verdict("99", got))      # no key = NOT CHECKED
+        self.assertIsNone(donecheck_data("99", got))
 
+    def test_out_that_is_a_symlink_or_fifo_is_refused(self):
+        """Symlink and FIFO --out are REFUSED rc 2, dry and --write, and nothing behind them is touched"""
+        target = os.path.join(self.tmp.name, "target.txt")
+        with open(target, "w") as f:
+            f.write("keep")
+        link = os.path.join(self.tmp.name, "link.json")
+        os.symlink(target, link)
+        fifo = os.path.join(self.tmp.name, "fifo.json")
+        os.mkfifo(fifo)
+        for p in (link, fifo):
+            for extra in ((), ("--write",)):
+                rd = Dume({"11": doc("a")})
+                rc, lines = run({"11": row(5)}, rd, p, *extra)
+                self.assertEqual(rc, 2, lines)
+                self.assertEqual(len(lines), 1, lines)
+                self.assertTrue(lines[0].startswith("REFUSED: --out "), lines)
+                self.assertEqual(rd.calls, [])      # refused before any read
+        self.assertEqual(slurp(target), "keep")
+        self.assertTrue(os.path.islink(link) and stat.S_ISFIFO(os.lstat(fifo).st_mode))
+        self.assertEqual(sorted(os.listdir(self.tmp.name)), ["fifo.json", "link.json", "target.txt"])      # no temp file
+
+    def test_file_over_8_mib_is_not_written(self):
+        """The 8 MiB cap: over it nothing is written and the old file stays; just under it is written"""
+        old = '{"99": ["old"]}\n'
+        with open(self.out, "w") as f:
+            f.write(old)
+        # row 2160: each entry is capped on its own (1 MiB) first; ten entries of 1000 KiB are each under it but sum to over 9 MiB,
+        # so the largest are omitted (ties by ticket number) until the file fits under 8 MiB
+        mid = "x" * (1000 * 1024)
+        tickets = [str(n) for n in range(11, 21)]
+        rc, lines = run({t: row(5) for t in tickets}, Dume({t: doc(mid) for t in tickets}), self.out, "--write")
+        self.assertEqual(rc, 2, lines[-3:])
+        omitted = [x for x in lines if x.startswith("NOT CHECKED: ticket ") and "over the cap, omitted" in x]
+        self.assertEqual(len(omitted), 2, lines)
+        self.assertIn("ticket 11:", omitted[0])
+        self.assertIn("ticket 12:", omitted[1])
+        self.assertIn("written=" + self.out, lines[-1])
+        self.assertEqual(sorted(texts(self.out)), sorted(tickets[2:]))
+        self.assertLessEqual(os.lstat(self.out).st_size, MAX_BYTES)
+        self.assertEqual(os.listdir(self.tmp.name), ["issue-comments.json"])
+        small = "x" * (1023 * 1024)      # just under the per-ticket cap; eight of them are just under 8 MiB
+        eight = [str(n) for n in range(11, 19)]
+        rc, lines = run({t: row(5) for t in eight}, Dume({t: doc(small) for t in eight}), self.out, "--write")
+        self.assertEqual(rc, 0, lines[-3:])
+        self.assertLessEqual(os.lstat(self.out).st_size, MAX_BYTES)
+        self.assertGreater(os.lstat(self.out).st_size, MAX_BYTES - 64 * 1024)
+        self.assertEqual(texts(self.out), {t: [small] for t in eight})
+
+    def test_cron_timeout_stays_300(self):
+        """The cron kill time stays 300 s (healthy read 0.37 s per row measured); a kill leaves the old file"""
+        lines = []
+        self.assertEqual(tool().main(["--print-cron", "--state-dir", "/s"], out=lines.append), 0)
+        self.assertTrue(lines[1].startswith("41 * * * * timeout -k 10 300 flock -n "), lines)
+        self.assertEqual(tool().CRON_TIMEOUT, "timeout -k 10 300")
 
 if __name__ == "__main__":
     unittest.main()

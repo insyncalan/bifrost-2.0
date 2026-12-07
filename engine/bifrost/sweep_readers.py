@@ -4,6 +4,7 @@ A fact that was not read is None = NOT CHECKED, never a pass and never "no movem
 LIMIT: whether a `read` or `by_eye` check is also owed (qa.required) is not on the row, so the QA verdict is False or None, never True; whether live rows carry gh_state.head_sha is NOT CHECKED.
 Row 2016 adds the Ready to Merge and Rework readers (gather merge_queue, verify left_stage) and the Merged reader (gather cut, verify not_left_out_of_a_cut). The Mergify queue state is read from the stored Dum-E commit-checks copy of the PR head (queue_state): a reader the caller injects; without one the gather says `queue=not read`.
 The cut reader runs git only through the `check` callable the caller hands in (in_tag.check_tag with an injected run)."""
+import datetime
 import json
 import os
 import re
@@ -247,11 +248,26 @@ def branch_data(refs, ticket, pr=None, pr_conflict=False):
     return None      # absent, or no usable sha under the key: NOT CHECKED, never False
 
 
+_CREATED_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", re.ASCII)
+
+
+def _comment_time(v):
+    """PURE. The created_at text tools/sweep_comments.py writes (UTC, YYYY-MM-DDTHH:MM:SSZ) as a sortable text, or None (missing or unreadable)."""
+    if isinstance(v, str) and _CREATED_AT.fullmatch(v):
+        try:
+            datetime.datetime.strptime(v, "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            return None
+        return v
+    return None
+
+
 def donecheck_data(ticket, comments):
     """PURE (rows 2134, 2157). -> {"verdict": "pass" | "fail" | None} for the sweep's gather donecheck, or None (NOT CHECKED) when the comments of `ticket` are not readable.
     `comments` = {"version": 2, "comments": {ticket: [{"author", "created_at", "body"}, ...]}} oldest first (tools/sweep_comments.py writes it); a file of any other version, including the old {ticket: [body, ...]} form, is None. No gh call is made here.
     `ticket` is stripped and must be ASCII digits, else None. Only a comment whose author is in engine/rules/donecheck.json counts; the rules file unreadable = None.
     A verdict line starts at the START of a line (at most 3 spaces of indent, no other whitespace), outside a fenced code block, and reads exactly: APPROVE-DONECHECK or NOT-COMPLETE-DONECHECK, one or more spaces, the bare ticket id, an optional commit sha (7 to 40 lowercase hex), `by <name from the rules file>`, an optional (parenthesised note with no nested parentheses). Anything else on the line, any non-ASCII whitespace outside the note, and a line without `by <name>` does not count.
+    A comment with no readable created_at (the UTC text YYYY-MM-DDTHH:MM:SSZ) is not counted; comments are read oldest first by created_at (stable), not by list position.
     The NEWEST counted line wins (the last comment, then the last line of it): APPROVE = "pass", NOT-COMPLETE = "fail". No counted line = verdict None."""
     if not isinstance(ticket, str):
         return None
@@ -271,9 +287,15 @@ def donecheck_data(ticket, comments):
     authors, by = rules
     pat = re.compile(r"(APPROVE|NOT-COMPLETE)-DONECHECK +" + ticket + r"(?: +[0-9a-f]{7,40})? +by +" + re.escape(by) + r"(?: +\((?:[^()\s\x00-\x1f\x7f]| )*\))? *")
     verdict = None
-    for c in by_ticket[ticket]:
+    timed = []
+    for i, c in enumerate(by_ticket[ticket]):
         if not isinstance(c, dict) or not isinstance(c.get("body"), str) or c.get("author") not in authors:
             continue
+        at = _comment_time(c.get("created_at"))
+        if at is not None:      # no readable created_at: the comment does not count (a stale one cannot pass)
+            timed.append((at, i, c))
+    timed.sort(key=lambda x: (x[0], x[1]))      # the stored order is not trusted: oldest first by created_at, stable
+    for _, _, c in timed:
         for line in _verdict_lines(c["body"]):
             m = pat.fullmatch(line.lstrip(" ")) if len(line) - len(line.lstrip(" ")) <= 3 else None
             if m:
