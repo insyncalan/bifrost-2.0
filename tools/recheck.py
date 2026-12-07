@@ -4,7 +4,7 @@
     python3 tools/recheck.py <N> --by NAME [--bodies FILE] [--stamps FILE] [--controls DIR]      (tower python: ~/wo/venv/bin/python)
 
 Reads the row from the live KV (read only, kv_ledger.cli_open), the body from --bodies ({"<ticket>": "<body>"}) and the stamp from --stamps ({"<ticket>": "<five-items hash>"}); a file not given or not read is NOT CHECKED, never a pass.
-One line per check, then one last line: PASS (exit 0), FAIL (exit 1), NOT CHECKED (exit 2). A row at engine stage 2 or later never passes. 0 KV writes. One line holding the verdict is added to <controls>/controls-log.jsonl
+One line per check, then one last line: PASS (exit 0), FAIL (exit 1), NOT CHECKED (exit 2). A row at engine stage 2 or later never passes. 0 KV writes. One line holding the verdict is added to <controls>/recheck-log.jsonl
 (--controls, else env BIFROST_CONTROLS_DIR, else ~/wo/state/bifrost-controls); a log that cannot be written is NOT CHECKED, exit 2. --by must not be blank. Not checked here: the live KV and the reply of Dum-E issue.get (this tool does not call it; give --bodies)."""
 import argparse
 import os
@@ -71,7 +71,7 @@ def main(argv=None, kv_open=kv_ledger.cli_open, ts=None, out=print):
     d = controls_dir(a.controls)
     try:
         os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, "controls-log.jsonl"), "a", encoding="utf-8") as fh:
+        with open(os.path.join(d, recheck.LOG_FILE), "a", encoding="utf-8") as fh:
             fh.write(recheck.log_line(ts(), a.ticket, a.by.strip(), before, v) + "\n")
     except OSError as e:
         out("NOT CHECKED: the log was not written (%s)" % type(e).__name__)
