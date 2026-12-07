@@ -5,11 +5,12 @@
     python3 tools/pr_merged_feed.py --out FILE --check-fresh [--max-age 7200]      exit 0 only when written_at INSIDE FILE is at most --max-age seconds old
     python3 tools/pr_merged_feed.py --print-cron --state-dir DIR [--checkout DIR]  print the cron line, install nothing
 
-Read: only Dum-E pr.list {"state": "closed", "since": window start, "max_pages": 10} (the path tools/daily_cut.py uses); no gh call, no token. The reply counts only when it says complete True and result_rows_cut False (both keys must be present: a reply without them is NOT CHECKED) and `count` equals the entries read (checked by gh_facts.pr_list_why and here). Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old file stays.
-File: one JSON object {"written_at": int seconds, "window_from": int seconds, "prs": [{"number", "title", "head": {"ref", "sha"}, "merged_at", "merge_commit"}]} sorted by number. written_at is the time of the write, inside the file; file mtime is never read.
-Window: WINDOW_DAYS = 14. A closed PR with no merged_at, or merged before window_from, is not in the window. Every other entry of the reply counts in the window count (the source count); an entry that is not a whole PR (number a whole number from 1 to PR_MAX 99999999, the merged_to_5 limit, title text, head ref text, head sha 40 lowercase hex, merge commit 40 lowercase hex, merged_at an ISO time not in the future, number not repeated) is DROPPED and named in the run line with the dropped count, never guessed. A repeated number is dropped for every copy. written + dropped must equal the window count.
+Read: only Dum-E pr.list {"state": "closed", "since": window start, "max_pages": 10} (the path tools/daily_cut.py uses); no gh call, no token. The reply counts only when result_rows_cut is exactly False, complete is exactly True, `count` is a whole number equal to the entries read (a reply without them is NOT CHECKED), no more-pages marker is set, `pages` (when present) is exactly 1 and `rows_shown` (when present) equals the entries read. complete False (the REAL closed reply says complete false) is NOT CHECKED "the closed PR list is not complete (complete False)": there is no other route, so the real closed reply writes nothing until Dum-E returns complete true. An entry whose `state` (when present) is not exactly closed is dropped and named. fields_trimmed / truncated_bodies true is not refused (required keys are checked per entry, body is not written). A refusal says "closed PR list" in its own words (the shared open-list wording is not used). Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old file stays.
+Shape (ruling WO-M51602): the Dum-E STATE form of pr.list (closed). Each entry holds number, title, merged_at, merge_commit_sha, head_sha, base_ref (must be main, else the entry is dropped and named) and, if present, body (text) and head_ref (display only, text). The webhook shape (head.ref, head.sha, merge_commit) is removed from the reader and the writer. This file never parses a row number and never reads anything from the branch name: the shared loader owns that.
+File: one JSON object {"written_at": int seconds, "window_from": int seconds, "prs": [{"number", "title", "merged_at", "merge_commit_sha", "head_sha", "base_ref", ["body"], ["head_ref"]}]} sorted by number. written_at is the time of the write, inside the file; file mtime is never read.
+Window: WINDOW_DAYS = 14. A closed PR with no merged_at (closed, not merged: never an error), or merged before window_from, is not in the window. Every other entry of the reply counts in the window count (the source count); an entry that is not a whole PR (number a whole number from 1 to PR_MAX 99999999, the merged_to_5 limit, title text, head_sha 40 lowercase hex, merge_commit_sha 40 lowercase hex, base_ref main, body and head_ref text when present, merged_at an ISO time not in the future, number not repeated) is DROPPED and named in the run line with the dropped count, never guessed. A repeated number is dropped for every copy. written + dropped must equal the window count.
 Write: a unique temp file in the target's folder (O_CREAT|O_EXCL|O_NOFOLLOW|O_NONBLOCK, mode 0600), fsync, os.replace onto FILE. A symlink, folder, FIFO or any non-regular file at FILE or at the temp path is NOT CHECKED exit 2 without being opened. A regular temp file older than 10 minutes (a killed run) never blocks: it is removed; a younger one at the temp path is NOT CHECKED. Stale temps of this target in the folder are swept before the write.
-Shape note: tools/merged_to_5.py (row 2198) reads this object through read_list and turns each entry into its per-PR record (every entry is MERGED; repo is the Bifrost repo; the feed carries no check runs, so a row moves only when an entry carries `checks`, see the PR body). A key repeated in any object of the file is NOT CHECKED (read_list).
+Shape note: this file is {written_at, window_from, prs:[...]}; tools/merged_to_5.py (row 2198) reads {"<pr number>": {state, head_sha, merged_at, merge_sha, repo, checks}}. Nothing here converts one to the other (open question, see the PR body).
 Exit 0 = done, 2 = NOT CHECKED.
 An all-dropped window (entries of the window existed but every one was dropped) is NOT CHECKED exit 2, the old file is kept; an empty file is written only when the source itself had no PR in the window.
 LIMIT: the live Dum-E read (not run here) and the crontab are NOT CHECKED. No Dum-E allow rule is needed: pr.list is in OPEN_READS (~/wo/dume_queue.py:61), open to any requester, and a pr.list key in the allow file would refuse every other requester; this tool never edits the crontab."""
@@ -32,6 +33,8 @@ REQUESTER = "pr_merged_feed"
 WINDOW_DAYS = 14
 MAX_AGE = 7200
 PR_MAX = 99999999                                        # the same limit as engine/bifrost/merge_event.py PR_MAX (merged_to_5)
+BASE_REF = "main"
+OPTIONAL = ("body", "head_ref")                          # present only when the source had them, text
 STALE_TMP = 600
 NC = "NOT CHECKED: "
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
@@ -86,19 +89,28 @@ def live_reader(wo=None, dume=None):
 
 def entries_of(d, now):
     """-> (entries sorted by number, window_from, dropped [(name, reason)], window count); raises NotChecked when the read is not whole."""
-    why = gh_facts.pr_list_why(d, d) if isinstance(d, dict) else "the closed PR list was not read"
-    if why:
-        raise NotChecked(why)
-    if d.get("complete") is not True:                           # own strict check: a missing key is not complete
-        raise NotChecked("the closed PR list does not say complete true (complete=%r)" % (d.get("complete"),))
-    if d.get("result_rows_cut") is not False:
-        raise NotChecked("the closed PR list does not say result_rows_cut false (result_rows_cut=%r)" % (d.get("result_rows_cut"),))
-    prs, cnt = d.get("prs"), d.get("count")
+    if not isinstance(d, dict):
+        raise NotChecked("the closed PR list was not read")
+    wf = int(now) - WINDOW_DAYS * 86400
+    prs, cnt, comp = d.get("prs"), d.get("count"), d.get("complete")
     if not isinstance(prs, list):
         raise NotChecked("the closed PR list is not a list")
-    if cnt is not None and (not isinstance(cnt, int) or isinstance(cnt, bool) or cnt != len(prs)):
+    if "count" not in d:
+        raise NotChecked("the closed PR list has no count key")
+    if d.get("result_rows_cut") is not False:
+        raise NotChecked("the closed PR list does not say result_rows_cut false (result_rows_cut=%r)" % (d.get("result_rows_cut"),))
+    if comp is False:
+        raise NotChecked("the closed PR list is not complete (complete False)")
+    if comp is not True:
+        raise NotChecked("the closed PR list has an unusable complete value (complete=%r)" % (comp,))
+    if not isinstance(cnt, int) or isinstance(cnt, bool) or cnt != len(prs):
         raise NotChecked("the closed PR list was not read in full (count %s, entries %d)" % (cnt, len(prs)))
-    wf = int(now) - WINDOW_DAYS * 86400
+    if gh_facts.more_marker(d, d):
+        raise NotChecked("the closed PR list shows more pages")
+    if "pages" in d and (not isinstance(d["pages"], int) or isinstance(d["pages"], bool) or d["pages"] != 1):
+        raise NotChecked("the closed PR list is not one page (pages=%r)" % (d["pages"],))
+    if "rows_shown" in d and (not isinstance(d["rows_shown"], int) or isinstance(d["rows_shown"], bool) or d["rows_shown"] != len(prs)):
+        raise NotChecked("the closed PR list rows_shown is not the number of entries (rows_shown=%r, entries %d)" % (d["rows_shown"], len(prs)))
     cand, dropped, counted = [], [], 0
     for i, p in enumerate(prs):
         if not isinstance(p, dict):
@@ -106,6 +118,10 @@ def entries_of(d, now):
             dropped.append(("entry %d" % i, "not an object"))
             continue
         name = "#%s" % p["number"] if _whole(p.get("number")) else "entry %d (number %r)" % (i, p.get("number"))
+        if "state" in p and p["state"] != "closed":
+            counted += 1
+            dropped.append((name, "state is %r, not closed" % (str(p["state"])[:40],)))
+            continue
         ma = p.get("merged_at")
         if ma is None:
             continue                                            # closed, not merged
@@ -113,8 +129,7 @@ def entries_of(d, now):
         if secs is not None and secs < wf:
             continue                                            # merged before the window
         counted += 1
-        hd = p.get("head") if isinstance(p.get("head"), dict) else {}
-        ref, hs, mc, title = hd.get("ref"), hd.get("sha"), p.get("merge_commit_sha"), p.get("title")
+        hs, mc, title, base = p.get("head_sha"), p.get("merge_commit_sha"), p.get("title"), p.get("base_ref")
         bad = None
         if not _whole(p.get("number")):
             bad = "number is not a whole number"
@@ -124,16 +139,24 @@ def entries_of(d, now):
             bad = "merged_at is in the future"
         elif not isinstance(title, str):
             bad = "title is missing"
-        elif not isinstance(ref, str) or not ref:
-            bad = "head ref is missing"
+        elif not isinstance(base, str):
+            bad = "base_ref is missing or not text"
+        elif base != BASE_REF:
+            bad = "base_ref is %r, not %s" % (base[:40], BASE_REF)
         elif not isinstance(hs, str) or not HEX40.match(hs):
-            bad = "head sha is not 40 lowercase hex"
+            bad = "head_sha is missing or not 40 lowercase hex"
         elif not isinstance(mc, str) or not HEX40.match(mc):
-            bad = "merge commit is not 40 lowercase hex"
+            bad = "merge_commit_sha is missing or not 40 lowercase hex"
+        elif any(k in p and not isinstance(p[k], str) for k in OPTIONAL):
+            bad = "body or head_ref is not text"
         if bad:
             dropped.append((name, bad))
         else:
-            cand.append({"number": p["number"], "title": title[:300], "head": {"ref": ref, "sha": hs}, "merged_at": ma, "merge_commit": mc})
+            e = {"number": p["number"], "title": title[:300], "merged_at": ma, "merge_commit_sha": mc, "head_sha": hs, "base_ref": base}
+            for k in OPTIONAL:
+                if k in p:
+                    e[k] = p[k]
+            cand.append(e)
     seen = {}
     for e in cand:
         seen[e["number"]] = seen.get(e["number"], 0) + 1
@@ -151,13 +174,13 @@ def entries_of(d, now):
 
 
 def _dup_free(pairs):
-    """object_pairs_hook: a key repeated in one JSON object is NOT CHECKED (the last copy must never silently win)"""
-    d = {}
-    for k, v in pairs:
-        if k in d:
-            raise NotChecked("duplicate key %r in the PR list" % (k,))
-        d[k] = v
-    return d
+    """object_pairs_hook: a repeated key at any depth is NOT CHECKED, never last-one-wins."""
+    seen = set()
+    for k, _ in pairs:
+        if k in seen:
+            raise NotChecked("the PR list repeats the key %r" % (k,))
+        seen.add(k)
+    return dict(pairs)
 
 
 def read_list(path, now=None, max_age=MAX_AGE):
@@ -169,11 +192,13 @@ def read_list(path, now=None, max_age=MAX_AGE):
             raise NotChecked("the PR list %s is not a regular file" % path)
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "r", encoding="utf-8") as fh:
-            doc = json.load(fh, object_pairs_hook=_dup_free)
+            doc = json.loads(fh.read(), object_pairs_hook=_dup_free)
     except NotChecked:
         raise
-    except (OSError, ValueError):
+    except (OSError, ValueError, UnicodeError):
         raise NotChecked("the PR list %s cannot be read" % path)
+    except RecursionError:
+        raise NotChecked("the PR list %s is nested too deeply to read" % path)
     if not isinstance(doc, dict) or not isinstance(doc.get("prs"), list):
         raise NotChecked("the PR list %s is not an object with prs" % path)
     w, wf = doc.get("written_at"), doc.get("window_from")
@@ -183,8 +208,6 @@ def read_list(path, now=None, max_age=MAX_AGE):
         raise NotChecked("window_from is missing or not an integer")
     if w > now:
         raise NotChecked("written_at is in the future")
-    if wf > w:
-        raise NotChecked("window_from %d is after written_at %d" % (wf, w))
     if now - w > max_age:
         raise NotChecked("the PR list is %d s old (over %d s)" % (now - w, max_age))
     return doc
