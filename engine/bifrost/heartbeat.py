@@ -81,9 +81,18 @@ def intervals(jobs=None):
     return {k: (v["interval"] if isinstance(v, dict) else v) for k, v in (JOBS if jobs is None else jobs).items()}
 
 
-def write(path, job, ts, result):
+MODES = ("dry", "live")
+
+
+def write(path, job, ts, result, mode=None):
+    """Append one beat. mode (row 2230) is the job's own word dry or live; None writes the old line exactly (no mode key), anything else than dry or live raises ValueError before the file is opened."""
+    if mode is not None and (type(mode) is not str or mode not in MODES):
+        raise ValueError("mode is dry or live")
+    rec = {"job": job, "ts": ts, "result": result}
+    if mode is not None:
+        rec["mode"] = mode
     with open(path, "a") as f:
-        f.write(json.dumps({"job": job, "ts": ts, "result": result}, sort_keys=True) + "\n")
+        f.write(json.dumps(rec, sort_keys=True) + "\n")
 
 
 class BeatsUnreadable(Exception):
