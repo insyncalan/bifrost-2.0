@@ -154,6 +154,7 @@ def parse_clock(now, text):
 
 
 SHADOW_PREFIX = "sweep tick "
+PENDING = "work pending: job %s, %d waiting, dry age unknown"
 SHADOW_KEYS = ("would_write", "shadow", "writes")
 
 
@@ -249,6 +250,11 @@ def judge(job, logs, now):
             raise NotChecked("log mtime is in the future")
         if age > 2 * job["interval"]:
             why.append("silent: log %d min old (limit %d)" % (age, 2 * job["interval"]))
+        last_t = entries[-1]["t"]                    # a shadow line has no ts: then only the mtime counts
+        if last_t is not None:
+            tage = (now - last_t).total_seconds() / 60
+            if tage > 2 * job["interval"]:
+                why.append("silent: last line ts %d min old (limit %d)" % (tage, 2 * job["interval"]))
         count = read_count(os.path.join(logs, job["predicate"]["file"]), job["predicate"]["name"])
     except NotChecked as e:
         return "not_checked", [str(e)], half
@@ -261,7 +267,7 @@ def judge(job, logs, now):
                 break
             start = e["t"]
         if start is None and count >= 1:
-            return "not_checked", ["dry run began on a shadow line with no ts: its age is not known"], half
+            return "not_checked", ["dry run began on a shadow line with no ts: its age is not known", PENDING % (name, count)], half
         mins = int((now - start).total_seconds() // 60) if start else 0
         if count >= 1 and mins > job["dry_hours"] * 60:
             why.append("dry with %d waiting for %d min (limit %d)" % (count, mins, job["dry_hours"] * 60))
@@ -283,15 +289,12 @@ def write_report(path, text):
     fd = None
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
-        data = text.encode("utf-8")
-        while data:
-            n = os.write(fd, data)
-            if n <= 0:
-                raise OSError("short write")
-            data = data[n:]
-        os.fsync(fd)
-        os.close(fd)
-        fd = None
+        f = os.fdopen(fd, "wb")
+        fd = None                                    # f owns the descriptor now
+        with f:
+            f.write(text.encode("utf-8"))
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
         return None
     except OSError as e:
@@ -329,7 +332,11 @@ def main(argv=None, now=None):
         half_total += half
         rows.append({"name": j["name"], "status": "flag" if status == "flag" else status, "reasons": reasons, "switches": j["switches"]})
     word = {"flag": "FLAG", "clear": "clear", "not_checked": "NOT CHECKED"}
-    out = ["job %s %s%s" % (r["name"], word[r["status"]], ": " + "; ".join(r["reasons"]) if r["reasons"] else "") for r in rows]
+    out = []
+    for r in rows:
+        shown = [x for x in r["reasons"] if not x.startswith("work pending: ")]
+        out.append("job %s %s%s" % (r["name"], word[r["status"]], ": " + "; ".join(shown) if shown else ""))
+        out.extend(x for x in r["reasons"] if x.startswith("work pending: "))
     cnt = {s: sum(1 for r in rows if r["status"] == s) for s in word}
     summary = {"jobs": len(rows), "flagged": cnt["flag"], "not_checked": cnt["not_checked"], "clear": cnt["clear"]}
     out.append("headless_watch %s jobs=%d flagged=%d not_checked=%d clear=%d half_written=%d" % (

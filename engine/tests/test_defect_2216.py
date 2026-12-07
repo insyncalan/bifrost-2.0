@@ -482,3 +482,65 @@ class Hawkeye1062(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Romanoff0945(Base):
+    def ts_line(self, ts, job="a"):
+        return '{"ts": %s, "job": "%s", "mode": "apply", "rc": 0}' % (ts, job)
+
+    def test_ap2_a_stale_last_line_ts_with_a_fresh_mtime_is_silent(self):
+        man = self.manifest({"jobs": [job_entry("old"), job_entry("fresh")]})
+        self.log("old", [run_line("old", 0).replace(stamp(0), "2020-01-01 00:00")], age_min=0)
+        self.log("fresh", [run_line("fresh", 5)], age_min=0)
+        self.waiting("old", 0)
+        self.waiting("fresh", 0)
+        rc, out = self.go(man)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FLAG", self.lines_for(out, "old")[0])
+        self.assertIn("silent", self.lines_for(out, "old")[0])
+        self.assertIn("clear", self.lines_for(out, "fresh")[0])
+
+    def test_ap2_a_last_line_ts_just_inside_two_intervals_is_not_silent(self):
+        man = self.manifest({"jobs": [job_entry("a")]})
+        self.log("a", [run_line("a", 119)])
+        self.waiting("a", 0)
+        rc, out = self.go(man)
+        self.assertEqual(rc, 0, out)
+
+    def test_ap2_a_shadow_last_line_has_no_ts_so_only_the_mtime_counts(self):
+        man = self.manifest({"jobs": [job_entry("a")]})
+        self.log("a", [run_line("a", 500), "sweep tick visits=4 waiting=1 pass=0 fail=0 not_checked=0 would_write=0 shadow=True"])
+        self.waiting("a", 0)
+        rc, out = self.go(man)
+        self.assertEqual(rc, 0, out)
+
+    def test_ap2_a_future_string_bool_or_nan_ts_is_not_checked_never_clear(self):
+        fut = (NOW + datetime.timedelta(hours=3)).strftime("%Y-%m-%d %H:%M")
+        for why, ts in (("future", '"%s"' % fut), ("string", '"yesterday"'), ("bool", "true"),
+                        ("nan", "NaN"), ("inf", "Infinity"), ("number", "1e999")):
+            with self.subTest(why):
+                man = self.manifest({"jobs": [job_entry("a")]})
+                self.log("a", [self.ts_line(ts)])
+                self.waiting("a", 0)
+                rc, out = self.go(man)
+                self.assertEqual(rc, 2, out)
+                self.assertIn("NOT CHECKED", self.lines_for(out, "a")[0])
+                self.assertNotIn("clear", self.lines_for(out, "a")[0])
+
+    def test_shadow_dry_with_work_pending_stays_rc_2_and_prints_a_work_pending_line(self):
+        man = self.manifest({"jobs": [job_entry("nots"), job_entry("idle")]})
+        self.log("nots", [self.shadow(3), self.shadow(3)])
+        self.log("idle", [self.shadow(3), self.shadow(3)])
+        self.waiting("nots", 7)
+        self.waiting("idle", 0)
+        rc, out = self.go(man)
+        self.assertEqual(rc, 2, out)
+        pend = [x for x in out.splitlines() if x.startswith("work pending")]
+        self.assertEqual(len(pend), 1, out)
+        self.assertIn("nots", pend[0])
+        self.assertIn("7 waiting", pend[0])
+        self.assertIn("dry age unknown", pend[0])
+        self.assertIn("NOT CHECKED", self.lines_for(out, "nots")[0])
+
+    def shadow(self, n):
+        return "sweep tick visits=4 waiting=1 pass=0 fail=0 not_checked=0 would_write=%s shadow=True" % n
