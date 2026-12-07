@@ -1,0 +1,82 @@
+"""Row 2128 part 2: build_results --head-source wires the live head source of row 2143 (Dum-E commit.get, read only) as the head_reader. Fake Dum-E reader only: no live KV, GitHub or Dum-E."""
+import os
+import subprocess
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import test_g11_v1_n3a_build_results as n3a  # noqa: E402
+from test_g11_v1_n3a_build_results import HEAD, SINCE  # noqa: E402
+from test_defect_2128 import branch_row  # noqa: E402
+import build_results  # noqa: E402
+import head_source as live  # noqa: E402
+
+TOOLS = os.path.join(HERE, "..", "..", "tools")
+
+
+def fake_dume(shas, calls):
+    def read(repo, branch):
+        calls.append((repo, branch))
+        sha = shas.get(branch)
+        return {"status": "done", "detail": {"sha": sha}} if sha else {"status": "error", "detail": {}}
+    return read
+
+
+class Part2(n3a.Base):
+    def run_with(self, argv_extra, rows, shas, calls):
+        argv = ["--events", self.events_path, "--bodies", self.bodies_path, "--runs", self.runs] + argv_extra
+        lines = []
+        hr = build_results.live_head_reader(source=fake_dume(shas, calls)) if "--head-source" in argv_extra else None
+        rc = build_results.main(argv, reader=lambda: (rows, []), clock=lambda: SINCE + 10, out=lines.append, head_reader=hr)
+        return rc, lines
+
+    def test_build_results_uses_the_live_head_source(self):
+        calls = []
+        rc, lines = self.run_with(self.write_args() + ["--head-source"], {"10": branch_row()}, {"row-10": HEAD}, calls)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(calls, [("insyncalan/bifrost-2.0", "row-10")])
+        self.assertEqual(self.made()["10"]["branch"], "row-10")
+
+    def test_without_the_flag_a_branch_only_row_is_still_not_checked(self):
+        calls = []
+        rc, lines = self.run_with([], {"10": branch_row()}, {"row-10": HEAD}, calls)
+        self.assertEqual(rc, 2, lines)
+        self.assertEqual(calls, [])
+
+    def test_a_branch_the_source_cannot_read_is_not_checked_for_that_row_only(self):
+        calls = []
+        rows = {"10": branch_row(), "11": branch_row()}
+        rc, lines = self.run_with(self.write_args() + ["--head-source"], rows, {"row-10": HEAD}, calls)
+        self.assertEqual(rc, 2, lines)
+        self.assertEqual(sorted(self.made()), ["10"])
+        nc = [l for l in lines if l.startswith("NOT CHECKED: ticket 11:")]
+        self.assertEqual(len(nc), 1, lines)
+        self.assertIn("branch head not read", nc[0])
+
+    def test_no_dume_on_the_box_is_not_checked_never_a_sha(self):
+        rd = live.live_reader(wo=self.dir)      # no dume_cli.py there
+        self.assertIsNone(build_results.live_head_reader(source=rd)("10", {}))
+
+    def test_print_cron_carries_head_source_only_when_asked(self):
+        base = ["--print-cron", "--state-dir", "/s"]
+        a, b = [], []
+        build_results.main(base, out=a.append)
+        build_results.main(base + ["--head-source"], out=b.append)
+        self.assertNotIn("--head-source", a[1])
+        self.assertTrue(b[1].endswith("--head-source >> /s/logs/build-results.out 2>&1"), b)
+        self.assertNotIn("--write", b[1])
+
+    def test_dry_sweep_script_exists_writes_only_to_scratch_and_applies_nothing(self):
+        path = os.path.join(TOOLS, "dry_sweep_log.sh")
+        with open(path) as f:
+            text = f.read()
+        for want in ("--head-source", "build_progress_tick.py", "--results"):
+            self.assertIn(want, text)
+        for bad in ("--apply", "--switch", "crontab"):
+            self.assertNotIn(bad, text)
+        self.assertEqual(subprocess.run(["sh", path], capture_output=True).returncode, 2)      # usage, nothing run
+
+
+if __name__ == "__main__":
+    unittest.main()

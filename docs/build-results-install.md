@@ -57,3 +57,13 @@ An entry of a branch-only row (no PR) also carries `"branch": "row-<ticket>"` (b
 ## NOT CHECKED
 
 Not run against the live KV, GitHub, Dum-E or the tower crontab. Not checked here: who makes `sweep-events.json` and `bodies.json`, whether the tool runs on the QA Server or over a mount, and a real `junit.xml` of a live run (the shapes `test_x.Class`, `engine.tests.test_x.Class` and `tests.test_x` are pinned on fixtures; the first is what `qa_junit.py` writes).
+
+## Live head source (row 2128 part 2)
+
+`--head-source` (and `--repo`, default `insyncalan/bifrost-2.0`) makes a stage 2 row with a `row-<ticket>` branch and no PR read its head through the head source of row 2143 (`tools/head_source.py`, Dum-E `commit.get` only, no write). Without the flag such a row stays NOT CHECKED. `--print-cron ... --head-source` prints the same cron line with `--head-source` added; a person puts it in the crontab. A head that cannot be read (no `~/wo/dume_cli.py`, no branch, no Dum-E answer) is NOT CHECKED for that row only. The requester `head_source` needs the Dum-E allow rule for `commit.get`.
+
+Dry sweep log for the stage 2 rows (live KV and Dum-E, run by the tower owner; writes only into a scratch folder):
+
+    sh tools/dry_sweep_log.sh SCRATCH_DIR STATE_DIR
+
+It runs `build_results.py --head-source --write` into SCRATCH_DIR (never the STATE_DIR files), then `build_progress_tick.py --results SCRATCH_DIR/build-results.json` dry, and keeps both outputs in `SCRATCH_DIR/dry-sweep.log`. The log is evidence only when it was made on the tower with the live KV and Dum-E.

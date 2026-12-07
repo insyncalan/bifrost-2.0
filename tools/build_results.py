@@ -13,7 +13,7 @@ Dry is the default: nothing is written. --write (needs --out and --history) writ
 Output: one `NOT CHECKED: ticket <t>: <why>` line per ticket left out, then `build_results tickets=<n> entries=<n> not_checked=<n> written=<path or ->`.
 Exit 0 = every entry made (or no ticket at stage 2), 2 = anything NOT CHECKED, a bad argument, an unreadable input or REFUSED.
 A row with a row-N branch and no pr (pr null, no head on the row) takes its head from the injected head_reader(ticket, row) (main(head_reader=...)); the KV row is never the source. The default is None: such a row is NOT CHECKED
-("no pr or head on the row"); an unreadable head is NOT CHECKED "branch head not read: <why>". No live head source is wired here (NOT CHECKED); it is tracked in clark-plan #2143. Its results come from RUNS/row-<t>-<head8>/junit.xml (root ref row-<t>); no folder = every named test missing.
+("no pr or head on the row"); an unreadable head is NOT CHECKED "branch head not read: <why>". With --head-source the head_reader is the live head source of row 2143 (Dum-E commit.get, read only; --repo, default insyncalan/bifrost-2.0); without it no live source is wired (NOT CHECKED). Its results come from RUNS/row-<t>-<head8>/junit.xml (root ref row-<t>); no folder = every named test missing.
 If the row carries a branch field it must be row-<t>, else NOT CHECKED; a row with no branch field is read through the head_reader alone.
 --write also makes the --runs folder when absent.
 LIMIT: not run against the live KV, GitHub, Dum-E or the tower crontab (NOT CHECKED)."""
@@ -233,8 +233,18 @@ def cron_lines(a):
     q = shlex.quote
     j = lambda n: q(os.path.join(state, n))      # noqa: E731
     cmd = "%s %s --events %s --bodies %s --runs %s --history %s --out %s" % (q(a.python), q(tool), j("sweep-events.json"), j("bodies.json"), q(a.runs or DEFAULT_RUNS), j("build-history.json"), j("build-results.json"))
+    if getattr(a, "head_source", False):
+        cmd += " --head-source"      # row 2128 part 2: the live head of row-<ticket> through Dum-E (read only)
     return ["# once, by hand, before installing the line below: mkdir -p %s" % q(logs),
             "2-57/5 * * * * flock -n %s timeout -k 10 120 %s >> %s 2>&1" % (j("build-results.cron.lock"), cmd, q(os.path.join(logs, "build-results.out")))]
+
+
+def live_head_reader(repo=None, source=None):
+    """row 2128 part 2: head_reader(ticket, row) over the live head source of row 2143 (tools/head_source.py: Dum-E commit.get only). source = a reader(repo, branch) for tests; none = the tower's Dum-E.
+    Where dume_cli.py is not on the box every read is NOT CHECKED (None), never a sha."""
+    import head_source as live
+    from bifrost import head_source as hs
+    return hs.as_head_reader(source or live.live_reader(), repo or live.DEFAULT_REPO)
 
 
 def main(argv=None, reader=None, clock=None, out=print, head_reader=None):
@@ -254,6 +264,8 @@ def _main(argv, reader, clock, out, head_reader=None):
         ap.add_argument("--" + f)
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--print-cron", action="store_true")
+    ap.add_argument("--head-source", action="store_true", help="read the head of row-<ticket> for a branch-only row through Dum-E commit.get (tools/head_source.py, read only); without it such a row is NOT CHECKED")
+    ap.add_argument("--repo", default=None, help="the repo of --head-source (default insyncalan/bifrost-2.0)")
     try:
         a = ap.parse_args(argv)
         if a.print_cron:
@@ -270,6 +282,8 @@ def _main(argv, reader, clock, out, head_reader=None):
         for ln in cron_lines(a):
             out(ln)
         return 0
+    if a.head_source and head_reader is None:
+        head_reader = live_head_reader(a.repo)
     runs = a.runs or DEFAULT_RUNS
     bad = [p for p in (a.out, a.history) if p and refused(p)]
     for p in bad:
