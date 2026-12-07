@@ -119,13 +119,13 @@ class Dry(Base):
         env = dict(os.environ, GIT_CONFIG_COUNT="0")
         have = subprocess.run(["git", "rev-parse", "--verify", "-q", "origin/main"], cwd=ROOT, env=env, capture_output=True).returncode == 0
         compared = []
-        for f in ("engine/rules/sweep.json", "engine/tests/test_p2_sweep_runner.py"):
+        for f in ("engine/tests/test_p2_sweep_runner.py",):      # row 2134 changed engine/rules/sweep.json (stage 5 hour 0 gather)
             r = subprocess.run(["git", "diff", "--quiet", "origin/main", "--", f], cwd=ROOT, env=env)
             if r.returncode == 128 or not have:
                 continue      # no origin/main ref here (CI checkout): the runner files cannot be compared
             self.assertEqual(r.returncode, 0, f)
             compared.append(f)
-        self.assertEqual(len(compared), 2 if have else 0)      # every runner file was compared when the ref exists
+        self.assertEqual(len(compared), 1 if have else 0)      # every runner file was compared when the ref exists
         doc = (ROOT / "docs" / "sweep-tick-install.md").read_text()
         for word in ("What one run does", "State folder", "Install", "Shadow phase", "live command", "Exit codes", "NOT CHECKED"):
             self.assertIn(word, doc)
@@ -147,6 +147,7 @@ class Volume(Base):
 
 
     def test_read_failed_and_outside_the_rules_lines_are_bounded_too(self):
+        Path(self.sd, "issue-comments.json").write_text("{}")      # row 2134: the stored comments copy is present
         rows = {str(i): row(9) for i in range(1, 301)}
         rows.update({str(i): row(2, sub_state="hold") for i in range(301, 601)})
         kv = Stub(rows)
@@ -396,6 +397,7 @@ class Raises(Base):
             self.lines.clear()
             self.assertEqual(self.go(None, kv=kv), 2)
             self.assertEqual(self.lines, [line])
+        Path(self.sd, "issue-comments.json").write_text("{}")      # row 2134: the stored comments copy is present
         old = sweep_tick.sweep_runner.run
         self.addCleanup(setattr, sweep_tick.sweep_runner, "run", old)
         for fake in (lambda *a, **k: (_ for _ in ()).throw(ValueError("x")), lambda *a, **k: None, lambda *a, **k: {"items": 1}):

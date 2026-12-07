@@ -128,3 +128,47 @@ class Hostile(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BranchFact(unittest.TestCase):
+    """The branch fact must be a non-blank str; only None / an absent key = row without branch."""
+
+    def refused(self, b):
+        r = Rd()
+        got = e.entry_check(facts(ticket="1712", queue_top="1712", branch=b), head_reader=r)
+        self.assertEqual((got["result"], got["reason"], r.calls), ("fail", "blocked", []), repr(b))
+        self.assertEqual(len(why(got, "branch_head")), 1, repr(b))
+        self.assertTrue(why(got, "branch_head")[0].startswith(e.NC), repr(b))
+        self.assertNotEqual(got["head"], BH, repr(b))
+        self.assertEqual(r.calls, [], repr(b))
+
+    def test_a_non_string_branch_is_not_checked_and_never_read(self):
+        for b in (5, ["x"], {"a": 1}, True, False, 0, b"row-1", 1.5):
+            self.refused(b)
+
+    def test_a_blank_branch_is_not_checked_and_never_read(self):
+        for b in ("", " ", "\t", "\n", "\t\n"):
+            self.refused(b)
+
+    def test_none_or_absent_branch_stays_a_row_without_branch(self):
+        r = Rd()
+        f = facts()
+        f.pop("branch", None)
+        for g in (f, facts(branch=None)):
+            got = e.entry_check(g, head_reader=r)
+            self.assertEqual((got["result"], got["head"], why(got, "branch_head")), ("pass", HEAD, []))
+            self.assertNotIn("branch_head", got)
+        self.assertEqual(r.calls, [])
+
+    def test_a_non_blank_string_branch_is_still_read(self):
+        r = Rd()
+        self.assertEqual(e.entry_check(row(), head_reader=r)["head"], BH)
+        self.assertEqual(r.calls, ["1712"])
+
+    def test_a_bad_branch_on_a_queue_row_ahead_is_never_read_or_checked(self):
+        r = Rd()
+        ahead = facts(ticket="1700", queue_top=None, branch=5)
+        self.assertEqual(why(e.entry_check(ahead, _queue_gate=False, head_reader=r), "branch_head"), [])
+        self.assertEqual(r.calls, [])
+        got = e.entry_check(facts(ticket="1712", queue_rows=[ahead, facts(ticket="1712", queue_top=None)]), head_reader=r)
+        self.assertEqual((r.calls, why(got, "branch_head")), ([], []))
