@@ -4,8 +4,10 @@ Fixtures only: a fake KV bucket and fake PR lists; no network, no live KV. APs c
 import contextlib
 import io
 import os
+import re
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -44,7 +46,7 @@ class Link(Base):
         prs = [pr(901, "row-9001", "Row 9001: a"), pr(903, "row-9003"), pr(904, "row-9004", "no number here")]
         rc, out, err = self.run_tool(k, prs)
         self.assertEqual(rc, 0, err)
-        self.assertEqual(out, ["WOULD LINK row 9001 -> PR 901", "WOULD LINK row 9003 -> PR 903", "WOULD LINK row 9004 -> PR 904"])
+        self.assertEqual(out[1:], ["WOULD LINK row 9001 -> PR 901", "WOULD LINK row 9003 -> PR 903", "WOULD LINK row 9004 -> PR 904"])
         self.assertEqual((k.bucket.updates, [k.bucket.row(t)["pr"] for t in rows]), ([], [None, None, None]))
         rc, out, err = self.run_tool(k, prs, apply=True)
         self.assertEqual(rc, 0, err)
@@ -76,13 +78,16 @@ class Link(Base):
             rc, out, err = self.run_tool(k, prs + [pr(25, "row-40")], apply=True)
             self.assertEqual(rc, 2, name)
             self.assertEqual(k.bucket.updates, [], name)      # the clean row 40 is not written either
-            self.assertTrue(any(l.startswith("NOT CHECKED") and all(w in l for w in words) for l in err.splitlines()), (name, err))
+            self.assertTrue(any(l.startswith("NOT CHECKED") and all(re.search(r"\b%s\b" % re.escape(w), l) for w in words) for l in err.splitlines()), (name, err))
             self.assertEqual(k.bucket.row("40")["pr"], None, name)
 
     def test_an_unreadable_list_is_not_checked_and_unmerged_is_not_linked(self):      # AP4: 3 bad lists rc 2; 2 not-merged PRs 0 links
         for bad in (None, {"number": 4}, [pr(1, "row-5"), "x"]):
             k = fk.kvl({"5": row()})
             rc, out, err = self.run_tool(k, bad, apply=True)
+            if bad is None:      # prs=None goes through read_prs (a missing file); the prs=None branch of main() is the next call
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(tool().main(["--prs", "/nonexistent/p.json", "--apply"], kvl=k, prs=None), 2)
             self.assertEqual(rc, 2, repr(bad))
             self.assertIn("NOT CHECKED", err)
             self.assertEqual((k.bucket.updates, k.bucket.row("5")["pr"]), ([], None))
@@ -107,7 +112,7 @@ class Link(Base):
         n = len(k.bucket.updates)
         rc, out, err = self.run_tool(k, [pr(1, "row-5")], apply=True)
         self.assertEqual((rc, len(k.bucket.updates), k.bucket.row("5")["pr"]), (0, n, 1), err)
-        self.assertIn("PR 1: row 5 already linked", out)
+        self.assertIn("PR 1: row 5 already linked (duplicate)", out)
         self.assertFalse(any(x.startswith("LINKED") for x in out), out)
         rows = {str(9500 + s): row(row=9500 + s, stage=s) for s in (0, 1, 5, 6)}
         k = fk.kvl(rows)
@@ -130,11 +135,169 @@ class Link(Base):
         async def spy(*a, **kw):
             calls.append((a[1], kw.get("by")))
             return await real(*a, **kw)
-        k.guard.write = spy
-        self.run_tool(k, [pr(1, "row-5"), pr(2, "row-6")], apply=True)
+        with mock.patch.object(k.guard, "write", spy):
+            self.run_tool(k, [pr(1, "row-5"), pr(2, "row-6")], apply=True)
         self.assertEqual(sorted(calls), [("5", "pr-link-merged"), ("6", "pr-link-merged")])
         self.assertEqual({t: k.bucket.row(t)["stage"] for t in ("5", "6")}, before)
         self.assertEqual(len(k.bucket.updates), 2)
+
+
+def raw(n, branch_key="headRefName", ref="row-5", **extra):
+    d = {"number": n, "title": "x", "state": "MERGED", branch_key: ref}
+    d.update(extra)
+    return d
+
+
+class Findings(Base):
+    """Findings of the reads on PR #1027 (G1 to G4, H1 to H9). Ticket rules win where a finding disagrees (named in the PR body)."""
+
+    def test_gh_cli_headRefName_links_row(self):      # G1: gh pr list --json number,title,state,headRefName,mergedAt has no head object
+        for key in ("headRefName", "head_ref", "branch"):
+            k = fk.kvl({"5": row()})
+            rc, out, err = self.run_tool(k, [raw(7, key, mergedAt="2026-12-07T01:00:00Z", state="MERGED")], apply=True)
+            self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 7), (key, err))
+        k = fk.kvl({"5": row()})
+        rc, out, err = self.run_tool(k, [{"number": 8, "title": "x", "state": "OPEN", "headRefName": "row-5", "mergedAt": None}], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (0, []))
+        k = fk.kvl({"5": row()})      # head.ref still wins when both are there
+        rc, out, err = self.run_tool(k, [dict(raw(9, ref="row-6"), head={"ref": "row-5"})], apply=True)
+        self.assertEqual(k.bucket.row("5")["pr"], 9)
+
+    def test_empty_pr_list_says_so(self):      # G2
+        k = fk.kvl({"5": row()})
+        rc, out, err = self.run_tool(k, [])
+        self.assertEqual(rc, 0)
+        self.assertTrue(any("read 0 PRs" in l and "0 merged" in l for l in out), out)
+        rc, out, err = self.run_tool(k, [pr(1, "row-5", state="OPEN")])
+        self.assertTrue(any("read 1 PRs" in l and "0 merged" in l for l in out), out)
+
+    def test_len_equals_gh_default_limit_is_flagged(self):      # G3: fail closed, rc 2, nothing written
+        for n in (30, 100):
+            k = fk.kvl({"5": row()})
+            prs = [pr(1, "row-5")] + [pr(1000 + i, "main", state="OPEN") for i in range(n - 1)]
+            rc, out, err = self.run_tool(k, prs, apply=True)
+            self.assertEqual((rc, k.bucket.updates), (2, []), n)
+            self.assertIn("NOT CHECKED", err)
+            self.assertIn("truncated", err)
+        k = fk.kvl({"5": row()})
+        rc, out, err = self.run_tool(k, [pr(1, "row-5")] + [pr(1000 + i, "main", state="OPEN") for i in range(30)], apply=True)      # 31 is not a limit
+        self.assertEqual(rc, 0, err)
+
+    def test_wrapper_object_says_not_a_list(self):      # G4
+        k = fk.kvl({"5": row()})
+        rc, out, err = self.run_tool(k, {"prs": []}, apply=True)
+        self.assertEqual(rc, 2)
+        self.assertIn("not a list", err)
+        rc, out, err = self.run_tool(k, [dict(pr(1, "row-5"), number="1")], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+
+    def test_contradictory_merged_fields_not_linked(self):      # H1
+        bad = [
+            dict(pr(1, "row-5", state="OPEN"), merged_at="2026-12-07"),
+            dict(pr(2, "row-5", state="MERGED"), merged=False),
+            dict(pr(3, "row-5", state="MERGED"), merged_at="  "),
+        ]
+        for p in bad:
+            k = fk.kvl({"5": row()})
+            rc, out, err = self.run_tool(k, [p], apply=True)
+            self.assertEqual((rc, k.bucket.updates), (2, []), p)
+            self.assertIn("NOT CHECKED", err)
+        k = fk.kvl({"5": row()})      # blank text is not merged; no contradiction
+        rc, out, err = self.run_tool(k, [dict(pr(4, "row-5", state="CLOSED"), merged=False, merged_at=" ")], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (0, []), err)
+        k = fk.kvl({"5": row()})      # REST shape: closed + merged true is merged
+        rc, out, err = self.run_tool(k, [dict(pr(5, "row-5", state="closed"), merged=True)], apply=True)
+        self.assertEqual(k.bucket.row("5")["pr"], 5)
+
+    def test_dry_equals_apply_pinned_and_huge_pr(self):      # H2
+        for rows, prs in (({"5": row(pin=True)}, [pr(1, "row-5")]), ({"5": row()}, [pr(10 ** 30, "row-5")]), ({"5": row()}, [pr(100000000, "row-5")])):
+            k = fk.kvl(rows)
+            rcd, outd, errd = self.run_tool(k, prs)
+            rca, outa, erra = self.run_tool(k, prs, apply=True)
+            self.assertFalse(any(l.startswith("WOULD LINK") for l in outd), outd)
+            self.assertFalse(any(l.startswith("LINKED") for l in outa), outa)
+            self.assertEqual((rcd, rca, k.bucket.updates), (2, 2, []), (outd, errd, outa, erra))
+            self.assertEqual(outd[1:], outa[1:])      # same refusal line on stdout; only the stderr footer differs
+
+    def test_same_pr_number_two_rows_fatal(self):      # H3
+        k = fk.kvl({"5": row(), "6": row(row=6), "7": row(row=7)})
+        rc, out, err = self.run_tool(k, [pr(1, "row-5"), pr(1, "row-6"), pr(2, "row-7")], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertTrue(any("NOT CHECKED" in l and re.search(r"\bPR 1\b", l) and "5" in l and "6" in l for l in err.splitlines()), err)
+
+    def test_failed_write_rc_nonzero(self):      # H4: a planned link not written = rc 2 and the written rows are named
+        k = fk.kvl({"5": row(), "6": row(row=6)})
+        k.bucket.before_update = lambda key: k.bucket.d.__setitem__(key, (k.bucket.d[key][0], k.bucket.d[key][1] + 100)) if key == "6" else None
+        # a row that changes under every try (a lost race each time) is refused after the retries
+        rc, out, err = self.run_tool(k, [pr(1, "row-5"), pr(2, "row-6")], apply=True)
+        self.assertEqual(rc, 2, (out, err))
+        self.assertEqual(k.bucket.row("5")["pr"], 1)
+        self.assertEqual(k.bucket.row("6")["pr"], None)
+        self.assertTrue(any("NOT CHECKED" in l and "row 6" in l for l in (out + err.splitlines())), (out, err))
+        self.assertTrue(any("written" in l and "5" in l for l in err.splitlines()), err)
+
+    def test_apply_get_raises_midrun_no_traceback(self):      # H4
+        k = fk.kvl({"5": row(), "6": row(row=6)})
+        real = k.get
+        n = {"c": 0}
+
+        def get(t):
+            n["c"] += 1
+            if t == "6":
+                raise RuntimeError("boom")
+            return real(t)
+        k.get = get
+        rc, out, err = self.run_tool(k, [pr(1, "row-5"), pr(2, "row-6")], apply=True)
+        self.assertEqual(rc, 2, err)
+        self.assertEqual(k.bucket.row("5")["pr"], 1)
+        self.assertNotIn("Traceback", err)
+        self.assertTrue(any("NOT CHECKED" in l and "row 6" in l for l in out + err.splitlines()), (out, err))
+        self.assertTrue(any("written" in l and "5" in l for l in err.splitlines()), err)
+
+    def test_rows_not_dict_rc2(self):      # H5
+        for bad in ([], None, [("5", row())]):
+            k = fk.kvl({"5": row()})
+            k.rows = lambda bad=bad: bad
+            rc, out, err = self.run_tool(k, [pr(1, "row-5")], apply=True)
+            self.assertEqual((rc, k.bucket.updates), (2, []), repr(bad))
+            self.assertIn("NOT CHECKED", err)
+            self.assertNotIn("Traceback", err)
+
+    def test_concurrent_same_pr_says_already_linked(self):      # H7: the row got the same PR after rows() was read
+        k = fk.kvl({"5": row()})
+        real = k.rows
+
+        def rows():
+            r = real()
+            k.bucket.d["5"] = (__import__("json").dumps(row(pr=1)).encode(), 50)
+            return r
+        k.rows = rows
+        rc, out, err = self.run_tool(k, [pr(1, "row-5")], apply=True)
+        self.assertEqual(rc, 0, (out, err))
+        self.assertTrue(any("already linked" in l and "duplicate" in l for l in out), out)
+        self.assertFalse(any("NOT CHECKED" in l for l in out + err.splitlines()), (out, err))
+
+    def test_title_row_mid_title_not_a_clash(self):      # H8: the ticket says the title STARTS with Row N
+        k = fk.kvl({"5": row()})
+        rc, out, err = self.run_tool(k, [pr(1, "row-5", "Fix Row 3 header")], apply=True)
+        self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 1), err)
+        k = fk.kvl({"5": row()})      # leading zero names no row (the branch rule): no clash
+        rc, out, err = self.run_tool(k, [pr(2, "row-5", "Row 05: x")], apply=True)
+        self.assertEqual((rc, k.bucket.row("5")["pr"]), (0, 2), err)
+
+    def test_title_lowercase_row_clash(self):      # H8
+        k = fk.kvl({"5": row(), "6": row(row=6)})
+        rc, out, err = self.run_tool(k, [pr(1, "row-5", "  row 6: x")], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertTrue(any("NOT CHECKED" in l and "row 6" in l for l in err.splitlines()), err)
+
+    def test_long_branch_echo_is_capped(self):      # H9
+        ref = "row-" + "7" * 400
+        k = fk.kvl({"5": row()})
+        rc, out, err = self.run_tool(k, [pr(1, ref), pr(2, "row-5", "Row " + "8" * 400)], apply=True)
+        text = "\n".join(out) + err
+        self.assertNotIn("7" * 100, text)
+        self.assertNotIn("8" * 100, text)
 
 
 if __name__ == "__main__":
