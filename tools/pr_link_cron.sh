@@ -14,10 +14,13 @@ LOG=$D/cron.log
 mkdir -p "$D" || { echo "NOT CHECKED: cannot make $D"; exit 2; }
 # a failed feed keeps the old list; the age check below decides whether that list may still be used
 "$PY" "$FEEDER" --out "$LIST"; F=$?
-"$PY" "$FRESH" --out "$LIST" --check-fresh --max-age 7200; A=$?
+# the age is the written_at inside the list (never the file time); on success the bare prs list lands in a private temp file, which is what pr_link reads
+ARR=$(mktemp "$D/.arr.XXXXXX") || { echo "NOT CHECKED: cannot make a temp file in $D"; exit 2; }
+trap 'rm -f "$ARR"' EXIT
+"$PY" "$FRESH" --out "$LIST" --check-fresh --max-age 7200 --emit-array "$ARR"; A=$?
 MODE=dry; L=skipped
 if [ "$A" -eq 0 ]; then
-  ARGS=(--prs "$LIST")
+  ARGS=(--prs "$ARR")
   if [ -f "$FLAG" ] && [ ! -L "$FLAG" ]; then MODE=apply; ARGS+=(--apply); fi
   "$PY" "$TOOL" "${ARGS[@]}"; L=$?
 fi

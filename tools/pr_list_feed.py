@@ -2,13 +2,13 @@
 """pr_list_feed (row 2199): writes the open PR list that tools/pr_link.py reads (--prs FILE), atomically, from ONE Dum-E pr.list read.
 
     python3 tools/pr_list_feed.py --out FILE [--repo insyncalan/bifrost-2.0]      write the list
-    python3 tools/pr_list_feed.py --out FILE --check-fresh [--max-age 7200]       exit 0 only when FILE was written at most --max-age seconds ago
+    python3 tools/pr_list_feed.py --out FILE --check-fresh [--max-age 7200] [--emit-array ARR]   exit 0 only when the written_at INSIDE FILE is at most --max-age seconds old; --emit-array also writes the bare list of PRs (what pr_link reads) to ARR
     python3 tools/pr_list_feed.py --print-cron --state-dir DIR [--checkout DIR]   print the cron line, install nothing
 
 Read: only Dum-E pr.list {"state": "open", "max_pages": 10} (the path tools/pickup_inputs.py uses); no gh call, no token. The reply counts only when it says complete True and result_rows_cut False, `count` is a whole number equal to the entries read, and every entry is a PR with a whole number (no repeats) and a text head.ref. Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old list stays.
-Each entry is written as {"number", "title", "head": {"ref"}} (what pr_link reads), sorted by number.
+The file is one object {"written_at": <integer epoch seconds>, "prs": [...]}; each entry of prs is {"number", "title", "head": {"ref"}} (what pr_link reads), sorted by number. pr_link itself reads a bare list, so --emit-array hands it the prs list.
 Write: a unique temp file in the target's folder (opened O_CREAT|O_EXCL|O_NOFOLLOW, mode 0600), fsync, os.replace onto FILE. A symlink, a folder or any non-regular file at FILE, or a temp that cannot be created exclusively, is NOT CHECKED exit 2 (nothing is followed). A temp left by a killed run has another name and never blocks the next run.
---check-fresh reads the age from FILE's own write time (lstat mtime; the rename keeps the time of the write): older than --max-age (default 7200 s = 2 hours), in the future, missing or not a regular file = NOT CHECKED exit 2.
+--check-fresh reads the age from the top-level written_at in FILE only; the file mtime is never read. Older than --max-age (default 7200 s = 2 hours), in the future, missing, not a regular file, not an object, or a written_at that is missing, empty, None, a bool, not a whole number or in the future = NOT CHECKED exit 2.
 Exit 0 = done, 2 = NOT CHECKED. Merged PRs are NOT in the list (see the PR body: pr_link links every entry it is given, so a merged PR in this file would be linked).
 LIMIT: the live Dum-E read (requester pr_list_feed needs a Dum-E allow rule for pr.list on insyncalan/bifrost-2.0; not run) and the crontab are NOT CHECKED here; this tool never edits the crontab."""
 import argparse
@@ -27,6 +27,7 @@ REPO = "insyncalan/bifrost-2.0"
 REQUESTER = "pr_list_feed"
 MAX_AGE = 7200
 NC = "NOT CHECKED: "
+MAX_BYTES = 8 * 1024 * 1024
 
 
 class NotChecked(Exception):
@@ -109,19 +110,52 @@ def write_whole(target, text, tmp_name=_tmp_name):
         raise NotChecked("the list cannot be written (%s): the old list is kept" % type(e).__name__)
 
 
-def fresh_why(path, max_age=MAX_AGE, now=None):
-    """-> (True, age seconds) or (False, reason). The age is the list's own write time (lstat mtime)."""
+def read_list(path):
+    """-> (written_at, prs) from the list file, or raises NotChecked. The file is opened without following a symlink; nothing about the file's own time is read."""
     try:
-        st = os.lstat(path)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError:
-        return False, "the PR list %s cannot be read" % path
-    if not stat.S_ISREG(st.st_mode):
-        return False, "the PR list %s is not a regular file" % path
-    age = (time.time() if now is None else now) - st.st_mtime
-    if age < 0:
-        return False, "the PR list %s was written in the future" % path
-    if age > max_age:
-        return False, "the PR list %s is %d s old (over %d s)" % (path, age, max_age)
+        raise NotChecked("the PR list %s cannot be read" % path)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise NotChecked("the PR list %s is not a regular file" % path)
+        with os.fdopen(fd, "rb") as fh:
+            fd = None
+            raw = fh.read(MAX_BYTES + 1)
+    except OSError:
+        raise NotChecked("the PR list %s cannot be read" % path)
+    finally:
+        if fd is not None:
+            os.close(fd)
+    if len(raw) > MAX_BYTES:
+        raise NotChecked("the PR list %s is over %d bytes" % (path, MAX_BYTES))
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeError):
+        raise NotChecked("the PR list %s is not valid JSON" % path)
+    if not isinstance(d, dict):
+        raise NotChecked("the PR list %s has no written_at (not an object)" % path)
+    w = d.get("written_at")
+    if not _whole(w):
+        raise NotChecked("the PR list %s has a missing or unusable written_at" % path)
+    if not isinstance(d.get("prs"), list):
+        raise NotChecked("the PR list %s has no prs list" % path)
+    return w, d["prs"]
+
+
+def fresh_why(path, max_age=MAX_AGE, now=None, arr_out=None):
+    """-> (True, age seconds) or (False, reason). The age is the written_at inside the list; the file mtime is never used. With arr_out the bare prs list is written there."""
+    try:
+        w, prs = read_list(path)
+        age = (time.time() if now is None else now) - w
+        if age < 0:
+            return False, "the PR list %s was written in the future" % path
+        if age > max_age:
+            return False, "the PR list %s is %d s old (over %d s)" % (path, age, max_age)
+        if arr_out:
+            write_whole(arr_out, json.dumps(prs, indent=1, sort_keys=True) + "\n")
+    except NotChecked as e:
+        return False, str(e)
     return True, int(age)
 
 
@@ -139,6 +173,7 @@ def main(argv=None, reader=None, tmp_name=_tmp_name):
     ap.add_argument("--repo", default=REPO)
     ap.add_argument("--check-fresh", action="store_true")
     ap.add_argument("--max-age", type=int, default=MAX_AGE)
+    ap.add_argument("--emit-array")
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--state-dir")
     ap.add_argument("--checkout")
@@ -154,17 +189,18 @@ def main(argv=None, reader=None, tmp_name=_tmp_name):
         print(NC + "--out is needed", file=sys.stderr)
         return 2
     if a.check_fresh:
-        ok, v = fresh_why(a.out, a.max_age)
+        ok, v = fresh_why(a.out, a.max_age, arr_out=a.emit_array)
         print(("fresh: written %d s ago" % v) if ok else NC + v, file=None if ok else sys.stderr)
         return 0 if ok else 2
     try:
         d = (reader or live_reader())(a.repo)
-        text = json.dumps(entries_of(d), indent=1, sort_keys=True) + "\n"
+        prs = entries_of(d)
+        text = json.dumps({"written_at": int(time.time()), "prs": prs}, indent=1, sort_keys=True) + "\n"
         write_whole(a.out, text, tmp_name)
     except NotChecked as e:
         print(NC + str(e) + "; the old list is kept", file=sys.stderr)
         return 2
-    print("wrote %d open PRs to %s" % (len(json.loads(text)), a.out))
+    print("wrote %d open PRs to %s" % (len(prs), a.out))
     return 0
 
 

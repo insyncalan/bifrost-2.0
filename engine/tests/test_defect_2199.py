@@ -42,14 +42,15 @@ class Base(unittest.TestCase):
             rc = feed().main(["--out", self.out] + list(extra), reader=reader, **kw)
         return rc, o.getvalue(), e.getvalue()
 
-    def seed(self, text='[{"number": 1, "title": "old", "head": {"ref": "row-1"}}]\n'):
-        with open(self.out, "w") as fh:
+    def seed(self, text=None, path=None, written_at="now", **extra):
+        """write a list file: an object with the written_at INSIDE it (the file time stays whatever it is)"""
+        if text is None:
+            body = {"written_at": int(time.time()) if written_at == "now" else written_at, "prs": [{"number": 1, "title": "old", "head": {"ref": "row-1"}}]}
+            body.update(extra)
+            text = json.dumps(body) + "\n"
+        with open(path or self.out, "w") as fh:
             fh.write(text)
         return text
-
-    def age(self, seconds):
-        t = time.time() - seconds
-        os.utime(self.out, (t, t))
 
 
 class AP1(Base):
@@ -70,7 +71,11 @@ class AP1(Base):
         rc, o, e = self.run_feed(lambda repo: good(7, 5))                  # a whole read replaces it
         self.assertEqual(rc, 0)
         with open(self.out) as fh:
-            data = json.load(fh)
+            doc = json.load(fh)
+        self.assertEqual(sorted(doc), ["prs", "written_at"])
+        self.assertIsInstance(doc["written_at"], int)
+        self.assertLessEqual(abs(time.time() - doc["written_at"]), 60)
+        data = doc["prs"]
         self.assertEqual([p["number"] for p in data], [5, 7])
         self.assertEqual(data[0], {"number": 5, "title": "Row 5: t", "head": {"ref": "row-5"}})
 
@@ -112,7 +117,7 @@ class AP2(Base):
         rc, o, e = self.run_feed(lambda repo: good(3))
         self.assertEqual(rc, 0, e)
         with open(self.out) as fh:
-            self.assertEqual([p["number"] for p in json.load(fh)], [3])
+            self.assertEqual([p["number"] for p in json.load(fh)["prs"]], [3])
         with open(stale) as fh:
             self.assertEqual(fh.read(), "half")
         # the code opens the temp with O_EXCL and O_NOFOLLOW and renames it
@@ -134,12 +139,11 @@ class Wrapper(Base):
         self.calls = os.path.join(self.d, "calls.txt")
         self.link_stub = os.path.join(self.d, "link_stub.py")
         with open(self.link_stub, "w") as fh:
-            fh.write("import sys\nopen(%r, 'a').write('link ' + ' '.join(sys.argv[1:]) + '\\n')\n" % self.calls)
+            fh.write("import sys, json\na = sys.argv[1:]\nf = open(%r, 'a')\nf.write('link ' + ' '.join('FILE' if x == a[a.index('--prs') + 1] else x for x in a) + '\\n')\nf.write('arr ' + json.dumps(json.load(open(a[a.index('--prs') + 1]))) + '\\n')\n" % self.calls)
         self.feed_stub = os.path.join(self.d, "feed_stub.py")
         with open(self.feed_stub, "w") as fh:        # a feeder that reads nothing and writes nothing (rc 2), as a failed read does
             fh.write("import sys\nopen(%r, 'a').write('feed\\n')\nsys.exit(2)\n" % self.calls)
-        with open(self.list, "w") as fh:
-            fh.write("[]\n")
+        self.seed(path=self.list, written_at=int(time.time()) - 60)
 
     def run_wrapper(self, use_real_feeder=False):
         env = dict(os.environ, PR_LINK_STATE=self.st, PR_LINK_PYTHON=sys.executable,
@@ -165,7 +169,8 @@ class AP3(Wrapper):
         rc, o, e = self.run_wrapper()
         self.assertEqual(rc, 0, e)
         self.assertEqual(len(self.log_lines()), 1)
-        self.assertEqual(self.link_calls(), ["link --prs %s" % self.list])
+        self.assertEqual(self.link_calls(), ["link --prs FILE"])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.st, "pr-link"))), ["cron.log", "prs.json"])     # the temp array file is gone
         os.mkdir(self.flag)
         self.run_wrapper()
         self.assertEqual(len(self.log_lines()), 2)
@@ -180,7 +185,7 @@ class AP3(Wrapper):
         rc, o, e = self.run_wrapper()
         self.assertEqual(rc, 0, e)
         self.assertEqual(len(self.log_lines()), 4)
-        self.assertEqual(self.link_calls()[-1], "link --prs %s --apply" % self.list)
+        self.assertEqual(self.link_calls()[-1], "link --prs FILE --apply")
         last = self.log_lines()[-1]
         self.assertIn("rc=0", last)
         self.assertIn("apply", last)
@@ -189,8 +194,7 @@ class AP3(Wrapper):
 
 class AP4(Wrapper):
     def test_a_stale_list_is_not_checked(self):
-        t = time.time() - 3 * 3600
-        os.utime(self.list, (t, t))
+        self.seed(path=self.list, written_at=int(time.time()) - 3 * 3600)
         open(self.flag, "w").close()                     # even with the apply flag: never a link
         rc, o, e = self.run_wrapper()
         self.assertEqual(rc, 2)
@@ -198,9 +202,8 @@ class AP4(Wrapper):
         self.assertEqual(self.link_calls(), [])
         self.assertEqual(len(self.log_lines()), 1)
         self.assertIn("rc=2", self.log_lines()[0])
-        # the age is the list's own write time: a list whose write time is 1 hour old is used
-        t = time.time() - 3600
-        os.utime(self.list, (t, t))
+        # the age is the written_at inside the list: a list written 1 hour ago is used
+        self.seed(path=self.list, written_at=int(time.time()) - 3600)
         rc, o, e = self.run_wrapper()
         self.assertEqual(rc, 0, o + e)
         self.assertEqual(len(self.link_calls()), 1)
@@ -209,6 +212,89 @@ class AP4(Wrapper):
         self.assertEqual(F.fresh_why(self.list, now=time.time() + 3 * 3600)[0], False)
         self.assertEqual(F.fresh_why(os.path.join(self.d, "absent.json"))[0], False)
         self.assertEqual(F.fresh_why(self.list, now=time.time() - 7200)[0], False)
+        self.assertEqual(F.fresh_why(self.list, now=time.time() + 600)[0], True)
+
+
+class AP6(Wrapper):
+    """row ruling: the age comes from written_at inside the file only; the file mtime is never a fallback"""
+    HOSTILE = {"empty": "", "none": None, "future": None, "non-integer": 12.5, "text number": "123", "bool": True}
+
+    def test_a_hostile_written_at_is_not_checked(self):
+        F = feed()
+        now = int(time.time())
+        cases = dict(self.HOSTILE)
+        cases["future"] = now + 3600
+        cases["float whole"] = float(now)
+        cases["zero"] = 0
+        for name, w in cases.items():
+            self.seed(path=self.list, written_at=w)
+            ok, why = F.fresh_why(self.list)
+            self.assertFalse(ok, name)
+            self.assertIn("written_at" if name != "future" else "future", why, name)
+            open(self.flag, "w").close()
+            rc, o, e = self.run_wrapper()
+            self.assertEqual(rc, 2, name + o + e)
+            self.assertEqual(self.link_calls(), [], name)
+            self.assertIn("rc=2", self.log_lines()[-1], name)
+        # a missing key, a bare list (the old shape) and a prs that is not a list
+        for name, text in {"missing key": json.dumps({"prs": []}), "bare list": "[]\n", "prs not a list": json.dumps({"written_at": now, "prs": "x"}), "not json": "{"}.items():
+            self.seed(text=text, path=self.list)
+            self.assertFalse(F.fresh_why(self.list)[0], name)
+        self.assertEqual(self.link_calls(), [])
+
+    def test_a_fresh_file_time_does_not_make_a_stale_list_fresh(self):
+        F = feed()
+        self.seed(path=self.list, written_at=int(time.time()) - 3 * 3600)
+        t = time.time()
+        os.utime(self.list, (t, t))                      # touched: the file time is now
+        self.assertFalse(F.fresh_why(self.list)[0])
+        open(self.flag, "w").close()
+        rc, o, e = self.run_wrapper()
+        self.assertEqual(rc, 2, o + e)
+        self.assertEqual(self.link_calls(), [])
+        # and the other way: an old file time does not make a fresh list stale
+        self.seed(path=self.list, written_at=int(time.time()) - 60)
+        os.utime(self.list, (t - 9 * 3600, t - 9 * 3600))
+        self.assertTrue(F.fresh_why(self.list)[0])
+        rc, o, e = self.run_wrapper()
+        self.assertEqual(rc, 0, o + e)
+        self.assertEqual(len(self.link_calls()), 1)
+        # no code line reads a file time
+        for rel in ("tools/pr_list_feed.py", "tools/pr_link_cron.sh"):
+            with open(os.path.join(ROOT, rel)) as fh:
+                code = [l for l in fh.read().splitlines() if not l.lstrip().startswith("#")]
+            self.assertFalse([l for l in code if "mtime" in l.replace("the file mtime is never", "") and "never" not in l], rel)
+            self.assertFalse([l for l in code if "os.stat" in l or "getmtime" in l or "stat -c" in l or "find " in l and "-newer" in l], rel)
+
+    def test_the_wrapper_end_to_end_with_the_real_feeder(self):
+        """a stub reader is not reachable from the shell, so the real feeder runs with a failed read (no Dum-E here) and a seeded list; then a list the feeder wrote is read back"""
+        # the feeder's own file is accepted by the age check and its prs reach the linker as a bare array
+        F = feed()
+        o = io.StringIO()
+        with contextlib.redirect_stdout(o):
+            rc = F.main(["--out", self.list], reader=lambda repo: good(7, 5))
+        self.assertEqual(rc, 0)
+        rc, o, e = self.run_wrapper()                    # feeder stub fails (rc 2), the list just written is fresh
+        self.assertEqual(rc, 0, o + e)
+        with open(self.calls) as fh:
+            lines = fh.read().splitlines()
+        arr = [json.loads(l[4:]) for l in lines if l.startswith("arr ")]
+        self.assertEqual(len(arr), 1)
+        self.assertEqual([p["number"] for p in arr[0]], [5, 7])
+        self.assertIsInstance(arr[0], list)
+        self.assertIn("feed=2 fresh=0 link=0 rc=0", self.log_lines()[-1])
+        # the real feeder in the wrapper: no ~/wo here, so the read is NOT CHECKED and the seeded list decides
+        self.seed(path=self.list, written_at=int(time.time()) - 3 * 3600)
+        env_wo = os.path.join(self.d, "nowo")
+        os.makedirs(env_wo)
+        env = dict(os.environ, PR_LINK_STATE=self.st, PR_LINK_PYTHON=sys.executable, PR_LINK_TOOL=self.link_stub,
+                   PR_LINK_FEEDER=os.path.join(ROOT, "tools", "pr_list_feed.py"), BIFROST_WO=env_wo)
+        before = len(self.link_calls())
+        r = subprocess.run(["bash", WRAPPER], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("NOT CHECKED", r.stdout + r.stderr)
+        self.assertEqual(len(self.link_calls()), before)
+        self.assertIn("feed=2 fresh=2 link=skipped rc=2", self.log_lines()[-1])
 
 
 class AP5(Base):
