@@ -42,6 +42,7 @@ class KVUnreadable(Refused):
 
 
 TICKET_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+NUM_LEAD0 = re.compile(r"0[0-9]+\Z")      # row 2214: digits only with a leading zero ("012") is a second key for 12: refused
 BY = "auto-stamp-tick"
 
 
@@ -101,7 +102,7 @@ def load_facts(path):
         raise Refused("the facts file is not readable")
     if not isinstance(d, list) or not all(isinstance(x, dict) and isinstance(x.get("ticket"), (str, int)) for x in d):
         raise Refused("the facts file must be a list of {ticket, body, lead, lint, expected}")
-    if not all(type(x["ticket"]) is int or (isinstance(x["ticket"], str) and TICKET_KEY.match(x["ticket"])) for x in d):
+    if not all(type(x["ticket"]) is int or (isinstance(x["ticket"], str) and TICKET_KEY.match(x["ticket"]) and not NUM_LEAD0.match(x["ticket"])) for x in d):
         raise Refused("a ticket key in the facts file is not a plain id")
     ids = [str(x["ticket"]) for x in d]
     if len(set(ids)) != len(ids):
@@ -225,8 +226,17 @@ def main(argv=None, out=print, opener=None):
             except OSError:
                 out("NOT CHECKED: the state file was not written, the old file is kept")
         return 2
+    def persist(done):
+        # row 2214: write-ahead, one save per key BEFORE its write or send; a save that fails stops that call (fail closed)
+        st["done"] = list(done)
+        try:
+            save_state(a.state, st)
+        except OSError:
+            out("NOT CHECKED: the state file was not written, nothing is sent for this key")
+            raise
+
     try:
-        rep = auto_stamp.drive(tickets, live=a.live, write=write, send=send, done=st["done"], owners=rows)
+        rep = auto_stamp.drive(tickets, live=a.live, write=write, send=send, done=st["done"], owners=rows, persist=persist if a.live else None)
     except Exception as e:
         out("NOT CHECKED: %s, nothing written" % str(e)[:120])
         return 2

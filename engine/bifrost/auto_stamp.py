@@ -19,6 +19,17 @@ SKIP = "L8"
 NC = "not checked"
 MAX_LINT = 1000       # lint entries or expected codes per ticket: more is not a lint list of this tool
 OWNER_MAX = 64
+CODE_MAX = 32         # characters of one lint code in a job or a message
+JOB_CODES_MAX = 50    # codes listed in one job
+# Row 2214: the fixed lead roster, ASCII, lower case, exact match. Source: tower-patch/test_hawkeye_known_lead.py (TEAM without "tower", plus "hawkeye" as the patch adds it to ledger_verify.LEADS).
+LEAD_ROSTER = ("cap", "banner", "stark", "lang", "wanda", "romanoff", "friday", "jarvis", "hill", "parker", "hawkeye")
+_CODE_OK = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
+
+
+def safe_code(c):
+    """Row 2214: any text -> one short plain token for a job, a job line or a message: only ASCII letters, digits . _ - are kept (no @, backtick, $, newline, control or other metachar), at most CODE_MAX characters, never empty."""
+    t = "".join(ch for ch in str(c) if ch in _CODE_OK)[:CODE_MAX]
+    return t or "invalid"
 
 
 class DriverError(RuntimeError):
@@ -51,19 +62,19 @@ def _checked(body, h, lint_results, expected_codes):
     for r in lint_results:
         if r.get("skipped") or not isinstance(r.get("ok"), bool):
             if r.get("code") != SKIP:
-                raise _nc("lint code %s was skipped or has no verdict" % r.get("code"))
+                raise _nc("lint code %s was skipped or has no verdict" % safe_code(r.get("code")))
             continue
         if r["code"] in got and got[r["code"]] != r["ok"]:
-            raise _nc("lint code %s has conflicting results" % r["code"])
+            raise _nc("lint code %s has conflicting results" % safe_code(r["code"]))
         got[r["code"]] = r["ok"]
     for c in list(expected_codes) + [READY]:
         if c != SKIP and c not in got:
-            raise _nc("lint code %s has no result" % c)
+            raise _nc("lint code %s has no result" % safe_code(c))
     return got
 
 
 def owner_lead(row):
-    """Row 2214. A KV row -> (lead, None) or (None, why). The lead is the row's `owner` when it is one printable token (a str with no space or control character, at most OWNER_MAX); anything else is (None, why), never a guess. The why never echoes the value."""
+    """Row 2214. A KV row -> (lead, None) or (None, why). The lead is the row's `owner` only when it is exactly one name of LEAD_ROSTER (ASCII, lower case, exact match); anything else is (None, why), never a guess. The why never echoes the value."""
     if row is None:
         return None, "no KV row for the ticket, the job has nobody to go to"
     if not isinstance(row, dict):
@@ -75,8 +86,10 @@ def owner_lead(row):
         return None, "the KV owner is not a string, the job has nobody to go to"
     if not o:
         return None, "the KV owner is empty, the job has nobody to go to"
-    if len(o) > OWNER_MAX or any(c.isspace() or not c.isprintable() for c in o):
-        return None, "the KV owner is not a single name (a space, a control character or too long), the job has nobody to go to"
+    if len(o) > OWNER_MAX or not o.isascii() or any(c.isspace() or not c.isprintable() for c in o):
+        return None, "the KV owner is not a single name (a space, a control character, not ASCII or too long), the job has nobody to go to"
+    if o not in LEAD_ROSTER:
+        return None, "the KV owner is not a name of the lead roster, the job has nobody to go to"
     return o, None
 
 
@@ -87,7 +100,7 @@ def stamp_decision(body, hash, lint_results, expected_codes, ticket="", lead=Non
         return {"stamps": [{"ticket": ticket, "hash": hash, "actor": ACTOR}], "jobs": []}
     if not isinstance(lead, str) or not lead:
         raise _nc(lead_why or "a failing ticket has no lead to send the job to")
-    return {"stamps": [], "jobs": [{"ticket": ticket, "lead": lead, "job": JOB, "codes": failing}]}
+    return {"stamps": [], "jobs": [{"ticket": ticket, "lead": lead, "job": JOB, "codes": sorted({safe_code(c) for c in failing})[:JOB_CODES_MAX]}]}
 
 
 def stamp_valid(stamp, current_hash):
@@ -96,7 +109,7 @@ def stamp_valid(stamp, current_hash):
             and stamp.get("hash") == current_hash)
 
 
-def drive(tickets, live=False, write=None, send=None, done=(), owners=None):
+def drive(tickets, live=False, write=None, send=None, done=(), owners=None, persist=None):
     if not isinstance(tickets, dict):
         raise _nc("tickets must be a mapping of ticket to object")
     if owners is not None and not isinstance(owners, dict):
@@ -123,7 +136,7 @@ def drive(tickets, live=False, write=None, send=None, done=(), owners=None):
             continue
         fl = f.get("lead")
         if owners is not None and d["jobs"] and isinstance(fl, str) and fl and fl != lead:
-            rep["lead_mismatch"].append({"ticket": t, "facts_lead": fl[:40], "kv_owner": lead})
+            rep["lead_mismatch"].append({"ticket": t, "facts_lead": safe_code(fl), "kv_owner": lead})
         rep["items"].append({"ticket": t, **d})
         if not live:
             continue
@@ -133,13 +146,28 @@ def drive(tickets, live=False, write=None, send=None, done=(), owners=None):
                 if k in seen:
                     rep["skipped"].append(t)
                     continue
+                if persist is not None:
+                    # write-ahead, fail closed: the key is saved BEFORE the call; a save that fails means no call (never a second send later)
+                    rep["done"].append(k)
+                    try:
+                        persist(list(rep["done"]))
+                    except Exception:
+                        rep["not_checked"].append({"ticket": t, "why": "%s not sent: the state could not be saved first" % kind})
+                        continue
                 try:
                     call(x)
                 except Exception as e:
                     rep["not_checked"].append({"ticket": t, "why": "%s write failed: %s" % (kind, str(e)[:80])})
+                    if persist is not None:
+                        rep["done"].remove(k)
+                        try:
+                            persist(list(rep["done"]))
+                        except Exception:
+                            rep["done"].append(k)       # could not un-mark: the key stays (fail closed)
                     continue
                 seen.add(k)
-                rep["done"].append(k)
+                if persist is None:
+                    rep["done"].append(k)
                 if kind == "stamp":
                     rep["written"].append(t)
     return rep

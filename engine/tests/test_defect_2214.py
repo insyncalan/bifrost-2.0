@@ -250,5 +250,107 @@ class T(unittest.TestCase):
             self.assertTrue(any("--live needs" in l for l in self.lines), self.lines)
 
 
+class Hawkeye1060(T):
+    """Hawkeye CHANGES on PR 1060: hostile lint code text, fixed ASCII owner roster, save per send, ticket key without a leading zero"""
+
+    HOSTILE = ["@everyone", "`id`", "$(id)", "L1\n@here\nL2", "L1\r\x1b[31mred", "A" * 10240, "[x](http://e.example)", "<b>x</b>", "a|b;c&d", "\u0430\u0431"]
+
+    def test_hostile_lint_code_text_is_one_short_clean_line_in_job_line_and_json(self):
+        import re
+        bad = re.compile(r"[@`$()<>\[\]|;&\\!*#\x00-\x1f\x7f]")
+        for i, text in enumerate(self.HOSTILE):
+            self.lines.clear()
+            self.setUp()
+            f = self.facts([fact("9", lead="parker", lint=lint() + [{"code": text, "ok": False}], expected=CODES)])
+            kv = StubKV({"9": {"owner": "parker"}})
+            self.run_tick("--facts", f, "--kv", kv=kv)
+            job = [l for l in self.lines if l.startswith("job 9:")]
+            self.assertEqual(len(job), 1, (text, self.lines))
+            self.assertLessEqual(len(job[0]), 200, text[:20])
+            codes_txt = re.match(r"job 9: make it compliant to parker \(([^()]*)\)( \(shadow, not sent\))?\Z", job[0])
+            self.assertIsNotNone(codes_txt, job[0])
+            self.assertFalse(bad.search(codes_txt.group(1)), (text[:20], job[0]))
+            self.assertEqual(len(self.lines), 3, self.lines)       # warning line, job line, summary: nothing split by a newline
+            self.dry3(f, kv)
+            self.assertEqual(self.live(f, kv), 1)
+            sent = self.log("s.log")
+            self.assertEqual(len(sent), 1, text[:20])
+            j = json.loads(sent[0])
+            self.assertLessEqual(len(sent[0]), 400)
+            for c in j["codes"]:
+                self.assertRegex(c, r"\A[A-Za-z0-9._-]{1,32}\Z", text[:20])
+            self.assertLessEqual(len(j["codes"]), 50)
+
+    def test_hostile_code_text_in_the_not_checked_line_and_facts_lead_is_clean(self):
+        f = self.facts([fact("9", lint=lint() + [{"code": "@everyone\n`x`", "ok": None}]), fact("8", lead="@everyone\n$(x)", lint=lint(L1=False))])
+        self.run_tick("--facts", f, "--kv", kv=StubKV({"9": {"owner": "parker"}, "8": {"owner": "parker"}}))
+        for l in self.lines:
+            self.assertNotIn("@", l)
+            self.assertNotIn("`", l)
+            self.assertNotIn("$(", l)
+
+    def test_owner_must_be_in_the_fixed_ascii_lower_case_roster(self):
+        for o in ["\u0421ap", "cap/stark", "unknownlead", "CAP", "Cap", " cap", "cap\n", "x", "lead-a", "c\u0430p"]:
+            self.setUp()
+            f = self.facts([fact("9", lint=lint(L1=False))])
+            kv = StubKV({"9": {"owner": o}})
+            self.dry3(f, kv)
+            self.assertEqual(self.live(f, kv), 2, repr(o))
+            self.assertEqual(self.log("s.log"), [], repr(o))
+            self.assertTrue(any(l.startswith("not checked 9:") for l in self.lines), repr(o))
+        for o in ["cap", "banner", "stark", "lang", "wanda", "romanoff", "friday", "jarvis", "hill", "parker", "hawkeye"]:
+            self.setUp()
+            f = self.facts([fact("9", lint=lint(L1=False))])
+            self.assertEqual(self.run_tick("--facts", f, "--kv", kv=StubKV({"9": {"owner": o}})), 1, o)
+            self.assertTrue(any(l.startswith("job 9: make it compliant to %s " % o) for l in self.lines), o)
+
+    def test_a_failed_state_save_never_means_a_second_send(self):
+        f = self.facts([fact("9", lint=lint(L1=False))])
+        kv = StubKV({"9": {"owner": "parker"}})
+        self.dry3(f, kv)
+        real = tick.save_state
+        calls = []
+
+        def ok_then_fail(path, st):
+            calls.append(1)
+            if len(calls) > 1:
+                raise OSError("disk full")
+            return real(path, st)
+        tick.save_state = ok_then_fail
+        try:
+            self.live(f, kv)
+        finally:
+            tick.save_state = real
+        self.assertEqual(len(self.log("s.log")), 1)
+        self.lines.clear()
+        self.live(f, kv)
+        self.assertEqual(len(self.log("s.log")), 1, "sent again after a failed save")
+        # every save fails: nothing is sent at all (fail closed), and still no second send later
+        self.setUp()
+        f = self.facts([fact("9", lint=lint(L1=False))])
+        self.dry3(f, kv)
+        def always(path, st):
+            raise OSError("disk full")
+        tick.save_state = always
+        try:
+            self.live(f, kv)
+            self.live(f, kv)
+        finally:
+            tick.save_state = real
+        self.assertEqual(self.log("s.log"), [])
+        self.assertEqual(self.log("w.log"), [])
+
+    def test_a_ticket_with_a_leading_zero_is_refused(self):
+        for t in ["012", "00", "007"]:
+            self.setUp()
+            self.lines.clear()
+            kv = StubKV({t: {"owner": "parker"}})
+            self.assertEqual(self.run_tick("--facts", self.facts([fact(t, lint=lint(L1=False))]), "--kv", kv=kv), 2, t)
+            self.assertFalse([l for l in self.lines if l.startswith("job ")])
+            self.assertEqual(kv.gets, [])
+        self.assertEqual(self.run_tick("--facts", self.facts([fact("12", lint=lint(L1=False))], "ok.json"), "--kv", kv=StubKV({"12": {"owner": "parker"}})), 1)
+        self.assertEqual(self.run_tick("--facts", self.facts([fact("a012", lint=lint(L1=False))], "ok2.json"), "--kv", kv=StubKV({"a012": {"owner": "parker"}})), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
