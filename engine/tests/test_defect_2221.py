@@ -1,0 +1,226 @@
+"""Row 2221 (Bifrost defect N45): an event log of every KV ledger write kept by the engine, and the release backfill (tools/release_backfill.py).
+The guard and the bucket are fakes (a bucket with revisions and compare-and-set): no live KV, no tower, no Dum-E. No test is skipped."""
+import hashlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+import weakref
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "engine"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+sys.path.insert(0, HERE)
+from bifrost import kv_ledger  # noqa: E402
+import release_backfill  # noqa: E402
+from kvfake_merge import Bucket  # noqa: E402
+
+ENVS = []
+KNOWN = ("1.1", "1.2", "1.3")
+
+
+class Guard:
+    """Stands in for ledger_guard.write: a compare-and-set update of the fake bucket; `fail_on` = tickets whose write raises."""
+    def __init__(self, fail_on=()):
+        self.fail_on, self.calls = set(fail_on), []
+
+    async def write(self, b, key, new, **kw):
+        self.calls.append(key)
+        if key in self.fail_on:
+            raise RuntimeError("write refused")
+        return await b.update(key, json.dumps(new).encode(), last=kw["last"])
+
+
+def row(stage=2, release="", **kw):
+    return dict({"stage": stage, "stage_numbering": 2, "release": release, "title": "t", "by": "x"}, **kw)
+
+
+class Env:
+    def __init__(self, rows, by="Jarvis", fail_on=(), path=None):
+        self.tmp = tempfile.TemporaryDirectory()
+        ENVS.append(self)
+        self.path = path or os.path.join(self.tmp.name, "events.jsonl")
+        self.bucket, self.guard = Bucket(rows), Guard(fail_on)
+        self.log = kv_ledger.WriteLog(self.path, now=lambda: 1796000000)
+        self.kv = kv_ledger.KVLedger(self.bucket, self.guard, by=by, events=self.log)
+        weakref.finalize(self.kv, self.kv.loop.close)
+
+    def lines(self):
+        if not os.path.exists(self.path):
+            return []
+        with open(self.path, encoding="utf-8") as f:
+            return [json.loads(x) for x in f.read().splitlines()]
+
+
+class T(unittest.TestCase):
+    def tearDown(self):
+        while ENVS:
+            e = ENVS.pop()
+            e.kv.close()
+            e.tmp.cleanup()
+
+    def test_every_ledger_write_appends_one_event_line(self):
+        e = Env({"1": row(1, stage_numbering=2), "2": row(2), "3": row(2, p="P1")})
+        e.kv.move("1", "2", cmd="move", reason="r", apply=True)
+        e.kv.set_p_rank("3", p="P0", cmd="p_rank", reason="r", apply=True)
+        e.kv.set_release("2", "1.2", KNOWN, cmd="release", reason="r", apply=True)
+        ev = e.lines()
+        self.assertEqual(len(ev), 3)
+        self.assertEqual([x["field"] for x in ev], ["stage", "p", "release"])
+        self.assertEqual((ev[0]["before"], ev[0]["after"]), (1, 2))
+        self.assertEqual((ev[1]["before"], ev[1]["after"]), ("P1", "P0"))
+        self.assertEqual((ev[2]["before"], ev[2]["after"]), ("", "1.2"))
+        for x in ev:
+            self.assertEqual((x["by"], x["ts"]), ("Jarvis", 1796000000))
+        self.assertEqual([x["ticket"] for x in ev], ["1", "3", "2"])
+        # a dry run, a no-change write and a read-only verify append nothing
+        e.kv.move("1", "3", cmd="move", reason="r", apply=False)
+        e.kv.move("1", "2", cmd="move", reason="r", apply=True)
+        kv_ledger.verify_log(e.path, e.kv.rows())
+        self.assertEqual(len(e.lines()), 3)
+
+    def test_a_failed_append_or_write_keeps_the_old_state(self):
+        e = Env({"1": row(1), "2": row(2)})
+        with open(e.path, "w") as f:
+            f.write("")
+        os.chmod(e.path, 0o400)
+        e.log.path = os.path.join(e.tmp.name, "no-dir", "events.jsonl")      # an append that cannot be made
+        before = e.bucket.row("1")
+        with self.assertRaises(kv_ledger.NotChecked):
+            e.kv.move("1", "2", cmd="move", reason="r", apply=True)
+        self.assertEqual((e.bucket.row("1"), e.guard.calls), (before, []))      # 1 failed append: row unchanged, no write tried
+        e.log.path = e.path
+        os.chmod(e.path, 0o600)
+        e.guard.fail_on = {"2"}
+        before2 = e.bucket.row("2")
+        with self.assertRaises(Exception):
+            e.kv.set_release("2", "1.1", KNOWN, cmd="release", reason="r", apply=True)
+        self.assertEqual(e.bucket.row("2"), before2)
+        ev = e.lines()
+        self.assertEqual([x["kind"] for x in ev], ["write", "not_applied"])
+        self.assertEqual(ev[1]["of"], ev[0]["id"])
+        # the verifier stub reads the log: the write is not counted as done, so the row agrees
+        self.assertEqual(kv_ledger.verify_log(e.path, e.kv.rows()), (0, []))
+
+    def test_the_release_plan_names_evidence_per_row_and_never_guesses(self):
+        rows = {str(i): row(2) for i in range(1, 36)}
+        rows["36"] = row(2, release="1.1")
+        ev = {"1": {"merge_tag": "1.2"}, "2": {"board_release": "1.3"}, "3": {"merge_tag": "1.1", "board_release": "1.1"},
+              "4": {"merge_tag": "1.1", "board_release": "1.2"}, "5": {"merge_tag": "9.9"}, "36": {"merge_tag": "1.3"}}
+        plan = release_backfill.plan(rows, ev, KNOWN)
+        self.assertEqual(len(plan), 35)      # the row that holds a release is not listed
+        by = {p["ticket"]: p for p in plan}
+        self.assertEqual((by["1"]["status"], by["1"]["release"], by["1"]["evidence"]), ("plan", "1.2", "merge_tag"))
+        self.assertEqual((by["2"]["release"], by["2"]["evidence"]), ("1.3", "board_release"))
+        self.assertEqual(by["3"]["release"], "1.1")
+        for t in ("4", "5", "6"):      # disagreeing evidence, evidence outside the known list, no evidence
+            self.assertEqual((by[t]["status"], by[t]["release"]), ("NOT CHECKED", None))
+            self.assertTrue(by[t]["reason"])
+        self.assertEqual(sum(1 for p in plan if p["status"] == "plan"), 3)
+
+    def test_apply_writes_only_release_one_row_at_a_time_and_stops_on_failure(self):
+        rows = {"1": row(2, p="P1"), "2": row(3, sub_state="qa"), "3": row(2), "4": row(2)}
+        ev = {k: {"merge_tag": "1.2"} for k in rows}
+        e = Env(rows, fail_on={"3"})
+        out = io.StringIO()
+        rc = release_backfill.run(e.kv, ev, KNOWN, apply=False, out=out.write)
+        self.assertEqual((rc, e.guard.calls, e.lines()), (0, [], []))      # dry by default: 0 writes
+        rc = release_backfill.run(e.kv, ev, KNOWN, apply=True, out=(out := io.StringIO()).write)
+        self.assertEqual(rc, 2)
+        self.assertIn("3", out.getvalue().split("stopped")[-1])
+        self.assertEqual(e.guard.calls, ["1", "2", "3"])      # 2 applied, the 3rd failed, the 4th never tried
+        for t in ("1", "2"):
+            self.assertEqual(e.bucket.row(t), dict(rows[t], release="1.2"))      # only release changed
+        self.assertEqual(e.bucket.row("3"), rows["3"])
+        self.assertEqual(e.bucket.row("4"), rows["4"])
+        kinds = [x["kind"] for x in e.lines()]
+        self.assertEqual(kinds, ["write", "write", "write", "not_applied"])
+
+    def test_an_existing_or_bad_release_is_never_written(self):
+        bad = [True, ["1.2"], "1.2\n", "9.9"]
+        rows = {"1": row(2, release="1.1")}
+        e = Env(rows)
+        r = e.kv.set_release("1", "1.2", KNOWN, cmd="release", reason="r", apply=True)      # 1 existing value kept
+        self.assertFalse(r["applied"])
+        self.assertEqual((e.bucket.row("1")["release"], e.guard.calls, e.lines()), ("1.1", [], []))
+        e = Env({"1": row(2)})
+        for v in bad:
+            with self.assertRaises(kv_ledger.NotChecked):
+                e.kv.set_release("1", v, KNOWN, cmd="release", reason="r", apply=True)
+        self.assertEqual((e.bucket.row("1")["release"], e.guard.calls, e.lines()), ("", [], []))
+        for v in bad:      # an existing bad release is not overwritten either
+            e = Env({"1": row(2, release=v)})
+            with self.assertRaises(kv_ledger.NotChecked):
+                e.kv.set_release("1", "1.2", KNOWN, cmd="release", reason="r", apply=True)
+            self.assertEqual(e.guard.calls, [])
+
+    def test_a_log_that_disagrees_or_is_unreadable_is_not_a_pass(self):
+        e = Env({"1": row(2), "2": row(2)})
+        e.kv.set_release("1", "1.2", KNOWN, cmd="release", reason="r", apply=True)
+        e.kv.set_release("2", "1.3", KNOWN, cmd="release", reason="r", apply=True)
+        self.assertEqual(kv_ledger.verify_log(e.path, e.kv.rows()), (0, []))
+        rows = e.kv.rows()
+        rows["2"] = dict(rows["2"], release="1.1")      # the KV was changed behind the log
+        rc, lines = kv_ledger.verify_log(e.path, rows)
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("2", lines[0])
+        with open(e.path, "rb") as f:
+            data = f.read()
+        p2 = os.path.join(e.tmp.name, "trunc.jsonl")
+        with open(p2, "wb") as f:
+            f.write(data[:-5])      # truncated: the last line has no end
+        p3 = os.path.join(e.tmp.name, "bin.jsonl")
+        with open(p3, "wb") as f:
+            f.write(b"\xff\xfe\x00garbage")
+        for p in (p2, p3, os.path.join(e.tmp.name, "missing.jsonl")):
+            rc, lines = kv_ledger.verify_log(p, e.kv.rows())
+            self.assertEqual(rc, 2, p)
+            self.assertTrue(lines[0].startswith("NOT CHECKED"))
+
+    def test_hostile_ledger_input_is_not_checked_without_a_crash(self):
+        e = Env({"1": row(2), "2": "not a dict", "3": row(True), "4": row(2)})
+        n = 0
+        cases = [
+            lambda: e.kv.set_release("2", "1.2", KNOWN, cmd="c", reason="r", apply=True),      # a row that is not a dict
+            lambda: e.kv.set_release("3", "1.2", KNOWN, cmd="c", reason="r", apply=True),      # a stage that is a bool
+            lambda: e.kv.set_release("4", "1" * 100000, KNOWN, cmd="c", reason="r", apply=True),      # a 100000-char release
+        ]
+        e2 = Env({"1": row(2)}, by="Jar\nvis")      # a by with a newline
+        cases.append(lambda: e2.kv.set_release("1", "1.2", KNOWN, cmd="c", reason="r", apply=True))
+        for c in cases:
+            with self.assertRaises(kv_ledger.NotChecked):
+                c()
+            n += 1
+        self.assertEqual((e.guard.calls, e.lines(), e2.guard.calls, e2.lines()), ([], [], [], []))
+        # an event file holding a forged line (id does not match its content)
+        e3 = Env({"1": row(2)})
+        e3.kv.set_release("1", "1.2", KNOWN, cmd="c", reason="r", apply=True)
+        ev = e3.lines()[0]
+        ev["after"] = "1.3"
+        with open(e3.path, "a") as f:
+            f.write(json.dumps(ev) + "\n")
+        rc, lines = kv_ledger.verify_log(e3.path, e3.kv.rows())
+        self.assertEqual(rc, 2)
+        self.assertEqual(n, 4)
+        # the plan lists the hostile rows as NOT CHECKED, no traceback
+        plan = release_backfill.plan({"2": "x", "3": row(True), "5": row(2, release="x" * 100000)}, {}, KNOWN)
+        self.assertTrue(all(p["status"] == "NOT CHECKED" for p in plan))
+        self.assertEqual(len(plan), 2)      # a row that holds a (bad) release is not an empty row: left as it is
+
+    def test_the_guard_and_the_verifier_files_are_not_edited(self):
+        pins = {"tower-ref/ledger_guard.py": "ad4ec57f8cb5217a30157e609c51869b422647be268ad9e1e0defce170bffca0",
+                "tower-patch/fixtures/ledger_verify.live-b6dfbd5c.py": "b6dfbd5c715348318a0ad9dd1797acec8102f791cd34e4945a48b9aa1e7fcd88"}
+        for rel, want in pins.items():
+            with open(os.path.join(ROOT, rel), "rb") as f:
+                self.assertEqual(hashlib.sha256(f.read()).hexdigest(), want, rel)
+        with open(os.path.join(ROOT, "tools", "release_backfill.py"), encoding="utf-8") as f:
+            src = f.read()
+        self.assertNotIn(".put(", src)      # no raw KV put: only KVLedger.set_release (the guarded path)
+
+
+if __name__ == "__main__":
+    unittest.main()
