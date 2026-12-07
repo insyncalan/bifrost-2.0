@@ -57,12 +57,13 @@ class Stall(unittest.TestCase):
         self.assertEqual(notes, [])
         self.assertEqual((rows["2183"]["action"], rows["2184"]["action"]), ("pick", "pick"))
 
-    def test_an_unread_gate_that_is_not_the_rows_own_facts_still_blocks_the_rows_behind(self):      # AP5: the fail-safe stays (a row with its facts read but another gate unread is undecided)
+    def test_an_unread_gate_that_is_not_the_rows_own_facts_still_blocks_the_rows_behind(self):      # behaviour changed by row 2200: the unread row is skipped, the row behind it is picked on its own checks (2187 AP5 had the fail-safe)
         d = data(["1", "2"], {"1": ["a.py"], "2": ["b.py"]})
         del d["stamps"]["1"]      # row 1: files, deps and body are read; its stamp is unread
         rows = pickup_path.kv_decide(kvrows({"1": 1, "2": 1}), ["1", "2"], HEAD, PICKUP, d)
-        self.assertEqual(rows[1]["action"], "skip")
-        self.assertIn("queue_order", rows[1]["skipped"])
+        self.assertEqual((rows[0]["action"], rows[1]["action"]), ("skip", "pick"))
+        self.assertEqual([u["ticket"] for u in rows[1]["check"]["unread_skipped"]], ["1"])
+        self.assertEqual(rows[1]["check"]["result"], "pass")
 
 
 class Forms(unittest.TestCase):

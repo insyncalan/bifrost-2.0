@@ -42,7 +42,7 @@ class KvPickup(unittest.TestCase):
         bad = pickup_path.kv_decide(r, ["2"], HEAD_SHA, PICKUP, q, failed=["1"])[0]
         self.assertIsNone(bad["facts"]["queue_top"])
         self.assertIn("NOT CHECKED: queue top: read of ticket 1 failed", bad["not_checked"])
-        self.assertTrue(any(x["check"] == "queue_order" and x["why"].lower().startswith("not checked") for x in bad["check"]["failing"]))
+        self.assertTrue(any(x["check"] == "file_clash" and "skipped row 1" in x["why"] for x in bad["check"]["failing"]))      # row 2200: 1 is skipped, its files are unreadable = a clash
         ok = pickup_path.kv_decide(r, ["2"], HEAD_SHA, PICKUP, q)[0]      # no failed: as before, 2 follows the missing 1
         self.assertEqual(ok["facts"]["queue_top"], "1")
         late = pickup_path.kv_decide(rows({"1": 1, "2": 1}), ["1"], HEAD_SHA, PICKUP, q, failed=["2"])[0]

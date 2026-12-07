@@ -283,6 +283,18 @@ def queue_lines(rows):
     return ["%s: %s" % (r["ticket"], queue_line(r["queue_skipped"])) for r in rows if r.get("queue_skipped")]
 
 
+def unread_lines(rows):
+    """Row 2200: ONE 'not checked: queue row N skipped, its gates were not read (...)' line per queue row that was skipped because its gates were not read, over all the report rows (no duplicates, in order). The count of them is the plan result's unread_skipped."""
+    seen, out = set(), []
+    for r in rows:
+        chk = r.get("check") if isinstance(r.get("check"), dict) else {}
+        for u, ln in zip(chk.get("unread_skipped") or [], chk.get("not_checked_lines") or []):
+            if u.get("ticket") not in seen:
+                seen.add(u.get("ticket"))
+                out.append(ln)
+    return out
+
+
 def one_kv(rows, ticket, head, pickup, data, passed=(), failed=()):
     """One row of the KV snapshot `rows`: read only. -> the row with the stage, the facts, the entry check and the plan action; nothing is recorded, no branch is ordered."""
     row = {"ticket": ticket}
@@ -461,6 +473,9 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
     qlines = queue_lines(out_rows)
     for ln in qlines:
         log.warning(ln)
+    ulines = unread_lines(out_rows)
+    for ln in ulines:
+        log.warning(ln)
     stuck = []
     if apply:
         for row in out_rows:
@@ -518,7 +533,7 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
                 row["skipped"] = "%s: the move was not written: %s%s" % ("NOT CHECKED" if isinstance(e, kv_ledger.NotChecked) else "REFUSED", str(e)[:200],
                                                                         "; the branch %s WAS created" % branch if row.get("branch_ordered") else "")
                 log.warning("skipped %s: %s", t, row["skipped"])
-    return {"head": head, "submitted": bool(apply), "applied": bool(apply), "rows": out_rows, "skipped": ["skipped %s: %s" % (r["ticket"], r["skipped"]) for r in out_rows if r["action"] == "skip" and r.get("skipped")], "queue_lines": qlines, "not_checked_reads": nc_reads, **({"control_lines": clines} if clines else {}), **({"stuck_lines": ["stuck rows: " + ", ".join(stuck)]} if stuck else {})}
+    return {"head": head, "submitted": bool(apply), "applied": bool(apply), "rows": out_rows, "skipped": ["skipped %s: %s" % (r["ticket"], r["skipped"]) for r in out_rows if r["action"] == "skip" and r.get("skipped")], "queue_lines": qlines, "unread_skipped": len(ulines), "unread_lines": ulines, "not_checked_reads": nc_reads, **({"control_lines": clines} if clines else {}), **({"stuck_lines": ["stuck rows: " + ", ".join(stuck)]} if stuck else {})}
 
 
 HEX40 = re.compile(r"[0-9a-f]{40}")
@@ -743,7 +758,7 @@ def run(path, tickets, head, quote, inputs, submit=False, now=None, client=None,
             copy = os.path.join(d, "copy.db")
             shutil.copyfile(path, copy)
             rows = go(copy, False)
-    return {"head": head, "submitted": bool(submit), "rows": rows, "queue_lines": queue_lines(rows)}
+    return {"head": head, "submitted": bool(submit), "rows": rows, "queue_lines": queue_lines(rows), "unread_skipped": len(unread_lines(rows)), "unread_lines": unread_lines(rows)}
 
 
 def moves_made(out):
