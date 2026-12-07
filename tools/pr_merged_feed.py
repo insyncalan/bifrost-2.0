@@ -5,10 +5,11 @@
     python3 tools/pr_merged_feed.py --out FILE --check-fresh [--max-age 7200]      exit 0 only when written_at INSIDE FILE is at most --max-age seconds old
     python3 tools/pr_merged_feed.py --print-cron --state-dir DIR [--checkout DIR]  print the cron line, install nothing
 
-Read: only Dum-E pr.list {"state": "closed", "since": window start, "max_pages": 10} (the path tools/daily_cut.py uses); no gh call, no token. The reply counts only when it says complete True and result_rows_cut False and `count` equals the entries read (checked by gh_facts.pr_list_why and here). Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old file stays.
+Read: only Dum-E pr.list {"state": "closed", "since": window start, "max_pages": 10} (the path tools/daily_cut.py uses); no gh call, no token. The reply counts only when it says complete True and result_rows_cut False (both keys must be present: a reply without them is NOT CHECKED) and `count` equals the entries read (checked by gh_facts.pr_list_why and here). Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old file stays.
 File: one JSON object {"written_at": int seconds, "window_from": int seconds, "prs": [{"number", "title", "head": {"ref", "sha"}, "merged_at", "merge_commit"}]} sorted by number. written_at is the time of the write, inside the file; file mtime is never read.
-Window: WINDOW_DAYS = 14. A closed PR with no merged_at, or merged before window_from, is not in the window. Every other entry of the reply counts in the window count (the source count); an entry that is not a whole PR (number a whole number, title text, head ref text, head sha 40 lowercase hex, merge commit 40 lowercase hex, merged_at an ISO time not in the future, number not repeated) is DROPPED and named in the run line with the dropped count, never guessed. A repeated number is dropped for every copy. written + dropped must equal the window count.
+Window: WINDOW_DAYS = 14. A closed PR with no merged_at, or merged before window_from, is not in the window. Every other entry of the reply counts in the window count (the source count); an entry that is not a whole PR (number a whole number from 1 to PR_MAX 99999999, the merged_to_5 limit, title text, head ref text, head sha 40 lowercase hex, merge commit 40 lowercase hex, merged_at an ISO time not in the future, number not repeated) is DROPPED and named in the run line with the dropped count, never guessed. A repeated number is dropped for every copy. written + dropped must equal the window count.
 Write: a unique temp file in the target's folder (O_CREAT|O_EXCL|O_NOFOLLOW|O_NONBLOCK, mode 0600), fsync, os.replace onto FILE. A symlink, folder, FIFO or any non-regular file at FILE or at the temp path is NOT CHECKED exit 2 without being opened. A regular temp file older than 10 minutes (a killed run) never blocks: it is removed; a younger one at the temp path is NOT CHECKED. Stale temps of this target in the folder are swept before the write.
+Shape note: this file is {written_at, window_from, prs:[...]}; tools/merged_to_5.py (row 2198) reads {"<pr number>": {state, head_sha, merged_at, merge_sha, repo, checks}}. Nothing here converts one to the other (open question, see the PR body).
 Exit 0 = done, 2 = NOT CHECKED.
 LIMIT: the live Dum-E read (requester pr_merged_feed needs a Dum-E allow rule for pr.list on insyncalan/bifrost-2.0; not run) and the crontab are NOT CHECKED here; this tool never edits the crontab."""
 import argparse
@@ -29,6 +30,7 @@ REPO = "insyncalan/bifrost-2.0"
 REQUESTER = "pr_merged_feed"
 WINDOW_DAYS = 14
 MAX_AGE = 7200
+PR_MAX = 99999999                                        # the same limit as engine/bifrost/merge_event.py PR_MAX (merged_to_5)
 STALE_TMP = 600
 NC = "NOT CHECKED: "
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
@@ -40,7 +42,7 @@ class NotChecked(Exception):
 
 
 def _whole(n):
-    return isinstance(n, int) and not isinstance(n, bool) and n > 0
+    return isinstance(n, int) and not isinstance(n, bool) and 0 < n <= PR_MAX
 
 
 def _secs(s):
@@ -86,6 +88,10 @@ def entries_of(d, now):
     why = gh_facts.pr_list_why(d, d) if isinstance(d, dict) else "the closed PR list was not read"
     if why:
         raise NotChecked(why)
+    if d.get("complete") is not True:                           # own strict check: a missing key is not complete
+        raise NotChecked("the closed PR list does not say complete true (complete=%r)" % (d.get("complete"),))
+    if d.get("result_rows_cut") is not False:
+        raise NotChecked("the closed PR list does not say result_rows_cut false (result_rows_cut=%r)" % (d.get("result_rows_cut"),))
     prs, cnt = d.get("prs"), d.get("count")
     if not isinstance(prs, list):
         raise NotChecked("the closed PR list is not a list")

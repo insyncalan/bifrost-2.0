@@ -21,6 +21,8 @@ The feeder asks Dum-E as requester `pr_merged_feed`. It needs an allow rule for 
 5. The linker runs as `pr_merged_link.py --merged LIST` (dry) and gets `--apply` only when the flag file is a regular, non-empty file; a folder, a symlink, an empty file or no file is dry. The linker's name and flags are row 2196's: if `tools/pr_merged_link.py` is not there the log says `link=absent`.
 6. One line per run is appended to `cron.log`: `<UTC time> mode=<dry|apply> feed=<rc> fresh=<rc> link=<rc|skipped|absent> rc=<rc>`.
 
+   The wrapper masks a failed feed by design: when the feeder exits 2 but the old list's `written_at` is under 2 hours old, the age check passes, the linker runs on the old list and the run's rc is 0. The line then ends with `note=feed-failed-old-list-kept-under-2h` (feed=2 fresh=0). A failed feed is hidden from the exit code for up to 2 hours; read `cron.log` for the note. After 2 hours the age check fails and rc is 2.
+
 ## Files (default state dir `$HOME/wo/state/bifrost-ticks-main`)
 
 - `pr-merged/merged.json` the list
@@ -28,6 +30,10 @@ The feeder asks Dum-E as requester `pr_merged_feed`. It needs an allow rule for 
 - `pr-merged/cron.log` one line per run
 
 Environment overrides: `PR_MERGED_STATE`, `PR_MERGED_CHECKOUT`, `PR_MERGED_PYTHON`, `PR_MERGED_FEEDER`, `PR_MERGED_TOOL`.
+
+## Shape for the consumer (open)
+
+The list is `{written_at, window_from, prs:[{number, title, head:{ref, sha}, merged_at, merge_commit}]}`. `tools/merged_to_5.py` (row 2198) reads `{"<pr number>": {state, head_sha, merged_at, merge_sha, repo, checks}}`. This feed does not convert: pr.list has no check runs, so `checks` cannot be filled. Decision for the PM, see the PR body.
 
 ## Print the cron line (for Wanda to install)
 

@@ -28,6 +28,9 @@ fi
 RC=0
 [ "$A" -ne 0 ] && RC=2
 [ "$L" != skipped ] && [ "$L" != absent ] && [ "$L" -ne 0 ] && RC=2
+# by design a failed feed (F not 0) with a list still under 2 h old (A=0) gives rc 0: the line says so plainly
+NOTE=""
+[ "$F" -ne 0 ] && [ "$A" -eq 0 ] && NOTE=" note=feed-failed-old-list-kept-under-2h"
 # exactly one line per run
-echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) mode=$MODE feed=$F fresh=$A link=$L rc=$RC" >> "$LOG"
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) mode=$MODE feed=$F fresh=$A link=$L rc=$RC$NOTE" >> "$LOG"
 exit $RC

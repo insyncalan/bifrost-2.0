@@ -381,5 +381,55 @@ class AP7(Base):
             self.kept(old)
 
 
+class Fix2210Round2(Wrapper):
+    def test_a_reply_without_complete_and_cut_keys_is_not_checked(self):
+        for bad in ({"prs": []}, {"prs": [], "count": 0}, {"prs": [pr(40)], "count": 1}, {"prs": [], "complete": True},
+                    {"prs": [], "result_rows_cut": False}, {"prs": [], "complete": True, "result_rows_cut": None},
+                    {"prs": [], "complete": 1, "result_rows_cut": False}):
+            old = self.seed()
+            rc, o, e = self.run_feed(lambda repo, bad=bad: bad)
+            self.assertEqual(rc, 2, bad)
+            self.assertIn("NOT CHECKED", e)
+            self.assertNotIn("Traceback", e)
+            self.kept(old)
+        rc, o, e = self.run_feed(lambda repo: good())        # an explicit complete empty window is still written
+        self.assertEqual(rc, 0, e)
+        self.assertEqual(self.data()["prs"], [])
+
+    def test_huge_and_hostile_numbers_are_dropped(self):
+        big = [10 ** 30, 99999999 + 1, 2 ** 63, 0, -5, True, 1.5, float("inf")]
+        res = good(*[pr(1, number=n) for n in big], pr(99999999), pr(37))
+        rc, o, e = self.run_feed(lambda repo: res)
+        self.assertEqual(rc, 0, e)
+        self.assertEqual([p["number"] for p in self.data()["prs"]], [37, 99999999])
+        self.assertIn("dropped %d" % len(big), o)
+        self.assertNotIn("Traceback", o + e)
+
+    def test_a_masked_feed_failure_is_logged_plainly_and_documented(self):
+        rc, o, e = self.run_wrapper()                     # feed stub rc 2, list 60 s old
+        self.assertEqual(rc, 0, o + e)
+        line = self.log_lines()[-1]
+        self.assertIn("feed=2", line)
+        self.assertIn("fresh=0", line)
+        self.assertIn("feed-failed-old-list-kept-under-2h", line)
+        self.assertIn("rc=0", line)
+        with open(self.list, "w") as fh:                  # a stale list: not masked, no masked note
+            json.dump({"written_at": int(time.time()) - 3 * 3600, "window_from": 1, "prs": []}, fh)
+        rc, o, e = self.run_wrapper()
+        self.assertEqual(rc, 2)
+        self.assertNotIn("feed-failed-old-list-kept", self.log_lines()[-1])
+        with open(DOC) as fh:
+            doc = fh.read()
+        self.assertIn("feed-failed-old-list-kept-under-2h", doc)
+        self.assertIn("masks", doc)
+
+    def test_the_feed_writes_prs_only_and_merged_to_5_shape_is_open(self):
+        rc, o, e = self.run_feed(lambda repo: good(41))
+        self.assertEqual(rc, 0, e)
+        self.assertEqual(sorted(self.data()), ["prs", "window_from", "written_at"])
+        with open(DOC) as fh:
+            self.assertIn("merged_to_5", fh.read())
+
+
 if __name__ == "__main__":
     unittest.main()
