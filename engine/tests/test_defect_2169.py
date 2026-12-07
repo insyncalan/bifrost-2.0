@@ -207,5 +207,16 @@ class Defect2169(unittest.TestCase):
         self.assertEqual(files["heads"], {pi.BIFROST_REPO: MAIN_SHA})
 
 
+    def test_a_list_or_dict_repo_value_is_not_checked_never_a_crash(self):      # Hawkeye's reader 03:32: `repo in dict` raises TypeError on an unhashable value
+        b = Base("setUp")
+        b.setUp()
+        self.addCleanup(b._t.cleanup)
+        b.repos = b.write("repos.json", {"2123": ["code"], "2124": {"a": 1}, "2125": 5, "2126": None})
+        b.queue = b.write("queue.json", ["2123", "2124", "2125", "2126"])
+        b.claims = b.write("claims.json", {t: ["Wanda"] for t in ("2123", "2124", "2125", "2126")})
+        b.titles = b.write("titles.json", {t: "Row x" for t in ("2123", "2124", "2125", "2126")})
+        b.run_tool([moved_row("2123"), moved_row("2124"), moved_row("2125"), moved_row("2126")])
+        self.assertEqual(b.orders(), ["NOT CHECKED: builder order not sent for row %s (no repo in the repos input)" % t for t in ("2123", "2124", "2125", "2126")])
+
 if __name__ == "__main__":
     unittest.main()

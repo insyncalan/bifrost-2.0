@@ -385,7 +385,7 @@ def signal_builders(a, text, out, notify):
             continue
         owner = own[0].strip()
         repo = repos.get(t)      # row 2169: no default repo
-        if repo not in ORDER_REPO_NAMES:
+        if not isinstance(repo, str) or repo not in ORDER_REPO_NAMES:      # a list or dict value is unhashable: never a TypeError
             out("NOT CHECKED: builder order not sent for row %s (no repo in the repos input)" % t)
             continue
         title = titles.get(t)
