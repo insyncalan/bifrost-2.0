@@ -95,6 +95,44 @@ class Runner(unittest.TestCase):
         rc, fake = self.go(cut={"skipped": True, "published": False, "actor": "x", "when": "x"}, answer=(0, APPLIED))      # a skipped cut needs no read time
         self.assertEqual((rc, len(fake.calls)), (0, 1))
 
+    def test_fifo_dir_and_future_when_are_refused_without_blocking_2185(self):
+        cut = os.path.join(self.sd, "cut.json")
+        open(os.path.join(self.sd, "release-tick.apply"), "w").close()
+        for kind in ("fifo", "dir"):
+            if os.path.lexists(cut):
+                os.remove(cut) if not os.path.isdir(cut) else os.rmdir(cut)
+            os.mkfifo(cut) if kind == "fifo" else os.mkdir(cut)
+            fake, lines, res = Fake((0, APPLIED)), [], []
+            th = threading.Thread(target=lambda: res.append(rtr.main(["--state-dir", self.sd, "--repo-dir", "/x/co"], run=fake, now=NOW, out=lines.append)), daemon=True)
+            th.start()
+            th.join(5)
+            if th.is_alive():      # a blocked open: free it so the thread and the test end
+                fd = os.open(cut, os.O_WRONLY | os.O_NONBLOCK)
+                os.close(fd)
+                th.join(5)
+            self.assertEqual((res, fake.calls, lines[0]), ([2], [], "not run: the cut file is not readable"), kind)
+        os.rmdir(cut)
+        ok_t = (NOW + datetime.timedelta(seconds=300)).isoformat()
+        bad_t = (NOW + datetime.timedelta(seconds=301)).isoformat()
+        rc, fake = self.go(dict(GOOD_CUT, when=ok_t))
+        self.assertEqual((rc, len(fake.calls)), (0, 1))      # +300 s is inside the skew
+        rc, fake = self.go(dict(GOOD_CUT, when=bad_t))
+        self.assertEqual((rc, fake.calls), (2, []))      # +301 s is refused
+        self.assertTrue(any("in the future" in ln for ln in self.lines), self.lines)
+
+    def test_a_cut_that_is_not_a_small_json_object_is_refused_2185(self):
+        path = os.path.join(self.sd, "cut.json")
+        open(os.path.join(self.sd, "release-tick.apply"), "w").close()
+        texts = ["[1, 2]", "42", "null", "[" * 5000 + "]" * 5000, json.dumps(dict(GOOD_CUT, pad="x" * rtr.MAX_CUT_BYTES))]
+        for text in texts:
+            Path(path).write_text(text)
+            fake, lines = Fake((0, APPLIED)), []
+            rc = rtr.main(["--state-dir", self.sd, "--repo-dir", "/x/co"], run=fake, now=NOW, out=lines.append)
+            self.assertEqual((rc, fake.calls), (2, []), text[:20])
+            self.assertTrue(any(ln.startswith("NOT CHECKED: ") for ln in lines), lines)
+        rc, fake = self.go(dict(GOOD_CUT, skipped="true", when="x"))      # a string is not the skipped flag
+        self.assertEqual((rc, fake.calls), (2, []))
+
 
 def rtr_tag(tag):
     import release_tick
@@ -185,6 +223,18 @@ class Exec(unittest.TestCase):
         out = []
         rc = release_exec.main(["--state-dir", self.sd], reader=reader, assets=lambda t: (0, ""), out=out.append, now=now or 5)
         return rc, out
+
+    def test_cap_boundary_10_tags_all_planned_11_tags_newest_10_2185(self):
+        reader = lambda op, target, payload: {"releases": [], "count": 0, "complete": True}
+        for n, older in ((release_exec.MAX_TAGS, 0), (release_exec.MAX_TAGS + 1, 1)):
+            tags = ["v1.0.%d" % i for i in range(n)]
+            self.send(tags)
+            rc, out = self.run_exec(reader)
+            planned = {ln.split()[1] for ln in out if ln.startswith("release-exec v")}
+            self.assertEqual(planned, set(tags[older:]), n)
+            self.assertEqual(any("older tags not planned" in ln for ln in out), bool(older), out)
+            if older:
+                self.assertTrue(any(ln.startswith("NOT CHECKED: 1 older tags not planned") for ln in out), out)
 
     def test_release_exec_has_a_time_limit_and_a_replan_cap(self):
         calls = []

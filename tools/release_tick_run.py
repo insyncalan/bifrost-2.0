@@ -60,33 +60,46 @@ def tick_argv(a, apply):
     return argv + (["--apply", "--send", os.path.join(sd, "release-send.jsonl")] if apply else [])
 
 
-def read_cut(path):
-    """-> the cut dict, None when the file is not a readable regular file of json. A FIFO or a device is never opened for a read that can block."""
+def load_cut(path):
+    """-> (the cut dict or None, why it is refused or None). None with no why: not readable or not json (the tick says so itself). A FIFO or a device is never opened for a read that can block."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     except OSError:
-        return None
+        return None, None
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
+            return None, None
         with os.fdopen(fd, "rb", closefd=False) as f:
             raw = f.read(MAX_CUT_BYTES + 1)
     except OSError:
-        return None
+        return None, None
     finally:
         os.close(fd)
+    if len(raw) > MAX_CUT_BYTES:
+        return None, "the cut file is over %d bytes" % MAX_CUT_BYTES      # fail closed (row 2185)
     try:
-        c = json.loads(raw.decode("utf-8")) if len(raw) <= MAX_CUT_BYTES else None
-    except (ValueError, RecursionError):
-        return None
-    return c if isinstance(c, dict) else None
+        c = json.loads(raw.decode("utf-8"))
+    except RecursionError:
+        return None, "the cut file json is nested too deep"
+    except ValueError:
+        return None, None
+    return (c, None) if isinstance(c, dict) else (None, "the cut file json is not an object")
+
+
+def read_cut(path):
+    """-> the cut dict, None when the file is not a readable regular file of json object."""
+    return load_cut(path)[0]
 
 
 def stale_why(path, now):
     """-> why the cut is not fresh (a string) or None. Only an apply run asks. A skipped cut needs no read time (the tick says the same)."""
-    c = read_cut(path)
-    if c is None or c.get("skipped") is True:
-        return None      # unreadable or malformed json: the tick says so itself
+    c, why = load_cut(path)
+    if why:
+        return why
+    if c is None:
+        return None      # unreadable or not json: the tick says so itself
+    if c.get("skipped") is True:
+        return None      # a skipped cut needs no read time
     when = c.get("when")
     if not (isinstance(when, str) and WHEN.fullmatch(when)):
         return "the cut read time (when) is not a full ISO time with a zone"
@@ -104,7 +117,7 @@ def stale_why(path, now):
     try:
         fage = now.timestamp() - os.stat(path).st_mtime
     except OSError:
-        return None
+        return "the cut file cannot be stat-ed"
     if fage > MAX_AGE_S:
         return "the cut file is %d h old (the limit is %d h)" % (fage // 3600, MAX_AGE_S // 3600)
     return None
