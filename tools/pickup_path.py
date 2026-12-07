@@ -336,6 +336,7 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
                 row["action"], row["skipped"] = "skip", "NOT CHECKED: %s" % e
                 log.warning("skipped %s: %s", t, row["skipped"])
                 continue
+            was_resume = row["action"] == "resume"
             try:
                 if row["action"] == "pick":
                     # #2117: the branch is ordered FIRST; the KV move to stage 2 happens only when the order was done or noop (a failed order leaves the row at stage 1)
@@ -363,8 +364,9 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
                         row["note"] = not_done(client, branch, res, repo, bh, True)
             except Exception as e:      # NotChecked or a refusal of the guard: this ticket only
                 row["action"] = "skip"
-                row["skipped"] = "%s: the move was not written: %s%s" % ("NOT CHECKED" if isinstance(e, kv_ledger.NotChecked) else "REFUSED", str(e)[:200],
-                                                                        "; the branch %s WAS created" % branch if row.get("branch_ordered") else "")
+                what = "the branch order was not done" if was_resume else "the move was not written"      # row 2154: a resume writes no move
+                row["skipped"] = "%s: %s: %s%s" % ("NOT CHECKED" if isinstance(e, kv_ledger.NotChecked) else "REFUSED", what, str(e)[:200],
+                                                   "; the branch %s WAS created" % branch if row.get("branch_ordered") else "")
                 log.warning("skipped %s: %s", t, row["skipped"])
     return {"head": head, "submitted": bool(apply), "applied": bool(apply), "rows": out_rows, "skipped": ["skipped %s: %s" % (r["ticket"], r["skipped"]) for r in out_rows if r["action"] == "skip" and r.get("skipped")], "queue_lines": qlines, "not_checked_reads": nc_reads, **({"control_lines": clines} if clines else {})}
 

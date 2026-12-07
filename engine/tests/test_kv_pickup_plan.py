@@ -77,10 +77,10 @@ class Plan(unittest.TestCase):
         self.assertTrue(kp.hash_state(row(1), None, None).startswith("not checked"))
 
     def test_entry_head_is_used_for_the_stage_2_resume(self):
-        rows = {"1": {"stage": 2, "stage_numbering": 2, "entry_head": "abc123"}, "2": {"stage": 2, "stage_numbering": 2}}
+        rows = {"1": {"stage": 2, "stage_numbering": 2, "entry_head": "a" * 40}, "2": {"stage": 2, "stage_numbering": 2}}
         got = kp.plan(rows, ["1", "2"], {})
         by = {r["ticket"]: r for r in got["rows"]}
-        self.assertEqual((by["1"]["action"], by["1"]["head"]), ("resume", "abc123"))
+        self.assertEqual((by["1"]["action"], by["1"]["head"]), ("resume", "a" * 40))
         self.assertEqual(by["2"]["action"], "skip")
         self.assertIn("NOT CHECKED: the KV row has no entry_head", by["2"]["reason"])
         self.assertEqual(got["resumed"], ["1"])
