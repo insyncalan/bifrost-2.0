@@ -59,6 +59,7 @@ def _leftover(text):
     rest = re.sub(r"\([^()]*\)", " ", rest)      # a parenthetical such as (new) is a remark
     rest = PATHREF.sub(" ", rest)
     rest = ROOTREF.sub(" ", rest)
+    rest = KEYTAIL.sub(" ", rest)      # row 2205: `path::key` names a key or section, not a bare word
     for item in re.split(r"[,;&+]|\band\b|\bor\b", rest):
         w = item.strip(" \t*_:()\"'.`")
         if w and w.lower() not in LEFT_SKIP and re.fullmatch(r"[\w.\-]+", w):
@@ -100,6 +101,50 @@ def files_status(body):
         if bad is not None:
             why = NC + "a Files line is there but no path can be read from it (%r)" % bad.strip()[:60]
     return sorted(out - drop), why
+
+
+SCOPE_LINES = re.compile(r"(?<![0-9])([0-9]+)(?:-([0-9]+))?(?![0-9])")
+KEYTAIL = re.compile(r"::([\w.\-]+)")
+
+
+def files_scoped(body):
+    """-> (specs, why). Same paths as files_status, but a path that a Files line gives with a line range (`path:A-B`, `path:A`) or a key or section (`path::key`) is returned as that spec text, one per range or key; a path with no scope on a Files line (or one the body only
+    names elsewhere) stays the bare path = the whole file (row 2205: file_clash compares the scopes, a bare path clashes with every row on the file). Read-only, pure."""
+    paths, why = files_status(body)
+    lines = body.split("\n")
+    scoped = {}
+    for i, ln in enumerate(lines):
+        m = FILES_HEAD.match(ln)
+        if not m:
+            continue
+        block = [ln]
+        if not m.group(2).strip(" *:_"):
+            for nxt in lines[i + 1:i + 41]:
+                if not nxt.strip():
+                    break
+                block.append(nxt)
+        for text in block:
+            ex = TICKS.sub(lambda t: " " + t.group(1) + " ", text)
+            for pm in PATHREF.finditer(ex):
+                path = _norm_path(pm.group(2))
+                tail = ex[pm.end():]
+                if "*" in pm.group(2) or "?" in pm.group(2) or path not in paths:
+                    continue
+                k = KEYTAIL.match(tail)
+                if k:
+                    scoped.setdefault(path, set()).add(path + "::" + k.group(1))
+                    continue
+                if tail.startswith("::"):
+                    scoped.setdefault(path, set()).add(path + "::")
+                    continue
+                whole = pm.group(0)
+                r = whole[whole.index(pm.group(2)) + len(pm.group(2)):]
+                if r.startswith(":"):
+                    scoped.setdefault(path, set()).add(path + r)
+    out = []
+    for p_ in paths:
+        out += sorted(scoped[p_]) if p_ in scoped else [p_]
+    return out, why
 
 
 def touched_files(body):
@@ -148,7 +193,7 @@ def busy_facts(pairs, bodies, t):
         if o == t:
             continue
         if isinstance(bodies.get(o), str):
-            paths, why = files_status(bodies[o])
+            paths, why = files_scoped(bodies[o])
             if why:
                 unread.append("%s (%s)" % (o, why.replace(NC, "", 1)))
             else:
@@ -279,7 +324,7 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamp
         f["files"] = f["files_on_main"] = f["depends_on"] = nb
     else:
         files, fwhy = files_status(body)
-        f["files"] = fwhy or files
+        f["files"] = fwhy or files_scoped(body)[0]
         f["files_on_main"] = fwhy or {p: (hashlib.sha256(o).hexdigest() if ok_ else NC + o) for p in files for ok_, o in [_show(repo, p)]}
         deps, dwhy = depends_status(body)
         f["depends_on"] = dwhy or [{"ticket": d, "merged": kv_merged(kv, d) if kv is not None else _merged(con, d, why_db)} for d in deps]
