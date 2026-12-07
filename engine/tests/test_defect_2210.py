@@ -89,15 +89,15 @@ class AP1(Base):
             self.assertEqual(rc, 2, name)
             self.assertIn("NOT CHECKED", e, name)
             self.kept(old)
-        # 1 full read: merged PRs of the last 14 days are written, an older merge and an unmerged close are not
+        # 1 full read: merged PRs of the last 3 days are written, an older merge and an unmerged close are not
         t0 = int(time.time())
-        res = good(pr(9), pr(5, age_days=13.5), pr(4, age_days=20), pr(6, merged_at=None))
+        res = good(pr(9), pr(5, age_days=2.5), pr(4, age_days=20), pr(6, merged_at=None))
         rc, o, e = self.run_feed(lambda repo: res)
         self.assertEqual(rc, 0, e)
         d = self.data()
         self.assertEqual([p["number"] for p in d["prs"]], [5, 9])
         self.assertIsInstance(d["window_from"], int)
-        self.assertTrue(t0 - 14 * DAY - 5 <= d["window_from"] <= int(time.time()) - 14 * DAY + 5)
+        self.assertTrue(t0 - 3 * DAY - 5 <= d["window_from"] <= int(time.time()) - 3 * DAY + 5)
         self.assertEqual(d["prs"][0], {"number": 5, "title": "Row 5: t", "head_sha": sha(6), "base_ref": "main",
                                        "merged_at": res["prs"][1]["merged_at"], "merge_commit_sha": sha(5)})
         self.assertEqual(sorted(os.listdir(self.d)), ["merged.json"])      # no temp left behind

@@ -92,7 +92,7 @@ def _secs(s):
 
 
 MAX_AGE = 7200
-MAX_WINDOW = 15 * 86400      # the feed window is 14 days; one day of margin
+MAX_WINDOW = 15 * 86400      # an upper bound on window_from, kept as it was: the feed window was 14 days, since row 2248 it is 3 (a shorter window is inside the bound)
 
 
 def _window_why(doc, now=None):
