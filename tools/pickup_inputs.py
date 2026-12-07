@@ -71,10 +71,13 @@ class Live:
             return None
         try:
             r = subprocess.run([sys.executable, store, "get", str(t)], capture_output=True, text=True, timeout=120)
+            # NO PIPE LIMIT: capture_output buffers all output, so the cap bounds parsing, not memory; the streamed read (Popen, read(limit+1)) is a separate row (ruled in 2147)
+            if r.returncode != 0 or not isinstance(r.stdout, str):      # #2158: a failed read or a non-text stdout is not a document
+                return None
             if len(r.stdout.encode()) > MAX_DOC_BYTES:      # UTF-8 bytes of the text-mode stdout; over the cap is not parsed (NOT CHECKED for every caller)
                 return None
             d = json.loads(r.stdout)
-        except (OSError, subprocess.SubprocessError, ValueError):
+        except (OSError, subprocess.SubprocessError, ValueError, RecursionError, MemoryError):      # #2158: hostile input gives None for this ticket, never aborts the run
             return None
         return d if isinstance(d, dict) else None
 
