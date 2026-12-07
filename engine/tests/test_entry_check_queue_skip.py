@@ -35,7 +35,7 @@ class QueueSkip(unittest.TestCase):
         self.assertIn("no row in the queue passes its gates", why(got, "queue_order")[0])
         self.assertEqual(e.entry_check(facts(ticket="1420", queue_rows=[]))["result"], "fail")
 
-    def test_a_row_whose_gate_was_not_read_is_skipped_never_picked_and_named_not_checked(self):      # row 2200
+    def test_a_row_whose_gate_was_not_read_is_not_skipped_it_makes_the_top_not_checked(self):      # behaviour changed by row 2200: the unread row IS skipped, never picked, named NOT CHECKED
         rows = [row("1418", busy=None), row("1420")]      # 1418: file clash not read, nothing else failing; same files as 1420
         got = e.entry_check(facts(ticket="1420", queue_rows=rows))
         self.assertEqual(why(got, "queue_order"), [])
