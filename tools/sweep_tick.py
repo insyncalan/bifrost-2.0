@@ -10,7 +10,7 @@ DRY (shadow) by default: run(live=False), no writer, nothing written; one line p
     sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True
 A fact this tool cannot read is None and is listed NOT CHECKED, never a pass. The KV row has no event log, so the stage clocks of stages 1 to 5 come from --events FILE: a json list of {"ticket": "<n>", "event": "<NAME>", "ts": <whole seconds>} made by the caller (read only, at most MAX_EVENTS_BYTES). Without --events, or when the file is missing, too big, not json, too deeply nested or has bad entries, the stage 1 to 5 tickets (and every ticket with no clock event) are NOT CHECKED, exit 2. Stage 0 counts from the row field `entered` (a whole number of 0 or more) when a tool has written it; none does yet, so stage 0 is NOT CHECKED. Output is bounded (SHOW lines of each kind, a count and the reasons for the rest) unless --verbose. Without a gather or verify passed in, the default ones read ONLY the KV rows: intake_check (stages 0, 1) and branch_exists (the row-<ticket> branch in the stored refs copy STATE/branch-refs.json; absent = NOT CHECKED, never fail); every other gather and verify returns None until a reader exists (each is its own row). With --verbose a `sweep gather <ticket> ...` line is printed per gathered ticket.
 The rework row is made "4R" from sub_state; a row with a truthy closed_by_hand is skipped by the runner. A gather or verify that raises skips that ticket only. Anything else that raises (the opener, the rows, the runner) is NOT CHECKED, exit 2, never a traceback.
-LIVE needs --apply AND --state FILE (a json file of the keys already written). Writes go only through guard.write of the one opened ledger, once per key ticket:hour:kind:value; ALLOWED lists the writes that may happen, an item it does not cover is listed NOT CHECKED and not written (ALLOWED ships empty).
+LIVE needs --apply AND --state FILE (a json file of the keys already written) AND an explicit ALLOWED list (row 2198: --allowed act:NAME,log:NAME, or a non-empty module ALLOWED; none = NOT CHECKED, exit 2, no ledger write). Writes go only through guard.write of the one opened ledger, once per key ticket:hour:kind:value; ALLOWED lists the writes that may happen, an item it does not cover is listed NOT CHECKED and not written (ALLOWED ships empty).
 KILL SWITCH: the file STATE/sweep-tick.off or the env BIFROST_SWEEP_OFF=1 forces dry for that run even with --apply; it is read FIRST, so with it set no --state file is read or created (the lock file is still created by flock).
 FIELD NOT RULED: the row field `sweep` that an allowed write sets is an invented default (one marker per ticket); ALLOWED ships EMPTY so nothing is written; it needs a ruling and an owner.
 Even a dry run creates STATE/sweep-tick.lock (a local file). A state dir the run cannot write is NOT CHECKED, exit 2.
@@ -488,6 +488,13 @@ def events_from_file(path):
     return out, ["%d events skipped (each needs a ticket, an event name and a whole ts of 0 or more)" % bad] if bad else []
 
 
+def allowed_of(text):
+    """The writes a live run may make: the --allowed list (comma separated, blanks dropped) when given, else the module ALLOWED (ships empty). A frozenset; empty = no allow."""
+    if isinstance(text, str):
+        return frozenset(x.strip() for x in text.split(",") if x.strip())
+    return frozenset(ALLOWED)
+
+
 def prep_state(path, out):
     """-> None when the state file is a json object (created as {} when missing), else the exit code (1 refused, 2 not checked)."""
     v, why = read_json(path, MAX_STATE_BYTES)
@@ -510,6 +517,7 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--state")
+    ap.add_argument("--allowed", help="row 2198: the writes a live run may make, comma separated act:NAME,log:NAME; a live run needs an explicit list (this flag, or a non-empty module ALLOWED) and an explicit --state, else NOT CHECKED rc 2")
     ap.add_argument("--events", help="a json list of {ticket, event, ts}: the stage clocks (made by the caller)")
     ap.add_argument("--build-results", help="--build-results FILE: the named-test results of the Build tickets (default STATE/build-results.json)")
     ap.add_argument("--refs", help="--refs FILE: the stored Dum-E copy of the repo refs, a json object keyed by branch name (default STATE/branch-refs.json); branch_exists reads row-<ticket> in it")
@@ -578,6 +586,10 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
             rc = prep_state(a.state, out)
             if rc is not None:
                 return rc
+            a.allowed_set = allowed_of(a.allowed)
+            if not a.allowed_set:      # row 2198: no implicit allow; the module ALLOWED ships empty. The run goes on as before (the flag and marker parts do not use ALLOWED) but the Writer holds an empty list: no ledger write, exit 2
+                out("NOT CHECKED: --apply needs an explicit ALLOWED list (--allowed act:NAME,log:NAME): none given, no ledger write")
+                return max(2, _run(a, kill, opener, gather, verify, now, out, events))
         return _run(a, kill, opener, gather, verify, now, out, events)
     finally:
         lk.close()
@@ -689,7 +701,7 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
     wr = None
     if live:
         hours = {t: sweep_runner.hour_of(sw, d, t_now) for t, d in tickets.items()}
-        wr = Writer(kv, a.state, hours)
+        wr = Writer(kv, a.state, hours, allowed=getattr(a, "allowed_set", None))
     held, hlines = controls.hold_view(a.controls, rows, sorted(tickets))      # live: a held ticket gets no rung; shadow: only the WOULD HOLD lines
     for ln in hlines:
         out(ln)

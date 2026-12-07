@@ -295,9 +295,14 @@ def kv_writer(kvl, by="merge-event", cmd="merge-event", rules=None):
         new, notes = kv_plan(row, env, rules)
         if new is None:
             return {"applied": False, "rev": None, "notes": notes}
-        r = kvl._run(kvl.guard.write(kvl.b, str(env["ticket"]), new, by=by, cmd=cmd, mode="update", last=rev, old=row, reason="merge of PR %s (%s)" % (env["event"].get("pr"), env["event"].get("sha")), log_path=kvl.log_path))
+        r = guard_write(kvl, env["ticket"], new, rev, row, by, cmd, "merge of PR %s (%s)" % (env["event"].get("pr"), env["event"].get("sha")))
         return {"applied": True, "rev": r, "notes": notes}
     return write
+
+
+def guard_write(kvl, ticket, new, rev, old, by, cmd, reason):
+    """The one compare-and-set guard.write of a merge row (row 2198: tools/merged_to_5.py calls it with its own reason line). A refusal raises."""
+    return kvl._run(kvl.guard.write(kvl.b, str(ticket), new, by=by, cmd=cmd, mode="update", last=rev, old=old, reason=reason, log_path=kvl.log_path))
 
 
 def kv_done(rows):
