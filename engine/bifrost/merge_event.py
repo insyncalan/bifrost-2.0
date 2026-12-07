@@ -511,6 +511,8 @@ def kv_done_check_writer(kvl):
 def _dc_eval(ent, doc_of, check_of):
     """-> (status, aps, reason): status pass | fail | not_checked. Every failure to read is NOT CHECKED."""
     try:
+        if ent.get("head") is None:      # row 2219: an event head that is not 40 lowercase hex is unusable, never "no head to compare" (= skip = pass)
+            return "not_checked", [], "the event head sha is missing or not 40 lowercase hex"
         d = doc_of(ent["pr"])
         res = check_of(d, ent["pr"], ent["ticket"], head=ent.get("head"))
         st = res["verdict"] if res["verdict"] in ("pass", "fail", "not_checked") else "not_checked"

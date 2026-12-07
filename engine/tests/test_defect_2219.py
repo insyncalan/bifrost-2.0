@@ -278,5 +278,94 @@ class Defect2219Resolved(Base):
         self.assertIn("merge-tick-run", out)
 
 
+class Defect2219Hawkeye(Base):
+    """Hawkeye CHANGES at fad7c5b1: a bad event head is NOT CHECKED rc 2 (also dry); the pending file is written after the done-check."""
+    def merged(self, **k):
+        return dict({"event_id": "m", "name": "MERGED", "source": "github", "ticket": None, "pr": 11, "evidence": MERGE_SHA, "head_sha": H, "time": "2026-11-28T10:00:00Z", "actor": "x"}, **k)
+
+    def pend(self):
+        return Path(self.sd, "merge-events.json")
+
+    def start(self, ev, live=False):
+        self.pend().write_text(json.dumps([ev]))
+        self.fetch = Fake([], per_page=30)
+        if live:
+            self.live()
+
+    def test_a_bad_event_head_is_not_checked_rc_2_never_a_skip(self):
+        bad = {"short": H[:12], "UPPER": ("ab" * 20).upper(), "newline": H + "\n", "None": None, "list": [H], "empty": ""}
+        for name, head in bad.items():
+            for live in (False, True):
+                self.kv = fk.kvl({"7": krow(pr=11)})
+                self.state_reset()
+                self.start(self.merged(head_sha=head), live)
+                seen = []
+                rc, out = self.run_it(check_of=lambda d, pr, t, head=None: seen.append(head) or done_check.check_merged(d, pr, t, head=head, repo=PLAN))
+                tag = "%s live=%s" % (name, live)
+                self.assertEqual(rc, 2, tag)
+                self.assertIn("NOT CHECKED", out, tag)
+                self.assertEqual(seen, [], tag)      # the check is never called with head None (= skip)
+                self.assertNotIn("done_check", self.row(), tag)
+                self.assertEqual(len(json.loads(self.pend().read_text())), 1, tag)      # kept for retry
+
+    def state_reset(self):
+        p = Path(self.sd, "done-check-state.json")
+        if p.exists():
+            p.unlink()
+        lf = Path(self.sd, "done-check.live")
+        if lf.exists():
+            lf.unlink()
+
+    def test_a_dry_run_gives_rc_2_on_a_not_checked_and_writes_nothing(self):
+        self.docs[11] = doc(None)
+        self.start(self.merged(ticket="7"))
+        rc, out = self.run_it(doc_of=lambda pr: None)
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED", out)
+        self.assertEqual((self.state(), len(json.loads(self.pend().read_text()))), (None, 1))
+
+    def test_a_dry_run_leaves_the_pending_file_intact(self):
+        self.start(self.merged(ticket="7"))
+        before = self.pend().read_text()
+        rc, out = self.run_it()
+        self.assertNotIn("NOT CHECKED: done-check", out)      # (rc 2 here is the dry board sweep, not the done-check)
+        self.assertEqual(self.pend().read_text(), before)
+        self.assertEqual(self.sent, [])
+
+    def test_a_crash_between_the_check_and_the_write_leaves_pending_intact(self):
+        self.start(self.merged(ticket="7"), live=True)
+        before = self.pend().read_text()
+        with mock.patch.object(merge_tick_run, "_done_check", side_effect=RuntimeError("crash")):
+            rc, out = self.run_it()
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.pend().read_text(), before)
+        rc, out = self.run_it()      # the next run: the check completes, now the event is dropped
+        self.assertEqual(self.row()["done_check"]["result"], "pass")
+        self.assertEqual(self.pend().read_text(), "[]")
+
+    def test_the_write_comes_after_the_check(self):
+        self.start(self.merged(ticket="7"), live=True)
+        order = []
+        real_w, real_c = merge_tick_run.atomic_write, merge_tick_run._done_check
+        merge_tick_run.atomic_write = lambda p, v: (order.append("write:" + os.path.basename(p)), real_w(p, v))[1]
+        merge_tick_run._done_check = lambda *a, **k: (order.append("check"), real_c(*a, **k))[1]
+        try:
+            self.run_it()
+        finally:
+            merge_tick_run.atomic_write, merge_tick_run._done_check = real_w, real_c
+        self.assertLess(order.index("check"), order.index("write:merge-events.json"))
+
+    def test_no_sender_leaves_the_pending_file_intact(self):
+        self.start(self.merged(ticket="7"), live=True)
+        before = self.pend().read_text()
+        with mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(merge_tick_run, "_dc_sender", lambda: None):
+            lines = []
+            rc = merge_tick_run.main(["--repo", PLAN, "--state-dir", self.sd], fetch=self.fetch, opener=self.reopen, client=lambda *a: {"status": "done"},
+                                     out=lines.append, sender=None, doc_of=self.doc_of)
+        self.assertEqual(rc, 2)
+        self.assertIn("no sender", "\n".join(lines))
+        self.assertEqual(self.pend().read_text(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

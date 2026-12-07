@@ -116,6 +116,12 @@ def _is_merged(e):
     return isinstance(e, dict) and e.get("name") == "MERGED" and e.get("source") == "github"
 
 
+def _hs(e):
+    """The event's head_sha when it is a str, else None (a list or other unhashable head must not crash a set; None never matches an event)."""
+    h = e.get("head_sha") if isinstance(e, dict) else None
+    return h if isinstance(h, str) else None
+
+
 def _marked(done, e):
     """True when a row's merge_event marker (in `done`, any stage) has this event's identity (ticket, pr, merged_at, sha)."""
     x = merge_event.event_of_collector(e)
@@ -128,8 +134,8 @@ def prune(pending, done, merged_rows=()):
         return None
     merged = [e for e in pending if _is_merged(e)]
     kept = [e for e in merged if (str(e.get("ticket")).strip(), e.get("evidence")) not in done and not _marked(done, e) and str(e.get("ticket")).strip() not in merged_rows]
-    gone = {e.get("head_sha") for e in merged if e not in kept} - {e.get("head_sha") for e in kept}
-    ci = [e for e in pending if isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github" and e.get("head_sha") not in gone]
+    gone = {_hs(e) for e in merged if e not in kept} - {_hs(e) for e in kept} - {None}
+    ci = [e for e in pending if isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github" and (_hs(e) is None or _hs(e) not in gone)]
     keep = set(map(id, kept + ci))
     return [e for e in pending if id(e) in keep]
 
@@ -170,7 +176,7 @@ def _dc_sender(env=None):
 
 
 def _done_check(a, sd, merged, opener, sender, doc_of, check_of, out, now):
-    """Row 2219 (T28): after the merge write, the done-check of each merge this run recorded. -> True when a LIVE run has something NOT CHECKED (a dry run only lists). Dry unless live_flag; --no-done-check turns it off. It never touches the merge: the merge is already on the KV."""
+    """Row 2219 (T28): after the merge write, the done-check of each merge this run recorded. -> True when something is NOT CHECKED (live or dry). Dry unless live_flag; --no-done-check turns it off. It never touches the merge: the merge is already on the KV."""
     from bifrost import notifier
     from tower import done_check
     live = live_flag(sd)
@@ -210,7 +216,7 @@ def _done_check(a, sd, merged, opener, sender, doc_of, check_of, out, now):
             kvl.close()
     for ln in rep["lines"]:
         out(ln)
-    return live and rep["not_checked"] > 0      # a dry run only lists: its NOT CHECKED lines do not change the exit code
+    return rep["not_checked"] > 0      # row 2219: a NOT CHECKED is rc 2 in a dry run too (a dry run still writes nothing)
 
 
 def load_state(path):
@@ -236,15 +242,15 @@ def prune_resolved(pending, probe):
     live = [r for i, r in enumerate(resolved) if i not in blocked]
     keep = set(map(id, prune(live, probe["done"], probe["merged"])))
     stale = {i for i, v in blocked.items() if v.get("rows") and all(t in probe["merged"] for t in v["rows"])}
-    held = {pending[i].get("head_sha") for i in blocked if i not in stale and isinstance(pending[i], dict)}
-    freed = {pending[i].get("head_sha") for i in stale if isinstance(pending[i], dict)} - held - {r.get("head_sha") for r in live if id(r) in keep and _is_merged(r)}
+    held = {_hs(pending[i]) for i in blocked if i not in stale and isinstance(pending[i], dict)} - {None}
+    freed = {_hs(pending[i]) for i in stale if isinstance(pending[i], dict)} - held - {_hs(r) for r in live if id(r) in keep and _is_merged(r)} - {None}
     out = []
     for i, (e, r) in enumerate(zip(pending, resolved)):
         ci = isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github"
         if i in blocked:
             ok = i not in stale
         elif ci:
-            ok = (id(r) in keep and e.get("head_sha") not in freed) or e.get("head_sha") in held      # a blocked event's checks are never dropped
+            ok = (id(r) in keep and _hs(e) not in freed) or (_hs(e) is not None and _hs(e) in held)      # a blocked event's checks are never dropped
         else:
             ok = id(r) in keep
         if ok:
@@ -397,8 +403,7 @@ def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now, sende
         trc = merge_tick.main(targv, opener=lambda name: _Probe((opener or merge_tick.kv_ledger.cli_open)(name), probe), client=client)
     text = buf.getvalue()
     kept = prune_resolved(pending, probe)
-    if kept is not None and len(kept) != len(pending):
-        atomic_write(pend_p, kept)
+    written = False      # row 2219: the pending file is written AFTER the done-check (below), never before it
     if text:
         out(text.rstrip("\n"))
     if kept is not None and not a.no_done_check:      # row 2219: after the merge write, before the run line; a problem here never changes the merge
@@ -410,9 +415,15 @@ def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now, sende
         try:
             if _done_check(a, sd, recorded, opener, sender, doc_of, check_of, out, now):
                 rc = 2
+            elif live_flag(sd):      # completed live with nothing NOT CHECKED: now the pending file may drop the handled events
+                if len(kept) != len(pending):
+                    atomic_write(pend_p, kept)
+                written = True
         except Exception as e:      # noqa: BLE001
             out("NOT CHECKED: done-check did not run (%s: %s), the merge stays recorded" % (type(e).__name__, " ".join(str(e).split())[:200]))
             rc = 2
+    if kept is not None and not written and (a.no_done_check or not any(_is_merged(e) for e in pending)) and len(kept) != len(pending):
+        atomic_write(pend_p, kept)      # no done-check to wait for (it is off, or no merge event is pending)
     if trc == 1:
         rc = max(rc, 1)
     elif trc != 0:
