@@ -108,6 +108,13 @@ class Defect2186(Base):
             kv_ledger.KVLedger(b, self.guard, by="tester", log_path=self.log, loop=self.k.loop).move(12, "4", cmd="c", reason=reason, apply=True)
             self.assertEqual(b.updates, 1, reason)
 
+    def test_move_refuses_a_control_char_in_reason_cmd_and_a_bad_entry_head(self):
+        for bad in ("c\trev\t99", "a\u2028b", "a\x0bb", "a\x0cb", "a\x85b"):
+            self.refused(reason=bad)
+            self.refused(cmd=bad)
+        for h in ("", "  ", "a\nb", "a\tb"):
+            self.refused(fields={"entry_head": h})
+
     def test_open_issuebody_moves_are_logged_or_refused(self):
         wo = os.path.join(self.tmp, "wo")
         os.makedirs(wo)

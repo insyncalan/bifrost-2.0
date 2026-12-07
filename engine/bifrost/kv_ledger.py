@@ -279,9 +279,9 @@ MOVE_FIELDS = ("entry_head", "rework_job", "merge_failed_seen", "back_move_key",
 
 
 def check_move_args(cmd, reason, fields, if_rev):
-    """PURE. Row 2186 AP1-AP3: Refused (nothing read, nothing written) for a fields key outside MOVE_FIELDS, a stopped value that is not None, an entry_head that is not text, an if_rev that is not an int (None, float, bool), or a cmd or reason that is not non-blank text without a line break."""
+    """PURE. Row 2186 AP1-AP3: Refused (nothing read, nothing written) for a fields key outside MOVE_FIELDS, a stopped value that is not None, an entry_head that is not non-blank one-line text, an if_rev that is not an int (None, float, bool), or a cmd or reason that is not non-blank text with no control character (tab, line break, U+2028)."""
     for name, v in (("cmd", cmd), ("reason", reason)):
-        if not isinstance(v, str) or not v.strip() or "\n" in v or "\r" in v:
+        if not isinstance(v, str) or not v.strip() or not v.isprintable():
             raise Refused("REFUSED: move %s must be non-blank one-line text, got %s" % (name, _shown(v)))
     if if_rev is not UNSET and (not isinstance(if_rev, int) or isinstance(if_rev, bool)):
         raise Refused("REFUSED: move if_rev must be an int, got %s" % _shown(if_rev))
@@ -291,7 +291,7 @@ def check_move_args(cmd, reason, fields, if_rev):
         for k, v in fields.items():
             if k not in MOVE_FIELDS:
                 raise Refused("REFUSED: move fields key %s is not allowed (allowed: %s)" % (_shown(k), ", ".join(MOVE_FIELDS)))
-            if (k == "stopped" and v is not None) or (k == "entry_head" and not isinstance(v, str)):
+            if (k == "stopped" and v is not None) or (k == "entry_head" and (not isinstance(v, str) or not v.strip() or not v.isprintable())):
                 raise Refused("REFUSED: move fields %s has a value that is not allowed: %s" % (k, _shown(v)))
 
 
