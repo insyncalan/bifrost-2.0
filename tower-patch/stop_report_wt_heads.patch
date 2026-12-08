@@ -1,0 +1,49 @@
+diff -ruN a/hooks/stop_report.py b/hooks/stop_report.py
+--- a/hooks/stop_report.py	2026-12-08 22:30:55.225315882 +0400
++++ b/hooks/stop_report.py	2026-12-08 22:30:55.247315723 +0400
+@@ -5,7 +5,7 @@
+ 
+ Env: STOP_REPORT_WHO (sender name), STOP_REPORT_SAY (command prefix, called as <prefix> <lead> "<msg>"),
+      STOP_REPORT_HOME (state dir, default ~/.cache/stop_report), STOP_REPORT_NOW (epoch seconds, tests only).
+-Gate: send only when the fingerprint (head + branch + open PR heads) differs from the last SENT one, and at most one per 120 s per WHO.
++Gate: send only when the fingerprint (head + branch + open PR heads + every worktree head of the repo) differs from the last SENT one, and at most one per 120 s per WHO.
+ A held change is not lost: the fingerprint is saved only when sent, so the next allowed run sends it."""
+ import json
+ import os
+@@ -85,6 +85,26 @@
+         return None, None
+ 
+ 
++def wt_heads(cwd):
++    """Sorted ['path:head'] for every worktree of the repo of cwd (one `git worktree list --porcelain`, detached heads included),
++    or None = not checked (git failed, rc != 0, or the deadline is spent)."""
++    try:
++        rc, out = run(["git", "worktree", "list", "--porcelain"], cwd=cwd)
++        if rc != 0:
++            return None
++        res, path = [], None
++        for line in out.splitlines():
++            if line.startswith("worktree "):
++                path = line[len("worktree "):]
++            elif line.startswith("HEAD ") and path is not None:
++                res.append("%s:%s" % (path, line[len("HEAD "):].strip()))
++                path = None
++        return sorted(res)
++    except Exception as e:
++        log_error("wt: %s" % e)
++        return None
++
++
+ def pr_state(cwd, who, head):
+     """Sorted ['N:oid'] list, [] for none, or None = not checked. Cached 60 s per who+cwd+head."""
+     try:
+@@ -243,7 +263,8 @@
+     who = base + (":sub" if event == "SubagentStop" else "")
+     head, branch = git_info(cwd)
+     prs = pr_state(cwd, base, head) if head else None
+-    fp = "%s|%s|%s" % (head, branch, "notchecked" if prs is None else ",".join(prs))
++    wts = wt_heads(cwd) if head else None
++    fp = "%s|%s|%s|wt=%s" % (head, branch, "notchecked" if prs is None else ",".join(prs), "notchecked" if wts is None else ",".join(wts))
+     st = load_state(who)
+     t = now()
+     changed = st.get("fp") != fp

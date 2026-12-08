@@ -86,18 +86,18 @@ class Base(unittest.TestCase):
 
     def sweep(self, rows, ticket, stage_event, hours, *extra):
         self.lines.clear()
-        ev = {ticket: [{"ticket": ticket, "event": stage_event, "ts": SINCE}]}
+        ev = {ticket: [{"ticket": ticket, "event": stage_event, "ts": SINCE, "entered": SINCE, "written": SINCE}]}
         rc = sweep_tick.main(["--state-dir", self.sd, "--verbose", *extra], opener=lambda by: Stub(rows), out=self.lines.append, now=SINCE + hours * H + 10, env={}, events=ev)
         return rc
 
     def ticket_row(self, **kw):
-        return dict({"row": 1, "stage": 2, "stage_numbering": 2, "title": "t", "pr": PR, "gh_state": {"head_sha": HEAD}}, **kw)
+        return dict({"row": 1, "stage": 2, "stage_numbering": 2, "entered": 1, "title": "t", "pr": PR, "gh_state": {"head_sha": HEAD}}, **kw)
 
 
 class AP1(Base):
     def test_build_progress_reads_hours_since_last_progress(self):
         self.write("junit.xml", junit(bad=("test_three",)), os.path.join(self.runs, "%s-%s" % (PR, H8)))
-        self.write("sweep-events.json", json.dumps([{"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE}]))
+        self.write("sweep-events.json", json.dumps([{"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE, "entered": SINCE, "written": SINCE}]))
         self.write("bodies.json", json.dumps({"10": BODY}))
         out = []
         rc = build_results.main(["--events", os.path.join(self.sd, "sweep-events.json"), "--bodies", os.path.join(self.sd, "bodies.json"), "--runs", self.runs,
@@ -118,7 +118,7 @@ class AP1(Base):
 
 class AP3(Base):
     def test_cut_and_checks_readers_read_their_sources(self):
-        k = fk.kvl({"1": {"row": 1, "stage": 3, "sub_state": "qa", "stage_numbering": 2, "title": "t", "gh_state": {"head_sha": HEAD}}})
+        k = fk.kvl({"1": {"row": 1, "stage": 3, "sub_state": "qa", "stage_numbering": 2, "entered": 1, "title": "t", "gh_state": {"head_sha": HEAD}}})
         order = {"ticket": "1", "need": dict(NEED), "lines": [qa_line("test_honesty"), qa_line("ci")]}
         outcomes = []
         qa_record.make_apply(k, SINCE, outcomes)("1", order, None)
@@ -132,7 +132,7 @@ class AP3(Base):
         self.assertEqual(len(rung), 1, self.lines)
         self.assertTrue(rung[0].endswith(" fail"), rung)       # scope has no result yet: read as owed (fail), not as a pass
         # no qa written yet: the reader gives no results and the rung fails with that reason
-        bare = {"row": 1, "stage": 3, "sub_state": "qa", "stage_numbering": 2, "title": "t", "gh_state": {"head_sha": HEAD}}
+        bare = {"row": 1, "stage": 3, "sub_state": "qa", "stage_numbering": 2, "entered": 1, "title": "t", "gh_state": {"head_sha": HEAD}}
         self.sweep({"1": bare}, "1", "BUILD_EXIT_CHECKED", 2)
         self.assertIn("sweep gather 1 checks head=%s results=0" % H8, self.lines)
         rung = [l for l in self.lines if l.startswith("sweep 1 stage 3 hour 2 rung")]
@@ -150,7 +150,7 @@ class AP5(Base):
         self.assertTrue(any("rung build_progress not checked" in l for l in self.lines), self.lines)
         self.assertNotIn("sweep 10 stage 2 hour 2 rung build_progress pass", self.lines)
         # a junit.xml that is missing: the producer leaves the ticket out with its reason and writes nothing
-        self.write("sweep-events.json", json.dumps([{"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE}]))
+        self.write("sweep-events.json", json.dumps([{"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE, "entered": SINCE, "written": SINCE}]))
         self.write("bodies.json", json.dumps({"10": BODY}))
         out = []
         rc = build_results.main(["--events", os.path.join(self.sd, "sweep-events.json"), "--bodies", os.path.join(self.sd, "bodies.json"), "--runs", os.path.join(self.dir, "no-runs"),
@@ -161,8 +161,8 @@ class AP5(Base):
         self.assertIn("entries=0 not_checked=1 written=-", out[-1])
         self.assertFalse(os.path.exists(os.path.join(self.sd, "r.json")))
         # a QA row whose qa source cannot be read (no head, or a qa field of the wrong shape) is not checked, never a pass
-        for name, r in (("no head", {"row": 1, "stage": 3, "stage_numbering": 2, "title": "t"}),
-                        ("bad qa", {"row": 1, "stage": 3, "stage_numbering": 2, "title": "t", "gh_state": {"head_sha": HEAD}, "qa": [1]})):
+        for name, r in (("no head", {"row": 1, "stage": 3, "stage_numbering": 2, "entered": 1, "title": "t"}),
+                        ("bad qa", {"row": 1, "stage": 3, "stage_numbering": 2, "entered": 1, "title": "t", "gh_state": {"head_sha": HEAD}, "qa": [1]})):
             self.sweep({"1": r}, "1", "BUILD_EXIT_CHECKED", 2)
             self.assertTrue(any("rung checks not checked" in l for l in self.lines), (name, self.lines))
             self.assertIn("NOT CHECKED: ticket 1: gather checks was not read", self.lines, name)
