@@ -7,9 +7,10 @@ It is the ledger's writer's job (Dum-E identity on the tower): nothing else writ
 A second run while the lock is held does nothing and says so (exit 0). Exit 0 ok/unchanged/skipped, 2 not checked (a failed read, an engine failure or a GAP, row 2237; the dry --db path too: it prints ONE named line, saves no state, and takes --reset-cursor with the same rules, the log line goes to --run-log). GAP: a saved last_id that has left the 300-event window is a NAMED stop on every path: `NOT CHECKED: events.list gap: last_id OLD is not in the last 300 events (newest seen NEW) ...`, rc 2, the state file and the KV untouched, nothing created, the same line every run. The cursor moves past it ONLY by one explicit run of `--kv --apply ... --reset-cursor REASON` (REASON 1 to 200 printable characters, else REFUSED rc 1): it moves last_id to the newest id seen, creates nothing, appends ONE json line {ts, old_id, new_id, reason} to --run-log (default STATE.log) and names the ids not seen (rc 2); a failed write of the state or the log keeps both as they were (rc 2). --reset-cursor with no gap, or with --kv without --apply (or with --events), is REFUSED rc 1 and changes nothing. --reset-cursor with the live switch (env or --live-flag) unset is NOT CHECKED rc 2 `... --reset-cursor did NOT run`, nothing polled. The reset writes the STATE first, then the LOG (a crash leaves a moved cursor and no log line, never a log line for a cursor that did not move; a failed log write puts the old state back); a FIFO, link or other non-regular file at a tmp name is refused, never waited on. The --db path looks at the ledger read-only first and never migrates: migrations not applied = NOT CHECKED rc 2, nothing written.
 --kv --apply --state-file FILE (row 1918, live ticket intake): polls events.list (GET) with the state file, reads the title with ONE issue.get per NEW ticket, and creates the stage 0 KV row (stage, stage_numbering 2, title, src, by, ts; no owner) through the guarded write (mode create) ONLY, by feed-intake; a key that is there is `exists`, never touched; a failed read or write is NOT CHECKED for that ticket (the next is still done, exit 2, the poll state is kept so the event is read again); an events.list gap is NOT CHECKED. OPT-IN (row 1945): --apply creates rows ONLY when the env BIFROST_FEED_INTAKE_LIVE is exactly 1 (after strip); unset or any other text = dry: nothing polled, read or written, `intake: live switch not set, dry`, exit 0. No cron line with --apply is installed by anyone until this row is merged and the tower owner has set BIFROST_FEED_INTAKE_LIVE=1 on purpose. --max-creates N (default 20, below 1 is REFUSED, exit 1) caps the creates of one run: the rest are `deferred: ticket T` lines and the poll state is NOT advanced, so the next run reads them again. The stored title has control characters replaced by a space and is cut at 256 (NOT CHECKED note, the row is still created). The last line is `intake: created=N deferred=M not_checked=K`. KNOWN LIMIT (poison ticket): a ticket whose issue.get or write keeps failing keeps the poll state at the old last_id, so every run reads again from the same id and exits 2 until it is fixed; the tickets after it are still created (idempotent); a retry cap per ticket is a later row. Lock: STATE.lock (held = nothing done, exit 0). --apply with --events is not built (exit 2). --repo defaults to --plan-repo. Reads on a dry run: the events file and the KV rows (0 issue.get, 0 writes); it prints one `feed intake` shadow line (events, kinds, new, exists, not_checked, the first new ticket numbers).
 --kv without --apply: the live KV (bucket ITEMS, kv_ledger.cli_open('feed-events'); tower python) instead of --db, DRY ONLY: --kv --events FILE (a json list of Collector events, made by the caller from GitHub: the tool never polls or calls GitHub) prints the plan it would make as guarded KV moves, one `plan:` line each, and writes nothing (no ledger, no state file, no lock, no run log, no closed log, no refresh). --kv with --db is REFUSED (exit 2); no readable --events is NOT CHECKED (exit 2). A failed-read key and a row with a stage outside 0..8 or a pair outside the rules are NOT CHECKED (exit 2). The move of an event is read from rules/transitions.json by the engine stage of the row (kv_ledger.row_engine_stage; sub_state rework = 4R): one target = a move (kv_ledger.plan_move), '=' or the same stage = no move, no matching row stage = outside the pipeline (feed.py: github_fact, no move), several targets = NOT CHECKED. The KV holds no event log: the event record itself is not written, a BODY_CHANGED is compared with the row's ready_hash (absent = NOT CHECKED), a TICKET_CREATED with no row is planned as a stage 0 create (row 1918; kv_plan without intake= keeps the old NOT CHECKED).
---kv --apply --live-flag FILE (row 2209, live intake with an explicit allow-list): the flag FILE is the live switch (a regular file, not empty; a missing file, a symlink, a directory or an empty file = dry: `intake: live flag not set, dry`, nothing polled, read or written; checked at EVERY run, so removing the file stops the writes at the next tick). The allow-list is in code: FLOOR (an issue number: below it nothing is ever written; None = empty list = NOT CHECKED, nothing polled, nothing written; --floor N sets it for a run) and the source set (a plan-repo issue whose labels hold LABEL = 'Bifrost 2.0' is created at stage 0; a MERGED event of CODE_REPO goes to --merge-events FILE, the file merge_tick reads, and no KV row is moved here). Anything else is skipped and named with its reason. A short page, a count that is not the page size, an unreadable source, or items with no readable event are NOT CHECKED (exit 2, nothing written). ONE `feed live events=N writes=W skipped=...` line per run. The legacy env switch of --apply is unchanged and is not read when --live-flag is given.
+--kv --apply --live-flag FILE (row 2209, live intake with an explicit allow-list): the flag FILE is the live switch (a regular file, not empty; a missing file, a symlink, a directory or an empty file = dry: `intake: live flag not set, dry`, nothing polled, read or written; checked at EVERY run, so removing the file stops the writes at the next tick). Row 2261: the entry rule is ONE config value, --entry-config FILE (json, optional keys min_number and labels; no file = every new issue of the plan repo, any label or none, any number; --floor N sets min_number for a run); no label and no floor is in code. A MERGED event of CODE_REPO goes to --merge-events FILE, the file merge_tick reads, and no KV row is moved here. Every new row is made ONLY by the Dum-E op ledger.create (requester feed-intake, key ledger-create-N) and read back; nothing is written in this process. `--kv --replay N1,N2,...` (row 2261): a one-off list of issue numbers, dry plan first (one line each: create, exists or refused; 0 sent), `--replay-apply --live-flag FILE` sends one ledger.create per `create` line; a closed issue is refused, a number with a row is `exists` and not sent. Anything else is skipped and named with its reason. A short page, a count that is not the page size, an unreadable source, or items with no readable event are NOT CHECKED (exit 2, nothing written). ONE `feed live events=N writes=W skipped=...` line per run. The legacy env switch of --apply is unchanged and is not read when --live-flag is given.
 LIMIT: the live KV path is NOT CHECKED here (no NATS access); the live ledger path, the requester's allow rule and a real events.list reply are NOT CHECKED here (tests use fakes)."""
 import argparse
+import datetime
 import fcntl
 import json
 import math
@@ -325,6 +326,8 @@ def gap_gate(a, out, state, r, clock):
 
 
 def main_kv(a, out, fetch=None, send=None, clock=time.time, store_reader=None):
+    if a.replay is not None:
+        return main_replay(a, out, fetch, send, clock, store_reader)
     if a.apply and a.events:
         print("NOT CHECKED: --apply is not built for --kv", file=sys.stderr)      # --apply polls GitHub itself; a caller's events file is dry only
         return 2
@@ -399,8 +402,7 @@ def _lock_ok(path):
     return _state_ok(path)
 
 
-FLOOR = 2196      # row 2209: the lowest plan issue number the live intake may write (Jarvis 07-12 07:15: 2196, the first row filed in this run; lowering it needs a stamped decision); None = the allow-list is empty, nothing is written
-LABEL = "Bifrost 2.0"      # the plan-repo label an issue needs to be written
+ENTRY_KEYS = ("min_number", "labels")      # row 2261: the entry rule is ONE config value (--entry-config FILE, a json object); no key = every new issue of the plan repo. min_number: the lowest issue number taken; labels: the issue needs one of these label names. A label never decides entry unless the config names it.
 CODE_REPO = "insyncalan/bifrost-2.0"      # the code repo whose merged PRs may be written for merge_tick
 FLAG_TEXT = "intake: live flag not set, dry"
 NO_RESET_TEXT = "NOT CHECKED: the %s is not set, so --reset-cursor did NOT run: nothing polled, the cursor and the log are unchanged"
@@ -415,6 +417,42 @@ def live_flag_on(path):
     except OSError:
         return False
     return stat.S_ISREG(st.st_mode) and st.st_size > 0
+
+
+def load_entry(path, floor=None):
+    """Row 2261 (AP3). -> (entry dict, None) or (None, why). path None = {} = every new issue of the plan repo. --floor N (floor) sets min_number for the run. Unknown keys, a min_number that is not an int of 1 or more, labels that are not a non-empty list of text, or an unreadable file are refused."""
+    entry = {}
+    if path is not None:
+        try:
+            d = _read_json(path)
+        except (OSError, ValueError, RecursionError):
+            return None, "the --entry-config file could not be read"
+        if not isinstance(d, dict) or set(d) - set(ENTRY_KEYS):
+            return None, "the --entry-config file is not an object with only the keys %s" % ", ".join(ENTRY_KEYS)
+        entry = dict(d)
+    if floor is not None:
+        entry["min_number"] = floor
+    m = entry.get("min_number")
+    if "min_number" in entry and (type(m) is not int or m < 1):
+        return None, "min_number must be a whole number of 1 or more"
+    lb = entry.get("labels")
+    if "labels" in entry and (not isinstance(lb, list) or not lb or not all(isinstance(x, str) and x for x in lb)):
+        return None, "labels must be a non-empty list of label names"
+    return entry, None
+
+
+def entry_needs_labels(entry):
+    return bool(entry.get("labels"))
+
+
+def entry_verdict(entry, ticket, names):
+    """PURE. -> None when the ticket enters, else the skip reason. names = label names or None (only needed when the config names labels)."""
+    m = entry.get("min_number")
+    if m is not None and int(ticket) < m:
+        return "ticket %s below floor %d" % (ticket, m)
+    if entry_needs_labels(entry) and not (set(entry["labels"]) & set(names or ())):
+        return "ticket %s not labelled %s" % (ticket, " or ".join(entry["labels"]))
+    return None
 
 
 def labels_of(res, ticket):
@@ -544,9 +582,9 @@ def main_kv_live(a, out, fetch, send, clock, store_reader=None):
             return 2
         out(FLAG_TEXT)
         return 0
-    floor = a.floor if a.floor is not None else FLOOR
-    if floor is None:
-        out("NOT CHECKED: the allow-list is empty (no FLOOR named), nothing polled, nothing written")
+    entry, why = load_entry(a.entry_config, a.floor)
+    if entry is None:
+        out("NOT CHECKED: %s, nothing polled, nothing written" % why)
         return 2
     if not _state_ok(a.state_file) or not _lock_ok(a.state_file + ".lock"):
         out("REFUSED: --state-file or its lock is not a regular file, nothing polled, nothing written")
@@ -573,7 +611,7 @@ def main_kv_live(a, out, fetch, send, clock, store_reader=None):
         if kvl is None:
             return 2
         try:
-            return _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader)
+            return _live_open(a, out, fetch, send, clock, kvl, state, entry, store_reader)
         finally:
             _close(kvl)
     except Exception as e:      # noqa: BLE001
@@ -583,7 +621,7 @@ def main_kv_live(a, out, fetch, send, clock, store_reader=None):
         lock.close()
 
 
-def _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader=None):
+def _live_open(a, out, fetch, send, clock, kvl, state, entry, store_reader=None):
     if send is None:
         sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
         import dume_client
@@ -624,8 +662,9 @@ def _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader=None)
     stored = {}      # ticket -> (stored copy or None, request time): the one store read per ticket, also the second source of the title
     allowed = []
     for t, ev in res["creates"]:
-        if int(t) < floor:
-            skipped.append("ticket %s below floor %d" % (t, floor))
+        why = entry_verdict(dict(entry, labels=None), t, None)      # the number rule first: a ticket below it is not even read
+        if why:
+            skipped.append(why)
             continue
         started = clock()
         try:
@@ -644,12 +683,13 @@ def _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader=None)
             stored[t] = (doc, started)
         if names is None:
             names = labels_of(reply, t)
-        if names is None:
+        if names is None and entry_needs_labels(entry):
             nc.append("NOT CHECKED: ticket %s: issue.get gave no readable labels (reply _data or a fresh stored copy)" % t)
             transient = True
             continue
-        if LABEL not in names:
-            skipped.append("ticket %s not labelled %s" % (t, LABEL))
+        why = entry_verdict(entry, t, names)
+        if why:
+            skipped.append(why)
             continue
         replies[t] = reply
         allowed.append((t, ev))
@@ -657,7 +697,7 @@ def _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader=None)
     def from_store(t):
         doc, started = stored.get(t, (None, 0))
         return stored_title(doc, t, started)
-    ap = kv_intake.apply_creates(kvl, allowed, lambda t: replies[t], a.plan_repo, a.max_creates, from_store)
+    ap = kv_intake.apply_creates(kvl, allowed, lambda t: replies[t], a.plan_repo, a.max_creates, from_store, create=dume_create(send, a.requester))
     writes += len(ap["created"])
     nc += res["not_checked"] + ap["not_checked"] + kvl.failed_lines()
     merged = [e for e in got if e.get("name") == "MERGED"]
@@ -675,7 +715,7 @@ def _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader=None)
     skipped += ["ticket %s exists" % t for t in res["exists"] + ap["exists"]]
     skipped += ["ticket %s deferred" % t for t in ap["deferred"]]
     skipped += ["event %s not a ticket or merge" % n for n in sorted({e.get("name") for e in got if isinstance(e.get("name"), str)} - {"TICKET_CREATED", "MERGED"})]
-    out("feed live events=%d writes=%d skipped=%d%s floor=%d%s" % (len(got), writes, len(skipped), (" (" + "; ".join(skipped) + ")") if skipped else "", floor, (" ignored=%d" % r["ignored"]) if r.get("ignored") else ""))
+    out("feed live events=%d writes=%d skipped=%d%s entry=%s%s" % (len(got), writes, len(skipped), (" (" + "; ".join(skipped) + ")") if skipped else "", json.dumps(entry, sort_keys=True) if entry else "every new issue", (" ignored=%d" % r["ignored"]) if r.get("ignored") else ""))
     for x in nc:
         out(x)
     if not (ap["transient"] or transient or res["unread_hit"] or ap["deferred"]):
@@ -688,6 +728,145 @@ def _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader=None)
             out("NOT CHECKED: the state file could not be written")
             return 2
     return 2 if nc else 0
+
+
+def dume_create(send, requester=None):
+    """Row 2261 (AP2): the create function of apply_creates: one Dum-E ledger.create per new ticket. The sender is feed-intake (the allow-list entry), whatever the poll requester is."""
+    return lambda t, row, reason: kv_intake.create_via_dume(send, t, row, kv_intake.BY, reason)
+
+
+def issue_open(reply, doc, ticket):
+    """PURE (row 2261, AP4). -> True open, False closed, None not readable. Reads state (text open or closed) or closed_at of _data[N] in the issue.get reply (top or under detail), else of the stored copy."""
+    boxes = []
+    if isinstance(reply, dict):
+        boxes += [reply, reply.get("detail")]
+    for box in boxes:
+        data = box.get("_data") if isinstance(box, dict) else None
+        d = data.get(str(ticket)) if isinstance(data, dict) else None
+        if isinstance(d, dict):
+            r = _state_of_issue(d)
+            if r is not None:
+                return r
+    return _state_of_issue(doc) if isinstance(doc, dict) else None
+
+
+def _state_of_issue(d):
+    st = d.get("state")
+    if isinstance(st, str) and st.lower() in ("open", "closed"):
+        return st.lower() == "open"
+    if "closed_at" in d and d["closed_at"]:
+        return False
+    return None
+
+
+def replay_numbers(text):
+    """PURE. -> (list of ticket texts in order without repeats, None) or (None, why)."""
+    parts = [x.strip() for x in str(text).split(",")]
+    out, seen = [], set()
+    for x in parts:
+        t = kv_intake.ticket_of({"ticket": x})
+        if t is None:
+            return None, "%r is not an issue number (digits, no leading zero)" % x[:20]
+        if t not in seen:
+            seen.add(t)
+            out.append(t)
+    return out, None
+
+
+def replay_plan(kvl, nums, get_send, read_store, plan_repo, requester, clock):
+    """I/O (row 2261, AP4). One line per number, nothing sent but issue.get reads. -> [(ticket, verdict, text, row or None)], verdict create, exists or refused. A number with a row is exists (no read of the issue); a closed or unreadable issue is refused."""
+    plan = []
+    now = int(clock())
+    for i, t in enumerate(nums):
+        try:
+            have = kvl.get(t)
+        except Exception as e:      # noqa: BLE001
+            plan.append((t, "refused", "NOT CHECKED: the KV row could not be read (%s)" % type(e).__name__, None))
+            continue
+        if have is not None:
+            plan.append((t, "exists", "a row is there, not sent", None))
+            continue
+        started = clock()
+        try:
+            reply = get_send("issue.get", plan_repo, t, {}, requester, poller.dume_key("replay-get", plan_repo, t, now, i), "replay: the title and state of an issue", wait=90)
+        except Exception as e:      # noqa: BLE001
+            plan.append((t, "refused", "NOT CHECKED: issue.get raised %s" % type(e).__name__, None))
+            continue
+        if not (isinstance(reply, dict) and reply.get("status") in kv_intake.OK):
+            plan.append((t, "refused", "NOT CHECKED: issue.get gave no readable reply", None))
+            continue
+        try:
+            doc = read_store(t)
+        except Exception:      # noqa: BLE001
+            doc = None
+        title = kv_intake.title_of(reply, t)
+        if title is None:
+            title, _ = stored_title(doc, t, started)
+        is_open = issue_open(reply, doc if isinstance(doc, dict) and _fresh_doc(doc, t, started)[0] is not None else None, t)
+        if is_open is False:
+            plan.append((t, "refused", "the issue is closed", None))
+            continue
+        if is_open is None:
+            plan.append((t, "refused", "NOT CHECKED: the issue state (open or closed) is not readable", None))
+            continue
+        clean = kv_intake.clean_title(title) if isinstance(title, str) and kv_intake._title_ok(title) else ""
+        if not clean:
+            plan.append((t, "refused", "NOT CHECKED: no readable title", None))
+            continue
+        ev = {"ticket": t, "evidence": "https://github.com/%s/issues/%s" % (plan_repo, t), "time": datetime.datetime.fromtimestamp(now, datetime.timezone.utc).isoformat()}
+        plan.append((t, "create", "title %r" % clean, kv_intake.new_row(ev, clean)))
+    return plan
+
+
+def main_replay(a, out, fetch, send, clock, store_reader=None):
+    """Row 2261 (AP4): --kv --replay N1,N2,... [--replay-apply --live-flag FILE]. Dry plan (one line per number, 0 sends); apply sends one ledger.create per `create` line, key ledger-create-<N>, then reads the row back. Exit 0, 1 REFUSED, 2 NOT CHECKED."""
+    nums, why = replay_numbers(a.replay)
+    if nums is None:
+        out("REFUSED: --replay %s, nothing read, nothing sent" % why)
+        return 1
+    if a.events or a.apply:
+        out("REFUSED: --replay is not used with --events or --apply (use --replay-apply), nothing read, nothing sent")
+        return 1
+    apply_ = a.replay_apply
+    if apply_ and not live_flag_on(a.live_flag):
+        out(FLAG_TEXT)
+        apply_ = False
+    if send is None:
+        sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
+        import dume_client
+        send = dume_client.send
+    kvl = kv_ledger.cli_open(kv_intake.BY)
+    if kvl is None:
+        return 2
+    try:
+        plan = replay_plan(kvl, nums, _GetOnly(send), store_reader or default_store_reader, a.plan_repo, a.requester, clock)
+        for t, v, text, _ in plan:
+            out("replay %s: %s (%s)" % (v, t, text))
+        creates = [x for x in plan if x[1] == "create"]
+        nc = [x for x in plan if x[2].startswith("NOT CHECKED")]
+        if not apply_:
+            out("replay: dry plan create=%d exists=%d refused=%d, 0 sent%s" % (len(creates), sum(1 for x in plan if x[1] == "exists"), sum(1 for x in plan if x[1] == "refused"), "" if not a.replay_apply else " (no live flag)"))
+            return 2 if nc else 0
+        done = 0
+        for t, _, _, row in creates:
+            state, info = kv_intake.create_via_dume(send, t, row, kv_intake.BY, "replay: new plan ticket %s" % t)
+            if state == "created":
+                rb, _ = kv_intake.read_back(kvl, t, row)
+                if rb:
+                    nc.append((t, "refused", "NOT CHECKED: %s" % rb, None))
+                    out("NOT CHECKED: ticket %s: %s" % (t, rb))
+                else:
+                    done += 1
+                    out("replay created: KV row %s stage 0, read back equal" % t)
+            elif state == "exists":
+                out("replay exists: %s (Dum-E said noop)" % t)
+            else:
+                nc.append((t, "refused", info, None))
+                out("NOT CHECKED: ticket %s: %s" % (t, info))
+        out("replay: sent=%d created=%d not_checked=%d" % (len(creates), done, len(nc)))
+        return 2 if nc else 0
+    finally:
+        _close(kvl)
 
 
 def main_kv_apply(a, out, fetch, send, clock, store_reader=None):
@@ -796,7 +975,7 @@ def _apply_open(a, out, fetch, send, clock, kvl, state, store_reader=None):
         except Exception:      # noqa: BLE001
             doc = None
         return stored_title(doc, t, started)
-    ap = kv_intake.apply_creates(kvl, res["creates"], get_title, a.plan_repo, a.max_creates, from_store)
+    ap = kv_intake.apply_creates(kvl, res["creates"], get_title, a.plan_repo, a.max_creates, from_store, create=dume_create(send, a.requester))
     lines = nc + res["not_checked"] + ap["not_checked"]      # exit 2 when any
     out(intake_line(len(got), _kinds(got), res, " poll=%s polled=%d mapped=%d" % (r["status"], r["new"], r["mapped"]), "apply created=%d" % len(ap["created"])))
     _print_plan(res, out)
@@ -830,7 +1009,10 @@ def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None, send=N
     ap.add_argument("--apply", action="store_true", help="with --kv: poll events.list (needs --state-file; --repo defaults to --plan-repo) and create the stage 0 KV row of each new ticket through the guarded write, create only; needs the env BIFROST_FEED_INTAKE_LIVE=1, else dry; no cron line with --apply until the owner has set it; dry without it")
     ap.add_argument("--max-creates", type=int, default=kv_intake.DEFAULT_MAX_CREATES, help="with --kv --apply: at most N rows created per run (default 20, below 1 is REFUSED); the rest are deferred and read again next run")
     ap.add_argument("--live-flag", help="with --kv --apply (row 2209): the live switch FILE (regular, not empty, checked each run) and the allow-list gate: FLOOR, label, source set; see the docstring")
-    ap.add_argument("--floor", type=int, help="with --live-flag: the lowest plan issue number that may be written (default: FLOOR in code, None = nothing written)")
+    ap.add_argument("--floor", type=int, help="with --live-flag: sets min_number of the entry rule for this run (default: none, no floor)")
+    ap.add_argument("--entry-config", help="with --live-flag (row 2261): json file with the entry rule, keys min_number and labels, both optional; no file = every new issue of the plan repo")
+    ap.add_argument("--replay", metavar="N1,N2,...", help="with --kv (row 2261): a one-off list of issue numbers: dry plan (create / exists / refused per number, 0 sent) unless --replay-apply")
+    ap.add_argument("--replay-apply", action="store_true", help="with --replay and --live-flag: send one ledger.create per planned number (key ledger-create-N)")
     ap.add_argument("--merge-events", help="with --live-flag: the json list FILE merge_tick reads; a MERGED event of the code repo is added once")
     ap.add_argument("--plan-repo", default="insyncalan/clark-plan", help="the repo whose new issues are tickets, not the polled repo")
     ap.add_argument("--closed-log", help="the closed-by-hand list, one JSON line per closed plan issue (default: closed-by-hand.jsonl next to --run-log)")

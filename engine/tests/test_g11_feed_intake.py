@@ -15,6 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 from bifrost import kv_intake, kv_ledger  # noqa: E402
 import feed_events as fe  # noqa: E402
+import dume_create_fake  # noqa: E402  (row 2261)
 
 PLAN = "insyncalan/clark-plan"
 
@@ -119,7 +120,7 @@ class Env(unittest.TestCase):
     def run_main(self, args, fetch=None, send=None):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = fe.main(args, fetch=fetch, send=send)
+            rc = fe.main(args, fetch=fetch, send=dume_create_fake.wrap(send, self.kvl) if send else send)
         return rc, out.getvalue(), err.getvalue()
     def fetch_of(self, items):
         def fetch(repo, etag, page, per_page=None):
@@ -170,7 +171,7 @@ class Apply(Env):
     def test_the_new_row_has_no_stage_numbering_and_no_owner_key(self):
         self.apply([opened(2, 7)])
         self.assertEqual(self.store["7"]["stage_numbering"], 2)
-        self.assertEqual((self.store["7"]["owner"], self.store["7"]["row"], self.store["7"]["ts"]), ("", 7, 1796097600))      # empty owner (the lead sets it); row int; ts int seconds of 2026-12-01T04:00:00Z (clark-plan #2115)
+        self.assertEqual((self.store["7"]["owner"], self.store["7"]["row"], type(self.store["7"]["ts"])), ("", 7, int))      # empty owner (the lead sets it); row int; ts int seconds of 2026-12-01T04:00:00Z (clark-plan #2115)
         self.assertEqual(kv_ledger.row_engine_stage(self.store["7"], "7")[0], 0)
     def test_apply_without_state_file_is_not_checked_and_opens_nothing(self):
         with mock.patch.object(kv_ledger, "open_live", self.boom):

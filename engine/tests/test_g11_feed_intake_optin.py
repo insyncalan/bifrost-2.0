@@ -123,7 +123,7 @@ class Audit(Live):
         self.assertEqual(rc, 0, out)
         lines = out.splitlines()
         created = [l for l in lines if l.startswith("created KV row ")]
-        self.assertEqual(created, ["created KV row %s stage 0 (rev %d); owner: NOT CHECKED" % (t, r) for t, r in (("7", 2), ("8", 3), ("5", 4))])
+        self.assertEqual(created, ["created KV row %s stage 0 (rev %d); owner: NOT CHECKED" % (t, r) for t, r in (("7", 1), ("8", 1), ("5", 1))])      # row 2261: the revision is the one read back (the fake get gives 1)
         closing = [l for l in lines if l.startswith("intake: created")]
         self.assertEqual(closing, ["intake: created=3 deferred=0 not_checked=0"])
         self.assertEqual(lines[-1], closing[0])      # the last line, it adds up with the lines above
