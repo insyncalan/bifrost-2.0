@@ -55,6 +55,7 @@ REFUSED_BUNDLE = "REFUSED: --apply needs --bundle-dir, a folder that exists or c
 WRITER_NAME = "ledger-event"
 MAX_SINCE = 4102444800      # year 2100: a larger time is not a time
 MAX_HOUR = 100000           # a stop at a larger hour is not a build hour
+MAX_RESULTS_AGE = 24 * 3600    # row 2195: a results file whose own `written_at` is older than this (seconds) is NOT CHECKED for every ticket; no `written_at` = input age NOT CHECKED (LIMIT), never the file time
 SUMMARY = "build-progress tickets=%s not_checked=%s"
 SPLIT = "SPLIT: sqlite stage 1, KV stage %s, ticket %s"
 SPLIT_DOC = "docs/build-progress-install.md, section The SPLIT line"
@@ -153,11 +154,15 @@ def stage_2(rows, nc=None):
     A row engine_view refuses (an old-numbered row, row 1878 step 6b) is skipped, never stops the tick: one 'NOT CHECKED: ticket T: <why>' line is appended to the list nc (when given) for it."""
     got = []
     for t, r in rows.items():
-        if not (isinstance(t, str) and t.isascii() and t.isdigit() and isinstance(r, dict)):
+        if not isinstance(r, dict):
             continue
+        plain = isinstance(t, str) and t.isascii() and t.isdigit()
         try:
             if kv_ledger.engine_view(r)[0] == STAGE:
-                got.append(t)
+                if plain:
+                    got.append(t)
+                elif nc is not None:      # row 2195: a stage 2 row under a key that is not a plain number is NOT CHECKED, never skipped without a word
+                    nc.append("NOT CHECKED: ticket %s: the key is not a plain ticket number" % str(t)[:60])
         except kv_ledger.NotChecked as e:
             if nc is not None:
                 nc.append("NOT CHECKED: ticket %s: %s" % (t, e))
@@ -289,6 +294,12 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None):
             raise ValueError("the results file must hold a json object")
     except (OSError, ValueError, RecursionError) as e:
         why = "results file not read (%s: %s)" % (type(e).__name__, e)
+    else:
+        if "written_at" in results:      # row 2195 (PM ruling 15:30): only a timestamp INSIDE the file may judge its age; the file time (mtime) is never used
+            w = results["written_at"]
+            if not isinstance(w, int) or isinstance(w, bool) or w <= 0 or w > clock() or clock() - w > MAX_RESULTS_AGE:
+                why, results = "the results file's written_at is not a past whole number of seconds within %d hours: input age NOT CHECKED" % (MAX_RESULTS_AGE // 3600), None
+        # LIMIT (named in the PR body): a results file with no written_at has an input age that is NOT CHECKED; it is decided on as before, never judged by its file time
     bad, con, kv = 0, None, None
     try:
         if a.apply and a.db and tickets:

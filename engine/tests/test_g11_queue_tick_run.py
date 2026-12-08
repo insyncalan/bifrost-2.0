@@ -135,6 +135,20 @@ class Send(Base):
         self.assertEqual(argv[argv.index("--state") + 1], os.path.join(self.sd, "queue"))
         self.assertIn("mode=send", self.lines[-1])
 
+    def test_deleting_the_send_file_returns_the_next_run_to_dry(self):
+        send = Path(self.sd, "queue-tick.send")
+        send.write_text("")
+        f = Fake()
+        self.assertEqual(self.go(f), 0)
+        self.assertEqual(f.calls[0][0].count("--send"), 1)
+        self.assertTrue(self.lines[-1].endswith("mode=send"), self.lines[-1])
+        os.remove(send)
+        g = Fake()
+        self.lines.clear()
+        self.assertEqual(self.go(g), 0)
+        self.assertEqual(g.calls[0][0].count("--send"), 0)
+        self.assertTrue(self.lines[-1].endswith("mode=dry"), self.lines[-1])
+
     def test_send_needs_state(self):
         Path(self.sd, "queue-tick.send").write_text("")
         (Path(self.sd) / "queue").rmdir()
@@ -145,6 +159,17 @@ class Send(Base):
 
 
 class Doc(unittest.TestCase):
+    def test_doc_has_the_live_proof_command_and_pass_rule(self):
+        t = (Path(ROOT) / "docs" / "queue-tick-install.md").read_text()
+        m = re.search(r"^#+ Live proof\s*$(.*?)(?=^#+ |\Z)", t, re.S | re.M)
+        self.assertIsNotNone(m, "no Live proof section")
+        sec = m.group(1)
+        self.assertEqual(sec.count("gh pr view N -R insyncalan/bifrost-2.0 --json labels"), 1)
+        self.assertIn("`queue`", sec)
+        self.assertIn("10 minutes", sec)
+        self.assertIn("stage 4", sec)
+        self.assertIsNone(re.search(r"--send\b.*\*/10", sec))
+
     def test_doc_names_the_rules(self):
         t = (Path(ROOT) / "docs" / "queue-tick-install.md").read_text()
         for needle in ("row 1894", "never writes the KV", "3 clean", "*/10 * * * *", "queue-tick.send", "--print-cron", "not run"):
