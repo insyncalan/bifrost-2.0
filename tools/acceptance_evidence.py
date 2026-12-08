@@ -252,6 +252,8 @@ class Run:
 
     def notifier_outbox(self):
         rows = load_json(self.a.notifier, "notifier events")
+        if isinstance(rows, dict) and isinstance(rows.get("rows"), list):      # row 2232: the export is {"written_at", "rows"}; the same file feeds the six-move check
+            rows = rows["rows"]
         if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
             raise Bad("the notifier file is not a list of rows")
         mine = [r for r in rows if r.get("ticket") == self.t]
