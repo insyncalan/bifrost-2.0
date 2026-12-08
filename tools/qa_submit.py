@@ -174,9 +174,9 @@ def run_kv(kvl, tickets, apply=False, runs=None, bodies=None, repo=None, state=N
 
 
 MAX_BODY = 65536
-# every control but the newline (a ticket body is multi-line): C0 incl. CR and tab, DEL, C1 (\x80-\x9f, so NEL), soft hyphen, line/paragraph separators, bidi marks and controls, zero-width characters and the deprecated format controls (U+206A-U+206F), the BOM,
+# every control but the newline (a ticket body is multi-line): C0 incl. CR and tab, DEL, C1 (\x80-\x9f, so NEL), soft hyphen, line/paragraph separators, bidi marks and controls, zero-width characters and the deprecated format controls (U+206A-U+206F), the BOM, no-break and ideographic spaces, the combining grapheme joiner, the Hangul choseong filler, variation selector-16 and the braille blank (U+00A0, U+3000, U+034F, U+115F, U+FE0F, U+2800),
 # the interlinear annotation marks, tag characters, the Mongolian vowel separator, and any lone surrogate (it cannot be encoded to UTF-8)
-CONTROL = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ud800-\udfff\U000e0000-\U000e007f]")
+CONTROL = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\u00a0\u3000\u034f\u115f\ufe0f\u2800\ufff9-\ufffb\ud800-\udfff\U000e0000-\U000e007f]")
 
 
 def run_kv_runs(kvl, tickets, apply, runs, bodies, repo, state, now, merge_base, numstat, changed, gh_dir=None):

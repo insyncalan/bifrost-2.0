@@ -426,5 +426,76 @@ class Strict(Base):
                 self.assertEqual((k.bucket.updates, k.bucket.row("2231")["stage"]), ([], 3))
 
 
+class Gaps(Base):
+    """the open items of the read on ab2aa323: the facts-writer CLI age line, an exact PASS line, the space-like controls, a NaN or inf now"""
+
+    def cli(self, rows, *args):
+        class H_:
+            def rows(self_):
+                return rows
+
+            def close(self_):
+                pass
+        bodies = os.path.join(self.t, "bodies.json")
+        with open(bodies, "w") as f:
+            json.dump({"2231": BODY}, f)
+        buf = io.StringIO()
+        argv = ["--repo", "/some/checkout", "--runs", self.runs, "--bodies", bodies] + list(args)
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+            code = qfm.main(argv, out=print, kv_open=lambda: H_(), merge_base=lambda r, h: BASE, changed=lambda r, b, h: list(CHANGED))
+        return code, buf.getvalue()
+
+    def test_the_cli_without_now_says_the_verdict_age_is_not_checked(self):
+        d = green(self.runs, 77)
+        os.utime(os.path.join(d, "verdict.txt"), (0, 0))
+        code, text = self.cli({"2231": row(2231, 77)})
+        self.assertIn("NOT CHECKED: ticket 2231: verdict age NOT CHECKED (no now given)", text)
+
+    def test_the_cli_with_now_refuses_a_verdict_of_1970(self):
+        d = green(self.runs, 77)
+        os.utime(os.path.join(d, "verdict.txt"), (0, 0))
+        code, text = self.cli({"2231": row(2231, 77)}, "--now", str(NOW))
+        self.assertEqual(code, 2, text)
+        self.assertIn("NOT CHECKED: ticket 2231", text)
+        self.assertIn("stale", text)
+        self.assertIn("would write 0 tickets", text)
+        d = green(self.runs, 77)
+        code, text = self.cli({"2231": row(2231, 77)}, "--now", str(NOW))
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("age NOT CHECKED", text)
+
+    def test_a_pass_line_with_trailing_space_or_blank_lines_is_not_a_pass(self):
+        for tail in ("\n", " \n", " ", "\n\n", "\n \n"):
+            with self.subTest(tail=repr(tail)):
+                d = green(self.runs, 77)
+                with open(os.path.join(d, "verdict.txt"), "w") as f:
+                    f.write("an earlier line\nQA 77 %s PASS%s" % (H[:8], tail))
+                os.utime(os.path.join(d, "verdict.txt"), (STAMP, STAMP))
+                if tail == "\n":
+                    qfm.lines_of(d, "2231", 77, H, NOW)
+                else:
+                    with self.assertRaises(qfm.NotChecked):
+                        qfm.lines_of(d, "2231", 77, H, NOW)
+                    code, lines = self.submit(fk.kvl({"2231": row(2231, 77)}), ["2231"], {"2231": BODY})
+                    self.assertEqual(code, 2, lines)
+
+    def test_space_like_and_filler_characters_fail_the_body_check(self):
+        green(self.runs, 77)
+        for c in ["\u00a0", "\u3000", "\u034f", "\u115f", "\ufe0f", "\u2800"]:
+            with self.subTest(c=repr(c)):
+                k = fk.kvl({"2231": row(2231, 77)})
+                code, lines = self.submit(k, ["2231"], {"2231": BODY + c}, apply=True, state={"apply_done": []})
+                self.assertEqual(code, 2, lines)
+                self.assertIn("control character", "\n".join(lines))
+                self.assertEqual((k.bucket.updates, k.bucket.row("2231")["stage"]), ([], 3))
+
+    def test_a_nan_or_inf_now_is_not_checked_not_an_exception(self):
+        d = green(self.runs, 77)
+        for now in (float("nan"), float("inf"), float("-inf"), "x", True):
+            with self.subTest(now=repr(now)):
+                with self.assertRaises(qfm.NotChecked):
+                    qfm.lines_of(d, "2231", 77, H, now)
+
+
 if __name__ == "__main__":
     unittest.main()
