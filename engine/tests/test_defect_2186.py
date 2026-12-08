@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from bifrost import kv_ledger
+from tests.fake_stage_sender import FakeStageSender, with_fake_sender  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE = os.path.join(HERE, "..", "..", "tower-patch", "fixtures", "ledger_guard.live-03-12-3c76e6df.py")
@@ -57,7 +58,7 @@ class Base(unittest.TestCase):
         self.log = os.path.join(self.tmp, "moves.log")
         self.guard = load_guard()
         self.b = FakeBucket({"12": ROW})
-        self.k = kv_ledger.KVLedger(self.b, self.guard, by="tester", log_path=self.log)
+        self.k = with_fake_sender(kv_ledger.KVLedger(self.b, self.guard, by="tester", log_path=self.log))
         self.addCleanup(self.k.loop.close)
 
     def lines(self):
@@ -87,7 +88,7 @@ class Defect2186(Base):
         callers = [("2", {"entry_head": "a" * 40}), ("4R", {"rework_job": {"lead": "x"}}), ("4R", {"merge_failed_seen": {"at": "t"}}), ("1", {"stopped": None}), ("1", {"back_move_key": "k1"})]
         for step, fields in callers:
             b = FakeBucket({"12": dict(ROW, stage=3 if step == "4R" else (1 if step == "2" else 2), **({"stopped": {"at": 1}} if "stopped" in fields else {}))})
-            k = kv_ledger.KVLedger(b, self.guard, by="tester", log_path=self.log, loop=self.k.loop)
+            k = with_fake_sender(kv_ledger.KVLedger(b, self.guard, by="tester", log_path=self.log, loop=self.k.loop))
             r = k.move(12, step, cmd="c", reason="caller reason", apply=True, fields=fields, if_rev=5)
             self.assertTrue(r["applied"], (step, fields))
             for fk, fv in fields.items():
@@ -105,7 +106,7 @@ class Defect2186(Base):
             self.refused(cmd=bad)
         for reason in ("re-entry of a stopped ticket", "MERGE_FAILED run 77", "BUILD_EXIT_CHECKED pass head abcd1234", "cutover to 0 Backlog"):      # reasons the callers send
             b = FakeBucket({"12": ROW})
-            kv_ledger.KVLedger(b, self.guard, by="tester", log_path=self.log, loop=self.k.loop).move(12, "4", cmd="c", reason=reason, apply=True)
+            with_fake_sender(kv_ledger.KVLedger(b, self.guard, by="tester", log_path=self.log, loop=self.k.loop)).move(12, "4", cmd="c", reason=reason, apply=True)
             self.assertEqual(b.updates, 1, reason)
 
     def test_move_refuses_a_control_char_in_reason_cmd_and_a_bad_entry_head(self):
@@ -127,7 +128,9 @@ class Defect2186(Base):
         sys.path.insert(0, wo)
         import dume_store
         dume_store.BUCKET = FakeBucket({"12": ROW})
-        k = kv_ledger.open_issuebody("tester", wo_dir=wo)
+        sender = FakeStageSender()
+        k = kv_ledger.open_issuebody("tester", wo_dir=wo, stage_sender=sender)
+        sender.bind(k)
         self.addCleanup(k.loop.close)
         r = k.move(12, "4", cmd="issuebody-test", reason="raw bucket move", apply=True, if_rev=5)
         self.assertTrue(r["applied"])
@@ -139,7 +142,7 @@ class Defect2186(Base):
 
     def test_a_normal_move_is_applied_and_logged_as_today(self):
         r = self.k.move(12, "4", cmd="normal-cmd", reason="normal reason", apply=True, fields={"back_move_key": "k"}, if_rev=5)
-        self.assertEqual((r["applied"], r["frm"], r["to"], r["sub"], r["rev"]), (True, 3, 4, "ready_to_merge", 6))
+        self.assertEqual((r["applied"], r["frm"], r["to"], r["sub"], r["rev"]), (True, 3, 4, "ready_to_merge", None))
         got = dict(self.b.row()); self.assertIsInstance(got.pop("entered"), int)   # row 2207: a stage move stamps `entered`
         self.assertEqual(got, dict(ROW, stage=4, sub_state="ready_to_merge", back_move_key="k"))
         ls = self.lines()

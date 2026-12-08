@@ -293,7 +293,7 @@ def kv_plan(row, env, rules):
 
 
 def kv_writer(kvl, by="merge-event", cmd="merge-event", rules=None):
-    """The live writer: ONE compare-and-set write through kvl.guard.write (the row's revision read with kvl.get), the stage move and the gh_state facts in one row. Returns {"applied": bool, "rev", "notes"}; a refusal raises (listed by _drive, retried)."""
+    """The live writer: ONE Dum-E queue request through kvl.send_stage (row 2276; the row's revision read with kvl.get, sent as if_rev; no in-process guard.write), the stage move and the gh_state facts in one row. Returns {"applied": bool, "rev", "notes"}; a refusal raises (listed by _drive, retried)."""
     rules = rules if rules is not None else back_move.load_rules()
 
     def write(env):
@@ -302,7 +302,10 @@ def kv_writer(kvl, by="merge-event", cmd="merge-event", rules=None):
         new, notes = kv_plan(row, env, rules)
         if new is None:
             return {"applied": False, "rev": None, "notes": notes}
-        r = kvl._run(kvl.guard.write(kvl.b, str(env["ticket"]), new, by=by, cmd=cmd, mode="update", last=rev, old=row, reason="merge of PR %s (%s)%s" % (env["event"].get("pr"), env["event"].get("sha"), " on head %s" % str((env["event"].get("gh_state_facts") or {}).get("head_sha"))[:8] if env["event"].get("merged_pr_evidence") is True else ""), log_path=kvl.log_path))
+        reason = "merge of PR %s (%s)%s" % (env["event"].get("pr"), env["event"].get("sha"), " on head %s" % str((env["event"].get("gh_state_facts") or {}).get("head_sha"))[:8] if env["event"].get("merged_pr_evidence") is True else "")
+        from . import stage_queue
+        kvl.send_stage(env["ticket"], new.get("stage"), new.get("sub_state"), stage_queue.diff_fields(row, new) or None, rev, cmd, reason, by=by)      # row 2276: one Dum-E request, no guard.write
+        r = None
         return {"applied": True, "rev": r, "notes": notes}
     return write
 
