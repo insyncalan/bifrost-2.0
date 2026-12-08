@@ -158,6 +158,21 @@ class Defect2186(Base):
             w(item)
         self.assertEqual((self.b.updates, self.b.row(), self.lines()), (0, ROW, []))
 
+    def test_the_exit_driver_lists_a_refused_write_as_not_checked_and_does_not_crash(self):
+        """end to end through exit_driver.drive_exit (the tick's driver): kv_writer with no revision raises Refused, the driver turns it into a NOT CHECKED line for the ticket, writes 0, nothing is written."""
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+        import exit_tick_kv
+        from unittest import mock
+        from bifrost import exit_driver, exit_check
+        head = "a" * 40
+        w = exit_tick_kv.kv_writer(self.k, {}, lambda item: None)
+        with mock.patch.object(exit_check, "exit_check", lambda f: {"result": "pass", "failing": []}), \
+                mock.patch.object(exit_check, "build_event", lambda got: {"result": "pass", "head": head}):
+            rep = exit_driver.drive_exit({"12": {"stage": exit_driver.STAGE, "builder": "x", "ready_for_qa": {"head": head}}}, lambda t: {"head": head, "ticket": "12"}, live=True, write=w)
+        self.assertEqual(rep["writes"], 0, rep)
+        self.assertEqual([(x["ticket"], x["why"][:36]) for x in rep["not_checked"]], [("12", "the event was not written: Refused:")], rep)
+        self.assertEqual((self.b.updates, self.b.row(), self.lines()), (0, ROW, []))
+
 
 if __name__ == "__main__":
     unittest.main()
