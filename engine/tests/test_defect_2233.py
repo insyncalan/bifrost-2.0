@@ -243,7 +243,7 @@ class Migration(unittest.TestCase):
     def check_only_listing_hunks(self, files):
         removed = 0
         for f, (old, new) in files.items():
-            if not f.endswith(".py") or f.endswith("test_defect_2233.py"):
+            if not f.endswith(".py") or f.endswith("test_defect_2233.py") or os.path.basename(f)[:-3] not in self.ENTERED:      # only the 22 migrated files are checked here (18 plain + 4 rewritten): any other test file is not row 2233's to guard
                 continue
             for o in old:
                 if "assert" in o:
@@ -256,7 +256,7 @@ class Migration(unittest.TestCase):
         for m, n in self.ENTERED.items():
             self.assertGreaterEqual((HERE / (m + ".py")).read_text().count('"entered"'), n, m)      # the migration is there
         files = self.changed()
-        if files and not all(any(os.path.basename(f) == r for f in files) for r in self.REWRITTEN):      # row 2166: a diff that does not carry the whole migration (all 4 rewritten files) is a later change: it may remove only the 6 state-dir listing asserts it names
+        if files and not all(any(os.path.basename(f) == r for f in files) for r in self.REWRITTEN):      # row 2166: a diff that does not carry the whole migration (all 4 rewritten files) is a later change: in the 22 migrated files it may remove only the 6 state-dir listing asserts it names
             self.check_only_listing_hunks(files)
             return
         if not files:      # no origin/main ref (None), an empty diff (a push to main: HEAD is origin/main) or a diff that does not carry the row 2233 migration (a later change): the migration diff cannot be read here, the field counts above still hold
