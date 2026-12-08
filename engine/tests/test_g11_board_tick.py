@@ -275,6 +275,18 @@ class Skip(Base):
         self.assertNotIn("ticket 8: on the board", out)
         self.assertLess(out.index("read of ticket 8 failed"), out.index("ticket 1: board status"))
 
+    def test_without_clear_nothing_is_cleared_and_the_card_is_only_listed(self):
+        # row 2255: same setup as the test above, no --clear: only ticket 2 is sent; the no-KV-row card is listed, never cleared
+        self.setup({"1": row(3), "2": row(3), "3": row(3)}, [item(1, "Weird"), item(2, "2 Build"), item(9, "2 Build")])
+        self.kv.bucket.d["8"] = (b"{", 99)
+        rc, out = self.send()
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(self.client.calls), 1)      # only ticket 2
+        self.assertEqual(self.client.calls[0][1]["item_id"], "PVTI_2")
+        self.assertIn("would clear ticket 9 status '2 Build'", out)
+        self.assertIn("(--clear is off: not sent)", out)
+        self.assertNotIn("NOT CHECKED: ticket 9: on the board, no KV row", out)      # the old text is no longer printed
+
 
 class Cron(Base):
     def test_print_cron_never_carries_send_and_installs_nothing(self):
