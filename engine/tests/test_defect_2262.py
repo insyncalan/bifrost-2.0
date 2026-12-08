@@ -2,7 +2,6 @@
 import asyncio
 import io
 import contextlib
-import gc
 import os
 import sys
 import unittest
@@ -14,7 +13,6 @@ from bifrost import kv_ledger  # noqa: E402
 
 
 def fds():
-    gc.collect()      # loops of KVLedgers dropped by other modules die at a random gc run: collect first so before/after are steady
     return len(os.listdir("/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"))      # Linux, else macOS
 
 
@@ -53,8 +51,11 @@ class Defect2262(unittest.TestCase):
             del closed
             running = make()
             asyncio.set_event_loop(None)
-            running.loop.call_soon(lambda: (running.__del__(), running.loop.stop()))
+            ran = []
+            running.loop.call_soon(lambda: (running.__del__(), ran.append(1), running.loop.stop()))
+            running.loop.call_later(3, running.loop.stop)      # a guard: where __del__ is missing the loop would run for ever; it stops here and the assert below fails
             running.loop.run_forever()
+            self.assertEqual(ran, [1])
             self.assertFalse(running.loop.is_closed())
             running.close()
         self.assertEqual((drained, err.getvalue()), ([], ""))
@@ -73,7 +74,6 @@ class Defect2262(unittest.TestCase):
         second = make(loop=first.loop)
         loop = second.loop
         del first
-        gc.collect()
         self.assertFalse(loop.is_closed())
         self.assertEqual(loop.run_until_complete(asyncio.sleep(0, "ok")), "ok")
         del second, loop
