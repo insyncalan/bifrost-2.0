@@ -7,15 +7,34 @@ CK=${PICKUP_CHECKOUT:-$HOME/bifrost-ticks-main}
 PY=${PICKUP_PYTHON:-$HOME/wo/venv/bin/python}
 # the pickup words and their time (the --quote): env PICKUP_QUOTE, else the file $ST/pickup-quote.txt; none = NOT CHECKED, nothing runs
 QUOTE=${PICKUP_QUOTE:-$(cat "$ST/pickup-quote.txt" 2>/dev/null)}
+# trim the ends; a quote that is blank after trimming, or has more than one line, is NOT CHECKED (rc 2)
+QUOTE=${QUOTE#"${QUOTE%%[![:space:]]*}"}
+QUOTE=${QUOTE%"${QUOTE##*[![:space:]]}"}
 if [ -z "$QUOTE" ]; then echo "NOT CHECKED: no pickup words: set PICKUP_QUOTE or write $ST/pickup-quote.txt"; exit 2; fi
+case $QUOTE in *$'\n'*) echo "NOT CHECKED: the pickup words must be one line: fix PICKUP_QUOTE or $ST/pickup-quote.txt"; exit 2;; esac
+case $QUOTE in *$'\r'*) echo "NOT CHECKED: the pickup words must be one line (carriage return inside): fix PICKUP_QUOTE or $ST/pickup-quote.txt"; exit 2;; esac
 I=$ST/pickup-inputs
 CLARK=()
 [ -n "$PICKUP_CLARK_CHECKOUT" ] && CLARK=(--clark-checkout "$PICKUP_CLARK_CHECKOUT")
-# the builder's exit (2 = some fact NOT CHECKED) does not stop the tick: the tick then says not checked for that fact
-"$PY" "$CK/tools/pickup_inputs.py" --queue "$ST/pickup-queue.json" --out "$I" --claims-map "$ST/pickup-claims-map.json" --checkout "$CK" "${CLARK[@]}" $PICKUP_INPUTS_EXTRA
-"$PY" "$CK/tools/pickup_tick_run.py" --queue "$ST/pickup-queue.json" --python "$PY" --state-dir "$ST" --checkout "$CK" --quote "$QUOTE" \
+# PICKUP_INPUTS_EXTRA is split on purpose, on spaces (hand-set env only); read -a splits without globbing
+case $PICKUP_INPUTS_EXTRA in *$'\n'*|*$'\r'*) echo "NOT CHECKED: PICKUP_INPUTS_EXTRA must be one line: fix the env"; exit 2;; esac
+EXTRA=()
+read -r -a EXTRA <<< "$PICKUP_INPUTS_EXTRA"
+# the old inputs go first: the tick can never read the previous tick's files
+# a symlinked inputs folder is replaced by a real one (the link only, never its target); every entry (plain files, dotfiles, symlinks, FIFOs, folders) is deleted, a symlink as the link only; a delete that fails = NOT CHECKED, no tick
+TMO=${PICKUP_TIMEOUT:-900}   # seconds for the builder and for the tick; on expiry the rc is 124
+if [ -L "$I" ]; then rm -f "$I" || { echo "NOT CHECKED: cannot remove the symlink $I: no tick run"; exit 2; }; fi
+mkdir -p "$I" || { echo "NOT CHECKED: cannot create $I: no tick run"; exit 2; }
+find "$I" -mindepth 1 -maxdepth 1 -exec rm -rf {} + || { echo "NOT CHECKED: cannot clear the old inputs in $I: no tick run"; exit 2; }
+if [ -n "$(find "$I" -mindepth 1 -maxdepth 1 -print -quit)" ]; then echo "NOT CHECKED: old inputs remain in $I: no tick run"; exit 2; fi
+# the builder's exit 2 (some fact NOT CHECKED) does not stop the tick: the tick then says not checked for that fact; any other non-zero exit stops here and fails the script
+timeout "$TMO" "$PY" "$CK/tools/pickup_inputs.py" --queue "$ST/pickup-queue.json" --out "$I" --claims-map "$ST/pickup-claims-map.json" --checkout "$CK" "${CLARK[@]}" "${EXTRA[@]}"
+RC=$?
+if [ "$RC" -ne 0 ] && [ "$RC" -ne 2 ]; then echo "NOT CHECKED: the input builder failed (rc $RC): no tick run"; exit "$RC"; fi
+timeout "$TMO" "$PY" "$CK/tools/pickup_tick_run.py" --queue "$ST/pickup-queue.json" --python "$PY" --state-dir "$ST" --checkout "$CK" --quote "$QUOTE" \
   --claims "$I/claims.json" --deps "$I/deps.json" --files "$I/files.json" --bodies "$I/bodies.json" --stamps "$I/stamps.json" --adds "$I/adds.json" --on-main "$I/on-main.json" --open-prs "$I/open-prs.json" --repos "$I/repos.json" --heads "$I/heads.json" --merged-prs "$I/merged-prs.json"
+RC=$?
+if [ "$RC" -eq 124 ]; then echo "NOT CHECKED: the tick timed out after $TMO s (rc 124)"; fi
 # row 2201: the rc of the tick is kept (2 = NOT CHECKED, never turned into 0) and logged in ONE line; the next cron tick still runs
-rc=$?
-echo "pickup-cron $(date '+%Y-%m-%d %H:%M') rc=$rc"
-exit $rc
+echo "pickup-cron $(date '+%Y-%m-%d %H:%M') rc=$RC"
+exit "$RC"

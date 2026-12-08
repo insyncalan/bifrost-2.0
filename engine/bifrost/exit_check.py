@@ -71,6 +71,13 @@ def base_is_merge_base(repo, base, head):
         raise RuntimeError("not checked: base_sha is not the merge-base of origin/main and the head (stale base)")
 
 
+def _has_ticket(v):
+    """a ticket that was given: a non-blank str or a plain int (not bool); None, the string "None" and the like are not"""
+    if isinstance(v, bool) or v is None:
+        return False
+    return (isinstance(v, int)) or (isinstance(v, str) and bool(v.strip()) and v != "None")
+
+
 def exit_check(f):
     """f: ticket, head, ready_for_qa {head, pr, ticket}, named_tests, tests_in_change, tests_changed, pre_ci {head, result}, scan {head, result}.
     -> {"result": "pass" | "fail", "failing": [{"check", "why"}], "head", "pr", "actor", "time"}: the last four echo the done signal (the PR, the head, who gave it and when);
@@ -87,6 +94,8 @@ def exit_check(f):
         no("done_signal", "the PR is not marked Ready for QA")
     elif sig.get("head") != head:
         no("done_signal", f"Ready for QA was given on {str(sig.get('head'))[:8]}, not on this head")
+    elif not _has_ticket(sig.get("ticket")) or not _has_ticket(f.get("ticket")):
+        no("done_signal", NC + "the ticket is missing on the done signal or on the facts")     # None equals None proves nothing
     elif not sig.get("pr") or str(sig.get("ticket")) != str(f.get("ticket")):
         no("done_signal", "the PR is not linked to the ticket")
     named = f.get("named_tests")
