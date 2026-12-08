@@ -277,6 +277,26 @@ def p_rank_cli(kvl, ticket, p=UNSET, rank=UNSET, apply=False, cmd="p_rank", reas
     return 0
 
 
+MOVE_FIELDS = ("entry_head", "rework_job", "merge_failed_seen", "back_move_key", "stopped")      # row 2186 AP1: the keys the callers send in move(fields=) (pickup_path, merge_failed_tick, back_move, reentry_tick); stopped only as None (re-entry clears it); never stage, stage_numbering, sub_state, rev, owner, hold, gate7, pr
+
+
+def check_move_args(cmd, reason, fields, if_rev):
+    """PURE. Row 2186 AP1-AP3: Refused (nothing read, nothing written) for a fields key outside MOVE_FIELDS, a stopped value that is not None, an entry_head that is not non-blank one-line text, an if_rev that is not an int (None, float, bool), or a cmd or reason that is not non-blank text with no control character (tab, line break, U+2028)."""
+    for name, v in (("cmd", cmd), ("reason", reason)):
+        if not isinstance(v, str) or not v.strip() or not v.isprintable():
+            raise Refused("REFUSED: move %s must be non-blank one-line text, got %s" % (name, _shown(v)))
+    if if_rev is not UNSET and (not isinstance(if_rev, int) or isinstance(if_rev, bool)):
+        raise Refused("REFUSED: move if_rev must be an int, got %s" % _shown(if_rev))
+    if fields:
+        if not isinstance(fields, dict):
+            raise Refused("REFUSED: move fields must be a dict, got %s" % _shown(fields))
+        for k, v in fields.items():
+            if k not in MOVE_FIELDS:
+                raise Refused("REFUSED: move fields key %s is not allowed (allowed: %s)" % (_shown(k), ", ".join(MOVE_FIELDS)))
+            if (k == "stopped" and v is not None) or (k == "entry_head" and (not isinstance(v, str) or not v.strip() or not v.isprintable())):
+                raise Refused("REFUSED: move fields %s has a value that is not allowed: %s" % (k, _shown(v)))
+
+
 class KVLedger:
     def __init__(self, bucket, guard, by, log_path=None, loop=None, clock=None, horizon=None):
         """clock / horizon (row 2207): callables returning whole epoch seconds, injectable so a test never reads the wall clock. clock = the move's time written as `entered`; horizon = the latest time a clock value may have (a later one is a future time, NOT CHECKED). Defaults: the wall clock, and the wall clock plus 60 s."""
@@ -432,13 +452,15 @@ class KVLedger:
             raise NotChecked("NOT CHECKED: the clock gave %r, a time in the future, nothing written" % (t,))
         return t
 
-    def move(self, ticket, step, cmd, reason, apply=False, sub_state=None, fields=None, if_rev=None):
+    def move(self, ticket, step, cmd, reason, apply=False, sub_state=None, fields=None, if_rev=UNSET):
         """I/O: read the row, decide with the pure plan_move, write through guard.write when apply. -> dict(ticket, frm, to, sub, applied, rev).
         A move that changes the KV stage also sets the row field `entered` to the move's time (self.clock, whole seconds) in the same write (row 2207); a bad clock is NotChecked, nothing written.
         fields: optional {name: value} set on the row in the SAME write as the move (one compare-and-set); it never makes a write by itself (an unchanged stage and sub_state stays 0 writes).
-        if_rev: when given, the revision the read must still be at; another revision raises NotChecked and nothing is written (the guard's `last` then holds the same revision for the write)."""
+        if_rev: when given, a real int (not None, float or bool; else Refused) and the revision the read must still be at; another revision raises NotChecked and nothing is written (the guard's `last` then holds the same revision for the write). Left out = no revision check, as before.
+        Row 2186: cmd and reason must be non-blank one-line text and fields keys must be in MOVE_FIELDS (else Refused, before the read and before any write)."""
+        check_move_args(cmd, reason, fields, if_rev)
         got = self.get(ticket)
-        if if_rev is not None and (got is None or got[1] != if_rev):
+        if if_rev is not UNSET and (got is None or got[1] != if_rev):
             raise NotChecked("NOT CHECKED: ticket %s changed since the read (revision), nothing written" % ticket)
         p = plan_move(got[0] if got else None, ticket, step, sub_state)
         if p["changed"] and fields:
@@ -493,6 +515,9 @@ def open_live(by, wo_dir=None):
     return k
 
 
+ISSUEBODY_MOVE_LOG = "issuebody-moves.log"      # in the tower folder (wo): the guard's log line of a move on the raw ISSUEBODY bucket
+
+
 def open_issuebody(by, wo_dir=None):
     """The live ISSUEBODY bucket (Dum-E's store of issue text, key = plan issue number; the tower's dume_store.open_bucket) as a KVLedger over the raw bucket, write path = ledger_guard.write. Row 1884 piece d.
     Same rules as open_live: tower python, NotChecked with one line when dume_store.py / ledger_guard.py are not in wo_dir (env BIFROST_WO, default ~/wo), do not import, or the bucket is not there. NOT CHECKED against the real tower: that ledger_guard.write accepts this bucket."""
@@ -515,7 +540,7 @@ def open_issuebody(by, wo_dir=None):
     if bucket is None:
         loop.close()
         raise NotChecked("NOT CHECKED: live ISSUEBODY not reachable: the bucket is not there")
-    k = KVLedger(bucket, ledger_guard, by=by, loop=loop)
+    k = KVLedger(bucket, ledger_guard, by=by, log_path=os.path.join(wo, ISSUEBODY_MOVE_LOG), loop=loop)      # row 2186 AP4: a raw bucket writes no log line unless the guard gets a path, so every move here is logged to this file
     k.nc = nc
     return k
 

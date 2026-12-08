@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -102,6 +103,9 @@ class Run2206(unittest.TestCase):
         for k, v in (("items", items), ("board", board), ("notifier", notifier), ("messages", messages)):
             if v is not None:
                 good[k] = store_doc(v) if k == "items" and isinstance(v, list) else v
+        for k in ("board", "notifier", "messages"):      # row 2232: the three exports are {written_at, rows}
+            if isinstance(good[k], list):
+                good[k] = {"written_at": int(time.time()) - 600, "rows": good[k]}
         args = [ticket]
         for k, flag in (("items", "--items"), ("board", "--board-orders"), ("notifier", "--notifier"), ("messages", "--messages")):
             p = (files or {}).get(k) or self.put(k, good[k])

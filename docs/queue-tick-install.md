@@ -38,6 +38,14 @@ Only after: the 3 clean shadow runs, row 1894 merged on main (it makes the tick 
 
 The next run line says `mode=send`. Log the command, the time and the 3 shadow lines in one comms entry. The done file `STATE/queue/queue-done.json` (key `queue:<pr>:<head8>`) makes a rerun skip a labelled head. To go back to dry: `rm STATE/queue-tick.send`.
 
+## Live proof
+
+After the send file exists, read one stage 4 PR (N is its number):
+
+    gh pr view N -R insyncalan/bifrost-2.0 --json labels
+
+Pass rule: the label `queue` is on the PR within 10 minutes of the row reaching stage 4 with a READ APPROVE on the exact head and a green `engine` check (the cron cadence is every 10 minutes, the run timeout is 540 s). No `queue` label after 10 minutes, or a `queue` label on a PR without both, is a fail: go back to dry with the command above. This capture is made by hand on a real PR; no test runs it.
+
 ## NOT CHECKED
 
 Not run against the live KV, GitHub or Dum-E. The tower crontab, timezone and python path are not checked. The Dum-E allow rule for `issue.label.add` and the shape of its reply are not checked.
