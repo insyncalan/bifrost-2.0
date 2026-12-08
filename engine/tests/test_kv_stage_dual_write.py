@@ -10,6 +10,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 from bifrost import back_move, cutover, kv_ledger, seed_stage  # noqa: E402
+from fake_stage_sender import FakeStageSender  # noqa: E402
 
 NC = kv_ledger.NotChecked
 ROOT = os.path.join(HERE, "..", "..")
@@ -98,13 +99,13 @@ class NewNumbers(unittest.TestCase):
 
     def test_the_move_writes_through_the_guard_once_with_the_new_row_and_the_marker(self):
         g = FakeGuard()
-        kvl = kv_ledger.KVLedger(FakeBucket({"1": row(4, "ready_to_merge", numbering=2, pr=3)}), g, by="t", loop=asyncio.new_event_loop())
+        kvl = kv_ledger.KVLedger(FakeBucket({"1": row(4, "ready_to_merge", numbering=2, pr=3)}), g, by="t", loop=asyncio.new_event_loop(), stage_sender=FakeStageSender()); kvl.stage_sender.bind(kvl)
         res = kvl.move("1", "3", "cmd", "why", apply=True)      # CHANGED (stage 7 gate): was a move to 5; 5 is refused now
-        self.assertEqual((res["frm"], res["to"], res["applied"], res["rev"]), (4, 3, True, 8))
+        self.assertEqual((res["frm"], res["to"], res["applied"], res["rev"]), (4, 3, True, None))
         (key, new, kw), = g.writes
         self.assertEqual((key, new["stage"], new["sub_state"], new["stage_numbering"], new["pr"], kw["mode"], kw["last"]), ("1", 3, "qa", 2, 3, "update", 7))
         g2 = FakeGuard()
-        kvl2 = kv_ledger.KVLedger(FakeBucket({"1": row(2)}), g2, by="t", loop=asyncio.new_event_loop())
+        kvl2 = kv_ledger.KVLedger(FakeBucket({"1": row(2)}), g2, by="t", loop=asyncio.new_event_loop(), stage_sender=FakeStageSender()); kvl2.stage_sender.bind(kvl2)
         with self.assertRaises(NC):      # row 1878 step 6b: a row without the marker is refused, nothing written (was a write of stage 7)
             kvl2.move("1", "5", "cmd", "why", apply=True)
         self.assertEqual(g2.writes, [])
@@ -130,7 +131,7 @@ class StageSevenGate(unittest.TestCase):
             else:
                 self.assertEqual((p["code"], p["move"]), (2, None), step)      # row 2191: 4 -> 6 skips Merged, one stage at a time
             g = FakeGuard()
-            kvl = kv_ledger.KVLedger(FakeBucket({"1": row(4, "ready_to_merge", numbering=2)}), g, by="t", loop=asyncio.new_event_loop())
+            kvl = kv_ledger.KVLedger(FakeBucket({"1": row(4, "ready_to_merge", numbering=2)}), g, by="t", loop=asyncio.new_event_loop(), stage_sender=FakeStageSender()); kvl.stage_sender.bind(kvl)
             self.assertFalse(kvl.move("1", step, "cmd", "why", apply=False)["applied"])      # a dry run writes nothing
             self.assertEqual(g.writes, [], step)
             self.assertTrue(kvl.move("1", step, "cmd", "why", apply=True)["applied"])      # the live move writes once, stage to, marker kept
@@ -164,7 +165,7 @@ class StageSevenGate(unittest.TestCase):
                 p = back_move.plan_kv("1", r, step, done_check="c")
                 self.assertEqual((p["code"], p["move"]["to"], p["move"]["sub"]), (0, st, sub), step)
                 g = FakeGuard()
-                kvl = kv_ledger.KVLedger(FakeBucket({"1": r}), g, by="t", loop=asyncio.new_event_loop())
+                kvl = kv_ledger.KVLedger(FakeBucket({"1": r}), g, by="t", loop=asyncio.new_event_loop(), stage_sender=FakeStageSender()); kvl.stage_sender.bind(kvl)
                 self.assertTrue(kvl.move("1", step, "cmd", "why", apply=True)["applied"])
                 (_, new, _), = g.writes
                 self.assertEqual((new["stage"], new.get("sub_state"), new["stage_numbering"]), (st, sub, 2), step)
@@ -220,7 +221,7 @@ class Sites(unittest.TestCase):
             for f in sorted(os.listdir(os.path.join(ROOT, base))):
                 if f.endswith(".py") and re.search(r"guard\.write\(", open(os.path.join(ROOT, base, f)).read()):
                     w.append(base + "/" + f)
-        self.assertEqual(w, ["engine/bifrost/controls.py", "engine/bifrost/gate_results.py", "engine/bifrost/gh_state_writer.py", "engine/bifrost/kv_intake.py", "engine/bifrost/kv_ledger.py", "engine/bifrost/live_gates.py", "engine/bifrost/merge_event.py", "engine/bifrost/pr_set.py", "engine/bifrost/qa_record.py", "engine/bifrost/read_record.py", "engine/bifrost/ready_fix_live.py", "tools/builder_assign_tick.py", "tools/entered_backfill_cli.py", "tools/plan_tick.py", "tools/stage_renumber.py", "tools/sweep_tick.py"])
+        self.assertEqual(w, ["engine/bifrost/controls.py", "engine/bifrost/gate_results.py", "engine/bifrost/gh_state_writer.py", "engine/bifrost/kv_intake.py", "engine/bifrost/kv_ledger.py", "engine/bifrost/live_gates.py", "engine/bifrost/merge_event.py", "engine/bifrost/pr_set.py", "engine/bifrost/qa_record.py", "engine/bifrost/read_record.py", "engine/bifrost/ready_fix_live.py", "tools/builder_assign_tick.py", "tools/entered_backfill_cli.py", "tools/plan_tick.py", "tools/sweep_tick.py"])
 
 
 if __name__ == "__main__":

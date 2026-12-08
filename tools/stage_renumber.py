@@ -18,7 +18,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import kv_ledger  # noqa: E402
+from bifrost import kv_ledger, stage_queue  # noqa: E402
 
 
 def _key(t):
@@ -112,7 +112,7 @@ FIX_LOG = os.path.join(os.path.expanduser(os.environ.get("BIFROST_WO") or "~/wo"
 
 
 def apply_rows(k, rows, place_provisional=False, out=print):
-    """I/O. Step 5 (AP6): plan_rows over `rows`, then ONE ledger_guard.write per planned row (mode update, last=rev, old=row, by stage-renumber, compare-and-set); only stage, sub_state and stage_numbering change.
+    """I/O. Step 5 (AP6): plan_rows over `rows`, then ONE Dum-E queue request per planned row (row 2276: k.send_stage, if_rev = the revision read, by stage-renumber); only stage, sub_state and stage_numbering change.
     Returns (code, written, skipped): 0 done, 1 a row refused (nothing written), 2 NOT CHECKED (a row changed or is gone since the read, or a write failed): the run STOPS there. A numbering-2 row is skipped, so a second run writes 0."""
     res = plan_rows(rows, place_provisional)
     if res["refused"]:
@@ -127,7 +127,10 @@ def apply_rows(k, rows, place_provisional=False, out=print):
             if got is None or got[0] != rows[t]:
                 out("NOT CHECKED: ticket %s changed since the read, stopped after %d written" % (t, written))
                 return 2, written, len(res["skipped"])
-            k._run(k.guard.write(k.b, t, p["new_row"], by=BY, cmd="stage-renumber", mode="update", last=got[1], old=got[0], reason="row 1878 step 5: stage %s -> %s" % (p["old"], p["new"]), log_path=k.log_path))
+            k.send_stage(t, p["new_row"].get("stage"), p["new_row"].get("sub_state"), stage_queue.diff_fields(got[0], p["new_row"]) or None, got[1], "stage-renumber", "row 1878 step 5: stage %s -> %s" % (p["old"], p["new"]), by=BY)      # row 2276: one Dum-E request, no guard.write
+        except kv_ledger.QueueUnreachable:      # row 2276: one line, the run stops, no direct write
+            out(kv_ledger.QUEUE_UNREACHABLE)
+            return 2, written, len(res["skipped"])
         except Exception as e:
             out("NOT CHECKED: ticket %s not written (%s), stopped after %d written" % (t, type(e).__name__, written))
             return 2, written, len(res["skipped"])
@@ -190,7 +193,10 @@ def back_rows(k, log_path, out=print):
                     row.pop(f, None)
                 else:
                     row[f] = old
-            k._run(k.guard.write(k.b, t, row, by=BY, cmd="stage-renumber-back", mode="update", last=got[1], old=got[0], reason="row 1878 step 5 rollback", log_path=k.log_path))
+            k.send_stage(t, row.get("stage"), row.get("sub_state"), stage_queue.diff_fields(got[0], row) or None, got[1], "stage-renumber-back", "row 1878 step 5 rollback", by=BY)      # row 2276: one Dum-E request, no guard.write
+        except kv_ledger.QueueUnreachable:      # row 2276: one line, the run stops, no direct write
+            out(kv_ledger.QUEUE_UNREACHABLE)
+            return 2, written, skipped
         except Exception as e:
             out("NOT CHECKED: ticket %s not written (%s), stopped after %d written" % (t, type(e).__name__, written))
             return 2, written, skipped

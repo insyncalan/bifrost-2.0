@@ -16,6 +16,7 @@ from tests import kvfake_merge as fk  # noqa: E402
 from tests.test_kv_merge_event import krow  # noqa: E402
 from tests.test_w9_4b_poller import EVENTS, PLAN, Fake  # noqa: E402
 import merge_tick_run  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 PLANREPO = "insyncalan/clark-plan"
 FIELD, OPT = 4242, "OPT_MERGED"
@@ -60,7 +61,7 @@ class Runner(unittest.TestCase):
         return json.loads(Path(self.sd, "merge-events.json").read_text())
 
     def reopen(self, by):
-        n = fk.kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by="t")
+        n = with_fake_sender(fk.kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by="t"))
         n.bucket = self.kv.bucket
         return n
 

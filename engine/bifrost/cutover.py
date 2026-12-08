@@ -120,6 +120,9 @@ def run_kv(kvl, rows, ts=None, apply=False, expect=None):
                 if got is None or got[0] != kv_rows.get(e["ticket"]):
                     raise kv_ledger.NotChecked("NOT CHECKED: ticket %s changed since the read (revision), nothing written" % e["ticket"])
                 kvl.move(e["ticket"], 0, "cutover", "cutover to 0 Backlog", apply=True, if_rev=got[1])
+            except kv_ledger.QueueUnreachable as x:      # row 2276: one entry, the loop stops, no direct write
+                failed[e["ticket"]] = ("nc", str(x))
+                break
             except kv_ledger.NotChecked as x:
                 failed[e["ticket"]] = ("nc", str(x))
             except Exception as x:

@@ -265,6 +265,9 @@ def run(kvl, events, apply=False, now=None):
                     out["applied"].append(t)
                 else:
                     out["not_checked"].append("NOT CHECKED: ticket %s: move returned not applied, 0 writes" % t)
+            except kv_ledger.QueueUnreachable:      # row 2276: the queue is down for every ticket: one line, the run stops, nothing falls back to a direct write
+                out["not_checked"].append(kv_ledger.QUEUE_UNREACHABLE)
+                break
             except kv_ledger.NotChecked as e:
                 out["not_checked"].append("NOT CHECKED: ticket %s: row changed since the read, nothing written (%s)" % (t, str(e)[:100]))
             except Exception as e:      # noqa: BLE001  (a refused or lost write leaves the row as it was; the next run takes it again)

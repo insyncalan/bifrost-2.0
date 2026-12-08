@@ -9,6 +9,7 @@ import guard_numbering2  # noqa: E402
 guard_numbering2.use()   # tower-ref + the two guard patches (row 1878 step 6b)
 import ledger_guard  # noqa: E402
 from bifrost import kv_ledger  # noqa: E402
+from fake_stage_sender import FakeStageSender  # noqa: E402
 
 
 class WrongLast(Exception):
@@ -54,7 +55,8 @@ class Bucket:
 
 def kvl(rows, by="t"):
     b = Bucket(rows)
-    k = kv_ledger.KVLedger(b, ledger_guard, by=by)
+    sender = FakeStageSender()
+    k = sender.bind(kv_ledger.KVLedger(b, ledger_guard, by=by, stage_sender=sender))      # row 2276: a stage change is one request to the fake queue, applied to the fake guard the ledger has at that moment
     weakref.finalize(k, k.loop.close)  # the fake ledger owns an event loop: close it when the ledger is collected
     k.bucket = b
     return k

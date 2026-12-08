@@ -25,6 +25,7 @@ from tests.test_w9_4b_poller import EVENTS, Fake, H  # noqa: E402
 from bifrost import merge_event  # noqa: E402
 from tower import done_check  # noqa: E402
 import merge_tick_run  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 PLAN = "org/plan"
 MERGE_SHA = "%040x" % 8
@@ -65,7 +66,7 @@ class Base(unittest.TestCase):
         self.fetch = Fake(EVENTS[:2], per_page=30)
 
     def reopen(self, by):
-        n = fk.kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by="t")
+        n = with_fake_sender(fk.kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by="t"))
         n.bucket = self.kv.bucket
         return n
 

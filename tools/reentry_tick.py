@@ -136,6 +136,9 @@ def _apply(kvl, rows, out):
             if got is None or got[0] != rows.get(t):        # the row is not the one the plan was made on
                 raise kv_ledger.NotChecked("NOT CHECKED: ticket %s changed since the read (revision), nothing written" % t)
             res = kvl.move(t, "2", cmd="reentry_tick", reason="re-entry of a stopped ticket", apply=True, fields={"stopped": None}, if_rev=got[1])
+        except kv_ledger.QueueUnreachable:      # row 2276: one line, the loop stops, no direct write
+            out["not_checked"].append(kv_ledger.QUEUE_UNREACHABLE)
+            break
         except kv_ledger.NotChecked as ex:
             out["not_checked"].append(str(ex))
             continue

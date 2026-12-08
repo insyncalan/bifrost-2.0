@@ -16,6 +16,7 @@ from tests import kvfake_merge as fk
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import drift_daily as dd  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 SHA = "a" * 40
 SHA2 = "b" * 40
@@ -155,7 +156,7 @@ class DriftApply(Base):
 
     def go(self, *a):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out), mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by=by)):
+        with contextlib.redirect_stdout(out), mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: with_fake_sender(kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by=by))):
             code = dd.main(["--db", self.db, "--day", "2026-11-30", "--board-json", self.board, "--merged-json", self.merged, *a])
         return code, out.getvalue()
 

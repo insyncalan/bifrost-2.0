@@ -16,6 +16,7 @@ from tests.test_kv_merge_event import krow  # noqa: E402
 from tests.test_w9_4b_poller import PLAN, Fake  # noqa: E402
 import merge_tick  # noqa: E402
 import merge_tick_run  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 REPO = "insyncalan/clark-plan"
 NO_SHA = "NOT CHECKED: ticket 1: no merge sha on the row (no order)"
@@ -37,7 +38,7 @@ class Record(unittest.TestCase):
         return p
 
     def reopen(self, k):
-        n = fk.kv_ledger.KVLedger(k.bucket, k.guard, by="t")
+        n = with_fake_sender(fk.kv_ledger.KVLedger(k.bucket, k.guard, by="t"))
         n.bucket = k.bucket
         return n
 

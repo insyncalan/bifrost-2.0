@@ -233,6 +233,8 @@ def run(path, ts, ticket, to, apply=False, done_check=None, bodies=None, skip_li
 
 def _kv_refusal(kvl, e):
     """Only the guard's own refusal is a refusal (exit 1, never bypassed); any other failure of the write is not checked."""
+    if isinstance(e, kv_ledger.QueueUnreachable):      # row 2276: the queue is down, nothing was written, no fallback
+        return 2, kv_ledger.QUEUE_UNREACHABLE
     guard_refusal = getattr(kvl.guard, "DirectWriteRefused", ())
     if guard_refusal and isinstance(e, guard_refusal):
         return 1, "REFUSED by the guard: %s" % e

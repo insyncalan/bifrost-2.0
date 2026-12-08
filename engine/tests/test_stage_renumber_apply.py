@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "tower-ref"))
 from bifrost import kv_ledger  # noqa: E402
 import ledger_guard as lg  # noqa: E402
 import stage_renumber as sr  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 
 class Entry:
@@ -45,7 +46,7 @@ class Guard:
 
 
 def ledger(rows, log):
-    return kv_ledger.KVLedger(Bucket(rows), Guard, "stage-renumber", log_path=log)
+    return with_fake_sender(kv_ledger.KVLedger(Bucket(rows), Guard, "stage-renumber", log_path=log))
 
 
 ROWS = {"20": {"stage": 7, "pr": 5, "title": "m"}, "21": {"stage": 8, "release": "1.0"}, "13": {"stage": 3, "sub_state": "qa", "x": [1]},

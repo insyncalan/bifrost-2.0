@@ -20,6 +20,7 @@ import weakref
 ENGINE_TO_KV = {0: 0, 1: 1, 2: 2, 5: 7, 6: 8}
 MERGE_NAMES = {"merged": 7, "released": 8}
 NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"      # the CLI --kv message of the tools that take a KVLedger from a function parameter only
+QUEUE_UNREACHABLE = "NOT CHECKED: Dum-E queue not reachable, nothing written"      # row 2276: a stage change goes through the Dum-E queue only; no sender or an unreachable queue writes nothing and never falls back to guard.write
 SUB_STATES = ("qa", "ready_to_merge", "rework")
 STEP_SUB = {"3": "qa", "4": "ready_to_merge", "4R": "rework"}      # engine steps that live in KV 3..6 as a sub_state
 STAGE_NAMES_KV = {0: "Backlog", 1: "Ready for Build", 2: "Build", 3: "QA", 4: "Ready to Merge", 5: "Merged", 6: "Released"}      # row 1878 step 6b (AP8): the KV stage IS the engine stage 0..6 (stage_numbering 2); the old numbers 7 Merged and 8 Released and the old board names are refused
@@ -81,6 +82,12 @@ def engine_view(row):
 
 class NotChecked(Exception):
     """A fact the KV does not hold, or a stage with no ruling yet: said as NOT CHECKED, never guessed."""
+
+
+class QueueUnreachable(NotChecked):
+    """Row 2276: the Dum-E queue could not be reached (raised by a stage_sender, or by a KVLedger with none). Its text is QUEUE_UNREACHABLE; nothing was written."""
+    def __init__(self, msg=None):
+        super().__init__(QUEUE_UNREACHABLE)
 
 
 def classify_read_error(exc):
@@ -298,9 +305,10 @@ def check_move_args(cmd, reason, fields, if_rev):
 
 
 class KVLedger:
-    def __init__(self, bucket, guard, by, log_path=None, loop=None, clock=None, horizon=None):
+    def __init__(self, bucket, guard, by, log_path=None, loop=None, clock=None, horizon=None, stage_sender=None):
         """clock / horizon (row 2207): callables returning whole epoch seconds, injectable so a test never reads the wall clock. clock = the move's time written as `entered`; horizon = the latest time a clock value may have (a later one is a future time, NOT CHECKED). Defaults: the wall clock, and the wall clock plus 60 s."""
         self.b, self.guard, self.by, self.log_path = bucket, guard, by, log_path
+        self.stage_sender = stage_sender      # row 2276: stage_sender(op, row, payload, key, by, reason), the Dum-E queue; None = a stage change is NOT CHECKED (QUEUE_UNREACHABLE), never a direct write
         self.clock = clock or (lambda: int(time.time()))
         self.horizon = horizon or (lambda: int(time.time()) + 60)
         self._own_loop = loop is None      # row 2262: only a loop this ledger made itself is closed when it is dropped
@@ -470,9 +478,24 @@ class KVLedger:
             p["new"] = dict(p["new"], entered=self._entry_time())
         res = dict(ticket=p["ticket"], frm=p["frm"], to=p["to"], sub=p["sub"], applied=False, rev=None)
         if p["changed"] and apply:
-            res["rev"] = self._run(self.guard.write(self.b, str(ticket), p["new"], by=self.by, cmd=cmd, mode="update", last=got[1], old=got[0], reason=reason, log_path=self.log_path))
+            sent = dict(fields) if fields else {}
+            if "entered" in p["new"] and p["new"].get("entered") != got[0].get("entered"):
+                sent["entered"] = p["new"]["entered"]      # the move's time travels in the same request (row 2207)
+            self.send_stage(ticket, p["new"]["stage"], p["new"].get("sub_state"), sent or None, got[1], cmd, reason)
             res["applied"] = True
         return res
+
+    def send_stage(self, ticket, stage, sub_state, fields, rev, cmd, reason, by=None):
+        """Row 2276: the ONE way a stage change leaves a tick: one request to the Dum-E queue through the injected stage_sender (op ledger.correct, payload stage, sub_state, fields, if_rev = the revision read, key tick-<cmd>-<row>-<rev>). No sender: QueueUnreachable, nothing written, no fallback to guard.write. A request that cannot be built is Refused, nothing sent."""
+        if self.stage_sender is None:
+            raise QueueUnreachable()
+        from . import stage_queue
+        try:
+            req = stage_queue.build(ticket, stage, sub_state, fields, rev, cmd, rev, by or self.by, reason)
+        except ValueError as e:
+            raise Refused("REFUSED: stage request not built: %s" % e)
+        stage_queue.send(self.stage_sender, req)
+        return req
 
     def set_p_rank(self, ticket, p=UNSET, rank=UNSET, cmd="p_rank", reason="", apply=False):
         """Row 2045. Set the row fields p and/or rank in ONE guard.write (compare-and-set on the revision read). Both are validated first (Refused, nothing read or written). -> dict(ticket, p, rank, applied, rev).
@@ -489,7 +512,7 @@ class KVLedger:
         return res
 
 
-def open_live(by, wo_dir=None):
+def open_live(by, wo_dir=None, stage_sender=None):
     """The live KV: the NATS bucket ITEMS, opened through the tower's own ledger.kv() (NATS_URL and the cred file are read by THAT module at run time, never here and never printed).
     Run the --kv CLIs with the tower python that has nats-py (~/wo/venv/bin/python). `by` names the writer (the guard refuses an empty one). Returns the KVLedger over the guarded bucket (reads pass, a direct write is refused: writes go through ledger_guard.write only).
     Raises NotChecked, with the reason in one line, when the tower modules or the bucket cannot be reached: the caller prints it and exits 2, never falls back to another store.
@@ -510,7 +533,7 @@ def open_live(by, wo_dir=None):
     except BaseException as e:
         loop.close()
         raise NotChecked("NOT CHECKED: live KV not reachable: %s" % (str(e)[:120] or type(e).__name__))
-    k = KVLedger(bucket, ledger_guard, by=by, loop=loop)
+    k = KVLedger(bucket, ledger_guard, by=by, loop=loop, stage_sender=stage_sender)
     k.nc = nc
     return k
 
@@ -518,7 +541,7 @@ def open_live(by, wo_dir=None):
 ISSUEBODY_MOVE_LOG = "issuebody-moves.log"      # in the tower folder (wo): the guard's log line of a move on the raw ISSUEBODY bucket
 
 
-def open_issuebody(by, wo_dir=None):
+def open_issuebody(by, wo_dir=None, stage_sender=None):
     """The live ISSUEBODY bucket (Dum-E's store of issue text, key = plan issue number; the tower's dume_store.open_bucket) as a KVLedger over the raw bucket, write path = ledger_guard.write. Row 1884 piece d.
     Same rules as open_live: tower python, NotChecked with one line when dume_store.py / ledger_guard.py are not in wo_dir (env BIFROST_WO, default ~/wo), do not import, or the bucket is not there. NOT CHECKED against the real tower: that ledger_guard.write accepts this bucket."""
     wo = wo_dir or os.environ.get("BIFROST_WO") or os.path.expanduser("~/wo")
@@ -540,7 +563,7 @@ def open_issuebody(by, wo_dir=None):
     if bucket is None:
         loop.close()
         raise NotChecked("NOT CHECKED: live ISSUEBODY not reachable: the bucket is not there")
-    k = KVLedger(bucket, ledger_guard, by=by, log_path=os.path.join(wo, ISSUEBODY_MOVE_LOG), loop=loop)      # row 2186 AP4: a raw bucket writes no log line unless the guard gets a path, so every move here is logged to this file
+    k = KVLedger(bucket, ledger_guard, by=by, log_path=os.path.join(wo, ISSUEBODY_MOVE_LOG), loop=loop, stage_sender=stage_sender)      # row 2186 AP4: a raw bucket writes no log line unless the guard gets a path, so every move here is logged to this file
     k.nc = nc
     return k
 

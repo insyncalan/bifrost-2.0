@@ -23,6 +23,7 @@ import merge_tick_run  # noqa: E402
 import ready_fix_tick  # noqa: E402
 import shadow_daily  # noqa: E402
 from bifrost import heartbeat  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 PLANREPO = "insyncalan/clark-plan"
 NOW = 1_800_000_000
@@ -357,7 +358,7 @@ class Readers(Base):
         Path(self.sd, "poll.json").write_text(json.dumps({"last_id": 50}))
         kv2 = fk.kvl({"7": krow(pr=11)})
         def reopen(by):
-            n = fk.kv_ledger.KVLedger(kv2.bucket, kv2.guard, by="t")
+            n = with_fake_sender(fk.kv_ledger.KVLedger(kv2.bucket, kv2.guard, by="t"))
             n.bucket = kv2.bucket
             return n
         out = []

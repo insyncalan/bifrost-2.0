@@ -16,6 +16,7 @@ from tests import kvfake_merge as fk  # noqa: E402
 from tests.test_kv_merge_event import krow  # noqa: E402
 import board_tick  # noqa: E402
 from bifrost import board_tick as pure  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 PLANREPO = "insyncalan/clark-plan"
 FIELD = 4242
@@ -65,7 +66,7 @@ class Base(unittest.TestCase):
             os.remove(os.path.join(self.sd, "board-options.json"))
 
     def reopen(self, by):
-        n = fk.kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by="t")
+        n = with_fake_sender(fk.kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by="t"))
         n.bucket = self.kv.bucket
         return n
 
