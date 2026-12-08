@@ -159,7 +159,7 @@ class Run2232(unittest.TestCase):
         self.assertTrue(any("written_at" in ln and "rows" in ln and "NOT CHECKED" in ln and "2 hours" in ln for ln in doc.splitlines()), "no doc line names the form")
         self.assertIn("exporter", doc)
 
-    def test_the_tool_stays_read_only_and_old_tests_pass_unedited(self):
+    def test_the_tool_stays_read_only_and_a_failed_read_changes_nothing(self):
         with open(TOOL) as f:
             src = f.read()
         for bad in ("subprocess", "urllib", "requests", "O_WRONLY", "O_RDWR", "O_CREAT", "'w'", '"w"', "os.utime", "os.replace", "os.remove"):
