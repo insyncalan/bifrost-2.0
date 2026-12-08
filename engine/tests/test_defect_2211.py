@@ -134,6 +134,10 @@ class Defect2211(unittest.TestCase):
             count, undecided, verdict = run(judge_ticket, n19)
             self.assertEqual((count, undecided), (0, True), judge_ticket)
             self.assertNotEqual(verdict, "PASS")
+        for as_int in (int(n19), [int(n19)], float(10 ** 18)):      # READ (own review): the digit limit holds for an int, a one-element list of it and a float too
+            count, undecided, _ = run("12", as_int)
+            self.assertEqual((count, undecided), (0, True), as_int)
+        self.assertEqual(run(n18, int(n18))[0], 1)      # 18 digits as an int are a ticket id
         count, _, verdict = run(n19, "#" + n19)      # a 19-digit judge ticket is not numeric for the judge: the form is not matched, never a pass
         self.assertEqual(count, 0)
         self.assertNotEqual(verdict, "PASS")
