@@ -221,9 +221,9 @@ class TickRun(unittest.TestCase):
         rc = pickup_tick_run.main(["--state-dir", state, "--checkout", "/x/co", "--queue", q], run=lambda argv, timeout, env: (1, tb), now=datetime.datetime(2026, 12, 7, 2, 0), out=out.append)
         text = "\n".join(out)
         log = [json.loads(x) for x in open(os.path.join(state, "pickup-tick-runs.jsonl")).read().splitlines()]
-        # pinned as it is today: exit 1 is passed through as 1 (not turned into 2), the run is not clean, and no NOT CHECKED line says the traceback was a crash
-        self.assertEqual((rc, log[-1]["rc"], log[-1]["clean"]), (1, 1, False), (rc, log, text))
-        self.assertNotIn("NOT CHECKED", text)
+        # row 2170: an exit 1 from a traceback is a crash: tick rc 2, not clean, one NOT CHECKED line
+        self.assertEqual((rc, log[-1]["rc"], log[-1]["clean"]), (2, 2, False), (rc, log, text))
+        self.assertIn("NOT CHECKED: pickup_path exited 1: Traceback", text)
 
 
 if __name__ == "__main__":

@@ -208,7 +208,7 @@ class Run(Base):
             self.lines.clear()
             rc, _ = self.run_tool(Fake(answer))
             self.assertEqual(rc, 2, answer)
-            self.assertTrue(any(x.startswith("NOT CHECKED: pickup_path did not run (") for x in self.lines), self.lines)
+            self.assertTrue(any(x.startswith(("NOT CHECKED: pickup_path did not run (", "NOT CHECKED: pickup_path exited ")) for x in self.lines), self.lines)
             self.assertRegex(self.lines[-1], RUN_RE % ("dry", "-", "-", "-", 2))
         for code in (0, 1, 2):
             self.lines.clear()

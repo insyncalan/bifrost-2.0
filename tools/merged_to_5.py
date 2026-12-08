@@ -21,33 +21,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pr_merged_feed import NotChecked as FeedNotChecked, read_list  # noqa: E402  (the shared reader of row 2210)
+import row_title  # noqa: E402
 from bifrost import gh_state_writer, kv_ledger, merge_event as me  # noqa: E402
 
 NAME = "merged-to-5"
 _HEAD = re.compile(r"\A[0-9a-f]{40}\Z")
 
 
-_ROW_LEAD = re.compile(r"\ARow ((?:0|[1-9][0-9]*))(?=[ \t:]|\Z)")
-_SECOND = re.compile(r"\A\s*(?:[-\u2013\u2014,/&+]|and\b|or\b|row\b)\s*(?:row\s*)?[0-9]", re.I)
-_ROW_ANY = re.compile(r"(?<![A-Za-z0-9])Row\s+[0-9]+")
-_CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
-
-
-def title_row(title):
-    """the ONLY PR-to-row link (ruling 13:23): the TITLE starts "Row N" (N a whole number, no leading zero, not followed by a digit). Never head.ref / branch. -> (N as str, None) | (None, reason). A title that is not text, holds a control character, has no leading Row N (Row 05, a Row N in mid-title) or names two different rows names no usable row."""
-    if not isinstance(title, str):
-        return None, "the title is not text"
-    if _CTRL.search(title):
-        return None, "the title holds a control character"
-    m = _ROW_LEAD.match(title)
-    if not m:
-        return None, "the title does not start with Row N (N a whole number, no leading zero)"
-    if _SECOND.match(title[m.end():]):
-        return None, "the title names two rows"
-    for o in _ROW_ANY.findall(title):
-        if o.split()[-1] != m.group(1):
-            return None, "the title names two rows"
-    return m.group(1), None
+title_row = row_title.title_row      # row 2247: the ONE shared reader of the Row N of a title (tools/row_title.py), also used by pr_link_merged.py
 
 
 def _head(x):
