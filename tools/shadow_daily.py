@@ -62,18 +62,6 @@ def board_from_items(items, unique=False):
     return out
 
 
-def duplicate_cards(items):
-    """Row 2194: True when two Issue cards of the plan repo hold one issue number (anything unreadable is False: board_from_items says None for it)."""
-    seen = set()
-    for it in items if isinstance(items, list) else ():
-        c = it.get("content") if isinstance(it, dict) and isinstance(it.get("content"), dict) else {}
-        if isinstance(it, dict) and it.get("type") == "Issue" and c.get("repository") == PLAN_REPO and isinstance(c.get("number"), int) and not isinstance(c.get("number"), bool):
-            if c["number"] in seen:
-                return True
-            seen.add(c["number"])
-    return False
-
-
 def read_board_live(now, run=subprocess.run, unique=False):
     """Dum-E READ project.items.list, then the full list from the ISSUEBODY copy. None when any step failed (never a guess)."""
     try:
@@ -109,6 +97,16 @@ def _open_regular(path):
     return open(exit_tick.open_regular(path, os.O_RDONLY))
 
 
+def duplicate_cards(items):
+    """{ticket} with more than one Issue card of the plan repo on the items list (a set: empty = none, so `if duplicate_cards(items)` is the row 2194 check of drift_hourly; the board dict keeps one card: such a ticket gets no order, row 2183: merge_tick uses it too). Anything unreadable (an item that is not a dict, a bool or non-int number) is skipped, never an error."""
+    seen, dup = set(), set()
+    for it in items if isinstance(items, list) else []:
+        c = it.get("content") if isinstance(it, dict) and isinstance(it.get("content"), dict) else {}
+        if isinstance(it, dict) and it.get("type") == "Issue" and c.get("repository") == PLAN_REPO and isinstance(c.get("number"), int) and not isinstance(c.get("number"), bool):
+            (dup if str(c["number"]) in seen else seen).add(str(c["number"]))
+    return dup
+
+
 def _safe(x):
     """row 2193: one printable line (a newline in a board Status text must not forge a second summary line): the repo helper exit_tick.safe_line"""
     import exit_tick
@@ -119,7 +117,7 @@ def load_json(path, default=None):
     try:
         with _open_regular(path) as f:
             return json.load(f)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError, MemoryError):      # row 2183: a file nested too deep is NOT CHECKED for that file, never a crash
         return default
 
 
