@@ -125,5 +125,17 @@ class StopReportTests(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout), (0, ""))
 
 
+class SettingsStopEntry(unittest.TestCase):
+    def test_tower_stop_entry_names_stop_report(self):      # DoD-5 (AP5): the pinned live settings template
+        """The pinned copy of the live settings template (tower-patch/fixtures/settings.template.live-ae51deeb.json) has exactly one Stop entry that runs hooks/stop_report.py with STOP_REPORT_WHO set. The live tower file (STOP_REPORT_WHO=tower, timeout 15, ~/.claude/settings.json:192-197) is NOT readable here: it is a tower file, never opened by the suite (AP5 is a read recorded in the PR body)."""
+        path = Path(__file__).resolve().parents[2] / "tower-patch" / "fixtures" / "settings.template.live-ae51deeb.json"
+        data = json.loads(path.read_text())
+        cmds = [h.get("command", "") for e in data["hooks"]["Stop"] for h in e.get("hooks", [])]
+        mine = [c for c in cmds if c.endswith("hooks/stop_report.py")]
+        self.assertEqual(len(mine), 1, cmds)
+        self.assertTrue(mine[0].startswith("STOP_REPORT_WHO="), mine[0])
+        self.assertEqual(len([c for c in cmds if "stop_report.py" in c]), 1, cmds)
+
+
 if __name__ == "__main__":
     unittest.main()
