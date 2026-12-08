@@ -7,15 +7,17 @@ Sources (nothing is written, no ledger move, no tick, no GitHub call, no Dum-E c
   the KV row           kv_ledger.cli_open("v3-acceptance-run").rows(), only to say the ticket has a row and which stage numbering it is read by; the KV holds NO event log.
   the stage events     the stream ENGINE_EVENTS through stage_events.read_events(stage_events_store.open_reader()), the events of this ticket; each becomes {ticket, seq = source_rev, stage = engine stage, source = actor, role} (numbering as tools/sweep_events.py: events before a stage-renumber event by the old numbers, the rest by the row's).
   --items              the stored Dum-E project items as the store doc {fetched_at, body} (what `dume_store.py get project.items.3` prints; the body is the items list as json text): the card of the ticket gives the board Status and Release (AP3).
-  --board-orders       a json list of the BOARD_SET outbox rows ({ticket, kind, payload, idem_key}) the judge matches to each move.
-  --notifier           a json list of the NOTIFY outbox rows (the tower's NOTIFY outbox rows, exported).
-  --messages           a json list of the person messages about tickets ([{ticket, ...}]).
+  --board-orders       an export object {"written_at": int epoch seconds, "rows": [...]}; rows = the BOARD_SET outbox rows ({ticket, kind, payload, idem_key}) the judge matches to each move.
+  --notifier           an export object {"written_at": int epoch seconds, "rows": [...]}; rows = the NOTIFY outbox rows (the tower's NOTIFY outbox rows, exported).
+  --messages           an export object {"written_at": int epoch seconds, "rows": [...]}; rows = the person messages about tickets ([{ticket, ...}]).
+  The written_at is the exporter's own clock, inside the json (row 2232). A file with no written_at, a written_at that is not an int (a string, a float, a bool, null, a negative), one older than 2 hours or more than 5 minutes ahead of now, or a file that is not that object, is NOT CHECKED, never a PASS. A bare json list (the old form) is NOT CHECKED until the exporter writes the object.
 Every file must be a regular file (lstat, O_NONBLOCK|O_NOFOLLOW, fstat: a FIFO cannot hang the run), at most 8 MiB, valid UTF-8 json without NaN, nested at most 100 deep. Wrong types, an unreadable input, a ticket with no KV row or no card are NOT CHECKED, never a pass. The ticket is ASCII digits.
 Output: a first line naming the ticket, one line per AP (AP1 the six moves, AP2 no person message or hand move, AP3 board Status Released and Release set; "closed" is not judged), one NOTIFY line (failures told to a lead), one verdict line.
 Exit 0 = every AP passes, 1 = an AP fails, 2 = anything NOT CHECKED or a bad argument.
 Result: the stage event's own "result" field goes to the judge as it is. Absent or null = no result recorded (ledger.py allows it; the stream's stage events do not store one today, so the NOTIFY check sees a failure only when an event carries "fail"). Anything else than "pass" or "fail" (also "not checked") is NOT CHECKED, rc 2.
 Age: --items must be at most 6 hours old by the fetched_at inside the store doc; a fetched_at that is missing, not a finite number, a bool, in the future or older is "NOT CHECKED", rc 2. The file time (mtime) is never read.
-LIMIT: --messages has no time inside it and its file time is not read: the caller must give a current export of the person messages; a stale or empty export would not be seen here. The board orders and notifier files have no age check either.
+Export age: the board orders, notifier and messages files are at most 2 hours old by the written_at inside; the file time (mtime) is never read, so a stale EMPTY export cannot give an AP2 PASS.
+LIMIT: the caller must still give a current export of the person messages: written_at is what the exporter says, it is not proof that the export was complete.
 NOTIFY: a stage event with no result recorded cannot show a failure, so NOTIFY is NOT CHECKED (declared limit), never PASS, unless every event of the ticket carries a result.
 LIMIT: the stored files for the board orders, the notifier events and the messages are NOT wired here: the caller gives them. The BOARD_SET key carries the ledger seq; this tool uses the KV revision (source_rev) as seq: that they are the same number is NOT CHECKED.
 LIMIT: not run against the live KV or the live stream. A pass here is evidence, not the done-check of row 2027."""
@@ -37,6 +39,8 @@ MAX_INPUT = 8 * 1024 * 1024
 MAX_DEPTH = 100
 RENUMBER_ACTOR = "stage-renumber"
 NC = "NOT CHECKED"
+EXPORT_MAX_AGE = 2 * 3600       # --board-orders, --notifier, --messages: the written_at inside must be at most this old (row 2232)
+EXPORT_SKEW = 300       # a written_at at most this many seconds ahead of now is clock skew, read; more is in the future
 MAX_AGE = 6 * 3600      # --items: a board file older than this is not fresh (no neighbouring tool has an age limit: the default is 6 hours)
 RESULTS = ("pass", "fail")      # a stage event result the judge can read; absent or null = no result recorded
 
@@ -107,6 +111,23 @@ def load(label, path):
     if too_deep(v):
         raise NotChecked("%s: %s: the json is nested too deep" % (NC, label))
     return v
+
+
+def export_rows(label, flag, path, now=None):
+    """-> the rows list of an export file {"written_at": int epoch seconds, "rows": [...]}. The age is now - written_at (the time INSIDE the json, never the file mtime); missing, not an int (a bool, float, string, null, negative), in the future by more than EXPORT_SKEW or older than EXPORT_MAX_AGE is NOT CHECKED. Raises NotChecked."""
+    doc = load(label, path)
+    nc = "%s: %s (%s): " % (NC, label, flag)
+    if not isinstance(doc, dict) or not isinstance(doc.get("rows"), list):
+        raise NotChecked(nc + 'not an export object {"written_at", "rows": [...]}')
+    w = doc.get("written_at")
+    if isinstance(w, bool) or not isinstance(w, int) or w < 0:
+        raise NotChecked(nc + "written_at is missing or not an int epoch second (never the file time): the age is unknown")
+    age = (time.time() if now is None else now) - w
+    if age < -EXPORT_SKEW:
+        raise NotChecked(nc + "written_at is in the future")
+    if age > EXPORT_MAX_AGE:
+        raise NotChecked(nc + "written_at is %d minutes old, over the %d minute limit" % (age // 60, EXPORT_MAX_AGE // 60))
+    return doc["rows"]
 
 
 def engine_stage(to, numbering):
@@ -213,8 +234,9 @@ def main(argv=None, out=print, opener=None, reader=None, now=None):
     raw, out = out, (lambda x: raw(safe_line(x)))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("ticket")
-    for f in ("--items", "--board-orders", "--notifier", "--messages"):
-        ap.add_argument(f)
+    ap.add_argument("--items", help="the Dum-E store doc {fetched_at, body}, at most 6 hours old by the fetched_at inside")
+    for f, what in (("--board-orders", "BOARD_SET outbox rows"), ("--notifier", "NOTIFY outbox rows"), ("--messages", "person messages")):
+        ap.add_argument(f, help='an export object {"written_at": int epoch seconds, "rows": [the %s]}; written_at older than 2 hours, missing, not an int or in the future is NOT CHECKED (the file time is never read); a bare json list is NOT CHECKED' % what)
     try:
         a = ap.parse_args(argv)
     except SystemExit:
@@ -262,7 +284,7 @@ def _run(a, out, opener, reader, now=None):
     try:
         evs = ledger_events(t, events, rows[t])
         card = card_of(items_of(load("board items", a.items), now), t)
-        inputs = [load("board orders", a.board_orders), load("notifier events", a.notifier), load("messages", a.messages)]
+        inputs = [export_rows("board orders", "--board-orders", a.board_orders, now), export_rows("notifier events", "--notifier", a.notifier, now), export_rows("messages", "--messages", a.messages, now)]
     except NotChecked as e:
         out(str(e))
         return 2
