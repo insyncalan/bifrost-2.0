@@ -21,6 +21,13 @@ DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 NOW = datetime.datetime(2026, 12, 2, 9, 14, tzinfo=DUBAI)
 
 
+def fresh_inputs(sd, names=("exit-facts.json", "exit-tickets.json")):
+    for n in names:
+        p = os.path.join(sd, n)
+        Path(p).write_text('{"1": 1}')
+        os.utime(p, (NOW.timestamp(), NOW.timestamp()))
+
+
 class FakeRunner:
     def __init__(self, rc=0, text=None, exc=None):
         self.rc, self.exc, self.calls = rc, exc, []
@@ -56,8 +63,9 @@ class Run(unittest.TestCase):
         return [json.loads(x) for x in Path(f).read_text().splitlines()] if os.path.isfile(f) else []
 
     def test_the_wrapper_gates(self):
-        D = {"ts": "x", "mode": "dry", "rc": 0, "summary": "s"}
+        D = {"ts": "2026-12-02 09:14", "mode": "dry", "rc": 0, "summary": "s"}
         refused = "REFUSED: --apply needs 3 clean dry runs in a row"
+        fresh_inputs(self.sd)
         # 4 refused cases: empty log, 2 clean, a middle rc 1, the last an apply run
         for seed in ([], [D, D], [D, dict(D, rc=1), D], [D, D, dict(D, mode="apply")]):
             self.out.clear()
@@ -214,7 +222,7 @@ class RunHostile(Guard):
         rc = exit_tick_run.main(["--state-dir", self.sd] + list(args), runner=runner, now=lambda: NOW, out=self.out.append)
         return rc, runner
 
-    CLEAN = {"ts": "x", "mode": "dry", "rc": 0, "summary": "s"}
+    CLEAN = {"ts": "2026-12-02 09:14", "mode": "dry", "rc": 0, "summary": "s"}
 
     def seed(self, entries):
         Path(self.p("exit-tick-runs.jsonl")).write_text("".join(json.dumps(e) + "\n" for e in entries))
@@ -304,6 +312,7 @@ class RunHostile(Guard):
 
     def test_bad_utf8_in_the_log(self):
         log = self.p("exit-tick-runs.jsonl")
+        fresh_inputs(self.sd)
         good_lines = "".join(json.dumps(self.CLEAN) + "\n" for _ in range(3)).encode()
         Path(log).write_bytes(b'\xff\xfe\x80 bad\n' + good_lines)               # old garbage, then 3 clean: allowed
         rc, r = self.go(["--apply"])
@@ -344,6 +353,7 @@ class RunHostile(Guard):
     def test_the_log_read_is_capped_from_the_end(self):
         log = self.p("exit-tick-runs.jsonl")
         cap = exit_tick_run.LOG_TAIL_BYTES
+        fresh_inputs(self.sd)
         self.assertLessEqual(cap, 1 << 20)
         bad = json.dumps(dict(self.CLEAN, rc=1)) + "\n"
         clean = json.dumps(self.CLEAN) + "\n"

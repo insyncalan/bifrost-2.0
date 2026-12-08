@@ -16,6 +16,13 @@ import exit_tick_run  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 NOW = datetime.datetime(2026, 12, 3, 9, 14, tzinfo=DUBAI)
+
+def fresh_inputs(sd):
+    p = os.path.join(sd, "exit-facts.json")
+    Path(p).write_text('{"1": 1}')
+    os.utime(p, (NOW.timestamp(), NOW.timestamp()))
+
+
 OK = "exit_tick tickets=2 checked=1 jobs=1 written=0 not_checked=0"
 
 
@@ -50,7 +57,7 @@ class Base(unittest.TestCase):
         return [json.loads(x) for x in Path(f).read_text().splitlines()] if os.path.isfile(f) else []
 
     def seed(self, n, mode="dry", rc=0):
-        Path(self.p("exit-tick-runs.jsonl")).write_text("".join(json.dumps({"ts": "x", "mode": mode, "rc": rc, "summary": "s"}) + "\n" for _ in range(n)))
+        Path(self.p("exit-tick-runs.jsonl")).write_text("".join(json.dumps({"ts": "2026-12-03 09:14", "mode": mode, "rc": rc, "summary": "s"}) + "\n" for _ in range(n)))
 
 
 class Command(Base):
@@ -131,6 +138,7 @@ class Args(Base):
 class Gate(Base):
     def test_apply_kv_without_3_clean_dry_runs_never_calls_the_runner(self):
         args = ["--kv", "--runlog", "/r/feed.jsonl", "--apply"]
+        fresh_inputs(self.sd)
         for n in (0, 2):
             self.seed(n)
             self.out.clear()

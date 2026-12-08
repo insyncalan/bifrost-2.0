@@ -53,7 +53,7 @@ class OwnerType(unittest.TestCase):
         names = ["L1", "l1", " L1 ", "L2", "L10", "Banner"]
         for _ in range(200):
             r = {"owner": rnd.choice(names + [None, "", "  "])} if rnd.random() < 0.9 else {}
-            owners = rnd.choice([["L1"], ["l1"], ["L1", "L1"], ["L1", "L3"], None, [], "L1", ["  "]])
+            owners = rnd.choice([["L1"], ["l1"], ["L1", "L1"], ["L1", "L3"], None, [], "L1", ["L2"]])      # row 2162: a blank claim lead is now refused (test_defect_2162), so it left this old-rule list
             self.assertEqual(kv_pickup_plan.owner_gate(r, owners), old_gate(r, owners), (r, owners))
 
     def test_a_non_string_claim_lead_does_not_bypass_the_gate(self):
