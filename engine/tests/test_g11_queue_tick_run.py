@@ -152,5 +152,17 @@ class Doc(unittest.TestCase):
         self.assertIsNone(re.search(r"--send\b.*\*/10", t))
 
 
+
+class Row2279(Base):
+    def test_print_cron_refuses_an_unknown_repo(self):
+        out = []
+        rc = tool().main(["--print-cron", "--state-dir", "/S", "--repo", "bad repo"], out=out.append)
+        self.assertEqual((rc, out), (2, ["REFUSED: --repo 'bad repo' is not one of insyncalan/bifrost-2.0, code, nothing called"]))
+        for extra in (["--repo", "code"], []):
+            out = []
+            rc = tool().main(["--print-cron", "--state-dir", "/S"] + extra, out=out.append)
+            self.assertEqual((rc, len(out)), (0, 2), extra)
+
+
 if __name__ == "__main__":
     unittest.main()

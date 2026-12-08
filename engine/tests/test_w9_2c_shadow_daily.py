@@ -140,5 +140,40 @@ class Daily(unittest.TestCase):
         self.assertIsNone(shadow_daily.board_from_items(None))
 
 
+
+class Row2279(Daily):
+    def test_safe_escapes_line_separators_and_caps_length(self):
+        self.assertEqual(shadow_daily._safe("a\u2028b\x85c"), "a\\u2028b\\x85c")
+        self.assertEqual(len("a\\u2028b\\x85c"), 13)
+        long = shadow_daily._safe("x" * 100000)
+        self.assertEqual((len(long), long), (500, "x" * 497 + "..."))
+        self.assertEqual(shadow_daily._safe("x" * 500), "x" * 500)
+        self.assertEqual(shadow_daily._safe("a\nb"), "a\\x0ab")
+
+    def test_old_same_day_orphan_tmp_is_removed_young_and_foreign_kept(self):
+        os.makedirs(self.state, exist_ok=True)
+        names = {"2026-11-28.json.4242.tmp": 7200, "2026-11-28.json.4243.tmp": 0, "notes.tmp": 7200, "2026-11-27.json.4244.tmp": 7200}
+        import time
+        for n, age in names.items():
+            p = os.path.join(self.state, n)
+            with open(p, "w") as f:
+                f.write(n)
+            os.utime(p, (time.time() - age, time.time() - age))
+        rc, line = self.go()
+        self.assertEqual(rc, 0, line)
+        left = set(os.listdir(self.state))
+        self.assertNotIn("2026-11-28.json.4242.tmp", left)
+        for n in ("2026-11-28.json.4243.tmp", "notes.tmp", "2026-11-27.json.4244.tmp"):
+            self.assertIn(n, left)
+            self.assertEqual(open(os.path.join(self.state, n)).read(), n)
+
+    def test_history_ignores_a_file_named_like_an_impossible_date(self):
+        os.makedirs(self.state, exist_ok=True)
+        for n in ("2026-02-30.json", "2026-02-28.json"):      # the bad name sorts before the day asked for, so a string compare alone does not drop it
+            self.put(os.path.join(self.state, n), {"day": n[:-5], "status": "clean", "diffs": []})
+        days = [r["day"] for r in shadow_daily.history(self.state, "2026-03-01")]
+        self.assertEqual(days, ["2026-02-28"])
+
+
 if __name__ == "__main__":
     unittest.main()

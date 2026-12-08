@@ -35,7 +35,7 @@ A clean dry run = mode dry and rc 0 (a NOT CHECKED ticket keeps rc 1, so it is n
 
 ## The one live command
 
-    python3 tools/ready_tick_run.py --state-dir STATE --apply --requester ID
+    python3 tools/ready_tick_run.py --state-dir STATE --apply --requester ID --status-field N
 
 The requester is jarvis (ruled 01-12 21:17). It runs `tools/ready_fix_tick.py --kv --apply --state STATE/ready-fix-state.json --requester ID`. Without a requester (or a blank one), or without the 3 clean dry runs: REFUSED, nothing runs. Its run line (`mode=apply`) is the log of the live command. The cron line stays dry; going live on a schedule is typed into the crontab by a person.
 

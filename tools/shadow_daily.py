@@ -112,7 +112,9 @@ def _open_regular(path):
 def _safe(x):
     """row 2193: one printable line (a newline in a board Status text must not forge a second summary line): the repo helper exit_tick.safe_line"""
     import exit_tick
-    return exit_tick.safe_line(x)
+    t = exit_tick.safe_line(x)
+    t = re.sub("[\x80-\x9f\u2028\u2029]", lambda m: ("\\x%02x" if ord(m.group()) < 256 else "\\u%04x") % ord(m.group()), t)      # row 2279: the C1 controls (U+0085 is a line break to some readers) and U+2028 / U+2029 are escaped too
+    return t if len(t) <= 500 else t[:497] + "..."      # row 2279: one short line, never the whole of a long board text
 
 
 def load_json(path, default=None):
@@ -129,11 +131,40 @@ def keeper_side(path):
     return side if isinstance(side, dict) else None
 
 
+def _real_date(v):
+    """row 2279: True for a real calendar date YYYY-MM-DD (2026-13-45 is not one)"""
+    try:
+        datetime.date.fromisoformat(v)
+        return True
+    except ValueError:
+        return False
+
+
+def _sweep_orphans(state_dir, day, now=None):
+    """row 2279: a run killed between the temp write and the rename leaves <day>.json.<pid>.tmp. Remove such a file of THIS day when it is older than 1 hour (a younger one may belong to a run that overlaps); nothing else is touched. Errors are ignored."""
+    import stat
+    now = time.time() if now is None else now
+    try:
+        names = os.listdir(state_dir)
+    except OSError:
+        return
+    for n in names:
+        if not re.fullmatch(re.escape(day) + r"\.json\.[0-9]+\.tmp", n):
+            continue
+        p = os.path.join(state_dir, n)
+        try:
+            st = os.lstat(p)
+            if stat.S_ISREG(st.st_mode) and now - st.st_mtime > 3600:
+                os.remove(p)
+        except OSError:
+            pass
+
+
 def history(state_dir, day):
     """The day results in the state dir before `day`, in date order."""
     out = []
     try:
-        names = sorted(n for n in os.listdir(state_dir) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.json", n) and n[:-5] < day)      # row 2193: only a regular <YYYY-MM-DD>.json counts (a copy file does not)
+        names = sorted(n for n in os.listdir(state_dir) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.json", n) and _real_date(n[:-5]) and n[:-5] < day)      # row 2193: only a regular <YYYY-MM-DD>.json counts (a copy file does not)
     except OSError:
         return out
     for n in names:
@@ -291,6 +322,7 @@ def run(args, now=None, read_board=None):
     elif isinstance(old, dict) and old.get("status") in ("unexplained", "not_checked") and (old.get("status"), old.get("diffs")) != (result["status"], result["diffs"]):
         print("shadow %s NOT_RECORDED day already recorded as %s" % (day, old["status"]))      # a day is recorded ONCE: an unexplained day is final, a not_checked day only gives way to a clean re-run (an identical re-run and a clean day are allowed)
         return 2
+    _sweep_orphans(args.state_dir, day)
     tmp = os.path.join(args.state_dir, "%s.json.%d.tmp" % (day, os.getpid()))      # row 2193: the pid, so two overlapping runs never share a temp file
     with open(tmp, "w") as f:
         json.dump(result, f, indent=1, sort_keys=True)
