@@ -16,6 +16,7 @@ MAX_TITLE = 1000      # the longest issue.get title that is read at all (longer 
 STORED_TITLE = 256      # the longest title that is stored (a longer one is cut, with a note)
 DEFAULT_MAX_CREATES = 20
 _BAD_CHARS = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]+")
+ROW_KEYS = ("row", "stage", "stage_numbering", "title", "release", "owner", "pr", "hold", "src", "by", "ts", "entered")      # what new_row sets
 FIRST_N = 10      # how many ticket numbers the shadow line names
 
 def ticket_of(ev):
@@ -46,11 +47,26 @@ def check_event(ev, plan_repo=PLAN_REPO):
     when = ev.get("time")
     if not isinstance(when, str) or not when.strip():
         return None, "the event has no time"
-    try:
-        datetime.fromisoformat(when)
-    except ValueError:
-        return None, "the event time is not readable"
+    why = time_problem(when)
+    if why:
+        return None, why
     return t, None
+
+TIME_FORM = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})\Z")
+TIME_MIN = datetime(2000, 1, 1, tzinfo=timezone.utc)
+TIME_MAX = datetime(2100, 1, 1, tzinfo=timezone.utc)
+
+def time_problem(when):
+    """PURE. Row 2182: None when the time is a full ISO form with an explicit zone (Z or +hh:mm) between 2000-01-01 and 2100-01-01, else the reason text."""
+    if not TIME_FORM.match(when):
+        return "the event time is not a full ISO time with an explicit zone"
+    try:
+        d = datetime.fromisoformat(when)
+    except ValueError:
+        return "the event time is not readable"
+    if not TIME_MIN <= d < TIME_MAX:
+        return "the event time is outside 2000-01-01 to 2100-01-01"
+    return None
 
 def title_of(res, ticket):
     """PURE. The title text inside an issue.get reply (_data[N].title or rows[].title, at the top or under detail), or None. A document that names another issue number is not read."""
@@ -114,7 +130,7 @@ def intake_event(work, unread, ev, out, plan_repo=PLAN_REPO):
     out["creates"].append((t, ev))
 
 def create_row(kvl, ticket, row, reason):
-    """I/O. The one write: kvl.guard.write(..., mode="create"). -> ("created", rev) or ("exists", None) (the key is there when the write is made: never overwritten) or ("not_checked", text). Never raises."""
+    """I/O. The one write: kvl.guard.write(..., mode="create"). -> ("created", rev) or ("exists", {"stage": the stored row's stage or None, "incomplete": bool}) (the key is there when the write is made: never overwritten; incomplete = the stored value is not a row with every key new_row sets, row 2182) or ("not_checked", text). Never raises."""
     try:
         rev = kvl._run(kvl.guard.write(kvl.b, str(ticket), row, by=BY, cmd=CMD, mode="create", reason=reason, log_path=kvl.log_path))
         return "created", rev
@@ -125,7 +141,9 @@ def create_row(kvl, ticket, row, reason):
     except Exception:      # noqa: BLE001
         return "not_checked", "the create raised %s and the key could not be read again" % err
     if got is not None:
-        return "exists", None
+        if isinstance(got, tuple) and len(got) == 2:      # the real KVLedger.get answers (row dict, revision); a plain dict is also read
+            got = got[0]
+        return "exists", {"stage": got.get("stage") if isinstance(got, dict) else None, "incomplete": not isinstance(got, dict) or any(k not in got for k in ROW_KEYS)}
     return "not_checked", "the create raised %s, nothing written" % err
 
 def apply_creates(kvl, creates, get_title, plan_repo=PLAN_REPO, max_creates=DEFAULT_MAX_CREATES, stored_title=None):
@@ -166,6 +184,8 @@ def apply_creates(kvl, creates, get_title, plan_repo=PLAN_REPO, max_creates=DEFA
                 res["not_checked"].append("NOT CHECKED: ticket %s: title changed (control characters removed / cut to 256)" % t)
         elif state == "exists":
             res["exists"].append(t)
+            if isinstance(info, dict) and info.get("incomplete"):      # row 2182 (read 11:55): a stored row that lacks keys is told, never taken as a clean existing row
+                res["not_checked"].append("NOT CHECKED: ticket %s: the stored row exists but is incomplete (missing keys); it was not changed" % t)
         else:
             res["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, info))
             res["transient"] = True

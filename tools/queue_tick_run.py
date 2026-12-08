@@ -7,6 +7,7 @@
 One run: (1) lock DIR/queue-tick.lock (a held lock = one line, exit 0, nothing started); (2) ONE fixed command: queue_tick.py --kv --check-name NAME --repo OWNER/NAME --state DIR/queue, plus --send only when the file DIR/queue-tick.send exists (remove the file to go back to dry); (3) every line the tick prints is printed unchanged, then one run line:
     queue-tick-run <date time Dubai> exit=<code> mode=<dry|send>
 and, when the tick did not finish (exit 2, raised or timed out), the same line ends with "not run": that run is NOT CHECKED, never clean.
+--repo is one of insyncalan/bifrost-2.0 (check engine) or code (check Tests passed), else REFUSED, exit 2; --check-name defaults per repo. Exit is 0, 1 or 2 only: any other code, empty output with 0, or NOT CHECKED text with 0 is 2 with a NOT CHECKED line.
 --check-name is never empty (empty = REFUSED, exit 2, nothing called). A send run needs DIR/queue to be a folder (the done file lives there), else REFUSED, exit 2, nothing called.
 Exit = the tick's exit code (0 clean, 1 refused rows, 2 not checked); 1 when --state-dir is not a folder.
 --print-cron only PRINTS two lines (a comment with the one-time mkdir and the crontab line every 10 minutes); it installs and writes nothing, and the line never carries the send file.
@@ -22,6 +23,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 DEFAULT_REPO = "insyncalan/bifrost-2.0"
+KNOWN_REPOS = {"insyncalan/bifrost-2.0": "engine", "code": "Tests passed"}     # repo -> its check name (row 2184)
 TIMEOUT = 540       # under the 10 minute cadence: a run never outlives the next cron start
 
 
@@ -45,7 +47,7 @@ def main(argv=None, run=None, clock=None, out=print):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--repo", default=DEFAULT_REPO)
-    ap.add_argument("--check-name", default="engine")
+    ap.add_argument("--check-name", default=None, help="default: per repo (%s)" % ", ".join("%s -> %s" % kv for kv in KNOWN_REPOS.items()))
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--python", default="python3")
     ap.add_argument("--repo-dir")
@@ -58,6 +60,11 @@ def main(argv=None, run=None, clock=None, out=print):
         for ln in cron_lines(a):
             out(ln)
         return 0
+    if a.repo not in KNOWN_REPOS:
+        out("REFUSED: --repo %r is not one of %s, nothing called" % (a.repo, ", ".join(KNOWN_REPOS)))
+        return 2
+    if a.check_name is None:
+        a.check_name = KNOWN_REPOS[a.repo]
     if not a.check_name.strip():
         out("REFUSED: --check-name must not be empty (the tick exits 2 without it), nothing called")
         return 2
@@ -92,6 +99,12 @@ def _run(a, send, qdir, run, clock, out):
         rc, text = 2, "NOT CHECKED: queue tick did not finish: timeout after %d s" % TIMEOUT
     except Exception as e:      # noqa: BLE001  (a call that raises is NOT CHECKED)
         rc, text = 2, "NOT CHECKED: queue tick did not finish: %s" % type(e).__name__
+    if type(rc) is not int or rc not in (0, 1, 2):
+        text, rc = "NOT CHECKED: queue tick gave an unknown exit code (%s)" % (rc if type(rc) is int and abs(rc) < 10 ** 6 else "?"), 2
+    elif rc == 0 and not (text or "").strip():
+        text, rc = "NOT CHECKED: queue tick printed nothing", 2
+    elif rc == 0 and "NOT CHECKED" in text:
+        text, rc = text.rstrip("\n") + "\nNOT CHECKED: queue tick text says NOT CHECKED, exit 0 is not clean", 2
     if text:
         out(text.rstrip("\n"))
     ts = (clock or (lambda: datetime.datetime.now(DUBAI)))().strftime("%Y-%m-%d %H:%M")

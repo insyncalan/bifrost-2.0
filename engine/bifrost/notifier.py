@@ -47,6 +47,21 @@ def open_outbox(path):
     return con
 
 
+def outbox_errors():
+    """Row 2183: the errors of an unreadable outbox file (sqlite3.Error and its kin, OSError): the only ones board_tick turns into NOT CHECKED. Anything else is a bug and is raised."""
+    import sqlite3
+    return (sqlite3.Error, OSError)
+
+
+def open_outbox_readonly(path):
+    """Row 2183: the outbox file opened READ ONLY (mode=ro): nothing is made, no table is created, no mode is changed. A missing table or a file that is not sqlite raises sqlite3.DatabaseError at the first read; the caller says NOT CHECKED."""
+    import os
+    import sqlite3
+    con = sqlite3.connect("file:%s?mode=ro" % os.path.realpath(path), uri=True)
+    con.row_factory = sqlite3.Row
+    return con
+
+
 def _day(now):
     return datetime.datetime.fromtimestamp(now, ZoneInfo("Asia/Dubai")).strftime("%Y-%m-%d")
 

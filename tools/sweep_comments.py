@@ -6,7 +6,7 @@
 
 Tickets: the ones the sweep visits, the KV rows (sweep_tick.tickets_from_rows, reused), nothing else.
 Source: the stored Dum-E copy of each ticket, read by the Dum-E document reader of tools/pickup_inputs.py (Live.doc). No GitHub call, no process of its own, no write to GitHub, no write to the KV.
-File: {ticket: [comment body, ...]} sorted oldest first by the created_at of each stored comment (stable for equal times; the stored order is not trusted), at most 8 MiB.
+File (row 2157, format version 2): {"version": 2, "comments": {ticket: [{"author": login or null, "created_at": UTC text, "body": text}, ...]}} sorted oldest first by the created_at of each stored comment (stable for equal times; the stored order is not trusted), at most 8 MiB. The author is the stored comment's login (`user` as text, or `user.login`, or `author`); none readable = null, and the reader does not count that comment. A file in the old form {ticket: [body, ...]} is NOT CHECKED by the reader.
 Each ticket is capped on its own (row 2160): an entry over 1 MiB as written (after JSON escaping) is omitted with `NOT CHECKED: ticket T: ...` and the others are still written; if the file is still over 8 MiB the largest entries are omitted the same way until it fits.
 Ticket keys are normalised once to str digits (a whole number 0 or more, or digits as text), duplicates read once; any other key is NOT CHECKED for that ticket.
 A comment with no created_at or one that does not parse (ISO text with an offset or Z, or a number of seconds) makes that ticket NOT CHECKED; so does a created_at outside 1970 to the year 5138 (the bound of the numeric form).
@@ -35,6 +35,7 @@ import sweep_tick  # noqa: E402
 
 CRON_MINUTE = 41      # off the pickup live slots :15 :35 :55 and the sweep events at :12
 CRON_TIMEOUT = "timeout -k 10 300"
+FORMAT_VERSION = 2      # the file format the done-check reader (sweep_readers.donecheck_data) accepts
 MAX_BYTES = 8 * 1024 * 1024      # the size tools/sweep_tick.py --comments accepts
 MAX_TICKET_BYTES = 1024 * 1024      # the largest entry of one ticket as written (row 2160)
 
@@ -56,8 +57,19 @@ def when(c):
     raise sweep_events.NotChecked("a stored comment has no created_at that can be read")
 
 
-def bodies_of(d):
-    """PURE. The comment bodies of a stored issue document, oldest first by created_at (stable); raises sweep_events.NotChecked."""
+def author_of(c):
+    """PURE. The login of a stored comment, or None (not readable)."""
+    for k in ("user", "author"):
+        v = c.get(k)
+        if isinstance(v, dict):
+            v = v.get("login")
+        if isinstance(v, str) and v:
+            return v
+    return None
+
+
+def entries_of(d):
+    """PURE. The comments of a stored issue document as [{author, created_at, body}], oldest first by created_at (stable); raises sweep_events.NotChecked."""
     cs = d.get("comments") if isinstance(d, dict) else None
     if not isinstance(cs, list):
         raise sweep_events.NotChecked("the stored copy has no comment list")
@@ -66,9 +78,11 @@ def bodies_of(d):
         b = c.get("body") if isinstance(c, dict) else None
         if not isinstance(b, str):
             raise sweep_events.NotChecked("a stored comment has no text")
-        keyed.append((when(c), b))
+        ts = when(c)
+        at = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        keyed.append((ts, {"author": author_of(c), "created_at": at, "body": b}))
     keyed.sort(key=lambda x: x[0])
-    return [b for _, b in keyed]
+    return [e for _, e in keyed]
 
 
 def key_of(t):
@@ -81,7 +95,7 @@ def key_of(t):
 
 
 def build(tickets, doc):
-    """PURE but for the reader `doc(ticket)`. ({ticket: [bodies]}, [NOT CHECKED line]). Keys are normalised once and read once; a bad key is NOT CHECKED, never a traceback."""
+    """PURE but for the reader `doc(ticket)`. ({ticket: [entries]}, [NOT CHECKED line]). Keys are normalised once and read once; a bad key is NOT CHECKED, never a traceback."""
     got, lines, seen = {}, [], set()
     for raw in tickets:
         t = key_of(raw)
@@ -95,7 +109,7 @@ def build(tickets, doc):
             d = doc(t)
             if d is None:
                 raise sweep_events.NotChecked("no stored copy of the ticket")
-            got[t] = bodies_of(d)
+            got[t] = entries_of(d)
         except sweep_events.NotChecked as e:
             lines.append("NOT CHECKED: ticket %s: %s" % (t, e))
         except Exception as e:      # noqa: BLE001  a reader that raises is that ticket only
@@ -190,7 +204,7 @@ def main(argv=None, out=print, opener=None, reader=None):
     for ln in capped:
         out(ln)
     nc += len(capped)
-    text = json.dumps(got, indent=1, sort_keys=True, allow_nan=False) + "\n"
+    text = json.dumps({"version": FORMAT_VERSION, "comments": got}, indent=1, sort_keys=True, allow_nan=False) + "\n"
     if not got:
         out("NOT CHECKED: no ticket could be read, nothing written")
         nc += 1
