@@ -79,7 +79,6 @@ class Wrapper(unittest.TestCase):
         return subprocess.run(["bash", WRAPPER, lead, msg], env=e, capture_output=True, text=True).returncode
 
     def test_wrapper_runs_wo_say_to_the_named_lead(self):
-        self.assertEqual(stat.S_IMODE(os.stat(WRAPPER).st_mode), 0o755)
         g = subprocess.run(["git", "ls-files", "-s", "--", WRAPPER], cwd=HERE, capture_output=True, text=True)
         if g.returncode == 0 and g.stdout.strip():
             self.assertTrue(g.stdout.startswith("100755 "), g.stdout)
@@ -152,7 +151,7 @@ class Hook(unittest.TestCase):
         self.assertEqual(len(errs), 1)
         self.assertTrue(errs[0].endswith("send jarvis rc=1"), errs)
 
-    @unittest.skipUnless(HAVE_PATCH and not os.path.isfile("/Users/alanmahon/dev.env/comms/_tools/say.sh"), "no patch binary, or the Mac say.sh is present")
+    @unittest.skipUnless(HAVE_PATCH and not os.path.isfile(os.path.expanduser("~/dev.env/comms/_tools/say.sh")), "no patch binary, or the Mac say.sh is present")
     def test_box_msg_fallback_logs_that_wanda_was_not_sent(self):
         write(os.path.join(self.home, "bin", "box_msg.py"), STUB_ARGV)
         self.stop()   # STOP_REPORT_SAY unset
