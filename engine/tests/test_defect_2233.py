@@ -229,7 +229,7 @@ class Migration(unittest.TestCase):
     ENTERED = {"test_c1_intake_gather": 1, "test_defect_2128": 3, "test_defect_2129": 1, "test_defect_2134": 1, "test_defect_2153": 2, "test_defect_2167": 1, "test_defect_2168": 11, "test_g11_controls_drivers": 4,
                "test_g11_sweep_tick": 12, "test_g11_v1_n2a_sweep_events": 2, "test_g11_v1_n2b_sweep_readers": 15, "test_g11_v1_n2c_sweep_readers": 13, "test_g11_v1_n3a_build_results": 17,
                "test_g11_v1_red_marker_sender": 7, "test_g11_v1_sweep_flag_sender": 5, "test_g11_v1_sweep_flags": 2, "test_g11_v1_sweep_wiring": 8, "test_p2_build_progress_data": 1, "test_p2_sweep_runner": 2,
-               "test_p3_qa_sendback": 1, "test_sweep_readers_live": 8}
+               "test_p3_qa_sendback": 1, "test_sweep_readers_live": 8, "test_defect_2128_junit": 2}
 
     def test_the_migration_adds_fields_and_removes_no_assert(self):
         for m, n in self.ENTERED.items():
