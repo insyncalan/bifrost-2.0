@@ -41,6 +41,9 @@ def _num(i):
     return int(i) if isinstance(i, str) and i.isascii() and i.isdigit() else None      # ASCII digits only (str.isdigit accepts "\u00b2")
 
 
+IGNORED_TYPES = ("IssueCommentEvent", "PullRequestReviewEvent", "PullRequestReviewCommentEvent", "WatchEvent", "ForkEvent", "CreateEvent", "DeleteEvent")      # 2259: types no fact comes from, counted as ignored (not as an unreadable source)
+
+
 def map_event(ev):
     """One Events API object -> a webhook-shaped item, or None when the type is not mapped or the object is not readable."""
     if not isinstance(ev, dict) or not isinstance(ev.get("payload"), dict) or not isinstance(ev.get("actor"), dict) or not isinstance(ev.get("repo"), dict):
@@ -51,7 +54,7 @@ def map_event(ev):
         body = {"action": p.get("action"), "pull_request": p.get("pull_request"), "sender": who, "repository": repo}
         return {"event": "pull_request", "delivery": delivery, "payload": body}
     if kind == "IssuesEvent":
-        return {"event": "issues", "delivery": delivery, "payload": {"action": p.get("action"), "issue": p.get("issue"), "sender": who, "repository": repo}}
+        return {"event": "issues", "delivery": delivery, "payload": {"action": p.get("action"), "issue": p.get("issue"), "label": p.get("label"), "sender": who, "repository": repo}}
     if kind == "ReleaseEvent":
         return {"event": "release", "delivery": delivery, "payload": {"action": p.get("action"), "release": p.get("release"), "sender": who, "repository": repo}}
     if kind == "PushEvent":
@@ -113,7 +116,7 @@ def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES, prime=True, reset
             state["last_id"] = max(ids)
         return _res("primed")
     new = sorted({_num(i["id"]): i for i in got if last is None or _num(i["id"]) > last}.items())
-    skipped, mapped, other = [], 0, 0
+    skipped, mapped, other, ignored = [], 0, 0, 0
     for n, ev in new:
         if isinstance(ev.get("repo"), dict) and ev["repo"].get("name") != repo:      # an event of another repo is not this stream's: counted, not handed on
             other += 1
@@ -121,6 +124,8 @@ def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES, prime=True, reset
         item = map_event(ev)
         if item is None:
             skipped.append((ev.get("type"), str(n)))
+            if ev.get("type") in IGNORED_TYPES:
+                ignored += 1
             continue
         ingest(item)
         mapped += 1
@@ -129,7 +134,7 @@ def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES, prime=True, reset
         state["last_id"] = new[-1][0]
     if last is not None and not got:
         return _res("unchanged")      # a 200 with no items: nothing new
-    return _res("ok", new=len(new), mapped=mapped, skipped=skipped, other_repo=other)
+    return dict(_res("ok", new=len(new), mapped=mapped, skipped=skipped, other_repo=other), ignored=ignored)
 
 
 def _res(status, new=0, mapped=0, skipped=(), why="", other_repo=0, old_id=None, newest_id=None, oldest_id=None):
