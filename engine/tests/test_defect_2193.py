@@ -72,6 +72,9 @@ class Daily(unittest.TestCase):
                 self.assertIn(label, line)
                 self.assertEqual(json.load(open(self.dayfile()))["status"], "not_checked")
                 os.remove(self.dayfile())
+        rc, line = self.go(db_path=self.db_full, board=[item(7, "0 Backlog")], keeper=EMPTY_KEEPER)      # ONLY the keeper side is empty: the ledger has its ticket, so the days differ: UNEXPLAINED (a real difference), never CLEAN and never labelled "empty ledger"
+        self.assertEqual((rc, "UNEXPLAINED" in line, "CLEAN" in line, "empty ledger" in line), (1, True, False, False), line)
+        os.remove(self.dayfile())
         rc, line = self.go(db_path=self.db_empty, board=[], keeper=EMPTY_KEEPER)      # the ticket's own case: all three empty
         self.assertEqual((rc, "NOT_CHECKED" in line), (2, True), line)
         os.remove(self.dayfile())
