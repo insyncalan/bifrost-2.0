@@ -278,7 +278,17 @@ def p_rank_cli(kvl, ticket, p=UNSET, rank=UNSET, apply=False, cmd="p_rank", reas
 class KVLedger:
     def __init__(self, bucket, guard, by, log_path=None, loop=None):
         self.b, self.guard, self.by, self.log_path = bucket, guard, by, log_path
+        self._own_loop = loop is None      # row 2262: only a loop this ledger made itself is closed when it is dropped
         self.loop = loop or asyncio.new_event_loop()
+
+    def __del__(self):
+        """row 2262: a dropped ledger gives back the 3 descriptors of the loop it made itself (close() exists, nothing called it for a dropped ledger). A loop passed in (the factories below close their own) is never touched; no nats drain here; a loop already closed or running, or any error, is left alone and prints nothing."""
+        try:
+            loop = self.loop
+            if self._own_loop and not loop.is_closed() and not loop.is_running():
+                loop.close()
+        except Exception:
+            pass
 
     def _run(self, coro):
         return self.loop.run_until_complete(coro)
