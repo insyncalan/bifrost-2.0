@@ -24,7 +24,7 @@ Box time is UTC. The job beats under `board_apply` (`heartbeat.JOBS`: daily at `
 
     15 0 * * * python3 CHECKOUT/tools/board_apply.py --kv --board-json ITEMS.json
 
-The tool has no `--print-cron` on main yet (row 2033 adds it). Until then the line above is built from the code (the `at` of the job, the tool path, the arguments `--kv` needs); when 2033 lands the tool's printed line is the one that counts and the test compares the two.
+The tool prints its own line: `python3 tools/board_apply.py --print-cron [--python P] [--checkout C]` (row 2033). It prints the time and the tool path only; it takes no tool argument, so the arguments `--kv` needs is added to the line above by hand. The test runs the real `--print-cron` and compares: the printed line plus the arguments is the line above.
 
 ## NOT CHECKED
 
