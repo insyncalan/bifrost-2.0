@@ -30,7 +30,7 @@ Close order before go-live (owner Jarvis unless named):
 
 Done-checks (Romanoff files read 17:00): 1879, 1908, 2027, 2056 NOT-COMPLETE; 2066 not re-read. Go-live needs all five to read APPROVE.
 
-Switch owners still 'owner to confirm' (14 jobs): `feed_events`, `ledger_recompute_daily`, `rework_tick`, `qa_tick`, `read_tick`, `reentry_tick`, `byeye_tick`, `ready_fix_tick`, `build_results`, `event_writers_tick`, `rework_tick_run`, `rework_notify_run`, `build_progress_tick`, `live_gates_run`. Jarvis names an owner for each at install.
+Switch owners still 'owner to confirm' (15 jobs): `feed_events`, `ledger_recompute_daily`, `rework_tick`, `qa_tick`, `read_tick`, `reentry_tick`, `byeye_tick`, `ready_fix_tick`, `build_results`, `event_writers_tick`, `rework_tick_run`, `rework_notify_run`, `build_progress_tick`, `live_gates_run`, `builder_assign_tick_run`. Jarvis names an owner for each at install.
 
 ## Jobs
 
@@ -72,6 +72,7 @@ Every row: the tool, its install doc (`none` if no docs/*-install.md matches the
 | `rework_notify_run` | `tools/rework_notify_run.py` | docs/rework-notify-install.md | yes | none found | owner to confirm | dry / not installed |
 | `build_progress_tick` | `tools/build_progress_tick.py` | docs/build-progress-install.md | no | none: --apply is refused (no writer named) | owner to confirm | dry / not installed |
 | `live_gates_run` | `tools/live_gates_run.py` | docs/live-gates-run-install.md | yes | --apply (passed to each writer) | owner to confirm | LIVE line: minutes 5,20,35,50 with --apply |
+| `builder_assign_tick_run` | `tools/builder_assign_tick_run.py` | docs/builder-assign-tick-install.md | no | file builder-assign.apply | owner to confirm | dry / not installed |
 
 ## Install order
 

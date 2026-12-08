@@ -39,6 +39,36 @@ BIFROST_HEARTBEATS=/srv/bifrost/state/heartbeats.jsonl flock -n /srv/bifrost/sta
 
 `--apply` stays REFUSED (`NOT CHECKED: --apply needs a notifier (none is wired in this tool), nothing written`, exit 2): the tower must wire a notifier first, which is not in this repo, and a person decides. The KV write is unchanged.
 
+## Run wrapper and switch file
+
+`tools/builder_assign_tick_run.py` runs the tool with the tickets, `--head`, `--quote`, `--builders` and the pickup input files given to it, unchanged and in the given order. `--state-dir DIR` is required and is read by the wrapper only. The switch file `builder-assign.apply` in that folder decides the mode: a regular file adds exactly one apply flag, no file is dry, a symlink, folder or FIFO is never opened and the run is dry with one `NOT CHECKED` line. The wrapper never creates the file and never passes the board order flag. One run prints every tool line, then `builder-assign-run <date time Dubai> mode=<dry|apply> exit=<code>`.
+
+## Proof
+
+Two commands. First, a dry run (no apply flag); expect exit 0, `"shadow": true` in the report and `mode=dry` on the last line:
+
+```
+python3 tools/builder_assign_tick_run.py --state-dir STATE 1901 --head SHA --quote 'TEXT' --builders FILE --queue FILE
+```
+
+Second, after a person switched the tick on and a notifier is wired, read the row; expect `"builder": "<lead>"`:
+
+```
+kv-read get 1901
+```
+
+`kv-read` is `~/bin/kv-read` on the tower, not in this repo. The board Team part of the proof waits for N9.
+
+## Kill switch
+
+Delete the switch file; the next run is dry again:
+
+```
+rm STATE/builder-assign.apply
+```
+
+If a cron line was installed, remove it too (see Removal).
+
 ## Removal
 
 Nothing is installed, so there is nothing to remove from this repo. If a person copied the example line into a crontab, delete that line; the heartbeat file keeps its old lines.

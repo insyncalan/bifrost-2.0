@@ -24,3 +24,4 @@ Roster for the owner cell: release lead, board lead, pickup lead.
 | `rework_notify_run` | none found | owner to confirm | owner to confirm | owner to confirm | tool `tools/rework_notify_run.py`; install doc docs/rework-notify-install.md; go-live job table |
 | `build_progress_tick` | none: --apply is refused (no writer named) | owner to confirm | owner to confirm | owner to confirm | tool `tools/build_progress_tick.py`; install doc docs/build-progress-install.md; go-live job table |
 | `live_gates_run` | --apply (passed to each writer) | owner to confirm | owner to confirm | owner to confirm | tool `tools/live_gates_run.py`; install doc docs/live-gates-run-install.md; go-live job table |
+| `builder_assign_tick_run` | file builder-assign.apply | owner to confirm | owner to confirm | owner to confirm | tool `tools/builder_assign_tick_run.py`; install doc docs/builder-assign-tick-install.md; go-live job table |
