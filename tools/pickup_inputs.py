@@ -4,7 +4,7 @@
     python3 tools/pickup_inputs.py --queue FILE --out DIR --claims-map FILE --checkout DIR [--clark-checkout DIR] [--sources MODULE:FUNC]
 
 Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.json bodies.json stamps.json adds.json repos.json heads.json on-main.json open-prs.json merged-prs.json.
-  claims    {ticket: [lead]}      from --claims-map {ticket: lead} (the assignment; a ticket not in the map has no entry)
+  claims    {ticket: [lead]}      from --claims-map {ticket: lead} (wins), else the KV row `owner`, else [] (read, no owner; row 2131)
   deps      {ticket: [{ticket, merged}]}   from the body's `Depends on` lines; merged = the KV state of the dependency (entry_facts.kv_merged)
   files     {ticket: [paths]}     the files the body says it touches (entry_facts.touched_files: minus the paths on a line that starts `Not edited`), for the queue rows and for every row in stages 2-4
   bodies    {ticket: text}        the stored copy of the ticket (Dum-E store); a ticket with no stored copy has NO entry and one NOT CHECKED line
@@ -29,11 +29,12 @@ import os
 import re
 import subprocess
 import sys
+import stat
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import entry_facts as ef, kv_ledger, points_hash as ph, ready, review_stamp as rs  # noqa: E402
+from bifrost import entry_facts as ef, kv_ledger, kv_pickup_plan as kv_plan, points_hash as ph, ready, review_stamp as rs  # noqa: E402
 
 BIFROST_REPO, CLARK_REPO = "insyncalan/bifrost-2.0", "code"      # the repo names Dum-E accepts (probed by Jarvis 06-12 18:46 as requester pickup_inputs: the short "bifrost-2.0" is refused "not allowed", the long form works for pr.list and pr.diff; "code" = clark)
 ALLOWED_REPOS = (BIFROST_REPO, CLARK_REPO)      # row 2169: the only two names repos.json may hold
@@ -395,8 +396,14 @@ def build(queue, cmap, src, checkouts):
         if t not in queue:
             continue
         stamps[t] = stamp_of(body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)])
-        if t in cmap:
-            claims[t] = [cmap[t]]
+        mo = cmap.get(t)
+        if isinstance(mo, str) and mo.strip():
+            claims[t] = [kv_plan.owner_name(mo)]      # the hand-made map wins (row 2131); text that is not one name is [None] (pickup_path says "not a single name")
+        elif (isinstance(mo, (list, dict)) and mo) or (mo is not None and not isinstance(mo, (str, list, dict))):
+            claims[t] = [None]      # a list, record, number or bool in the map is not a name and is not replaced by the KV owner
+        else:      # a blank map owner: the KV row owner; a row with none is read as [] ("no owner" in the entry check), never left out (that reads "claim not read" and holds the queue)
+            own = (rows.get(t) or {}).get("owner") if isinstance(rows.get(t), dict) else None
+            claims[t] = [own.strip()] if isinstance(own, str) and kv_plan.owner_name(own) else []
         repo, why = repo_of(d)
         if repo is None:      # row 2169: no default repo; nothing is read or ordered for this row
             notes.append("NOT CHECKED: ticket %s: no known rule tells the repo (%s): no repos entry, no ref, no order" % (t, why))
@@ -467,15 +474,21 @@ def main(argv=None):
     ap.add_argument("--clark-checkout", help="the clark checkout, for the rows built in clark")
     ap.add_argument("--sources", help="MODULE:FUNC returning the readers (tests)")
     a = ap.parse_args(argv)
+    path = a.queue
     try:
+        if not stat.S_ISREG(os.stat(a.queue).st_mode):      # a FIFO or device would block the read
+            raise OSError("not a regular file")
         with open(a.queue, encoding="utf-8") as fh:
             queue = json.load(fh)
+        path = a.claims_map
+        if not stat.S_ISREG(os.stat(a.claims_map).st_mode):
+            raise OSError("not a regular file")
         with open(a.claims_map, encoding="utf-8") as fh:
             cmap = {str(k): v for k, v in json.load(fh).items()}
         if not isinstance(queue, list):
             raise ValueError("queue is not a list")
-    except (OSError, ValueError, AttributeError) as e:
-        print("NOT CHECKED: queue or claims map not read (%s)" % type(e).__name__)
+    except (OSError, ValueError, AttributeError, RecursionError) as e:
+        print("NOT CHECKED: queue or claims map not read (%s: %s)" % (path, type(e).__name__))
         return 2
     files, notes = build(queue, cmap, load_sources(a.sources), {"bifrost": a.checkout, "clark": a.clark_checkout})
     write_all(a.out, files)
