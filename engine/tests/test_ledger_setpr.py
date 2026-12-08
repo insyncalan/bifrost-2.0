@@ -149,6 +149,7 @@ class Reader2281(Setpr):
             self.assertEqual(self.G.prrows(dict(title=title, body="")) | self.L.pr_names_rows(dict(title=title, body="")), want, title)
         self.assertEqual(self.G.prrows(dict(title="x", body="Row: 22441")), set())   # the body Row line, a separate hunk
         self.assertEqual(self.G.prrows(dict(title="x", body="Rows: 2244, 1353")), {2244, 1353})
+        self.assertEqual(self.L.pr_names_rows(dict(title="rows 1353, 22441", body="")), {1353})   # pr_names_rows: a longer number in a title list names no row
         kv = KV({2244: ROW()}); tr = Transport({"repos/%s/pulls/1105" % BIF: PR(title="Row 22441: x")}); res = self.go(kv, self.req(2244), tr)
         self.assertEqual((res["status"], kv.writes), ("failed", 0), res); self.assertIn("does not name row 2244", res["detail"]["error"])
 
