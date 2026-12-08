@@ -5,7 +5,7 @@
 
 --state-dir (required), --python (default python3) and --checkout (default this checkout) are read here and not passed on. Every other argument is passed to the tool unchanged and in the given order.
 The switch file is read as tools/rework_tick_run.py switch_mode reads rework-tick.apply: a regular file by lstat adds exactly one --apply at the end of the command; no file is dry; a symlink, folder or FIFO is never opened,
-the run is dry and prints "NOT CHECKED: builder-assign.apply is not a regular file, run is dry". The wrapper never creates, changes or deletes the file and never passes the board order flag; --apply or that flag given by hand is REFUSED.
+the run is dry and prints "NOT CHECKED: builder-assign.apply is not a regular file, run is dry". The wrapper never creates, changes or deletes the file and never passes the board order flag; --apply or that flag given by hand, or any abbreviation of either (--ap, --app, --ou ...), is REFUSED.
 One run prints every tool line unchanged, then one line "builder-assign-run <date time Dubai> mode=<dry|apply> exit=<code>"; the exit is the tool's. A raise or a timeout (120 s) prints "NOT CHECKED: builder assign did not complete (<reason>)" and exits 2.
 The environment is handed to the tool unchanged. See docs/builder-assign-tick-install.md."""
 import datetime
@@ -24,6 +24,12 @@ OUT_MAX = 1048576
 SWITCH = "builder-assign.apply"
 OWN = ("--state-dir", "--python", "--checkout")
 NEVER = ("--apply", "--outbox")
+
+
+def is_never(x):
+    """True for a guarded flag by exact name or by any abbreviation argparse of the tool would take (2+ letters after the dashes), with or without =value."""
+    k = x.split("=", 1)[0]
+    return k in NEVER or (k.startswith("--") and len(k) >= 4 and any(n.startswith(k) for n in NEVER))
 
 
 def split_args(argv):
@@ -63,7 +69,7 @@ def main(argv=None, run=None, now=None, out=print):
     if why or "--state-dir" not in own:
         out("REFUSED: %s" % (why or "--state-dir is required"))
         return 2
-    bad = [x for x in rest if x.split("=", 1)[0] in NEVER]
+    bad = [x for x in rest if is_never(x)]
     if bad:
         out("REFUSED: %s is set by the switch file or by a person later, not given to this wrapper" % bad[0])
         return 2

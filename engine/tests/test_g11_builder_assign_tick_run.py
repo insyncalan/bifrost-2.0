@@ -129,6 +129,31 @@ class Wrapper(unittest.TestCase):
             self.assertEqual((rc, f.calls), (2, []), bad)
             self.assertTrue(lines[0].startswith("REFUSED:"), lines)
 
+    def test_every_abbreviation_of_a_guarded_flag_is_refused(self):
+        # the tool is plain argparse: --ap, --appl, --ou ... reach it as --apply / --outbox
+        for full in ("--apply", "--outbox"):
+            for n in range(4, len(full) + 1):
+                ab = full[:n]
+                for extra in ([ab], [ab + "=/x/o"], [ab, "/x/o.sqlite"]):
+                    f = Fake()
+                    rc, lines = go(self.sd, f, extra)
+                    self.assertEqual((rc, f.calls), (2, []), extra)
+                    self.assertTrue(lines[0].startswith("REFUSED:"), lines)
+
+    def test_the_named_abbreviations_of_apply_are_refused(self):
+        for ab in ("--app", "--appl", "--ap"):
+            f = Fake()
+            rc, lines = go(self.sd, f, [ab])
+            self.assertEqual((rc, f.calls), (2, []), ab)
+            self.assertTrue(lines[0].startswith("REFUSED:"), lines)
+
+    def test_dry_default_stays_and_other_flags_pass(self):
+        f = Fake()
+        rc, lines = go(self.sd, f, ["--actor", "relay"])
+        self.assertEqual(rc, 0)
+        self.assertNotIn("--apply", f.calls[0][0])
+        self.assertIn("--actor", f.calls[0][0])
+
 
 def blocks(text):
     return re.findall(r"```[^\n]*\n(.*?)```", text, re.S)
