@@ -3,6 +3,7 @@ import asyncio
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -115,15 +116,37 @@ class Dry(Base):
         self.assertEqual((t["3"]["stage"], t["3"]["events"], t["3"]["entered"], t["4"]["closed_by_hand"], notes), ("4R", [], 1, True, []))
         self.assertTrue(sweep_tick.tickets_from_rows({"7": row(1)}, None, {"7"})[0]["7"]["closed_by_hand"])
 
+    @staticmethod
+    def only_entered_added(diff):
+        """Changed lines of a -U0 diff that are NOT the entered-field migration: a removed line must come back as an added line that differs only in its "entered": <value> field."""
+        strip = lambda x: re.sub(r', "entered": [^,}]*', "", x)
+        old = [x[1:] for x in diff.split("\n") if x.startswith("-") and not x.startswith("---")]
+        new = [x[1:] for x in diff.split("\n") if x.startswith("+") and not x.startswith("+++")]
+        if len(old) != len(new):
+            return old + new
+        return [o for o, n in zip(old, new) if o == n or strip(o) != strip(n) or '"entered"' not in n]
+
+    def test_the_entered_guard_ignores_only_the_entered_field(self):
+        mk = lambda o, n: "--- a/f\n+++ b/f\n@@ -1 +1 @@\n-%s\n+%s\n" % (o, n)
+        ok = mk('    return {"stage": s, "entered": None, **kw}', '    return {"stage": s, "entered": 0, **kw}')
+        self.assertEqual(self.only_entered_added(ok), [])
+        added = mk('    return {"stage": s, **kw}', '    return {"stage": s, "entered": 1, **kw}')
+        self.assertEqual(self.only_entered_added(added), [])
+        self.assertNotEqual(self.only_entered_added(mk('    x = 1  # entered', '    x = 2  # entered')), [])      # a different change on a line that mentions entered still fails
+        self.assertNotEqual(self.only_entered_added(mk('    assertEqual(a, 1)', '    assertEqual(a, 2)')), [])
+        self.assertNotEqual(self.only_entered_added(mk('    return {"stage": s, "entered": None}', '    return {"stage": t, "entered": 0}')), [])      # the entered field changes AND something else does
+        self.assertNotEqual(self.only_entered_added("--- a/f\n+++ b/f\n@@ -1 +1,0 @@\n-    keep()\n"), [])      # a removed line with no counterpart
+
     def test_runner_and_rules_unchanged_and_doc_exists(self):
         env = dict(os.environ, GIT_CONFIG_COUNT="0")
         have = subprocess.run(["git", "rev-parse", "--verify", "-q", "origin/main"], cwd=ROOT, env=env, capture_output=True).returncode == 0
         compared = []
         for f in ("engine/tests/test_p2_sweep_runner.py",):      # row 2134 changed engine/rules/sweep.json (stage 5 hour 0 gather)
-            r = subprocess.run(["git", "diff", "--quiet", "-I\"entered\": ", "origin/main", "--", f], cwd=ROOT, env=env)      # row 2233: a line that only adds or changes the entered field is the fixture migration, nothing else may change
+            r = subprocess.run(["git", "diff", "-U0", "origin/main", "--", f], cwd=ROOT, env=env, capture_output=True, text=True)
             if r.returncode == 128 or not have:
                 continue      # no origin/main ref here (CI checkout): the runner files cannot be compared
             self.assertEqual(r.returncode, 0, f)
+            self.assertEqual(self.only_entered_added(r.stdout), [], f)      # row 2233: only a line that adds or changes the entered field of a fixture row is allowed to differ
             compared.append(f)
         self.assertEqual(len(compared), 1 if have else 0)      # every runner file was compared when the ref exists
         doc = (ROOT / "docs" / "sweep-tick-install.md").read_text()

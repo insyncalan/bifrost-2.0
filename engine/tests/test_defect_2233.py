@@ -225,6 +225,8 @@ class Migration(unittest.TestCase):
     # tests that asserted the old lenient behaviour, rewritten to assert NOT CHECKED (named in the PR body)
     REWRITTEN = ("test_defect_2168.py", "test_g11_sweep_tick.py", "test_g11_v1_n3a_build_results.py", "test_g11_v1_n2a_sweep_events.py")
 
+    REWRITTEN_COUNT = {"test_defect_2168.py": (7, 10), "test_g11_sweep_tick.py": (3, 10), "test_g11_v1_n3a_build_results.py": (2, 4), "test_g11_v1_n2a_sweep_events.py": (1, 1)}      # (assert lines removed, added) against the merge base
+
     # how many `"entered"` fields each migrated module carries after the migration (on main each is lower: the migration adds them)
     ENTERED = {"test_c1_intake_gather": 1, "test_defect_2128": 3, "test_defect_2129": 1, "test_defect_2134": 1, "test_defect_2153": 2, "test_defect_2167": 1, "test_defect_2168": 11, "test_g11_controls_drivers": 4,
                "test_g11_sweep_tick": 12, "test_g11_v1_n2a_sweep_events": 2, "test_g11_v1_n2b_sweep_readers": 15, "test_g11_v1_n2c_sweep_readers": 13, "test_g11_v1_n3a_build_results": 17,
@@ -248,10 +250,14 @@ class Migration(unittest.TestCase):
                 if "assert" in o:
                     self.assertIn(self.norm(o), newn, "%s: an assert changed beyond entered and the marker: %s" % (f, o.strip()))
                     checked += 1
-        self.assertGreaterEqual(checked, 0)
-        for f, (old, new) in files.items():      # the rewritten files may change an assert only in the named tests: no assert line is only removed
+        self.assertEqual(checked, 0)      # the 18 files not rewritten lose no assert line at all: their old asserts are all kept (checked counts the removed assert lines, there are none)
+        plain = [f for f in files if f.endswith(".py") and not f.endswith("test_defect_2233.py") and os.path.basename(f) not in self.REWRITTEN]
+        self.assertEqual(len(plain), 18, plain)      # 22 migrated files minus the 4 rewritten ones: the loop above really ran over them
+        # the 4 rewritten files: the removed and the added assert lines are counted exactly (13 removed, 25 added: 12 of the 13 are the rewritten asserts named in the PR body, 1 is a one-for-one call edit in test_g11_v1_n2a_sweep_events)
+        for f, (old, new) in files.items():
             if os.path.basename(f) in self.REWRITTEN:
-                self.assertGreaterEqual(sum("assert" in x for x in new), sum("assert" in x for x in old) - 2, f)
+                want = self.REWRITTEN_COUNT[os.path.basename(f)]
+                self.assertEqual((sum("assert" in x for x in old), sum("assert" in x for x in new)), want, f)
 
 
 class Writes(unittest.TestCase):

@@ -103,7 +103,11 @@ class Hour(Base):
         self.assertEqual(e["10"]["since"], SINCE - 3700)
         for t in ("11", "12", "13"):                               # future clock, no clock event of stage 2, no event at all
             self.assertEqual(len(self.not_checked(lines, t)), 2 if t == "11" else 1, lines)      # row 2233: a future entry also has its own "after now" line
-            self.assertIn("no stage 2 clock event in the events file", self.not_checked(lines, t)[-1])
+            self.assertIn("no stage 2 clock event in the events file", self.not_checked(lines, t)[-1])      # the original line is kept, still the last one
+            if t == "11":      # row 2233: the extra line is exactly the new fail-closed one, nothing else
+                self.assertIn("is after now", self.not_checked(lines, t)[0])
+            else:
+                self.assertNotIn("is after now", self.not_checked(lines, t)[0])
         self.assertFalse(self.not_checked(lines, "14"))            # not at stage 2: no line
         self.assertEqual(rc, 2)
 
