@@ -1,0 +1,44 @@
+diff -ruN a/hooks/stop_report.py b/hooks/stop_report.py
+--- a/hooks/stop_report.py
++++ b/hooks/stop_report.py
+@@ -208,6 +208,7 @@
+         c = cands[0]
+         if c[:2] == ["python3", os.path.join(os.path.expanduser("~"), "bin", "box_msg.py")] and not pre:
+             if lead != "jarvis":
++                log_error("send %s: box_msg has one channel (jarvis)" % lead)
+                 return False  # box_msg has one channel (Jarvis)
+             cmd = c + [msg]
+         elif c[-1] == "--lead":
+diff -ruN a/kits/fde-kit/files/wo/hooks/stop_report.py b/kits/fde-kit/files/wo/hooks/stop_report.py
+--- a/kits/fde-kit/files/wo/hooks/stop_report.py
++++ b/kits/fde-kit/files/wo/hooks/stop_report.py
+@@ -208,6 +208,7 @@
+         c = cands[0]
+         if c[:2] == ["python3", os.path.join(os.path.expanduser("~"), "bin", "box_msg.py")] and not pre:
+             if lead != "jarvis":
++                log_error("send %s: box_msg has one channel (jarvis)" % lead)
+                 return False  # box_msg has one channel (Jarvis)
+             cmd = c + [msg]
+         elif c[-1] == "--lead":
+diff -ruN a/kits/fde-kit/files/wo/hooks/stop_say.sh b/kits/fde-kit/files/wo/hooks/stop_say.sh
+--- a/kits/fde-kit/files/wo/hooks/stop_say.sh
++++ b/kits/fde-kit/files/wo/hooks/stop_say.sh
+@@ -0,0 +1,3 @@
++#!/bin/bash
++lead="$1"; shift
++exec python3 "$HOME/wo/wo.py" say "$*" --to "$lead" --no-gh
+diff -ruN a/kits/fde-kit/install.sh b/kits/fde-kit/install.sh
+--- a/kits/fde-kit/install.sh
++++ b/kits/fde-kit/install.sh
+@@ -32,6 +32,11 @@
+ s=json.loads(r(open(kit+"/settings.template.json").read()))
+ p=json.loads(r(open(kit+"/permissions.template.json").read()))
+ s["permissions"]["allow"]=p["allow"]; s["permissions"]["deny"]=p["deny"]
++if h.endswith(("/hawkeye","/cap","/stark","/parker")):
++    for ev in ("Stop","SubagentStop"):
++        for g in s["hooks"][ev]:
++            for k in g["hooks"]:
++                k["command"]=k["command"].replace("STOP_REPORT_WHO="+lead,"STOP_REPORT_WHO="+lead+" STOP_REPORT_SAY="+h+"/wo/hooks/stop_say.sh")
+ if preci=="yes":
+     s["hooks"]["Stop"].append({"hooks":[{"type":"command","timeout":330,"command":"/usr/bin/python3 "+h+"/work/bifrost-2.0/tools/stop_hook_pre_ci.py --cmd 'python3 tools/pre_ci.py {facts} --repo {repo} --no-gate'"}]})
+ open(h+"/.claude/settings.json.new","w").write(json.dumps(s,indent=2))
