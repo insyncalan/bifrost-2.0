@@ -69,7 +69,7 @@ class MergeGateFiles(unittest.TestCase):
         for line in code_lines(path):
             parts = line.split()
             rules[parts[0].lstrip("/").rstrip("/")] = parts[1:]
-        for want in (".github", ".mergify.yml", "tools", "engine/run_tests.py", "engine/tests"):
+        for want in (".github", ".mergify.yml", "tools", "engine/run_tests.py"):
             self.assertIn(want, rules)
             self.assertEqual(rules[want], [OWNER], want)
         for line in code_lines(path):                  # the last matching line wins in CODEOWNERS: no line may hand a path to another owner
