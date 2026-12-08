@@ -16,7 +16,7 @@ Prints ONE line: `board_apply <day> sent=N failed=N pending=N not_checked=N dry-
 
 ## The apply switch and its owner
 
-Dry is the default. The switch is the flag `--apply`, typed by a person (no switch file). The owner of the switch is Wanda (`docs/bifrost-go-live.md`). The builder never flips it: this row sets no switch and the cron line below carries no `--apply`.
+Dry is the default. The switch is the flag `--apply`, typed by a person (no switch file). The owner of the switch is the one named for this job in `docs/bifrost-go-live.md`. The builder never flips it: this row sets no switch and the cron line below carries no `--apply`.
 
 ## The cron line
 

@@ -17,7 +17,7 @@ Prints ONE line: `recompute <day> tickets=N differences=N ok|ALERT`. With differ
 
 ## The apply switch and its owner
 
-There is no apply switch: the tool is read only and has no `--apply`, so it is dry by nature and nothing to turn live. The switch owner in `docs/bifrost-go-live.md` is "owner to confirm": the tower owner is named at install by Jarvis. A person installs the cron line below; this row installs nothing.
+There is no apply switch: the tool is read only and has no `--apply`, so it is dry by nature and nothing to turn live. The switch owner in `docs/bifrost-go-live.md` is "owner to confirm": the tower owner is named at install by the head of the pipeline. A person installs the cron line below; this row installs nothing.
 
 ## The cron line
 
