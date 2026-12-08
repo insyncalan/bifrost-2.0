@@ -137,7 +137,7 @@ class Stamp(unittest.TestCase):
         return self.p("facts.json")
 
     def cmds(self, fail_for=None):
-        code = "import sys;d=sys.stdin.read();(%s);open(sys.argv[1],'a').write(d+'\\n')" % ("sys.exit(3) if %r in d else None" % fail_for if fail_for else "None")
+        code = "import sys;d=sys.stdin.read();(%s);open(sys.argv[1],'a').write(d+'\\n');print('{\"ok\": true}')" % ("sys.exit(3) if %r in d else None" % fail_for if fail_for else "None")
         return ["--write-cmd", json.dumps([PY, "-c", code, self.p("w.log")]), "--send-cmd", json.dumps([PY, "-c", LOGGER, self.p("s.log")])]
 
     def tick(self, *args):
