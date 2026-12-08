@@ -6,7 +6,7 @@ Row 2016 adds the Ready to Merge and Rework readers (gather merge_queue, verify 
 The cut reader runs git only through the `check` callable the caller hands in (in_tag.check_tag with an injected run)."""
 import re
 
-from . import build_progress, qa, kv_ledger
+from . import build_progress, qa, qa_record, kv_ledger
 
 NOT_CHECKED_RESULT = "not checked"
 
@@ -28,8 +28,18 @@ def build_progress_of(ent):
     return got
 
 
-def build_data(ent):
-    """PURE. -> {count, last, action, moved} for the sweep's gather build_progress, or None when the entry cannot be judged (no entry, bad entry)."""
+def build_data(ent, clock=None, head=None):
+    """PURE. -> {count, last, action, moved} for the sweep's gather build_progress, or None when the entry cannot be judged (no entry, bad entry).
+    Row 2153: `clock` = (hour, since), the clock the sweep judges the rung at (the whole hours of the stage clock and its latest event time), `head` = the row's gh_state.head_sha. An entry whose hour or since is not the clock's is stale and an entry that names another head is for another PR head: both are None (NOT CHECKED), never a verdict. No clock = judged as before (the entry's own hour, no head check). With a clock the head check fails closed (ruling 07-12): a row with no head (head None) or an entry with no head key is None (NOT CHECKED), never a pass; build_results writes the entry's head key."""
+    if clock is not None:
+        if not isinstance(ent, dict) or not isinstance(clock, tuple) or len(clock) != 2 or ent.get("hour") != clock[0] or ent.get("since") != clock[1]:
+            return None
+        if isinstance(ent.get("hour"), bool) or isinstance(ent.get("since"), bool):
+            return None
+        if not isinstance(head, str) or ent.get("head") != head:
+            return None
+    elif head is not None and isinstance(ent, dict) and "head" in ent and ent["head"] != head:
+        return None
     try:
         got = build_progress_of(ent)
     except (ValueError, TypeError, OverflowError):
@@ -60,7 +70,7 @@ def _lines_of(row, head):
 
 
 def checks_data(row):
-    """PURE. -> {head, results: {check: result}} for the sweep's gather checks, or None. head = gh_state.head_sha (40 lowercase hex, else None = not read); results = the newest result of each check on that head (qa.latest) from row["qa"][head8]. Lines of another head, lines that are not objects and lines with a check or result that is not text are not counted."""
+    """PURE. -> {head, results: {check: result}} for the sweep's gather checks, or None. head = gh_state.head_sha (40 lowercase hex, else None = not read); results = the newest result of each check on that head (qa.latest) from row["qa"][head8]. Lines of another head, lines that are not objects and lines with a check or result that is not text are not counted; a line on this head whose result is text but not exactly one of qa_record.RESULTS makes the whole read None (NOT CHECKED)."""
     gh = kv_ledger.field_of(row, "gh_state")
     head = gh.get("head_sha") if isinstance(gh, dict) else None
     if not isinstance(head, str) or not qa.SHA.match(head):
@@ -69,6 +79,8 @@ def checks_data(row):
     if lines is None:
         return None
     mine = [r for r in lines if isinstance(r, dict) and r.get("head") == head and isinstance(r.get("check"), str) and isinstance(r.get("result"), str)]
+    if any(r["result"] not in qa_record.RESULTS for r in mine):      # row 2153: only the words the producer writes (pass, fail, not checked) are a result; "" or "PASS" = NOT CHECKED, never counted
+        return None
     try:
         return {"head": head, "results": dict(qa.latest(mine).get(head, {}))}
     except (ValueError, TypeError, OverflowError):      # a run_id or finished_at that qa.latest cannot order
