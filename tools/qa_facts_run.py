@@ -23,6 +23,7 @@ import os
 import stat
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -32,7 +33,7 @@ from exit_tick import safe_line  # noqa: E402
 from exit_tick_run import append_log, clean_dry_runs, open_regular  # noqa: E402
 DUBAI = exit_tick_run.DUBAI
 JOB = "qa_facts_run"
-DEFAULT_RUNS = qa_facts_make.DEFAULT_RUNS      # the one named constant of the QA run folder (the tower path is Wanda's to name: pass --runs)
+DEFAULT_RUNS = qa_facts_make.DEFAULT_RUNS      # the one named constant of the QA run folder (the tower path is named by the person who installs it: pass --runs)
 STEPS = ("qa_facts_make", "qa_scope", "qa_tick")
 OK_CODES = (0, 1, 2)
 DEFAULT_TIMEOUT = 540
@@ -49,7 +50,7 @@ def build_command(step, python, apply, sd, a):
     tool = os.path.join(a.checkout, "tools", step + ".py")
     facts = os.path.join(sd, "qa-facts.json")
     if step == "qa_facts_make":
-        cmd = [python, tool, "--bodies", a.bodies, "--repo", a.repo, "--runs", a.runs, "--out", facts]
+        cmd = [python, tool, "--bodies", a.bodies, "--repo", a.repo, "--runs", a.runs, "--out", facts, "--now", str(int(time.time()))]      # the clock: the 24 h verdict age rule applies; without it qa_facts_make makes no entry
         if a.base_file:
             cmd += ["--base-file", a.base_file]
     elif step == "qa_scope":

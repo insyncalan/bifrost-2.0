@@ -119,6 +119,47 @@ class Wrapper(Base):
     def steps(self):
         return [os.path.basename(c[1])[:-3] for c in self.calls]
 
+    def real_make_runner(self, rows):
+        """qa_facts_make really runs (injected KV and git readers); the other two steps are recorded only"""
+        class H_:
+            def rows(self_):
+                return rows
+
+            def close(self_):
+                pass
+
+        def run(cmd):
+            self.calls.append(cmd)
+            if os.path.basename(cmd[1]) != "qa_facts_make.py":
+                return 0, "ok line\n"
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = qfm.main(cmd[2:], out=lambda x: print(x, file=buf), kv_open=lambda: H_(), merge_base=lambda r, h: BASE, changed=lambda r, b, h: list(CHANGED))
+            return code, buf.getvalue()
+        return run
+
+    def test_a_stale_1970_verdict_through_the_wrapper_makes_no_pass_facts_and_no_qa_tick_apply(self):
+        d = green(self.runs, 77)
+        os.utime(os.path.join(d, "verdict.txt"), (0, 0))
+        self.log(("dry", 0), ("dry", 0), ("dry", 0))
+        self.runner = self.real_make_runner({"2231": row(2231, 77)})
+        code, text = self.go("--apply")
+        self.assertEqual(code, 2, text)
+        self.assertEqual(self.steps(), ["qa_facts_make"])          # no qa_scope, no qa_tick --apply
+        self.assertNotIn("--apply", [x for c in self.calls for x in c])
+        self.assertIn("stopped=qa_facts_make", text)
+        facts = os.path.join(self.sd, "qa-facts.json")
+        if os.path.exists(facts):
+            with open(facts) as f:
+                self.assertEqual(json.load(f), {})          # no entry, so no pass fact
+
+    def test_the_wrapper_passes_now_to_qa_facts_make_so_the_24_hour_rule_applies(self):
+        self.facts_file()
+        self.go()
+        make = [c for c in self.calls if os.path.basename(c[1]) == "qa_facts_make.py"][0]
+        self.assertIn("--now", make)
+        self.assertLess(abs(int(make[make.index("--now") + 1]) - time.time()), 120)
+
     def test_the_wrapper_runs_the_steps_in_order_and_stops_on_a_failed_step(self):
         self.facts_file()
         code, text = self.go()
