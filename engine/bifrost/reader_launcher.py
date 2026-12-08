@@ -65,6 +65,8 @@ def spec_of(ticket, row):
     head = gs.get("head_sha") if isinstance(gs, dict) else None
     if not isinstance(head, str) or not HEX40.match(head):
         return None, "no full 40-hex head"
+    if not isinstance(row.get("title"), str):
+        return None, "no title"
     spec = {"task": TASK, "ticket": ticket, "pr": int(pr), "head": head, "quoted": _quoted(row), "person_messages": 0}
     try:
         size = len(json.dumps(spec))

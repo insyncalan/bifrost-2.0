@@ -27,7 +27,7 @@ HEAD2 = "b" * 40
 
 
 def row(stage=3, head=HEAD, **kw):
-    return dict(dict(stage=stage, stage_numbering=2, sub_state="qa" if stage == 3 else None, pr=12, owner="Owner-x", gh_state=dict(head_sha=head)), **kw)
+    return dict(dict(stage=stage, stage_numbering=2, sub_state="qa" if stage == 3 else None, pr=12, owner="Owner-x", title="T", gh_state=dict(head_sha=head)), **kw)
 
 
 class Fx:
@@ -267,6 +267,44 @@ class FixRound(unittest.TestCase):
             self.assertLess(os.path.getsize(state), 1000)
             self.assertEqual(json.loads(Path(state).read_text())["launched"], {})
             self.assertEqual(len(esc), 2)
+
+
+class TitleRound(unittest.TestCase):
+    def _case(self, mk):
+        fx = Fx()
+        rows = {"7": mk(), "8": row()}
+        rep = fx.run(rows)
+        self.assertEqual([t for t, _ in rep["started"]], ["8"])
+        self.assertEqual([n["ticket"] for n in rep["not_checked"]], ["7"])
+        self.assertIn("NOT CHECKED", rep["not_checked"][0]["why"])
+        self.assertIn("no title", rep["not_checked"][0]["why"])
+        spec, why = rl.spec_of("7", mk())
+        self.assertIsNone(spec)
+        self.assertEqual(why, "no title")
+
+    def test_title_none_is_not_checked(self):
+        self._case(lambda: row(title=None))
+
+    def test_title_int_is_not_checked(self):
+        self._case(lambda: row(title=5))
+
+    def test_title_list_is_not_checked(self):
+        self._case(lambda: row(title=["x"]))
+
+    def test_title_dict_is_not_checked(self):
+        self._case(lambda: row(title={"a": 1}))
+
+    def test_title_key_absent_is_not_checked(self):
+        def mk():
+            r = row()
+            del r["title"]
+            return r
+        self._case(mk)
+
+    def test_a_string_title_is_still_quoted_whole(self):
+        spec, why = rl.spec_of("7", row(title="Fix it"))
+        self.assertIsNone(why)
+        self.assertEqual(spec["quoted"], {"ticket_title": "Fix it"})
 
 
 if __name__ == "__main__":
