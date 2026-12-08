@@ -249,5 +249,124 @@ class Replay(Live):
         self.assertEqual(rc, 2)
 
 
+BACKFILL = [2069, 2073, 2081, 2098, 2102, 2104, 2138, 2197, 2198, 2201, 2202, 2203, 2204, 2205, 2206, 2207, 2208, 2211, 2217, 2218, 2219, 2220, 2221, 2222, 2223, 2224, 2225, 2226, 2227, 2229, 2231, 2232, 2233, 2234, 2235, 2236, 2238]      # AP5, 37 numbers
+LIVE_ENV = {fe.KILL_ENV: "1"}
+
+
+class GapRows(Live):
+    """Row 2261 gap (DoD-1, DoD-5, DoD-6, bifrost side). These pin the fake Dum-E consumer (dume_create_fake.wrap on the recording guard) and the intake/replay/ready_driver code of THIS repo, NOT the tower: the real guard write of wo/dume_consumer.py, wo/dume_cli.py, wo/ledger_cmds.py, the allow entry in wo/state/dume-allow.json and the live `ledger.py verify` are tower-only and are not tested here."""
+
+    def wrapped(self):
+        from tests import dume_create_fake
+        return dume_create_fake.wrap(lambda *a, **k: self.fail("only ledger.create goes through here"), self.kvl)
+
+    def send_create(self, ticket, send=None, title="T"):
+        row = {"row": int(ticket), "title": title, "src": "https://github.com/insyncalan/clark-plan/issues/%s" % ticket, "by": "feed-intake", "ts": 1700000000}
+        return kv_intake.create_via_dume(send or self.wrapped(), str(ticket), row, "feed-intake", "why"), row
+
+    def test_ledger_create_writes_one_stage_0_row_only_through_the_guard(self):
+        (state, _), row = self.send_create(12)
+        self.assertEqual(state, "created")
+        self.assertEqual([(c["key"], c["mode"], c["by"]) for c in self.kvl.guard.calls], [("12", "create", "feed-intake")])      # one write, only mode create
+        stored = self.store["12"]
+        self.assertEqual(sorted(stored), sorted(kv_intake.ROW_KEYS))      # exactly the 12 fields of AP1
+        self.assertEqual((stored["row"], stored["stage"], stored["stage_numbering"], stored["release"], stored["owner"], stored["pr"], stored["hold"], stored["by"], stored["title"]), (12, 0, 2, "", "", None, "", "feed-intake", "T"))
+        self.assertEqual((stored["ts"], stored["entered"]), (1700000000, 1700000000))
+        self.assertEqual(len(self.store), 1)
+        self.assertEqual(kv_intake.read_back(self.kvl, "12", dict(row, stage=0, stage_numbering=2, release="", owner="", pr=None, hold=""))[0], None)
+
+    def test_a_repeated_key_and_an_existing_row_write_nothing(self):
+        send = self.wrapped()
+        self.assertEqual(self.send_create(12, send)[0][0], "created")
+        first = json.dumps(self.store["12"], sort_keys=True)
+        rev = dict(self.kvl.guard.revs)
+        self.assertEqual(self.send_create(12, send, title="changed")[0][0], "exists")      # the same key twice: no second write
+        self.assertEqual((json.dumps(self.store["12"], sort_keys=True), self.kvl.guard.revs), (first, rev))
+        self.store["21"] = dict(base.OTHER_ROW, row=21, stage=3, title="old")      # an existing row is refused and not changed
+        before = json.dumps(self.store["21"], sort_keys=True)
+        self.assertEqual(self.send_create(21, send, title="new")[0][0], "exists")
+        self.assertEqual(json.dumps(self.store["21"], sort_keys=True), before)
+        self.assertEqual(sorted(self.store), ["12", "21"])
+        self.assertEqual(sorted(c["mode"] for c in self.kvl.guard.calls), ["create", "create", "create"])      # every attempt went through the guard as a create, none as an update
+
+    def test_a_bad_ticket_number_is_refused(self):
+        for bad in ("0", "-5", "12a"):
+            self.assertIsNone(kv_intake.ticket_of({"ticket": bad}), bad)
+            rc, out = Replay.replay(self, bad)
+            self.assertEqual(rc, 1, bad)
+            self.assertRegex(out, r"REFUSED: --replay .* is not an issue number")
+            self.assertIn("nothing sent", out)
+        self.assertEqual((self.sent, self.store, self.kvl.guard.calls), ([], {}, []))      # nothing read, nothing sent, nothing written
+
+    def test_backfill_list_creates_stage_0_and_ready_only_after_lint_and_stamp(self):
+        from bifrost import ready, ready_driver
+        nums = ",".join(str(n) for n in BACKFILL)
+        self.assertEqual(len(BACKFILL), 37)
+        rc, out = Replay.replay(self, nums)      # the dry plan first
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(sorted(int(m) for m in re.findall(r"replay create: (\d+)", out)), BACKFILL)
+        self.assertIn("create=37 exists=0 refused=0, 0 sent", out)
+        self.assertEqual((self.creates(), self.store), ([], {}))
+        with mock.patch.dict(os.environ, LIVE_ENV):      # then the apply
+            rc, out = Replay.replay(self, nums, "--replay-apply", "--live-flag", self.flag)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(sorted(int(k) for k in self.store), BACKFILL)
+        self.assertEqual({r["stage"] for r in self.store.values()}, {0})      # 37 rows at stage 0, none moved to Ready by the replay
+        self.assertEqual(len(self.creates()), 37)
+        self.assertEqual(self.kvl.guard.calls, [])      # nothing written in this process
+        # Ready only after the lint and a current stamp: the driver proposes a move for a compliant stage 0 row and for no other
+        fx = os.path.join(HERE, "fixtures", "ready")
+        with open(os.path.join(fx, "pass_ten.md")) as f:
+            good = f.read()
+        with open(os.path.join(fx, "fail_four.md")) as f:
+            bad = f.read()
+        ok = {"pass": True, "codes": [], "stamp": "current"}
+
+        def tk(body, lint=ok):
+            return {"stage": 0, "body": body, "lead": "Lead", "lint": lint, "stored_hash": ready.five_items_hash(good), "created": 0}
+        tickets = {str(n): tk(good) for n in BACKFILL}
+        tickets["2069"] = tk(bad)      # fails the ready lint
+        tickets["2073"] = tk(good, {"pass": True, "codes": [], "stamp": "none"})      # no REVIEW stamp
+        tickets["2081"] = tk(good, {"pass": True, "codes": [], "stamp": "stale"})      # stale stamp
+        tickets["2098"] = tk(good, {"pass": False, "codes": ["X"], "stamp": "current"})      # fails the board lint
+        tickets["2102"] = tk(None)      # no body: NOT CHECKED
+        moved = []
+        rep = ready_driver.drive(tickets, now=10, live=True, send=lambda j: None, move=moved.append)
+        self.assertEqual(sorted(moved), sorted(str(n) for n in BACKFILL if n not in (2069, 2073, 2081, 2098, 2102)))      # 32 moves
+        self.assertEqual(len(moved), 32)
+        self.assertEqual([j["ticket"] for j in rep["jobs"]], ["2069", "2073", "2081", "2098"])      # the failing ones stay at stage 0, named with their reasons
+        self.assertEqual([x["ticket"] for x in rep["not_checked"]], ["2102"])
+        self.assertEqual({r["stage"] for r in self.store.values()}, {0})      # the driver is handed a move writer; the rows of the replay were never edited
+
+    def test_every_new_row_is_read_back_and_verify_has_0_failing(self):
+        nums = ",".join(str(n) for n in BACKFILL)
+        with mock.patch.dict(os.environ, LIVE_ENV):
+            rc, out = Replay.replay(self, nums, "--replay-apply", "--live-flag", self.flag)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.count("read back equal"), 37)      # 37 rows read back
+        self.assertNotIn("NOT CHECKED", out)
+        for k, r in self.store.items():      # the row invariants the tower verify reads (I1 row == key, I2 empty release/owner/hold, pr None, int ts): this pins the fake rows only, the live `ledger.py verify` is tower-only
+            self.assertEqual(str(r["row"]), k)
+            self.assertEqual((r["release"], r["owner"], r["hold"], r["pr"], r["stage"], r["stage_numbering"]), ("", "", "", None, 0, 2))
+            self.assertIs(type(r["ts"]), int)
+        # a row that cannot be read back is NOT CHECKED and never counted as created
+        self.store.clear()
+        self.sent.clear()
+        plain = self.consumer
+
+        def unreadable_after_write(op, repo, target, *a, **k):
+            r = plain(op, repo, target, *a, **k)
+            if op == "ledger.create" and str(target) == "2069":
+                self.kvl.get_fails.add("2069")      # the write was answered done, the row can no longer be read
+            return r
+        self.consumer = unreadable_after_write
+        with mock.patch.dict(os.environ, LIVE_ENV):
+            rc, out = Replay.replay(self, "2069,2073", "--replay-apply", "--live-flag", self.flag)
+        self.assertEqual(rc, 2, out)
+        self.assertRegex(out, r"NOT CHECKED[^\n]*2069")
+        self.assertEqual(out.count("read back equal"), 1)
+        self.assertIn("created=1 not_checked=1", out)
+
+
 if __name__ == "__main__":
     unittest.main()
