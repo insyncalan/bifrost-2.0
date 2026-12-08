@@ -140,6 +140,14 @@ class Wrapper(unittest.TestCase):
                     self.assertEqual((rc, f.calls), (2, []), extra)
                     self.assertTrue(lines[0].startswith("REFUSED:"), lines)
 
+    def test_the_one_letter_abbreviation_of_outbox_is_refused(self):
+        # argparse of the tool takes --o as --outbox (the only flag starting with o)
+        for extra in (["--o"], ["--o=/x/o"], ["--o", "/x/o.sqlite"], ["--a"], ["--a=1"]):
+            f = Fake()
+            rc, lines = go(self.sd, f, extra)
+            self.assertEqual((rc, f.calls), (2, []), extra)
+            self.assertTrue(lines[0].startswith("REFUSED:"), lines)
+
     def test_the_named_abbreviations_of_apply_are_refused(self):
         for ab in ("--app", "--appl", "--ap"):
             f = Fake()

@@ -27,9 +27,9 @@ NEVER = ("--apply", "--outbox")
 
 
 def is_never(x):
-    """True for a guarded flag by exact name or by any abbreviation argparse of the tool would take (2+ letters after the dashes), with or without =value."""
+    """True for a guarded flag by exact name or by any abbreviation argparse of the tool would take (1+ letter after the dashes), with or without =value."""
     k = x.split("=", 1)[0]
-    return k in NEVER or (k.startswith("--") and len(k) >= 4 and any(n.startswith(k) for n in NEVER))
+    return k in NEVER or (k.startswith("--") and len(k) >= 3 and any(n.startswith(k) for n in NEVER))
 
 
 def is_own_abbrev(x):
