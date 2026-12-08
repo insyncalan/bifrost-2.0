@@ -1,6 +1,6 @@
 """Row 2263: `ledger.remove` and `ledger.dispose` are Dum-E queue ops. The CLI no longer writes the KV for remove; the consumer runs ledger_remove.run (remove) and ledger_cmds.run (dispose); the allow list names jarvis and wanda.
 Base files: the pinned live tower files in tower-patch/fixtures (sha256 checked); tower-patch/dume_ledger_remove_dispose.patch is applied to a temp copy with `patch -p1` (or the copy is used as it is when it already carries the patch).
-Fake KV, no NATS, no GitHub, nothing written outside a temp directory. It is SKIPPED where the patch binary is missing."""
+Fake KV, no NATS, no GitHub, nothing written outside a temp directory. It needs the `patch` program (a missing one is an error, never a skip)."""
 import asyncio, hashlib, importlib, json, os, shutil, subprocess, sys, tempfile, types, unittest
 HERE = os.path.dirname(os.path.abspath(__file__)); TP = os.path.join(HERE, "..", "..", "tower-patch"); FX = os.path.join(TP, "fixtures")
 PATCH = os.path.join(TP, "dume_ledger_remove_dispose.patch")
@@ -14,7 +14,6 @@ BASE = {  # name in the tower -> (fixture file, sha256 of the live file)
     "state/dume-allow.json": ("dume-allow.live-e3503089.json", "e350308937c6e14a"),
 }
 MODS = ("dume_queue", "dume_consumer", "ledger_remove", "ledger_cmds", "ledger_guard", "gh_shared", "ledger", "ledger_pr_read")
-HAVE = bool(shutil.which("patch")) and os.path.isfile(PATCH)
 NOW = 1796700000
 
 
@@ -51,7 +50,6 @@ def ROW(n=2240, **k):
     d = dict(row=n, stage=0, release="", owner="", pr=None, gh_state={"issue_state": "closed"}); d.update(k); return d
 
 
-@unittest.skipUnless(HAVE, "no patch binary or no tower-patch/dume_ledger_remove_dispose.patch")
 class Ops(unittest.TestCase):
     @classmethod
     def setUpClass(c):
