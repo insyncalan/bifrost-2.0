@@ -77,6 +77,12 @@ def item(number=2027, status=None, release="v1.2.3"):
     return {"type": "Issue", "id": "i%d" % number, "status": status or board_queue.status_text(6, None), "release": release, "content": {"repository": PLAN, "number": number}}
 
 
+def store_doc(items, fetched=None):
+    """the Dum-E store doc `dume_store.py get project.items.3` prints: {fetched_at, body = the items as json text}; fetched = seconds before now (default one minute)"""
+    import time
+    return {"fetched_at": time.time() - (60 if fetched is None else fetched), "body": json.dumps(items)}
+
+
 class Run2206(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -92,10 +98,10 @@ class Run2206(unittest.TestCase):
 
     def run_it(self, ticket=T, lines=None, rows=None, items=None, board=None, notifier=None, messages=None, kv_boom=None, stream_boom=None, opener=True, files=None):
         """-> (rc, output lines). A file given as None is not passed; otherwise its default is the good one."""
-        good = {"items": [item()], "board": orders(), "notifier": [], "messages": []}
+        good = {"items": store_doc([item()]), "board": orders(), "notifier": [], "messages": []}
         for k, v in (("items", items), ("board", board), ("notifier", notifier), ("messages", messages)):
             if v is not None:
-                good[k] = v
+                good[k] = store_doc(v) if k == "items" and isinstance(v, list) else v
         args = [ticket]
         for k, flag in (("items", "--items"), ("board", "--board-orders"), ("notifier", "--notifier"), ("messages", "--messages")):
             p = (files or {}).get(k) or self.put(k, good[k])
@@ -246,19 +252,26 @@ class Run2206(unittest.TestCase):
             self.assertEqual(rc, 2, (val, out))
             self.assertTrue(any("NOT CHECKED" in x for x in out), (val, out))
 
-    def test_an_old_or_future_items_file_is_not_checked_rc_2(self):
+    def test_the_items_age_is_the_fetched_at_in_the_store_doc_never_the_file_mtime(self):
         import time
-        self.run_it()
-        p = self.paths["items"]
         now = time.time()
-        for name, age in (("7 hours old", 7 * 3600), ("a day old", 86400), ("future", -3600)):
-            os.utime(p, (now - age, now - age))
-            rc, out = self.run_it(files={"items": p})
+        for name, f in (("7 hours old", now - 7 * 3600), ("a day old", now - 86400), ("future", now + 3600), ("a string", "x"), ("a bool", True), ("none", None), ("huge", 1e300)):
+            doc = {"fetched_at": f, "body": json.dumps([item()])}
+            rc, out = self.run_it(files={"items": self.put("it_" + name.replace(" ", "_"), doc)})
             self.assertEqual(rc, 2, (name, out))
-            self.assertTrue(any("NOT CHECKED" in x and "items" in x for x in out), (name, out))
-        os.utime(p, (now - 3600, now - 3600))
+            self.assertTrue(any("NOT CHECKED" in x and "items" in x and "fetched_at" in x for x in out), (name, out))
+        rc, out = self.run_it(files={"items": self.put("it_nofield", {"body": json.dumps([item()])})})
+        self.assertEqual(rc, 2, out)
+        p = self.put("it_stale_fresh_mtime", {"fetched_at": now - 9 * 3600, "body": json.dumps([item()])})
+        os.utime(p, (now - 3600, now - 3600))      # stale content with a fresh file time: must not pass
+        rc, out = self.run_it(files={"items": p})
+        self.assertEqual(rc, 2, out)
+        p = self.put("it_fresh_old_mtime", {"fetched_at": now - 5 * 3600, "body": json.dumps([item()])})
+        os.utime(p, (now - 30 * 3600, now - 30 * 3600))      # fresh content in an old file: the mtime is never read
         rc, out = self.run_it(files={"items": p})
         self.assertEqual(rc, 0, out)
+        rc, out = self.run_it(files={"items": self.put("it_bare_list", [item()])})      # the old bare list has no time: NOT CHECKED
+        self.assertEqual(rc, 2, out)
 
     def test_no_result_recorded_is_notify_not_checked_never_pass(self):
         rc, out = self.run_it(lines=trail(result=None))
@@ -267,20 +280,17 @@ class Run2206(unittest.TestCase):
         self.assertFalse(any(x.startswith("NOTIFY PASS") for x in out), out)
         self.assertFalse(any("no failure" in x for x in out), out)
 
-    def test_an_old_or_future_messages_file_is_input_age_not_checked(self):
+    def test_the_messages_file_age_is_not_read_and_the_tool_declares_the_limit(self):
         import time
         self.run_it()
         p = self.paths["messages"]
         now = time.time()
-        for name, age in (("7 hours old", 7 * 3600), ("future", -3600)):
+        for age in (7 * 3600, -3600, 40 * 3600):
             os.utime(p, (now - age, now - age))
             rc, out = self.run_it(files={"messages": p})
-            self.assertEqual(rc, 2, (name, out))
-            self.assertTrue(any("input age NOT CHECKED" in x and "messages" in x for x in out), (name, out))
-            self.assertFalse(any(x.startswith("AP2 PASS") for x in out), (name, out))
-        os.utime(p, (now - 3600, now - 3600))
-        rc, out = self.run_it(files={"messages": p})
-        self.assertEqual(rc, 0, out)
+            self.assertEqual(rc, 0, (age, out))      # no mtime check: a file time says nothing about the content
+        doc = open(TOOL).read().split('"""')[1]
+        self.assertTrue(any(x.startswith("LIMIT") and "messages" in x and "current" in x for x in doc.splitlines()), "the messages age limit is not declared")
 
     def test_no_event_of_the_ticket_is_not_checked_rc_2_not_a_fail(self):
         other = [line("9999", None, 0, 1, result="pass")]

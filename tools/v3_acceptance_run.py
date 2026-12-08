@@ -6,7 +6,7 @@
 Sources (nothing is written, no ledger move, no tick, no GitHub call, no Dum-E call):
   the KV row           kv_ledger.cli_open("v3-acceptance-run").rows(), only to say the ticket has a row and which stage numbering it is read by; the KV holds NO event log.
   the stage events     the stream ENGINE_EVENTS through stage_events.read_events(stage_events_store.open_reader()), the events of this ticket; each becomes {ticket, seq = source_rev, stage = engine stage, source = actor, role} (numbering as tools/sweep_events.py: events before a stage-renumber event by the old numbers, the rest by the row's).
-  --items              STATE/items.json, the stored Dum-E project items (tools/board_read.py makes it): the card of the ticket gives the board Status and Release (AP3).
+  --items              the stored Dum-E project items as the store doc {fetched_at, body} (what `dume_store.py get project.items.3` prints; the body is the items list as json text): the card of the ticket gives the board Status and Release (AP3).
   --board-orders       a json list of the BOARD_SET outbox rows ({ticket, kind, payload, idem_key}) the judge matches to each move.
   --notifier           a json list of the NOTIFY outbox rows (the tower's NOTIFY outbox rows, exported).
   --messages           a json list of the person messages about tickets ([{ticket, ...}]).
@@ -14,7 +14,8 @@ Every file must be a regular file (lstat, O_NONBLOCK|O_NOFOLLOW, fstat: a FIFO c
 Output: a first line naming the ticket, one line per AP (AP1 the six moves, AP2 no person message or hand move, AP3 board Status Released and Release set; "closed" is not judged), one NOTIFY line (failures told to a lead), one verdict line.
 Exit 0 = every AP passes, 1 = an AP fails, 2 = anything NOT CHECKED or a bad argument.
 Result: the stage event's own "result" field goes to the judge as it is. Absent or null = no result recorded (ledger.py allows it; the stream's stage events do not store one today, so the NOTIFY check sees a failure only when an event carries "fail"). Anything else than "pass" or "fail" (also "not checked") is NOT CHECKED, rc 2.
-Age: --items and --messages must be at most 6 hours old by their mtime; older, or an mtime in the future, is "input age NOT CHECKED", rc 2 (a stale empty messages export must not pass AP2). The board orders and notifier files have no age check: their input age is NOT CHECKED here.
+Age: --items must be at most 6 hours old by the fetched_at inside the store doc; a fetched_at that is missing, not a finite number, a bool, in the future or older is "NOT CHECKED", rc 2. The file time (mtime) is never read.
+LIMIT: --messages has no time inside it and its file time is not read: the caller must give a current export of the person messages; a stale or empty export would not be seen here. The board orders and notifier files have no age check either.
 NOTIFY: a stage event with no result recorded cannot show a failure, so NOTIFY is NOT CHECKED (declared limit), never PASS, unless every event of the ticket carries a result.
 LIMIT: the stored files for the board orders, the notifier events and the messages are NOT wired here: the caller gives them. The BOARD_SET key carries the ledger seq; this tool uses the KV revision (source_rev) as seq: that they are the same number is NOT CHECKED.
 LIMIT: not run against the live KV or the live stream. A pass here is evidence, not the done-check of row 2027."""
@@ -80,15 +81,13 @@ def too_deep(v):
     return False
 
 
-def load(label, path, max_age=None, now=None):
-    """-> the json of a regular file. With max_age (seconds), a file whose mtime is older than that, or in the future, raises NotChecked. Raises NotChecked(line)."""
+def load(label, path):
+    """-> the json of a regular file. The file time (mtime) is never read: it says nothing about the age of the content. Raises NotChecked(line)."""
     if not path:
         raise NotChecked("%s: %s: no file given" % (NC, label))
-    nc_age = "%s: %s: input age %s" % (NC, label, NC)
     try:
         fd = open_regular(path)
         try:
-            mtime = os.fstat(fd).st_mtime
             data = b""
             while len(data) <= MAX_INPUT:
                 chunk = os.read(fd, 1 << 20)
@@ -97,12 +96,6 @@ def load(label, path, max_age=None, now=None):
                 data += chunk
         finally:
             os.close(fd)
-        if max_age is not None:
-            age = (time.time() if now is None else now) - mtime
-            if age < 0:
-                raise NotChecked("%s: the file time is in the future" % nc_age)
-            if age > max_age:
-                raise NotChecked("%s: the file is %d hours old, over the %d hour limit" % (nc_age, age // 3600, max_age // 3600))
     except OSError:
         raise NotChecked("%s: %s: the file could not be read" % (NC, label)) from None
     if len(data) > MAX_INPUT:
@@ -147,6 +140,31 @@ def ledger_events(ticket, events, row):
             raise NotChecked("%s: an event has a result the judge cannot read" % NC)
         out.append({"ticket": ticket, "seq": e.get("source_rev"), "kind": "stage", "stage": e.get("to") if st is None else st, "source": e.get("actor"), "role": e.get("role"), "result": res})
     return out
+
+
+def items_of(doc, now=None):
+    """-> the items list from the Dum-E store doc {fetched_at, body} (what `dume_store.py get project.items.3` prints). The age is now - fetched_at: not a finite number, a bool, in the future or over MAX_AGE is NOT CHECKED. Raises NotChecked."""
+    nc = "%s: board items: " % NC
+    if not isinstance(doc, dict):
+        raise NotChecked(nc + "not the store doc {fetched_at, body}")
+    f = doc.get("fetched_at")
+    if isinstance(f, bool) or not isinstance(f, (int, float)) or f != f or f in (float("inf"), float("-inf")):
+        raise NotChecked(nc + "fetched_at is missing or not a number: the age is unknown")
+    age = (time.time() if now is None else now) - f
+    if age < 0:
+        raise NotChecked(nc + "fetched_at is in the future")
+    if age > MAX_AGE:
+        raise NotChecked(nc + "fetched_at is %d hours old, over the %d hour limit" % (age // 3600, MAX_AGE // 3600))
+    body = doc.get("body")
+    if not isinstance(body, str):
+        raise NotChecked(nc + "the store body is not text")
+    try:
+        items = json.loads(body, parse_constant=_no_constant)
+    except (ValueError, RecursionError):
+        raise NotChecked(nc + "the store body is not json") from None
+    if too_deep(items):
+        raise NotChecked(nc + "the json is nested too deep")
+    return items
 
 
 def card_of(items, ticket):
@@ -243,8 +261,8 @@ def _run(a, out, opener, reader, now=None):
         return 2
     try:
         evs = ledger_events(t, events, rows[t])
-        card = card_of(load("board items", a.items, MAX_AGE, now), t)
-        inputs = [load("board orders", a.board_orders), load("notifier events", a.notifier), load("messages", a.messages, MAX_AGE, now)]
+        card = card_of(items_of(load("board items", a.items), now), t)
+        inputs = [load("board orders", a.board_orders), load("notifier events", a.notifier), load("messages", a.messages)]
     except NotChecked as e:
         out(str(e))
         return 2
