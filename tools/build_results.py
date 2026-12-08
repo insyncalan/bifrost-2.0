@@ -9,7 +9,7 @@ Per ticket at stage 2 (KV read only): hour and since = the latest clock event of
 results = pass | fail | missing per named test from RUNS/<pr>-<head8>/junit.xml (pr = row["pr"], head = row["gh_state"]["head_sha"]); the junit root must carry head and ref of that ticket.
 history = the counts logged at EARLIER hours of the same window (--history FILE {ticket: {"since", "by_hour"}}); a new since starts a new window; the current hour's count is never in history.
 A ticket this tool cannot read in full is left out and listed NOT CHECKED, never a count and never a pass. Every input is hostile: regular files only, at most MAX_INPUT bytes.
-Dry is the default: nothing is written. --write (needs --out and --history) writes both by temp file and os.replace, mode 0600; a run with 0 entries writes nothing.
+Dry is the default: nothing is written. --write (needs --out and --history) writes both by temp file and os.replace, mode 0600; a run with 0 entries rewrites an existing --out as {} (row 2172: no stale entry stays; no file yet = nothing written), --out and --history must not be the same path (NOT CHECKED, nothing written), a run that cannot write prints a STALE line (file age by mtime, old hour), by_hour keeps at most MAX_HOURS (2000) newest hours below the current hour.
 Output: one `NOT CHECKED: ticket <t>: <why>` line per ticket left out, then `build_results tickets=<n> entries=<n> not_checked=<n> written=<path or ->`.
 Exit 0 = every entry made (or no ticket at stage 2), 2 = anything NOT CHECKED, a bad argument, an unreadable input or REFUSED.
 A row with a row-N branch and no pr (pr null, no head on the row) takes its head from the injected head_reader(ticket, row) (main(head_reader=...)); the KV row is never the source. The default is None: such a row is NOT CHECKED
@@ -192,12 +192,33 @@ def load_history(path):
             good[t] = {"since": h["since"], "by_hour": dict(by)}
     return good
 
+MAX_HOURS = 2000      # row 2172: at most this many by_hour keys are kept per ticket (the newest hours)
+MAX_KEY = 12      # a by_hour key longer than this is not an hour (also keeps int() off a huge digit string)
+
 def next_history(old, ticket, since, hour, count):
     cur = old.get(ticket)
     by = dict(cur["by_hour"]) if cur is not None and cur["since"] == since else {}
-    hist = [by[k] for k in sorted(by, key=int) if int(k) < hour]
+    by = {k: v for k, v in by.items() if len(k) <= MAX_KEY and int(k) < hour}      # row 2172: a key at or after this hour is not history of an earlier hour
+    for k in sorted(by, key=int)[:max(0, len(by) - (MAX_HOURS - 1))]:
+        del by[k]      # row 2172: the cap keeps the newest hours; the current hour is added below
+    hist = [by[k] for k in sorted(by, key=int)]
     by[str(hour)] = count
     return hist, {"since": since, "by_hour": by}
+
+def stale_line(path, now):
+    """row 2172: when a --write run cannot rewrite the results file, one STALE line names the file's age (mtime) and the old hour(s) it still holds; None when there is no such file."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    age = max(0, now - int(st.st_mtime))
+    try:
+        v = exit_tick._load(path)
+        hours = sorted({e["hour"] for e in v.values() if isinstance(e, dict) and isinstance(e.get("hour"), int) and not isinstance(e["hour"], bool)}) if isinstance(v, dict) else []
+        old = ",".join(str(h) for h in hours[:10]) if hours else "none"
+    except (OSError, ValueError, RecursionError):
+        old = "not read"
+    return "STALE: %s was not rewritten, it is %d s old (mtime), old hour %s" % (path, age, old)
 
 def refused(path):
     try:
@@ -271,26 +292,32 @@ def _main(argv, reader, clock, out, head_reader=None):
             out(ln)
         return 0
     runs = a.runs or DEFAULT_RUNS
+    now = int((clock or time.time)())
+
+    def stale(extra=None):
+        if extra:
+            out(extra)
+        ln = stale_line(a.out, now) if a.write and a.out else None
+        if ln:
+            out(ln)
+        out(NO_COUNTS)
+        return 2
     bad = [p for p in (a.out, a.history) if p and refused(p)]
     for p in bad:
         out("REFUSED: %s exists and is not a regular file" % p)
     if bad:
-        out(NO_COUNTS)
-        return 2
-    now = int((clock or time.time)())
+        return stale()
+    if a.out and a.history and os.path.realpath(a.out) == os.path.realpath(a.history):
+        return stale("NOT CHECKED: REFUSED, --out and --history are the same path (%s), nothing written" % a.out)      # row 2172 AP3
     try:
         got = (reader or build_progress_tick.live_reader)()
         if not (isinstance(got, (tuple, list)) and len(got) == 2 and isinstance(got[0], dict) and isinstance(got[1], list)):
             raise ValueError("KV answered a wrong shape")
         tickets = build_progress_tick.stage_2(got[0], got[1])
     except kv_ledger.NotChecked as e:
-        out(str(e)[:300])
-        out(NO_COUNTS)
-        return 2
+        return stale(str(e)[:300])
     except Exception as e:      # noqa: BLE001
-        out("NOT CHECKED: KV not read (%s)" % type(e).__name__)
-        out(NO_COUNTS)
-        return 2
+        return stale("NOT CHECKED: KV not read (%s)" % type(e).__name__)
     for n in got[1]:
         out(str(n)[:300])
     rc = 2 if got[1] else 0
@@ -307,9 +334,7 @@ def _main(argv, reader, clock, out, head_reader=None):
         old = load_history(a.history) if a.history else {}
         sweep = sweep_runner.load()
     except (OSError, ValueError, RecursionError) as e:
-        out("NOT CHECKED: an input file was not read (%s: %s)" % (type(e).__name__, e))
-        out(NO_COUNTS)
-        return 2
+        return stale("NOT CHECKED: an input file was not read (%s: %s)" % (type(e).__name__, e))
     if a.write:
         try:
             os.makedirs(runs, mode=0o700, exist_ok=True)      # --write makes the facts folder first, so an absent --runs on the first run is not read as a wrong path
@@ -330,7 +355,7 @@ def _main(argv, reader, clock, out, head_reader=None):
         ent["history"], log[t] = next_history(old, t, ent["since"], ent["hour"], count)
         entries[t] = ent
     written = "-"
-    if a.write and entries:
+    if a.write and (entries or os.path.lexists(a.out)):      # row 2172: a 0-entry run also rewrites a file that exists, so a ticket without a fresh result leaves it ({} when none); no file = nothing to clean, nothing written as before
         try:
             os.makedirs(runs, mode=0o700, exist_ok=True)      # the facts folder the cron line names must exist
             write_atomic(a.history, log)
@@ -338,6 +363,9 @@ def _main(argv, reader, clock, out, head_reader=None):
             written = a.out
         except OSError as e:
             out("NOT CHECKED: build_results could not write its files (%s)" % type(e).__name__)
+            ln = stale_line(a.out, now)
+            if ln:
+                out(ln)
             rc = 2
     out(SUMMARY % (len(tickets), len(entries), nc, written))
     return 2 if nc or rc else 0

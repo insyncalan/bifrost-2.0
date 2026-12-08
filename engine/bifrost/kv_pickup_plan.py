@@ -55,14 +55,21 @@ NC_OWNER = "NOT CHECKED: the KV row has no owner, the claim lead was not compare
 NC_OWNER_TYPE = "NOT CHECKED: owner is not a name"
 
 
+def single_name(s):
+    """PURE (row 2162). True for a text of 1..64 printable ASCII characters (no look-alike letters or dashes) with no whitespace in it or around it, not starting with "-" (a zero-width or format character is not printable)."""
+    return isinstance(s, str) and s.isascii() and 0 < len(s) <= 64 and s.isprintable() and not any(c.isspace() for c in s) and not s.startswith("-")
+
+
 def owner_gate(row, owners):
     """PURE, reads only (row 1940). The tie of a stage-1 ticket that is not stopped: None when the claim is not one lead (the entry check owns that) or the row owner is the claim lead; else {"line", "allow"}:
     a row with no owner (missing, None, blank) -> NC_OWNER, allow True (never a block); an owner (or a claim entry) that is not text -> NC_OWNER_TYPE, allow False (row 2055); another owner -> 'claim lead <lead> is not the KV row owner <owner>', allow False. Names are compared after strip and casefold."""
     lead = claim_lead(owners)
     if lead is None:
-        if isinstance(owners, list) and any(not isinstance(o, str) for o in owners):      # row 2055: a claim owner that is not a name cannot be read: no pick
+        if isinstance(owners, list) and any(not isinstance(o, str) or not o.strip() for o in owners):      # row 2055: a claim owner that is not a name cannot be read: no pick; row 2162: a blank one neither
             return {"line": NC_OWNER_TYPE, "allow": False}
         return None
+    if not single_name(lead):      # row 2162: a lead with a space or a control character in it (or around it) is not one name: no pick, whatever the KV owner is
+        return {"line": NC_OWNER_TYPE, "allow": False}
     owner = row_field(row, "owner")
     if owner is not None and not isinstance(owner, str):      # row 2055: a wrong-type owner is not "no owner": skip, no write
         return {"line": NC_OWNER_TYPE, "allow": False}

@@ -31,7 +31,7 @@ def good_stamp(b):
     return "REVIEW APPROVE pm1 v%s" % ph.points_hash(b)[:8]
 
 
-B10 = body(extra="Depends on #5 and #6")
+B10 = body(extra="Depends on #5 and #6\nRepo: clark")      # row 2169: clark only by a body Repo line
 B11 = body("1. other (NEW) | test: engine/tests/test_old.py::test_there\n2. more (NEW) | test: engine/tests/test_old.py::test_not_there\n")
 ROWS = {"10": {"stage": 1, "stage_numbering": 2}, "11": {"stage": 1, "stage_numbering": 2}, "5": {"stage": 5, "stage_numbering": 2}, "6": {"stage": 1, "stage_numbering": 2},
         "9": {"stage": 2, "stage_numbering": 2}}
@@ -109,7 +109,7 @@ class Inputs(Tmp):
         self.assertEqual(sorted(f[:-5] for f in os.listdir(os.path.join(self.d, "out"))), sorted(NAMES))      # exactly the 8, no .tmp left
         for n in NAMES:
             self.assertIsNotNone(self.out(n))
-        self.assertEqual(self.out("repos"), {"10": pi.CLARK_REPO, "11": pi.BIFROST_REPO})      # #2117: the repo of each queued ticket, by its title
+        self.assertEqual(self.out("repos"), {"10": pi.CLARK_REPO, "11": pi.BIFROST_REPO})      # #2117: the repo of each queued ticket, Bifrost by its title, clark by its Repo line (row 2169)
         self.assertEqual(self.out("heads"), {pi.CLARK_REPO: MAIN_SHA, pi.BIFROST_REPO: MAIN_SHA})      # and the full main sha of each repo
         self.assertEqual(sorted(self.out("bodies")), ["10", "11", "9"])      # the queue rows and the stage 2-4 row
         self.assertEqual(self.out("open-prs"), {"9": {"pr": 70, "files": ["engine/bifrost/z.py"]}, "11": {"pr": 71, "files": ["tools/q.py"]}})
