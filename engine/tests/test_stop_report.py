@@ -1,8 +1,8 @@
 """Row 2278: the tower Stop hook (hooks/stop_report.py) window, sender routes and never-block behaviour.
-The hook is a tower file, not part of this repo. The test finds it by env STOP_REPORT_PATH (default ~/wo/hooks/stop_report.py)
-and is skipped, with a stated reason, when it is absent. The hook runs as a subprocess in a tmp dir that is not a git repo,
+The hook is a tower file; the test runs the pinned live copy tower-patch/fixtures/stop_report.live-a9ccdc52.py (env STOP_REPORT_PATH may point at
+another file). A missing hook file is an error, never a skip. The hook runs as a subprocess in a tmp dir that is not a git repo,
 with HOME, STOP_REPORT_HOME, STOP_REPORT_NOW, STOP_REPORT_WHO set and no gh on PATH; senders are stubs that record argv.
-Nothing here opens ~/.claude/settings.json for writing; AP5 reads a copy of it, and is skipped when it has no stop_report entry."""
+The tower settings entry (AP5: timeout 15 on the tower Stop hook) is a tower file and is NOT CHECKED here."""
 import json
 import os
 import shutil
@@ -12,11 +12,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HOOK = Path(os.environ.get("STOP_REPORT_PATH") or os.path.join(os.path.expanduser("~"), "wo", "hooks", "stop_report.py"))
-SETTINGS = Path(os.environ.get("STOP_SETTINGS_PATH") or os.path.join(os.path.expanduser("~"), ".claude", "settings.json"))
+HOOK = Path(os.environ.get("STOP_REPORT_PATH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tower-patch", "fixtures", "stop_report.live-a9ccdc52.py"))
 T = 1800000000
 FP = "None|None|notchecked"
-SKIP = "hook file not found (set STOP_REPORT_PATH): %s" % HOOK
 
 SAY_STUB = """#!/bin/bash
 printf '%s\\n' "$*" >> "$STUB_LOG"
@@ -29,9 +27,9 @@ sys.exit(1 if os.environ.get("STUB_FAIL") and os.environ["STUB_FAIL"] in sys.arg
 """
 
 
-@unittest.skipUnless(HOOK.is_file(), SKIP)
 class StopReportTests(unittest.TestCase):
     def setUp(self):
+        self.assertTrue(HOOK.is_file(), "hook file not found: %s" % HOOK)
         self.tmp = Path(tempfile.mkdtemp(prefix="stoprep_"))
         self.addCleanup(shutil.rmtree, str(self.tmp), True)
         self.home = self.tmp / "home"
@@ -125,20 +123,6 @@ class StopReportTests(unittest.TestCase):
         # (d) bad stdin
         p = self.run_hook(T, say, stdin="not json")
         self.assertEqual((p.returncode, p.stdout), (0, ""))
-
-    def test_tower_stop_entry_names_stop_report(self):
-        if not SETTINGS.is_file():
-            self.skipTest("settings file not found: %s" % SETTINGS)
-        copy = self.tmp / "settings_copy.json"
-        shutil.copyfile(str(SETTINGS), str(copy))
-        entries = [h for g in json.loads(copy.read_text()).get("hooks", {}).get("Stop", []) for h in g.get("hooks", [])
-                   if "stop_report.py" in h.get("command", "")]
-        if not entries:
-            self.skipTest("no stop_report entry in the Stop hooks of %s" % SETTINGS)
-        tower = [h for h in entries if "STOP_REPORT_WHO=tower" in h["command"]]
-        if not tower:
-            self.skipTest("not the tower settings, Stop entries: %s" % [h["command"] for h in entries])
-        self.assertEqual(tower[0].get("timeout"), 15)
 
 
 if __name__ == "__main__":
