@@ -93,7 +93,6 @@ diff -ruN a/dume_queue.py b/dume_queue.py
          if r["op"] == "ledger.epic_split":   # row 1726: payload exactly {title, parts}; target = the epic row
              import ledger_epic_split as ES
              try: ES.check_payload(r.get("target"), p)
-Binary files a/__pycache__/dume_queue.cpython-312.pyc and b/__pycache__/dume_queue.cpython-312.pyc differ
 diff -ruN a/state/dume-allow.json b/state/dume-allow.json
 --- a/state/dume-allow.json
 +++ b/state/dume-allow.json
