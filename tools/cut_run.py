@@ -16,6 +16,7 @@ import fcntl
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -59,15 +60,54 @@ def read_line(path, out=print):
     return None
 
 
+VERSION = re.compile(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}\Z")
+
+
+class BadControl(Exception):
+    """a control file (cut.apply, cut.version) that cannot be trusted: str() is the one NOT CHECKED line. No cut is made."""
+
+
+def apply_flag(state):
+    """row 2195: -> True (<STATE>/cut.apply is a non-empty regular file, lstat: no link), False (absent). A folder, a link (even dangling), a FIFO or an empty file raises BadControl."""
+    path = os.path.join(state, "cut.apply")
+    if not os.path.exists(path) and not os.path.islink(path):               # read once per run: ONE exists() probe, then lstat
+        return False
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError as e:
+        raise BadControl("NOT CHECKED: cut.apply cannot be read (%s): no cut" % type(e).__name__)
+    if not stat.S_ISREG(st.st_mode) or st.st_size == 0:
+        raise BadControl("NOT CHECKED: cut.apply is not a non-empty regular file (a folder, a link or an empty file): no cut")
+    return True
+
+
+def version_of(state):
+    """row 2195: -> X.Y.Z from <STATE>/cut.version, or None when the file is absent or empty (daily_cut decides). A file that cannot be read, or whose first line is not X.Y.Z (or that has a second line), raises BadControl: never the default version."""
+    path = os.path.join(state, "cut.version")
+    if not os.path.lexists(path):
+        return None
+    try:
+        with _open_regular(path) as f:
+            lines = [ln.strip() for ln in f.read(4096).splitlines() if ln.strip()]
+    except OSError:
+        raise BadControl("NOT CHECKED: cut.version is not a readable regular file: no cut")
+    if not lines:
+        return None
+    if len(lines) != 1 or not VERSION.match(lines[0]):
+        raise BadControl("NOT CHECKED: cut.version is not one line X.Y.Z: no cut")
+    return lines[0]
+
+
 def command(state, minimum, python=None, apply=None):
-    """the argv of the cut: --apply only with <STATE>/cut.apply, --version only with <STATE>/cut.version"""
+    """the argv of the cut: daily_cut.py --state STATE, then --apply only with <STATE>/cut.apply (a dry run gets --no-send: no message, no daily_cut.log line), --version only with <STATE>/cut.version (main checks both files strictly first: apply_flag, version_of)."""
     argv = [python or sys.executable, DAILY_CUT]
     if apply is None:
         apply = os.path.exists(os.path.join(state, "cut.apply"))
-    if apply:                                                               # apply is decided once by the caller (the live gate and --apply must agree)
-        argv.append("--apply")
+    argv += ["--state", state, "--apply"] if apply else ["--no-send", "--state", state]      # apply is decided once by the caller (main: apply_flag, strict; the live gate and --apply must agree)
     argv += ["--min", str(minimum)]
-    ver = read_line(os.path.join(state, "cut.version"))
+    ver = read_line(os.path.join(state, "cut.version"))                    # main has already refused a bad cut.version (version_of); a direct call keeps the old one-line NOT CHECKED and no --version
     if ver:
         argv += ["--version", ver]
     return argv
@@ -84,11 +124,23 @@ def cut_text(out):
     return ls[-1] if ls else None
 
 
+def when_of(r):
+    """row 2195: the created_at of a run as an aware datetime (a time without a zone is UTC), or the oldest time when it is not text or not a time: a bad value never raises and never wins"""
+    v = r.get("created_at") if isinstance(r, dict) else None
+    try:
+        t = datetime.datetime.fromisoformat(v.replace("Z", "+00:00")) if isinstance(v, str) else None
+    except ValueError:
+        t = None
+    if t is None:
+        return datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+    return t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc)
+
+
 def newest(runs, workflow):
-    """the newest run whose name is exactly `workflow`, or None"""
+    """the newest run (by parsed created_at) whose name is exactly `workflow`, or None"""
     best = None
     for r in runs if isinstance(runs, list) else ():
-        if isinstance(r, dict) and r.get("name") == workflow and (best is None or (r.get("created_at") or "") >= (best.get("created_at") or "")):
+        if isinstance(r, dict) and r.get("name") == workflow and (best is None or when_of(r) >= when_of(best)):
             best = r
     return best
 
@@ -103,7 +155,7 @@ def gate_of(runs, key, fallback, workflow=None):
         n = r.get("name") if isinstance(r, dict) else None
         if not isinstance(n, str) or n != workflow:
             continue
-        if best is None or (r.get("created_at") or "") >= (best.get("created_at") or ""):
+        if best is None or when_of(r) >= when_of(best):
             best = r
     if best is None:
         return fallback
@@ -398,7 +450,7 @@ def pid_alive(text):
 
 
 def check_slot(state, now, slot_alert=None, out=print, cut_file=None):
-    """a small check a few minutes after each start: the slot has run when <STATE>/done.<slot> (the run finished) or held.<slot> exists, or the cut file's `when` is in the slot; otherwise one alert for the slot. A slot with started.<slot> but no done.<slot> and no cut file `when` in it, while NO run holds the lock, is a killed run: one alert (marker killed.<slot>, a failed send is sent again by every later check). A missed-slot alert whose send failed (file missed-failed.<slot>) is sent again by every later check until a send works. A failed cut alert (cutpending.*) is sent again too -> 0"""
+    """a small check a few minutes after each start: the slot has run when <STATE>/done.<slot> (the run finished) or held.<slot> exists, or the cut file's `when` is in the slot; otherwise one alert for the slot. A slot with started.<slot> but no done.<slot> and no cut file `when` in it, while NO run holds the lock, is a killed run: one alert (marker killed.<slot>, a failed send is sent again by every later check). A missed-slot alert whose send failed (file missed-failed.<slot>) is sent again by every later check until a send works. A failed cut alert (cutpending.*) is sent again too -> 0, or 2 for a slot that never started"""
     slot = slot_of(now)
     cut_when = None
     cut_path = cut_file or os.path.join(state, "cut.json")
@@ -444,7 +496,7 @@ def check_slot(state, now, slot_alert=None, out=print, cut_file=None):
         with open(pend, "w") as f:
             f.write(res)
     out("CUT SLOT %s: NEVER STARTED; alert=%s" % (slot, res))
-    return 0
+    return 2                                                                # row 2195: a slot that never started is not a clean check
 
 
 def write_dry_record(state, slot, when, code, kind, alert, texts):
@@ -456,6 +508,18 @@ def write_dry_record(state, slot, when, code, kind, alert, texts):
     with open(path + ".tmp", "w") as f:
         json.dump(rec, f, sort_keys=True)
     os.replace(path + ".tmp", path)
+
+
+def unpublished_cut(path):
+    """row 2195: the tag of the cut file when it holds a real cut (a tag, not a skip) that is not published, else None. A file that cannot be read as a json object is NOT a cut here (the skip may replace it)."""
+    try:
+        with _open_regular(path) as f:
+            d = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return None
+    if isinstance(d, dict) and not d.get("skipped") and isinstance(d.get("tag"), str) and d.get("published") is not True:
+        return d["tag"]
+    return None
 
 
 def write_cut(path, cut):
@@ -488,7 +552,12 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
         return 0
     if a.check_slot:
         return check_slot(a.state, now or datetime.datetime.now(DUBAI), slot_alert, out, a.out)
-    apply = os.path.exists(os.path.join(a.state, "cut.apply"))               # read once: the gate and the command use this one answer
+    try:
+        apply = apply_flag(a.state)                                          # read once: the gate and the command use this one answer
+        version_of(a.state)                                                  # a bad cut.version stops the run before the lock, the marker and the cut
+    except BadControl as e:
+        out(str(e))
+        return 2
     if apply:
         kept = live_gate.count_clean(os.path.join(a.state, DRY_DIR), (now or datetime.datetime.now(DUBAI)).timestamp(), need=live_gate.CUT_NEED)
         if kept < live_gate.CUT_NEED:
@@ -529,6 +598,8 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
         why = "daily_cut printed no DAILY CUT line"
     elif any(w in text for w in BAD):
         why = text[:300]
+    elif any(w in ln for ln in text_out.splitlines() for w in BAD):         # row 2195: a bad word on ANY line of the output is no cut, not only on the DAILY CUT line
+        why = "daily_cut printed a refusal word on a line other than the DAILY CUT line: " + next(ln for ln in text_out.splitlines() if any(w in ln for w in BAD))[:300]
     else:
         got = release_cut_tick.cut_of_dry_run(text, {})
         state = got["state"]
@@ -568,7 +639,10 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
     if state == "skip" and why is None:
         when = (now or datetime.datetime.now(DUBAI)).astimezone(DUBAI).isoformat(timespec="seconds")
         skip = {"skipped": True, "published": False, "actor": ACTOR, "when": when}
-        if "--apply" in cmd:
+        kept = unpublished_cut(cut_file)
+        if "--apply" in cmd and kept:
+            macos_note = "the skip is not written: %s holds an unpublished cut (%s), kept" % (cut_file, kept)
+        elif "--apply" in cmd:
             os.makedirs(os.path.dirname(os.path.abspath(cut_file)), exist_ok=True)
             write_cut(cut_file, skip)
             wrote = True

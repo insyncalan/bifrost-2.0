@@ -196,7 +196,7 @@ class Fifo(Base):
             st = self.p("st%d" % i)
             os.mkdir(st)
             make(st)
-            self.assertEqual(self._cut(st), "0\nNOT CHECKED: cut.json is not a regular file\n" + self.NEVER)
+            self.assertEqual(self._cut(st), "2\nNOT CHECKED: cut.json is not a regular file\n" + self.NEVER)
 
     def test_cut_run_cutpending_refuses_a_fifo(self):
         name = "cutpending.2026-01-04-12.abc"
@@ -204,18 +204,18 @@ class Fifo(Base):
             st = self.p("sp%d" % i)
             os.mkdir(st)
             make(st)
-            self.assertEqual(self._cut(st), "0\nNOT CHECKED: %s is not a regular file\n" % name + self.NEVER)
+            self.assertEqual(self._cut(st), "2\nNOT CHECKED: %s is not a regular file\n" % name + self.NEVER)
 
     def test_cut_run_cut_version_refuses_a_fifo(self):
         """<state>/cut.version as a FIFO, a symlink or a folder: ONE NOT CHECKED line, then the command without --version"""
-        want = "NOT CHECKED: cut.version is not a regular file\npy ['--min', '1']\n"
+        want = "NOT CHECKED: cut.version is not a regular file\npy ['--no-send', '--state', '%s', '--min', '1']\n"
         for i, make in enumerate(self._kinds("cut.version")):
             st = self.p("sv%d" % i)
             os.mkdir(st)
             make(st)
             r, secs = self.run_py(["-c", VERSION_HARNESS, st], "cut_run cut.version")
             self.assertLess(secs, LIMIT)
-            self.assertEqual((r.stdout, r.stderr), (want, ""), i)
+            self.assertEqual((r.stdout, r.stderr), (want % st, ""), i)
 
     def test_open_regular_race_refuses_a_fifo(self):
         """RACE: the file is regular when it is checked and a FIFO when it is opened (lstat answers for a regular file): the one open (O_NONBLOCK, then fstat) refuses it at once, in every tool"""
@@ -227,7 +227,7 @@ class Fifo(Base):
 
     def test_cut_run_valid_files_unchanged(self):
         st = self._state()
-        self.assertEqual(self._cut(st), "0\n" + self.NEVER)
+        self.assertEqual(self._cut(st), "2\n" + self.NEVER)
         self.write(os.path.join(st, "cut.json"), json.dumps({"when": "2026-01-05T08:00:00+00:00"}))
         self.assertEqual(self._cut(st), "0\nCUT SLOT 2026-01-05-12: started\n")
         self.write(os.path.join(st, "cutpending.2026-01-04-12.abc"), "why")
