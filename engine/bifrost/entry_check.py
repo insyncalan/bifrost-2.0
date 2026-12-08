@@ -17,6 +17,11 @@ try:
 except ImportError:      # run as a script: python3 engine/bifrost/entry_check.py
     import regfile
 
+def claim_count(owners):
+    """PURE (row 2188). The ONE count of a claim list (entry_check, claim_lead, owner_gate, stopped_gate, signal_builders): the number of ENTRIES (a list counts by its length, never as a set, so [cap, cap] is 2); None when `owners` is not a list."""
+    return len(owners) if isinstance(owners, list) else None
+
+
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 NC = "not checked: "
 HUNKS = "; hunks NOT CHECKED: whole-file compare, the stored diff is not read"      # the open-PR side of a pair (follow-up row 2243 reads the changed hunks)
@@ -155,6 +160,26 @@ def _ok_pairs(ga, gb, texts, notes):
                 texts.add("key " + _esc(k))
                 found = True
     return found
+
+
+def open_pr_scope(o):
+    """Row 2243: the entries of an open pull request of another row for scope_clash -> (entries, whole). Without a readable "ranges" record (a record {file: [[a, b], ...]} that pr_ranges.with_ranges writes beside "files"): the file names, compared as whole files (whole True).
+    With it: a file with valid ranges is listed as `path:a-b` per range; every other file (and every name in "whole") is the bare path, the whole file (fail closed); whole is True when some file stayed whole. Pure."""
+    files, rng = o.get("files") or [], o.get("ranges")
+    if not isinstance(rng, dict) or not isinstance(files, list):
+        return files, True
+    extra = o.get("whole")
+    names = list(files) + [k for k in (extra if isinstance(extra, dict) else {}) if k not in files]
+    out, whole = [], False
+    for f in names:
+        r = rng.get(f) if isinstance(f, str) else None
+        ok = (isinstance(r, list) and 0 < len(r) <= 5000 and all(isinstance(x, (list, tuple)) and len(x) == 2 and all(isinstance(v, int) and not isinstance(v, bool) for v in x) and 1 <= x[0] <= x[1] for x in r))
+        if ok and isinstance(f, str) and ":" not in f:
+            out.extend("%s:%d-%d" % (f, x[0], x[1]) for x in r)
+        else:
+            out.append(f)
+            whole = True
+    return out, whole
 
 
 def _same(a, b):
@@ -357,12 +382,12 @@ def entry_check(f, _queue_gate=True, head_reader=None):
         unread = f.get("files_unreadable")
         nc = []
 
-        def add(label, theirs, cap=None):
-            got = scope_clash(files, theirs, unread, whole_theirs=bool(cap))
+        def add(label, theirs, cap=None, whole=True):
+            got = scope_clash(files, theirs, unread, whole_theirs=bool(cap) and whole)
             if cap:
                 got = got[:cap]
             if got:
-                clash.append("%s (%s%s)" % (label, "; ".join(t for t, _n in got), HUNKS if cap else ""))
+                clash.append("%s (%s%s)" % (label, "; ".join(t for t, _n in got), HUNKS if cap and whole else ""))
                 nc.extend(n for _t, n in got)
         for b in busy:
             if isinstance(b, dict) and str(b.get("ticket")) != str(f.get("ticket")):
@@ -371,7 +396,8 @@ def entry_check(f, _queue_gate=True, head_reader=None):
         if isinstance(opr, dict):      # open pull requests of other rows, whatever their stage; the ticket's own is not compared with itself
             for row_, o in sorted(opr.items(), key=lambda kv: str(kv[0])):
                 if str(row_) != str(f.get("ticket")) and isinstance(o, dict):
-                    add("%s open pull request #%s" % (_esc(row_), _esc(o.get("pr"))), o.get("files") or [], 3)
+                    theirs, whole = open_pr_scope(o)
+                    add("%s open pull request #%s" % (_esc(row_), _esc(o.get("pr"))), theirs, 3, whole)
         if clash:
             no("file_clash", (NC + "the lines or keys could not all be read, so it counts as a clash: " if any(nc) else "") + "same files as: " + "; ".join(clash))
     owners = (f.get("claim") or {}).get("owners") if isinstance(f.get("claim"), dict) else None
@@ -382,8 +408,11 @@ def entry_check(f, _queue_gate=True, head_reader=None):
             no("claim", "no owner: row %s owner is not a single name (claims map or KV row)" % f.get("ticket"))
         else:
             no("claim", "no owner: row %s has no owner in the claims map or the KV row" % f.get("ticket"))      # row 2131: its own skip reason; not an NC text, so the row settles and blocks no row behind it
-    elif len(set(owners)) != 1:
-        no("claim", "the claim names %d owners, it must name one" % len(set(owners)))
+    elif claim_count(owners) != 1 or len(set(owners)) != 1:      # set(owners) is also what raises for an entry that is a list or a dict (could not run, rc 2, as before)
+        if len(set(owners)) == 1:      # row 2188: the same lead twice is one name written twice, not one claim
+            no("claim", "the claim names the same lead %d times, it must name one: NOT CHECKED row %s" % (claim_count(owners), f.get("ticket")))
+        else:
+            no("claim", "the claim names %d owners, it must name one" % len(set(owners)))
     h = f.get("five_hash") if isinstance(f.get("five_hash"), dict) else {}
     if not h.get("now") or not h.get("ready") or any(isinstance(h[k], str) and h[k].startswith(NC) for k in ("now", "ready")):      # entry_facts writes an unread hash as "not checked: ...": never a changed hash
         no("hash_matches", NC + "a five-item hash was not read")
