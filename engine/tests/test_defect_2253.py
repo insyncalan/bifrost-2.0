@@ -355,6 +355,30 @@ class Unreadable(unittest.TestCase):
             mk(p, d)
             self.assertEqual(mg.load_failed(p), {})
 
+    def test_a_fifo_or_symlink_at_the_tmp_path_is_replaced_not_written_through(self):      # Hawkeye CHANGES 16c0a097: save_failed
+        import signal
+        import tempfile
+        for kind in ("fifo", "symlink"):
+            with tempfile.TemporaryDirectory() as d:
+                p, tmp, victim = os.path.join(d, "gstate-failed.json"), os.path.join(d, "gstate-failed.json.tmp"), os.path.join(d, "victim.json")
+                with open(victim, "w") as f:
+                    f.write("KEEP")
+                if kind == "fifo":
+                    os.mkfifo(tmp)
+                else:
+                    os.symlink(victim, tmp)
+                signal.signal(signal.SIGALRM, lambda s, f: (_ for _ in ()).throw(AssertionError("save_failed hung")))
+                signal.alarm(10)
+                try:
+                    ok = mg.save_failed(p, {"1": 2})
+                finally:
+                    signal.alarm(0)
+                self.assertTrue(ok, kind)
+                self.assertFalse(os.path.islink(p), kind)
+                self.assertEqual(mg.load_failed(p), {"1": 2}, kind)
+                with open(victim) as f:
+                    self.assertEqual(f.read(), "KEEP", kind)
+
     def test_a_regular_file_is_still_read(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:

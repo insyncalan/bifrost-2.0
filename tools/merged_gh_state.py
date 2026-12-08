@@ -177,7 +177,14 @@ def load_failed(path):
 def save_failed(path, failed):
     try:
         tmp = str(path) + ".tmp"
-        Path(tmp).write_text(json.dumps(failed, sort_keys=True))
+        try:
+            if not stat.S_ISREG(os.lstat(tmp).st_mode):      # a FIFO, symlink or device at the tmp path: removed, never opened or written through (an open of a FIFO hangs)
+                os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(failed, sort_keys=True))
         os.replace(tmp, path)
         return True
     except OSError:
