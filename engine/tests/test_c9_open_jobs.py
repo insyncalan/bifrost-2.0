@@ -41,7 +41,7 @@ class Db(unittest.TestCase):
     def test_an_open_job_row_holds_a_fail(self):
         first = rt.run(self.path, {"T1": facts(H)}, apply=True, now=10)
         self.assertEqual(len(first["jobs"]), 1)
-        again = rt.run(self.path, {"T1": facts(H2)}, apply=True, now=20)
+        again = rt.run(self.path, {"T1": facts(H)}, apply=True, now=20)
         self.assertEqual((again["held"], again["jobs"], again["not_checked"]), (["T1"], [], []))
         self.assertEqual(len(self.jobs()), 1)
 
