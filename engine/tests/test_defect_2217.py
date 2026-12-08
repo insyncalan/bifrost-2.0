@@ -223,8 +223,9 @@ class NoGh(Env):
         rc = mq().main(["--kv", "--prs", os.path.join(self.d, "missing.json")], opener=lambda by: kvl({}), out=out.append, clock=lambda: NOW)
         self.assertEqual(rc, 2)
         self.assertTrue(out and out[0].startswith("NOT CHECKED"), out)
-        diff = subprocess.run(["git", "diff", "--name-only", "origin/main", "--", "tower-ref/ledger_guard.py"], cwd=ROOT, capture_output=True, text=True)
-        self.assertEqual((diff.returncode, diff.stdout.strip()), (0, ""))
+        for tool in ("tools/merge_queued_tick.py", "tools/merge_failed_run.py"):      # AP8, static: no git state (a shallow CI clone has no origin/main ref): neither tool names the guard file, so it cannot edit it
+            with open(os.path.join(ROOT, tool)) as f:
+                self.assertNotIn("tower-ref/ledger_guard", f.read(), tool)
 
 
 if __name__ == "__main__":
