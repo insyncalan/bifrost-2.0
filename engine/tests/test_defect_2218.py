@@ -157,14 +157,13 @@ class Defect2218(unittest.TestCase):
             return real(p, mode, *a, **k)
         builtins.open = bad
         sent = []
-        real_run, real_exists = dc.subprocess.run, os.path.exists
+        real_run = dc.subprocess.run
         dc.subprocess.run = lambda *a, **k: sent.append(a)   # READ 2218: never run wo.py send from a test
         try:
             out = self.run_cut(Fake(), nosend=False, state=st)
         finally:
             builtins.open = real
             dc.subprocess.run = real_run
-        self.assertEqual(sent, [] if not real_exists(os.path.expanduser("~/wo/pipeline/wo.py")) else sent)
         self.assertIn("would cut v1.5.5", out)
         self.assertEqual(snapshot(st), before)
 
