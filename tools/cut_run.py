@@ -100,14 +100,17 @@ def version_of(state):
     return lines[0]
 
 
-def command(state, minimum, python=None, apply=None):
+_UNSET = object()
+
+
+def command(state, minimum, python=None, apply=None, version=_UNSET):
     """the argv of the cut: daily_cut.py --state STATE, then --apply only with <STATE>/cut.apply (a dry run gets --no-send: no message, no daily_cut.log line), --version only with <STATE>/cut.version (main checks both files strictly first: apply_flag, version_of)."""
     argv = [python or sys.executable, DAILY_CUT]
     if apply is None:
         apply = os.path.exists(os.path.join(state, "cut.apply"))
     argv += ["--state", state, "--apply"] if apply else ["--no-send", "--state", state]      # apply is decided once by the caller (main: apply_flag, strict; the live gate and --apply must agree)
     argv += ["--min", str(minimum)]
-    ver = read_line(os.path.join(state, "cut.version"))                    # main has already refused a bad cut.version (version_of); a direct call keeps the old one-line NOT CHECKED and no --version
+    ver = read_line(os.path.join(state, "cut.version")) if version is _UNSET else version      # main passes the value version_of validated (one read, no race); main has already refused a bad cut.version (version_of); a direct call keeps the old one-line NOT CHECKED and no --version
     if ver:
         argv += ["--version", ver]
     return argv
@@ -554,7 +557,7 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
         return check_slot(a.state, now or datetime.datetime.now(DUBAI), slot_alert, out, a.out)
     try:
         apply = apply_flag(a.state)                                          # read once: the gate and the command use this one answer
-        version_of(a.state)                                                  # a bad cut.version stops the run before the lock, the marker and the cut
+        ver = version_of(a.state)                                            # a bad cut.version stops the run before the lock, the marker and the cut
     except BadControl as e:
         out(str(e))
         return 2
@@ -587,7 +590,7 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
     with open(os.path.join(a.state, "started." + slot), "w") as f:
         f.write(run_id())                                                   # the pid and start time of this run: the check asks whether that process is still this run
     retry_pending(a.state, slot_alert, out)
-    cmd = command(a.state, a.min, apply=apply)
+    cmd = command(a.state, a.min, apply=apply, version=ver)
     code, text_out = (run or run_cut)(cmd)
     text = cut_text(text_out)
     why = None
