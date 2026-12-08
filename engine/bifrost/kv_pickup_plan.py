@@ -30,9 +30,15 @@ def stop_state(row):
 
 def claim_lead(owners):
     """PURE. The one claim lead: the text every entry of `owners` has, when `owners` is a non-empty list of non-blank texts that are all the same text; else None (unread or malformed)."""
-    if isinstance(owners, list) and owners and all(isinstance(o, str) and o.strip() for o in owners) and len(set(owners)) == 1:
+    if isinstance(owners, list) and owners and all(owner_name(o) is not None for o in owners) and len(set(owners)) == 1:
         return owners[0]
     return None
+
+
+def owner_name(v):
+    """PURE (row 2131). The stripped owner when `v` is one name, else None: text, 1 to 64 ASCII chars, no whitespace or control character inside, not starting with '-'."""
+    s = v.strip() if isinstance(v, str) else ""
+    return s if s and len(s) <= 64 and s.isascii() and s.isprintable() and not any(c.isspace() for c in s) and not s.startswith("-") else None
 
 
 def stopped_gate(row, owners, caller):
@@ -65,7 +71,7 @@ def owner_gate(row, owners):
     a row with no owner (missing, None, blank) -> NC_OWNER, allow True (never a block); an owner (or a claim entry) that is not text -> NC_OWNER_TYPE, allow False (row 2055); another owner -> 'claim lead <lead> is not the KV row owner <owner>', allow False. Names are compared after strip and casefold."""
     lead = claim_lead(owners)
     if lead is None:
-        if isinstance(owners, list) and any(not isinstance(o, str) or not o.strip() for o in owners):      # row 2055: a claim owner that is not a name cannot be read: no pick; row 2162: a blank one neither
+        if isinstance(owners, list) and any(not isinstance(o, str) or not o.strip() or owner_name(o) is None for o in owners):      # row 2055: a claim owner that is not a name cannot be read: no pick; row 2162: a blank one neither
             return {"line": NC_OWNER_TYPE, "allow": False}
         return None
     if not single_name(lead):      # row 2162: a lead with a space or a control character in it (or around it) is not one name: no pick, whatever the KV owner is
@@ -75,6 +81,8 @@ def owner_gate(row, owners):
         return {"line": NC_OWNER_TYPE, "allow": False}
     if owner is None or not owner.strip():
         return {"line": NC_OWNER, "allow": True}
+    if owner_name(owner) is None:      # row 2131 read 2: a KV owner that is not one name is never printed (it could forge a line)
+        return {"line": NC_OWNER_TYPE, "allow": False}
     if owner.strip().casefold() == lead.strip().casefold():
         return None
     return {"line": "claim lead %s is not the KV row owner %s" % (lead, owner), "allow": False}
