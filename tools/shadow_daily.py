@@ -109,11 +109,21 @@ def _open_regular(path):
     return open(exit_tick.open_regular(path, os.O_RDONLY))
 
 
+def duplicate_cards(items):
+    """{ticket} with more than one Issue card of the plan repo on the items list (the board dict keeps one: such a ticket gets no order; row 2183: merge_tick uses it too)."""
+    seen, dup = set(), set()
+    for it in items if isinstance(items, list) else []:
+        c = it.get("content") if isinstance(it, dict) and isinstance(it.get("content"), dict) else {}
+        if it.get("type") == "Issue" and c.get("repository") == PLAN_REPO and isinstance(c.get("number"), int):
+            (dup if str(c["number"]) in seen else seen).add(str(c["number"]))
+    return dup
+
+
 def load_json(path, default=None):
     try:
         with _open_regular(path) as f:
             return json.load(f)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError, MemoryError):      # row 2183: a file nested too deep is NOT CHECKED for that file, never a crash
         return default
 
 

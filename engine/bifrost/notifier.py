@@ -47,6 +47,15 @@ def open_outbox(path):
     return con
 
 
+def open_outbox_readonly(path):
+    """Row 2183: the outbox file opened READ ONLY (mode=ro): nothing is made, no table is created, no mode is changed. A missing table or a file that is not sqlite raises sqlite3.DatabaseError at the first read; the caller says NOT CHECKED."""
+    import os
+    import sqlite3
+    con = sqlite3.connect("file:%s?mode=ro" % os.path.realpath(path), uri=True)
+    con.row_factory = sqlite3.Row
+    return con
+
+
 def _day(now):
     return datetime.datetime.fromtimestamp(now, ZoneInfo("Asia/Dubai")).strftime("%Y-%m-%d")
 
