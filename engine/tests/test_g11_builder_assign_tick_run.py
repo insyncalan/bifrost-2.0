@@ -147,6 +147,55 @@ class Wrapper(unittest.TestCase):
             self.assertEqual((rc, f.calls), (2, []), ab)
             self.assertTrue(lines[0].startswith("REFUSED:"), lines)
 
+    def test_tool_line_not_checked_with_rc_0_is_rc_2(self):
+        f = Fake(0, "NOT CHECKED: kv down\n")
+        rc, lines = go(self.sd, f)
+        self.assertEqual(rc, 2)
+        self.assertTrue(lines[-1].endswith("exit=2"), lines)
+        self.assertTrue(any(x.startswith("NOT CHECKED") for x in lines), lines)
+
+    def test_empty_output_with_rc_0_is_rc_2(self):
+        for text in ("", "\n", None):
+            f = Fake(0, text)
+            rc, lines = go(self.sd, f)
+            self.assertEqual(rc, 2, repr(text))
+            self.assertTrue(lines[-1].endswith("exit=2"), lines)
+            self.assertTrue(any(x.startswith("NOT CHECKED") for x in lines), lines)
+
+    def test_an_rc_outside_0_1_2_is_rc_2(self):
+        for code in (3, -1, 127, 7, -9, None, "0"):
+            f = Fake(code, "tool line\n")
+            rc, lines = go(self.sd, f)
+            self.assertEqual(rc, 2, repr(code))
+            self.assertTrue(lines[-1].endswith("exit=2"), lines)
+            self.assertTrue(any(x.startswith("NOT CHECKED") for x in lines), lines)
+
+    def test_rc_1_and_rc_2_with_output_pass_through(self):
+        for code in (1, 2):
+            rc, lines = go(self.sd, Fake(code, "tool line\n"))
+            self.assertEqual(rc, code)
+            self.assertTrue(lines[-1].endswith("exit=%d" % code), lines)
+
+    def test_abbreviations_of_the_wrappers_own_flags_are_refused(self):
+        for ab in ("--state", "--stat", "--py", "--pyth", "--check", "--check", "--checkou", "--state=D", "--py=python3", "--check=/x"):
+            f = Fake()
+            lines = []
+            rc = w.main(["--state-dir", self.sd, "1901", "--head", HEAD, "--quote", "q", ab, "x"], run=f, out=lines.append)
+            self.assertEqual((rc, f.calls), (2, []), ab)
+            self.assertTrue(lines[0].startswith("REFUSED:"), lines)
+
+    def test_the_tools_own_stamps_flag_still_passes(self):
+        f = Fake()
+        rc, lines = go(self.sd, f, ["--stamps", "/x/s.json"])
+        self.assertEqual(rc, 0)
+        self.assertIn("--stamps", f.calls[0][0])
+
+    def test_install_doc_names_the_120_s_timeout(self):
+        t = DOC.read_text(encoding="utf-8")
+        sec = t.split("## Run wrapper and switch file", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("120 s", sec)
+        self.assertIn("exit 2", sec)
+
     def test_dry_default_stays_and_other_flags_pass(self):
         f = Fake()
         rc, lines = go(self.sd, f, ["--actor", "relay"])

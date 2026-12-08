@@ -6,7 +6,7 @@
 --state-dir (required), --python (default python3) and --checkout (default this checkout) are read here and not passed on. Every other argument is passed to the tool unchanged and in the given order.
 The switch file is read as tools/rework_tick_run.py switch_mode reads rework-tick.apply: a regular file by lstat adds exactly one --apply at the end of the command; no file is dry; a symlink, folder or FIFO is never opened,
 the run is dry and prints "NOT CHECKED: builder-assign.apply is not a regular file, run is dry". The wrapper never creates, changes or deletes the file and never passes the board order flag; --apply or that flag given by hand, or any abbreviation of either (--ap, --app, --ou ...), is REFUSED.
-One run prints every tool line unchanged, then one line "builder-assign-run <date time Dubai> mode=<dry|apply> exit=<code>"; the exit is the tool's. A raise or a timeout (120 s) prints "NOT CHECKED: builder assign did not complete (<reason>)" and exits 2.
+One run prints every tool line unchanged, then one line "builder-assign-run <date time Dubai> mode=<dry|apply> exit=<code>"; the exit is the tool's when it is 0, 1 or 2 with output; an exit outside 0/1/2, exit 0 with no output, or exit 0 with a NOT CHECKED line is "NOT CHECKED ..." and exit 2 (as queue_tick_run and pickup_tick_run). An abbreviation of --state-dir, --python or --checkout is REFUSED (rc 2, tool not called). A raise or a timeout (120 s) prints "NOT CHECKED: builder assign did not complete (<reason>)" and exits 2.
 The environment is handed to the tool unchanged. See docs/builder-assign-tick-install.md."""
 import datetime
 import os
@@ -30,6 +30,12 @@ def is_never(x):
     """True for a guarded flag by exact name or by any abbreviation argparse of the tool would take (2+ letters after the dashes), with or without =value."""
     k = x.split("=", 1)[0]
     return k in NEVER or (k.startswith("--") and len(k) >= 4 and any(n.startswith(k) for n in NEVER))
+
+
+def is_own_abbrev(x):
+    """True for a strict abbreviation of a flag this wrapper reads (--state, --py, --check ...). The wrapper parses by exact name, so such a token would reach the tool unread: it is refused, not consumed."""
+    k = x.split("=", 1)[0]
+    return k.startswith("--") and len(k) >= 4 and k not in OWN and any(n.startswith(k) for n in OWN)
 
 
 def split_args(argv):
@@ -73,6 +79,10 @@ def main(argv=None, run=None, now=None, out=print):
     if bad:
         out("REFUSED: %s is set by the switch file or by a person later, not given to this wrapper" % bad[0])
         return 2
+    ab = [x for x in rest if is_own_abbrev(x)]
+    if ab:
+        out("REFUSED: %s abbreviates a flag of this wrapper; give the full name (--state-dir, --python, --checkout)" % ab[0])
+        return 2
     sd = os.path.abspath(own["--state-dir"])
     checkout = os.path.abspath(own.get("--checkout") or CHECKOUT)
     now = now or datetime.datetime.now(ptr.DUBAI)
@@ -89,9 +99,21 @@ def main(argv=None, run=None, now=None, out=print):
         out("NOT CHECKED: builder assign did not complete (%s)" % why)
         rc = 2
     else:
-        text = (text or "").encode("utf-8", "replace")[:OUT_MAX].decode("utf-8", "ignore")
-        if text:
-            out(text.rstrip("\n"))
+        text = (text or "").encode("utf-8", "replace")[:OUT_MAX].decode("utf-8", "ignore") if isinstance(text, (str, type(None))) else ""
+        if type(rc) is not int or rc not in (0, 1, 2):
+            if text:
+                out(text.rstrip("\n"))
+            out("NOT CHECKED: builder assign gave an unknown exit code (%s)" % (rc if type(rc) is int and abs(rc) < 10 ** 6 else "?"))
+            rc = 2
+        elif rc == 0 and not text.strip():
+            out("NOT CHECKED: builder assign printed nothing")
+            rc = 2
+        else:
+            if text:
+                out(text.rstrip("\n"))
+            if rc == 0 and "NOT CHECKED" in text:
+                out("NOT CHECKED: builder assign text says NOT CHECKED, exit 0 is not clean")
+                rc = 2
     out("builder-assign-run %s mode=%s exit=%d" % (now.strftime("%Y-%m-%d %H:%M"), mode, rc))
     return rc
 

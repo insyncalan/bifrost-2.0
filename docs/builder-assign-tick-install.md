@@ -41,7 +41,7 @@ BIFROST_HEARTBEATS=/srv/bifrost/state/heartbeats.jsonl flock -n /srv/bifrost/sta
 
 ## Run wrapper and switch file
 
-`tools/builder_assign_tick_run.py` runs the tool with the tickets, `--head`, `--quote`, `--builders` and the pickup input files given to it, unchanged and in the given order. `--state-dir DIR` is required and is read by the wrapper only. The switch file `builder-assign.apply` in that folder decides the mode: a regular file adds exactly one apply flag, no file is dry, a symlink, folder or FIFO is never opened and the run is dry with one `NOT CHECKED` line. The wrapper never creates the file and never passes the board order flag. One run prints every tool line, then `builder-assign-run <date time Dubai> mode=<dry|apply> exit=<code>`.
+`tools/builder_assign_tick_run.py` runs the tool with the tickets, `--head`, `--quote`, `--builders` and the pickup input files given to it, unchanged and in the given order. `--state-dir DIR` is required and is read by the wrapper only. The switch file `builder-assign.apply` in that folder decides the mode: a regular file adds exactly one apply flag, no file is dry, a symlink, folder or FIFO is never opened and the run is dry with one `NOT CHECKED` line. The wrapper never creates the file and never passes the board order flag. One run prints every tool line, then `builder-assign-run <date time Dubai> mode=<dry|apply> exit=<code>`. The tool call has a 120 s timeout; a timeout or a raise is `NOT CHECKED` and exit 2. Exit 2 (`NOT CHECKED`) is also given for a tool exit outside 0, 1, 2, for exit 0 with no output and for exit 0 with a `NOT CHECKED` line, as the queue and pickup wrappers do. An abbreviation of `--state-dir`, `--python` or `--checkout` is refused (exit 2, the tool is not called).
 
 ## Proof
 
