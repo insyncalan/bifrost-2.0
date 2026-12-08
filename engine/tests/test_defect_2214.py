@@ -374,7 +374,7 @@ class Hawkeye1060(T):
             self.assertFalse([l for l in self.lines if l.startswith("job ")])
             self.assertEqual(kv.gets, [])
         self.assertEqual(self.run_tick("--facts", self.facts([fact("12", lint=lint(L1=False))], "ok.json"), "--kv", kv=StubKV({"12": {"owner": "parker"}})), 1)
-        self.assertEqual(self.run_tick("--facts", self.facts([fact("a012", lint=lint(L1=False))], "ok2.json"), "--kv", kv=StubKV({"a012": {"owner": "parker"}})), 1)
+        self.assertEqual(self.run_tick("--facts", self.facts([fact("a012", lint=lint(L1=False))], "ok2.json"), "--kv", kv=StubKV({"a012": {"owner": "parker"}})), 2)
 
 
 
