@@ -2,6 +2,7 @@
 import asyncio
 import io
 import contextlib
+import gc
 import os
 import sys
 import unittest
@@ -13,6 +14,7 @@ from bifrost import kv_ledger  # noqa: E402
 
 
 def fds():
+    gc.collect()      # loops of KVLedgers dropped by other modules die at a random gc run: collect first so before/after are steady
     return len(os.listdir("/proc/self/fd"))
 
 
