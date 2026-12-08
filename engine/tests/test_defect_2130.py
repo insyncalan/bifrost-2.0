@@ -57,7 +57,7 @@ def run(stored, client=done, guard=None, extra=None):
     """run_kv on a one-row KV (ticket 1) -> (out, guard)"""
     g = guard or FakeGuard()
     kvl = kv_ledger.KVLedger(FakeBucket({"1": stored}), g, by="t", loop=asyncio.new_event_loop())
-    d = data(["1"], {"1": ["a.py"]}, **dict({"open_prs": {}}, **(extra or {})))      # row 2164 (Romanoff R4 02:33): open-prs is given (none open); no assert here changes
+    d = data(["1"], {"1": ["a.py"]}, **dict({"open_prs": {}, "repos": {"1": "insyncalan/bifrost-2.0"}, "heads": {"insyncalan/bifrost-2.0": HEAD}}, **(extra or {})))      # row 2171 AP3: no default repo      # row 2164 (Romanoff R4 02:33): open-prs is given (none open); no assert here changes
     tmp, inputs = tempfile.mkdtemp(), {}
     for k, v in d.items():
         inputs[k] = os.path.join(tmp, k + ".json")
