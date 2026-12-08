@@ -166,9 +166,9 @@ def _run(a, opener, client, out, now):
         if not a.send:
             verb = "would send" if i < a.max_orders else "deferred"
         else:
-            verb = {"sent": "sent", "failed": "FAILED", "deferred": "deferred", "held": "would send"}[st]
+            verb = {"sent": "sent", "failed": "FAILED", "deferred": "deferred", "held": "would send", "held_probe": "would send"}[st]
         if o["kind"] == "clear":
-            out("  %s ticket %s status '%s' key %s%s" % ("would clear" if verb == "would send" else verb + " clear", o["ticket"], o["frm"], o["key"], " (--clear is off: not sent)" if st == "held" else ""))
+            out("  %s ticket %s status '%s' key %s%s" % ("would clear" if verb == "would send" else verb + " clear", o["ticket"], o["frm"], o["key"], " (--clear is off: not sent)" if st == "held" else " (probe already sent)" if st == "held_probe" else ""))
         else:
             out("  %s ticket %s status '%s' -> '%s' key %s" % (verb, o["ticket"], o["frm"], o["to"], o["key"]))
     for ln in nc:

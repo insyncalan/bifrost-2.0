@@ -122,13 +122,17 @@ def plan(rows, board, item_by_ticket, skip=(), revisions=None, dups=()):
 
 def send_orders(orders, status_field, options, client, max_orders):
     """Sends the first max_orders orders by client(op, payload, key); a client that raises or does not say done/noop, or a TO text with no option id, fails that order only.
-    -> {"sent": n, "deferred": n, "failed": [text], "states": {ticket: sent|failed|deferred}}."""
+    -> {"sent": n, "deferred": n, "failed": [text], "states": {ticket: sent|failed|deferred|held_probe}}."""
     res = {"sent": 0, "deferred": 0, "failed": [], "states": {}}
     fmap = (options or {}).get("status")
-    clear_refused = None      # the first clear the verb did not take: no further clear is called this run
+    clear_refused = None      # the first clear the verb did not take (NOT CHECKED line, never retried)
+    probe_sent = False      # row 2255 AP6: after the FIRST clear call (done or refused) no further clear is called this run
     for i, o in enumerate(orders):
         t = o["ticket"]
         clear = o.get("kind") == "clear"
+        if clear and probe_sent and not clear_refused:
+            res["states"][t] = "held_probe"      # listed 'would clear (probe already sent)', 0 calls, not failed
+            continue
         if i >= max_orders:
             res["deferred"] += 1
             res["states"][t] = "deferred"
@@ -143,6 +147,7 @@ def send_orders(orders, status_field, options, client, max_orders):
                 pl = dict(board_writer.payload(o["item"], status_field, None), clear=True) if clear else board_writer.payload(o["item"], status_field, opt)
                 if clear:
                     del pl["value"]
+                probe_sent = probe_sent or clear
                 r = client("project.field.set", pl, o["key"])
                 why = None if (r or {}).get("status") in ("done", "noop") else "client said %s (retried at the next run)" % ((r or {}).get("status"),)
             except Exception as e:      # noqa: BLE001  (a client that raises is listed, the rest go on)

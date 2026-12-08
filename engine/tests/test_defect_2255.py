@@ -140,5 +140,17 @@ class Refused(Base):
         self.assertIn("clear=2", out)
 
 
+class ProbeOnce(Base):
+    def test_a_clear_the_verb_takes_is_the_only_clear_call_of_the_run(self):
+        # AP6 (PM amendment): one probe clear, then no more clears in that run, also when the probe is done
+        cl = h.Client()
+        self.setup({"1": row(2)}, [item(1, "4 Ready to Merge"), item(7, "3 QA"), item(8, "3 QA"), item(9, "3 QA")])
+        rc, out = self.run_it(["--send", "--clear", "--status-field", str(FIELD)], client=cl)
+        self.assertEqual(len([c for c in cl.calls if c[1].get("clear")]), 1, out)
+        self.assertEqual(out.count("probe already sent"), 2, out)
+        self.assertNotIn("FAILED", out)
+        self.assertEqual(len([x for x in out.split("\n") if x.startswith("NOT CHECKED:") and "clear" in x]), 0, out)
+
+
 if __name__ == "__main__":
     unittest.main()
