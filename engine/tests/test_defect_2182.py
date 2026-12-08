@@ -97,5 +97,31 @@ class Kv(unittest.TestCase):
         self.assertEqual((st, info), ("exists", {"stage": 0, "incomplete": False}))
 
 
+    def test_apply_creates_tells_an_incomplete_existing_row(self):      # read 11:55: apply_creates must not drop the incomplete flag
+        class Guard:
+            async def write(self, *a, **k):
+                raise RuntimeError("half written")
+
+        class Kvl:
+            guard, b, log_path = Guard(), None, None
+
+            def __init__(self, got):
+                self.got = got
+
+            def _run(self, c):
+                return asyncio.run(c)
+
+            def get(self, t):
+                return self.got
+
+        full = kv_intake.new_row({"ticket": "42", "time": "2026-12-03T10:00:00Z"}, "t")
+        creates = [("42", {"ticket": "42", "time": "2026-12-03T10:00:00Z", "evidence": None, "actor": "a"})]
+        res = kv_intake.apply_creates(Kvl({"stage": 0}), creates, lambda t: {"status": "done", "_data": {"42": {"title": "A title"}}})
+        self.assertEqual((res["exists"], res["created"]), (["42"], []))
+        self.assertEqual(len(res["not_checked"]), 1, res)
+        self.assertIn("incomplete", res["not_checked"][0])
+        res = kv_intake.apply_creates(Kvl(full), creates, lambda t: {"status": "done", "_data": {"42": {"title": "A title"}}})
+        self.assertEqual((res["exists"], res["not_checked"]), (["42"], []))
+
 if __name__ == "__main__":
     unittest.main()

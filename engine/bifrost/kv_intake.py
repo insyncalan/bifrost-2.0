@@ -182,6 +182,8 @@ def apply_creates(kvl, creates, get_title, plan_repo=PLAN_REPO, max_creates=DEFA
                 res["not_checked"].append("NOT CHECKED: ticket %s: title changed (control characters removed / cut to 256)" % t)
         elif state == "exists":
             res["exists"].append(t)
+            if isinstance(info, dict) and info.get("incomplete"):      # row 2182 (read 11:55): a stored row that lacks keys is told, never taken as a clean existing row
+                res["not_checked"].append("NOT CHECKED: ticket %s: the stored row exists but is incomplete (missing keys); it was not changed" % t)
         else:
             res["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, info))
             res["transient"] = True
