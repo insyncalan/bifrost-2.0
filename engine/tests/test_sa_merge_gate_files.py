@@ -53,7 +53,7 @@ def steps(lines):
 
 
 class MergeGateFiles(unittest.TestCase):
-    def test_mergify_queue_requires_the_read_gate_and_scan(self):
+    def test_mergify_queue_requires_a_review(self):
         lines = code_lines(ROOT / ".mergify.yml")
         queue = list_items(lines, "queue_conditions")
         rules = list_items(lines, "conditions")
