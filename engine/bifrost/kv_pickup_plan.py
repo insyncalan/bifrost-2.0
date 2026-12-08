@@ -99,7 +99,7 @@ def owner_gate(row, owners):
     a row with no owner (missing, None, blank) -> NC_OWNER, allow True (never a block); an owner (or a claim entry) that is not text -> NC_OWNER_TYPE, allow False (row 2055); another owner -> 'claim lead <lead> is not the KV row owner <owner>', allow False. Names are compared after strip and casefold."""
     lead = claim_lead(owners)
     if lead is None:
-        if claim_count(owners) and claim_count(owners) > 1 and len(set(owners)) == 1 and owner_name(owners[0]) is not None:      # row 2188: the same lead twice is not one lead (two different names are the entry check's)
+        if claim_count(owners) and claim_count(owners) > 1 and all(isinstance(o, str) for o in owners) and len(set(owners)) == 1 and owner_name(owners[0]) is not None:      # row 2188: the same lead twice is not one lead (two different names are the entry check's)
             return {"line": NC_CLAIM_COUNT, "allow": False}
         if isinstance(owners, list) and any(not isinstance(o, str) or not o.strip() or owner_name(o) is None for o in owners):      # row 2055: a claim owner that is not a name cannot be read: no pick; row 2162: a blank one neither
             return {"line": NC_OWNER_TYPE, "allow": False}

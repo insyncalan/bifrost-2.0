@@ -109,6 +109,13 @@ class Defect2188(Base):
         self.assertNotIn(NC_OWNER, r8.get("not_checked") or [])
         self.assertEqual(moves, [("7", 2), ("8", 2)])
 
+    def test_a_claim_list_of_unhashable_entries_is_not_checked_never_a_traceback(self):
+        """READ 1128 (Hawkeye): owner_gate({'owner':'cap'}, [['cap'], ['cap']]) raised TypeError (unhashable) before the entry types were checked."""
+        for owners in ([["cap"], ["cap"]], [{"a": 1}, {"a": 1}], ["cap", ["x"]], [["cap"], "cap"], [None, None], [1, 1]):
+            got = kp.owner_gate({"owner": "cap"}, owners)
+            self.assertEqual(got, {"line": kp.NC_OWNER_TYPE, "allow": False}, owners)
+        self.assertEqual(kp.owner_gate({"owner": "cap"}, ["cap", "cap"]), {"line": kp.NC_CLAIM_COUNT, "allow": False})   # control: the same text twice is still the count refusal
+
     def test_claim_count_and_signal_builders_agree_on_one_lead(self):
         """AP2 by equivalence. NAMED LIMIT: signal_builders (pinned tools/pickup_tick_run.py) does not call claim_count; it counts len(own) == 1."""
         for claim in (["cap"], ["cap", "cap"], [" "], [""], [], ["cap", "banner"], "cap", None, 5):
