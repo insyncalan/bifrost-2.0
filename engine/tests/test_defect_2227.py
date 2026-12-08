@@ -115,6 +115,61 @@ class T(unittest.TestCase):
             rc = f.main(["--tag", "v1.3.5", "--run-id", "1", "--out-dir", d, "--apply", "--wait", "0"], Reader(JOBS3), out.append, lambda n: None, Clock())
         self.assertEqual(rc, 0)
 
+    def test_a_macos_failure_leaves_the_cut_file_and_the_cut_run_exit_the_same(self):
+        """DoD-4 (AP4): the cut file and the exit code of cut_run are the same whatever macOS did, and the filer (a separate step) neither reads nor changes the cut file."""
+        import datetime
+        txt = "DAILY CUT (cut possible) last release v1.3.4 (abc12345) | 3 merged PRs since v1.3.4; 2 user-visible: #7, #9 | would cut v1.3.5: branch release-v1.3.5 and tag v1.3.5-rc1 on deadbeef | dry run: nothing created."
+        sha = "deadbeef" + "0" * 32
+        now = datetime.datetime(2026, 12, 2, 0, 0, 7, tzinfo=datetime.timezone(datetime.timedelta(hours=4)))
+
+        class R:
+            def __init__(self, jobs):
+                self.jobs = jobs
+
+            def read(self, op, target, payload):
+                if op == "run.list":
+                    return {"runs": [{"id": 777, "name": "Tests", "status": "completed", "conclusion": "success", "created_at": "2026-12-02T00:10:00Z", "head_sha": sha}]}
+                return {"run": 777, "jobs": self.jobs}
+
+        def cut(macos):
+            with tempfile.TemporaryDirectory() as st:
+                open(os.path.join(st, "cut.apply"), "w").close()
+                os.makedirs(os.path.join(st, "cut-dry"))
+                for slot in ("2026-11-30-12", "2026-12-01-00", "2026-12-01-12"):
+                    with open(os.path.join(st, "cut-dry", slot + ".json"), "w") as fh:
+                        json.dump({"slot": slot, "when": slot + ":00", "exit": 0, "state": "cut", "alert": "no", "clean": True}, fh)
+                rc = cut_run.main(["--state", st], run=lambda argv: (0, txt + "\n"), reader=R([job("ubuntu 1/1")] + macos), alert=lambda why: {"status": "sent"},
+                                  now=now, out=lambda x: None, sleep=lambda n: None, clock=lambda: 0.0, slot_alert=lambda why, slot, kind: {"status": "sent"})
+                path = os.path.join(st, "cut.json")
+                self.assertTrue(os.path.isfile(path))
+                with open(path) as fh:
+                    got = json.load(fh)
+                return rc, got, path, st
+        rc0, base, _, _ = cut([])
+        self.assertEqual((rc0, base["ubuntu"]), (0, "pass"))
+        for macos in ([job("macos 1/2", conclusion="failure"), job("macos 2/2")], [job("macos 1/2", status="queued", conclusion=None)]):
+            rc, got, path, st = cut(macos)
+            self.assertEqual(rc, rc0)
+            self.assertIn(got["macos"], ("fail", "not run"))
+            self.assertEqual({k: v for k, v in got.items() if k != "macos"}, {k: v for k, v in base.items() if k != "macos"})
+        # the filer is a separate step: it does not change the cut file (bytes and mtime) and cut_run is not wired to it
+        with tempfile.TemporaryDirectory() as st:
+            out_dir = st                                       # the filer writes into the folder that holds the cut file
+            cf = os.path.join(st, "cut.json")
+            with open(cf, "w") as fh:
+                json.dump(base, fh)
+            os.utime(cf, (1, 1))
+            with open(cf, "rb") as fh:
+                before = fh.read()
+            rc = f.main(["--tag", "v1.3.5", "--run-id", "1", "--out-dir", out_dir, "--apply", "--wait", "0"], Reader(JOBS3), lambda x: None, lambda n: None, Clock())
+            self.assertEqual(rc, 0)
+            self.assertGreater(len(os.listdir(out_dir)), 1)
+            with open(cf, "rb") as fh:
+                self.assertEqual(fh.read(), before)
+            self.assertEqual(os.stat(cf).st_mtime, 1)
+        with open(os.path.join(ROOT, "tools", "cut_run.py")) as fh:
+            self.assertNotIn("macos_shard_filer", fh.read())
+
     def test_the_draft_release_is_tech_debt_priority_and_the_ledger_release_none(self):
         ds = f.drafts_for(f.settle(f.shard_states(JOBS3), 5), "v1.3.5", "123", LOG)
         for d in ds:
