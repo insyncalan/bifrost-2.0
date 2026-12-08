@@ -297,7 +297,7 @@ def entry_check(f, _queue_gate=True, head_reader=None):
     elif has_branch:
         try:
             bh = head_reader(f.get("ticket"), f) if callable(head_reader) else None
-        except Exception as ex:
+        except Exception as ex:      # Row 2156, decided (PM 07-12): Exception only; SystemExit and KeyboardInterrupt are NOT caught here, an interrupt must stop the run
             bh, why_ = None, "the read of the branch head raised %s" % type(ex).__name__
         else:
             why_ = "no head reader was given" if not callable(head_reader) else "the head of branch %s was not read" % f["branch"]
