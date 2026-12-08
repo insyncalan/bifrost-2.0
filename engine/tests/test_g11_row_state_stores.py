@@ -53,6 +53,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "engine/bifrost/qa_results.py": "qa result lines",
     "engine/bifrost/stage_events.py": "stage event run marker",
     "engine/tower/daily_cut.py": "last cut and tag json",
+    "tools/acceptance_evidence.py": "the evidence set of one ticket: --save writes a text file the person names (open_regular for the inputs; the output is a report, not row state; a FIFO at the --save path is replaced by a file: a LIMIT)",
     "tools/auto_stamp_tick.py": "tick state keyed by ticket",
     "tools/board_read.py": "the board items file and the board options file made from two Dum-E reads (a producer output for the ready, board and merge ticks, not row state); the tool still reads project.items.list, so the allow rule for the requester board-read is still NOT CHECKED (Open question 2)",
     "tools/cut_run.py": "cut record, pending record and marker",
