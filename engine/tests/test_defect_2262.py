@@ -15,7 +15,7 @@ from bifrost import kv_ledger  # noqa: E402
 
 def fds():
     gc.collect()      # loops of KVLedgers dropped by other modules die at a random gc run: collect first so before/after are steady
-    return len(os.listdir("/proc/self/fd"))
+    return len(os.listdir("/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"))      # Linux, else macOS
 
 
 def make(**k):
