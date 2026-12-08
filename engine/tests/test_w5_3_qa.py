@@ -33,10 +33,10 @@ class Entry(unittest.TestCase):
         self.assertTrue(need["read"] and need["by_eye"])
 
     def test_only_jsx_is_added_to_the_ui_suffixes(self):
-        self.assertEqual(qa.UI, {"html", "css", "js", "jsx"})
-        for p in ("docs/jsx.md", "web/jsx", "web/a.tsx", "src/clark/setup_page.py"):
+        self.assertEqual(qa.UI, {"html", "css", "js", "jsx", "tsx", "vue", "svelte", "htm", "scss"})
+        for p in ("docs/jsx.md", "web/jsx", "web/tsx", "src/clark/setup_page.py"):
             self.assertEqual(qa.computed(1, [p])["risk"], [], p)
-        for p in ("a.html", "a.css", "a.js"):
+        for p in ("a.html", "a.css", "a.js", "web/a.tsx"):
             self.assertEqual(qa.computed(1, [p])["risk"], ["visible UI"], p)
 
     def test_the_design_line_names_every_ui_suffix(self):

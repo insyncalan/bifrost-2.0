@@ -284,7 +284,7 @@ class ExitTickState(unittest.TestCase):
 
 class ExitTickKv(n1a.Base):
     def two_rows(self):
-        kv = n1a.FakeKV({"1990": dict(n1a.NEW2), "1991": dict(n1a.NEW2), "1992": {"stage": 3, "stage_numbering": 2}})
+        kv = n1a.FakeKV({"1990": dict(n1a.NEW2), "1991": dict(n1a.NEW2, gh_state={"head_sha": n1a.H2}), "1992": {"stage": 3, "stage_numbering": 2}})
         log = self.runlog(n1a.trig("1990", n1a.H1, 7), n1a.trig("1991", n1a.H2, 8), n1a.trig("1992", n1a.H1, 9))
         fp = self.wj("facts.json", {"1990": n1a.facts("1990", n1a.H1), "1991": n1a.facts("1991", n1a.H2, pr=8), "1992": n1a.facts("1992", n1a.H1, pr=9)})
         return kv, log, fp
