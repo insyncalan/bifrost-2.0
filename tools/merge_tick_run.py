@@ -26,6 +26,7 @@ import re
 import shlex
 import stat
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
@@ -120,6 +121,12 @@ def _is_merged(e):
     return isinstance(e, dict) and e.get("name") == "MERGED" and e.get("source") == "github"
 
 
+def _hs(e):
+    """The event's head_sha when it is a str, else None (a list or other unhashable head must not crash a set; None never matches an event)."""
+    h = e.get("head_sha") if isinstance(e, dict) else None
+    return h if isinstance(h, str) else None
+
+
 def _marked(done, e):
     """True when a row's merge_event marker (in `done`, any stage) has this event's identity (ticket, pr, merged_at, sha)."""
     x = merge_event.event_of_collector(e)
@@ -197,10 +204,100 @@ def prune(pending, done, merged_rows=(), keep_events=()):
         return None
     merged = [e for e in pending if _is_merged(e)]
     kept = [e for e in merged if not _bad_evidence(e) and (str(e.get("ticket")).strip(), e.get("evidence")) not in done and not _marked(done, e) and str(e.get("ticket")).strip() not in merged_rows]
-    gone = {e.get("head_sha") for e in merged if e not in kept} - {e.get("head_sha") for e in kept}
-    ci = [e for e in pending if isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github" and e.get("head_sha") not in gone]
+    gone = {_hs(e) for e in merged if e not in kept} - {_hs(e) for e in kept} - {None}
+    ci = [e for e in pending if isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github" and (_hs(e) is None or _hs(e) not in gone)]
     keep = set(map(id, kept + ci + [e for e in keep_events if any(e is p for p in pending)]))
     return [e for e in pending if id(e) in keep]
+
+
+LIVE_FLAG = "done-check.live"
+DC_STATE = "done-check-state.json"
+SAY_ENV = "DONE_CHECK_SAY_SH"
+
+
+def live_flag(sd):
+    """Row 2219: True only when DIR/done-check.live is a regular, non-empty file (checked at every run; a symlink, a directory, an empty file or a missing file is dry)."""
+    try:
+        st = os.lstat(os.path.join(sd, LIVE_FLAG))
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_size > 0
+
+
+def _dc_doc_of(repo):
+    """The stored Dum-E pr doc (prdiff_reader, as engine/tower/done_check.py reads it): no GitHub call here; a doc that is not there is NOT CHECKED."""
+    def doc_of(pr):
+        sys.path.insert(0, os.path.expanduser("~/wo"))
+        import prdiff_reader  # noqa: E402
+        d, note = prdiff_reader.pr_doc(pr, "merge_tick_run", repo=repo)
+        if d is None:
+            raise RuntimeError(note)
+        return d
+    return doc_of
+
+
+def _dc_sender(env=None):
+    """The existing say.sh sender of rework_notify_run (every notice goes to wanda), named by DONE_CHECK_SAY_SH; None when it is unset or not an executable file."""
+    path = (os.environ if env is None else env).get(SAY_ENV) or ""
+    if not (path and os.path.isfile(path) and os.access(path, os.X_OK)):
+        return None
+    import rework_notify_run  # noqa: E402
+    return rework_notify_run.say_sender(path)
+
+
+def _done_check(a, sd, merged, opener, sender, doc_of, check_of, out, now):
+    """Row 2219 (T28): after the merge write, the done-check of each merge this run recorded. -> True when something is NOT CHECKED (live or dry). Dry unless live_flag; --no-done-check turns it off. It never touches the merge: the merge is already on the KV."""
+    from bifrost import notifier
+    from tower import done_check
+    live = live_flag(sd)
+    state_p = os.path.join(sd, DC_STATE)
+    state = {}
+    if live:
+        try:
+            state = load_state(state_p)
+        except (OSError, ValueError) as e:
+            out("NOT CHECKED: done-check state file %s: %s (not overwritten, nothing checked)" % (state_p, e))
+            return True
+        if sender is None:
+            sender = _dc_sender()
+        if sender is None:
+            out("NOT CHECKED: done-check is live but no sender (%s unset or not an executable file): nothing written, nothing sent" % SAY_ENV)
+            return True
+    kvl = con = None
+    try:
+        record = notify = None
+        if live:
+            kvl = (opener or merge_tick.kv_ledger.cli_open)(merge_tick.NAME)
+            if kvl is None:
+                out("NOT CHECKED: done-check: the KV is not reachable, nothing written")
+                return True
+            record = merge_event.kv_done_check_writer(kvl)
+            con = notifier.open_outbox(os.path.join(sd, "done-check-outbox.db"))
+            ts = int((now or datetime.datetime.now(DUBAI)).timestamp())
+
+            def notify(ticket, reason, key):
+                return notifier.notify(con, {"ticket": ticket, "reason": reason, "lead": "Wanda"}, ts, sender, deadline=merge_event.DC_DEADLINE, key=key)["status"]
+        rep = merge_event.done_check_wire(merged, state, doc_of or _dc_doc_of(a.repo), check_of or (lambda d, pr, t, head=None: done_check.check_merged(d, pr, t, head=head, repo=a.repo)),
+                                          live=live, record=record, notify=notify, save=(lambda s: atomic_write(state_p, s)) if live else None)
+    finally:
+        if con is not None:
+            con.close()
+        if kvl is not None:
+            kvl.close()
+    for ln in rep["lines"]:
+        out(ln)
+    return rep["not_checked"] > 0      # row 2219: a NOT CHECKED is rc 2 in a dry run too (a dry run still writes nothing)
+
+
+def load_state(path):
+    """-> the done-check state dict, {} when the file is not there; raises ValueError when it is there and not a json object (never overwritten then)."""
+    if not os.path.isfile(path):
+        return {}
+    with open(path) as f:
+        v = json.load(f)
+    if not isinstance(v, dict):
+        raise ValueError("not an object")
+    return v
 
 
 def prune_resolved(pending, probe, keep_events=()):
@@ -216,8 +313,8 @@ def prune_resolved(pending, probe, keep_events=()):
     rk = [r for e, r in zip(pending, resolved) if any(e is k for k in keep_events)]      # row 2220: the same events, as prune() sees them (resolved)
     keep = set(map(id, prune(live, probe["done"], probe["merged"], rk)))
     stale = {i for i, v in blocked.items() if v.get("rows") and all(t in probe["merged"] for t in v["rows"])}
-    held = {pending[i].get("head_sha") for i in blocked if i not in stale and isinstance(pending[i], dict)}
-    freed = {pending[i].get("head_sha") for i in stale if isinstance(pending[i], dict)} - held - {r.get("head_sha") for r in live if id(r) in keep and _is_merged(r)}
+    held = {_hs(pending[i]) for i in blocked if i not in stale and isinstance(pending[i], dict)} - {None}
+    freed = {_hs(pending[i]) for i in stale if isinstance(pending[i], dict)} - held - {_hs(r) for r in live if id(r) in keep and _is_merged(r)} - {None}
     out = []
     for i, (e, r) in enumerate(zip(pending, resolved)):
         ci = isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github"
@@ -226,7 +323,7 @@ def prune_resolved(pending, probe, keep_events=()):
         elif i in blocked:
             ok = i not in stale
         elif ci:
-            ok = (id(r) in keep and e.get("head_sha") not in freed) or e.get("head_sha") in held      # a blocked event's checks are never dropped
+            ok = (id(r) in keep and _hs(e) not in freed) or (_hs(e) is not None and _hs(e) in held)      # a blocked event's checks are never dropped
         else:
             ok = id(r) in keep
         if ok:
@@ -279,7 +376,7 @@ def counters(text):
     return (w.group(1) if w else "-", s.group(1) if s else "-", s.group(2) if s else "-")
 
 
-def main(argv=None, fetch=None, opener=None, client=None, out=print, now=None):
+def main(argv=None, fetch=None, opener=None, client=None, out=print, now=None, sender=None, doc_of=None, check_of=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--repo", required=True, help="the repo whose events are polled")
     ap.add_argument("--state-dir", required=True)
@@ -290,6 +387,7 @@ def main(argv=None, fetch=None, opener=None, client=None, out=print, now=None):
     ap.add_argument("--status-field", type=int)
     ap.add_argument("--send", action="store_true")
     ap.add_argument("--max-board-age-min", type=int, default=90, help="with --send: the oldest items file (minutes) a sweep may use")
+    ap.add_argument("--no-done-check", action="store_true", help="row 2219: the done-check after a recorded merge is off")
     ap.add_argument("--first-run", action="store_true", help="once, by hand: a missing or empty poll.json may prime (every merge before it is then not recorded)")
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--python", default="python3")
@@ -322,12 +420,12 @@ def main(argv=None, fetch=None, opener=None, client=None, out=print, now=None):
         lock.close()
         return 0
     try:
-        return _run(a, a.send, pend_p, board_p, opt_p, fetch, opener, client, out, now)
+        return _run(a, a.send, pend_p, board_p, opt_p, fetch, opener, client, out, now, sender, doc_of, check_of)
     finally:
         lock.close()
 
 
-def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now):
+def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now, sender=None, doc_of=None, check_of=None):
     sd = a.state_dir
     rc = 0
     sweep_on = True
@@ -411,10 +509,27 @@ def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now):
     text = buf.getvalue()
     rkeep, rrc = revert_step(sd, pending, opener, out, client or live_requester(a))      # a revert event the step did not finish stays for the next run
     kept = prune_resolved(pending, probe, rkeep)
-    if kept is not None and len(kept) != len(pending):
-        atomic_write(pend_p, kept)
+    written = False      # row 2219: the pending file is written AFTER the done-check (below), never before it
     if text:
         out(text.rstrip("\n"))
+    if kept is not None and not a.no_done_check:      # row 2219: after the merge write, before the run line; a problem here never changes the merge
+        try:      # row 2197 + 2219: the done-check takes the ticket the tick used (the KV pr field), never an event's missing own ticket; a blocked event was never recorded
+            res, blk = merge_tick.resolve_tickets(pending, probe["rows"])
+        except merge_tick.kv_ledger.NotChecked:
+            res, blk = pending, {i: None for i in range(len(pending))}
+        recorded = [r for i, (e, r) in enumerate(zip(pending, res)) if i not in blk and _is_merged(e) and e not in kept]
+        try:
+            if _done_check(a, sd, recorded, opener, sender, doc_of, check_of, out, now):
+                rc = 2
+            elif live_flag(sd):      # completed live with nothing NOT CHECKED: now the pending file may drop the handled events
+                if len(kept) != len(pending):
+                    atomic_write(pend_p, kept)
+                written = True
+        except Exception as e:      # noqa: BLE001
+            out("NOT CHECKED: done-check did not run (%s: %s), the merge stays recorded" % (type(e).__name__, " ".join(str(e).split())[:200]))
+            rc = 2
+    if kept is not None and not written and (a.no_done_check or not any(_is_merged(e) for e in pending)) and len(kept) != len(pending):
+        atomic_write(pend_p, kept)      # no done-check to wait for (it is off, or no merge event is pending)
     rc = max(rc, rrc)
     if trc == 1:
         rc = max(rc, 1)
