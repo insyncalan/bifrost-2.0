@@ -89,6 +89,11 @@ class Defect2134(unittest.TestCase):
         # a '#1458' id: the old pattern did not match it either, and the new one does not (the bare id is the form)
         self.assertEqual(result_of(run_rung("1458", {"1458": ["APPROVE-DONECHECK #1458 %s" % SHA]})[0], "1458"), "not checked")
 
+    def test_a_verdict_line_without_by_name_is_not_checked(self):
+        # row 2157: the two old pass lines without `by <name>` (bare id; indented bare id) no longer pass
+        for line in ("APPROVE-DONECHECK 1458", "  APPROVE-DONECHECK   1458", "NOT-COMPLETE-DONECHECK 1458 %s" % SHA):
+            self.assertEqual(result_of(run_rung("1458", {"1458": [line]})[0], "1458"), "not checked", line)
+
     def test_install_doc_matches_the_missing_default_path(self):
         doc = (ROOT / "docs" / "sweep-tick-install.md").read_text()
         line = [x for x in doc.splitlines() if "default `STATE/issue-comments.json`" in x][0]
