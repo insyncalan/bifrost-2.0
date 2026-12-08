@@ -573,6 +573,8 @@ def entry_head_unchecked(commit_reader, repo, sha):
     """row 2171 AP1: None when sha is a commit of `repo` (commit_reader(repo, ref) -> the Dum-E reply of commit.get; None reader = no check, the old path), else the one NOT CHECKED line naming repo and sha."""
     if commit_reader is None:
         return None
+    if not (isinstance(sha, str) and len(sha) == 40 and all(c in "0123456789abcdef" for c in sha)):      # row 2204 AP5: a hostile or malformed sha is never sent to the reader
+        return "NOT CHECKED: entry_head %r is not a 40-hex sha: no order was sent" % (str(sha)[:60],)
     try:
         res = commit_reader(repo, sha)
     except Exception as e:

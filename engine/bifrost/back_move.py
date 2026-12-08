@@ -336,7 +336,7 @@ def run_kv(kvl, ticket, to, apply=False, done_check=None, event_id=None):
             return 1, ["REFUSED %s: the revision %r of the read is not a positive whole number, nothing written" % (ticket, got[1])]
     if apply:
         try:
-            kvl.move(ticket, m["step"], "back_move", m["reason"], apply=True, fields={KEY_FIELD: key} if key else None, if_rev=got[1])
+            kvl.move(ticket, m["step"], "back_move", m["reason"], apply=True, fields={KEY_FIELD: key} if key else None, if_rev=got[1], **({"drop": ("entry_head",)} if key else {}))      # row 2204: the sha the branch was cut on goes in the same write
         except (Exception, asyncio.CancelledError) as e:      # row 2152: a cancelled write may have committed too
             code, msg = _kv_refusal(kvl, e)
             lost = "wrong last sequence" in str(e).lower() or "wronglast" in type(e).__name__.lower()      # the store's stale-revision error: nothing was written
