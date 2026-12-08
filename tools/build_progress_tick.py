@@ -18,6 +18,7 @@ Row 2136b: with --bundle-dir DIR a stop then (1) reads the KV row ONCE, before t
 DIR/build-stop-<t>-<since>.done, made after (2) and (3) both succeeded (O_CREAT|O_EXCL|O_NOFOLLOW; anything of any type already at that path, a folder or a link even dangling, is NOT CHECKED and never rewritten): a rerun is "already written", a failed bundle or move may be retried. Row 2155: the order is bundle, KV move, THEN the sqlite event, then the once-record: a KV that refuses the move (the row turned stage 3 after the read) leaves sqlite and the outbox untouched. Two stores cannot share one transaction: a ledger failure AFTER the move is a NOT CHECKED line (exit 2, KV at 1, sqlite at 2, the install doc says what to do).
 A stage that is not 2 at the check while the ledger already holds BUILD_STOPPED for the ticket (a split the old order made) prints one line `SPLIT: sqlite stage 1, KV stage <s>, ticket <t>` and a NOT CHECKED line naming the install doc; nothing is written. --apply needs a usable --bundle-dir: made with os.makedirs(exist_ok) when missing, then it must be a folder with os.access W_OK|X_OK, else REFUSED exit 2 and nothing is written (only a failure of the bundle or the move itself: the bundle dir, the branch and the KV stage 2 are all checked BEFORE the event is written, so a misconfigured run or a stage 3 row writes nothing). Dry prints `would bundle:` and `would move:` lines. Not checked: that run_kv is the Dum-E identity, the live KV, a real bundle on a live branch.
 An entry that stops needs `since` (a whole number of seconds, 0 to 4102444800); without it the ticket is NOT CHECKED and stops nothing.
+Row 2195 AP3: a `since` after the clock, or a stop hour above the whole hours since `since` plus one, is also NOT CHECKED and stops nothing.
 Output, one result line per ticket (a stop adds its would write / written / already written line), then one summary line:
     ticket <t> movement count <n> last <m>          the count rose
     ticket <t> no movement count <n> last <m>       the count did not rise (at the stop hour the step says stop)
@@ -322,6 +323,11 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None):
                 since = window_start(ent)
                 if ent["hour"] > MAX_HOUR:
                     raise ValueError("a stop needs a build hour of at most %d" % MAX_HOUR)
+                now = clock()      # row 2195 AP3: a stop whose `since` is in the future, or whose hour is more than the whole hours since `since` plus one, is NOT CHECKED (nothing written)
+                if since > now:
+                    raise ValueError("a stop needs a `since` that is not in the future (since %d, now %d)" % (since, now))
+                if ent["hour"] * 3600 > now - since + 3600:
+                    raise ValueError("a stop needs a build hour within the time since `since` (hour %d, %d seconds since)" % (ent["hour"], now - since))
                 tag = "ticket %s BUILD_STOPPED hour %s" % (t, ent["hour"])
                 if con is None:
                     out("would write: " + tag)
