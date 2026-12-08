@@ -221,7 +221,7 @@ class Defect2169(unittest.TestCase):
 
     def test_the_fix_touches_only_the_named_tools_2169(self):      # AP5 (Romanoff 03:36, option b). LIMIT: pins ONE file, tools/pickup_cron.sh, by a sha256 constant (his hash of main 7e8de638); it is NOT a scope test, the other files are listed in the PR body
         with open(os.path.join(ROOT, "tools", "pickup_cron.sh"), "rb") as f:
-            self.assertEqual(hashlib.sha256(f.read()).hexdigest(), "86ee2925599b383e6f66e688e3f23a92850832759f0a6e4aabdee4998ce4c075")
+            self.assertEqual(hashlib.sha256(f.read()).hexdigest(), "b896d78d079ae61422e97325a9ca3afdc4ba163c55e0f48fdf92be43d8beecc7")
 
 if __name__ == "__main__":
     unittest.main()

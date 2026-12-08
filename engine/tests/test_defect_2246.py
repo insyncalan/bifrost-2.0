@@ -11,7 +11,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from test_defect_2144 import Dume, doc, row, run, slurp, tool  # noqa: E402
+from test_defect_2144 import Dume, doc, row, run, slurp, texts, tool  # noqa: E402
 
 MAX_BYTES = 8 * 1024 * 1024
 LINE = "NOT CHECKED: the file would be over 8388608 bytes, nothing written"
@@ -24,7 +24,8 @@ def passthrough(got):
 
 def size_of(entries):
     """the bytes of the file the tool writes for {ticket: [bodies]} (its own json.dumps call)"""
-    return len(json.dumps(entries, indent=1, sort_keys=True, allow_nan=False).encode() + b"\n")
+    full = {t: [{"author": "insyncalan", "created_at": "2026-12-06T10:00:00Z", "body": b} for b in bs] for t, bs in entries.items()}      # row 2157: format 2
+    return len(json.dumps({"version": 2, "comments": full}, indent=1, sort_keys=True, allow_nan=False).encode() + b"\n")
 
 
 class Defect2246(unittest.TestCase):
@@ -57,7 +58,7 @@ class Defect2246(unittest.TestCase):
         rc, lines = self.go({"11": "x" * n})
         self.assertEqual(rc, 0, lines[-3:])
         self.assertLessEqual(os.lstat(self.out).st_size, MAX_BYTES)
-        self.assertEqual(json.loads(slurp(self.out)), {"11": ["x" * n]})
+        self.assertEqual(texts(self.out), {"11": ["x" * n]})
         self.assertEqual(os.listdir(self.tmp.name), ["issue-comments.json"])
 
     def test_the_bypass_is_restored_and_no_existing_file_is_edited(self):      # AP3
@@ -79,7 +80,7 @@ class Defect2246(unittest.TestCase):
         rc, lines = self.go({"11": "x" * n})
         self.assertEqual(rc, 0, lines[-3:])
         self.assertEqual(os.lstat(self.out).st_size, 8388608)
-        self.assertEqual(json.loads(slurp(self.out)), {"11": ["x" * n]})
+        self.assertEqual(texts(self.out), {"11": ["x" * n]})
         with open(self.out, "w") as f:
             f.write(OLD)
         rc, lines = self.go({"11": "x" * (n + 1)})

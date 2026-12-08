@@ -297,7 +297,7 @@ def entry_check(f, _queue_gate=True, head_reader=None):
     elif has_branch:
         try:
             bh = head_reader(f.get("ticket"), f) if callable(head_reader) else None
-        except Exception as ex:
+        except Exception as ex:      # Row 2156, decided (PM 07-12): Exception only; SystemExit and KeyboardInterrupt are NOT caught here, an interrupt must stop the run
             bh, why_ = None, "the read of the branch head raised %s" % type(ex).__name__
         else:
             why_ = "no head reader was given" if not callable(head_reader) else "the head of branch %s was not read" % f["branch"]
@@ -377,6 +377,11 @@ def entry_check(f, _queue_gate=True, head_reader=None):
     owners = (f.get("claim") or {}).get("owners") if isinstance(f.get("claim"), dict) else None
     if not isinstance(owners, list):
         no("claim", NC + "the claim was not read")
+    elif not owners:
+        if (f.get("claim") or {}).get("owner_note") == "not a single name":      # the owner is there but is a list, a record or another non-name
+            no("claim", "no owner: row %s owner is not a single name (claims map or KV row)" % f.get("ticket"))
+        else:
+            no("claim", "no owner: row %s has no owner in the claims map or the KV row" % f.get("ticket"))      # row 2131: its own skip reason; not an NC text, so the row settles and blocks no row behind it
     elif len(set(owners)) != 1:
         no("claim", "the claim names %d owners, it must name one" % len(set(owners)))
     h = f.get("five_hash") if isinstance(f.get("five_hash"), dict) else {}
