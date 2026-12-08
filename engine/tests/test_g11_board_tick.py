@@ -177,9 +177,9 @@ class Forward(Base):
         self.setup({"1": row(2), "2": row(5), "3": row(4, sub="rework"), "4": row(5), "5": row(3)},
                    [item(1, "4 Ready to Merge"), item(2, "6 Released"), item(3, "4 Ready to Merge"), item(4, "7 Merged"), item(5, "3 QA")])
         rc, out = self.send()
-        self.assertEqual((rc, self.client.calls), (2, []))
-        self.assertIn("NOT CHECKED: ticket 1: the board card is ahead of 2 Build (4 Ready to Merge); never moved", out)
-        self.assertIn("NOT CHECKED: ticket 2: the board card is ahead of 5 Merged (6 Released); never moved", out)
+        self.assertEqual((rc, [c[2] for c in self.client.calls]), (0, ["BOARD_SET:1:back:build:1", "BOARD_SET:2:back:merged:ab12cd34"]))
+        self.assertNotIn("ahead of", out)
+        self.assertIn("back=2", out)
         self.assertIn("ahead=2", out)
         self.assertIn("same=3", out)      # rework vs ready to merge and old '7 Merged' at 5 are the same rank; ticket 5 is the same too
         self.assertNotIn("ticket 3: the board", out)
@@ -266,14 +266,26 @@ class Skip(Base):
     def test_unknown_text_board_only_and_missing_card_are_not_checked(self):
         self.setup({"1": row(3), "2": row(3), "3": row(3)}, [item(1, "Weird"), item(2, "2 Build"), item(9, "2 Build")])
         self.kv.bucket.d["8"] = (b"{", 99)      # a key that cannot be read comes first
+        rc, out = self.send(["--clear"])
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(self.client.calls), 2)      # ticket 2 forward plus a clear for ticket 9
+        self.assertIn("NOT CHECKED: ticket 1: board status 'Weird' has no stage", out)
+        self.assertIn("NOT CHECKED: ticket 3: not on the board (no card is created)", out)
+        self.assertIn("clear ticket 9", out)
+        self.assertNotIn("ticket 8: on the board", out)
+        self.assertLess(out.index("read of ticket 8 failed"), out.index("ticket 1: board status"))
+
+    def test_without_clear_nothing_is_cleared_and_the_card_is_only_listed(self):
+        # row 2255: same setup as the test above, no --clear: only ticket 2 is sent; the no-KV-row card is listed, never cleared
+        self.setup({"1": row(3), "2": row(3), "3": row(3)}, [item(1, "Weird"), item(2, "2 Build"), item(9, "2 Build")])
+        self.kv.bucket.d["8"] = (b"{", 99)
         rc, out = self.send()
         self.assertEqual(rc, 2)
         self.assertEqual(len(self.client.calls), 1)      # only ticket 2
-        self.assertIn("NOT CHECKED: ticket 1: board status 'Weird' has no stage", out)
-        self.assertIn("NOT CHECKED: ticket 3: not on the board (no card is created)", out)
-        self.assertIn("NOT CHECKED: ticket 9: on the board, no KV row", out)
-        self.assertNotIn("ticket 8: on the board", out)
-        self.assertLess(out.index("read of ticket 8 failed"), out.index("ticket 1: board status"))
+        self.assertEqual(self.client.calls[0][1]["item_id"], "PVTI_2")
+        self.assertIn("would clear ticket 9 status '2 Build'", out)
+        self.assertIn("(--clear is off: not sent)", out)
+        self.assertNotIn("NOT CHECKED: ticket 9: on the board, no KV row", out)      # the old text is no longer printed
 
 
 class Cron(Base):
