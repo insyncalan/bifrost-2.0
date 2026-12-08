@@ -195,7 +195,7 @@ class Live(Base):
         self.assertEqual([c[:2] for c in self.fake.calls], [("Jarvis", REASON5 + " 7 before the next sweep"), ("Wanda", REASON5 + " 7 before the next sweep")])
         self.assertEqual(self.outbox(), [("NOTIFY:7:%s:sweep-build-stopped:%s" % (to, TODAY), "sent", "NOTIFY") for to in ("Jarvis", "Wanda")])
         self.assertEqual(self.flag_lines(), ["sweep flags messages=2 sent=2 duplicate=0 failed=0 no_lead=0 invalid=0 shadow=False"])
-        self.assertEqual(self.lines[-1], "sweep tick visits=1 waiting=0 pass=0 fail=1 not_checked=0 would_write=3 shadow=True")
+        self.assertEqual(self.lines[-1], "sweep tick visits=1 waiting=0 pass=0 fail=1 not_checked=0 would_write=3 kv_shadow=True outbox_sent=2")
 
     def test_kill_switch_stops_the_send_even_without_apply(self):
         for mode in ("file", "env"):
