@@ -207,20 +207,45 @@ class T(unittest.TestCase):
         self.assertNotEqual(f._fname(a["key"]), f._fname(b["key"]))
         self.assertEqual(f.drafts_for(sh, "1.0.0", "1")[0]["key"], f.drafts_for(sh, "v1.0.0", "1")[0]["key"])
 
-    def test_a_failed_write_never_blocks_rc_zero(self):
+    def test_a_failed_write_is_rc_2_the_filers_own_honest_failure(self):
         with tempfile.TemporaryDirectory() as d:
             fp = os.path.join(d, "afile")
             open(fp, "w").close()
             out = []
             rc = f.main(["--tag", "v1.3.5", "--run-id", "1", "--out-dir", fp, "--apply", "--wait", "0"], Reader(JOBS3), out.append, lambda n: None, Clock())
-            self.assertEqual(rc, 0)
+            self.assertEqual(rc, 2)
             self.assertTrue(any("NOT DONE" in l for l in out))
             od = os.path.join(d, "o")
             os.makedirs(od)
             with open(os.path.join(od, "keys.json"), "w") as fh:
                 fh.write("[" * 100000)
             rc = f.main(["--tag", "v1.3.5", "--run-id", "1", "--out-dir", od, "--apply", "--wait", "0"], Reader(JOBS3), out.append, lambda n: None, Clock())
-            self.assertEqual(rc, 0)
+            self.assertEqual(rc, 2)
+
+    def test_rc_0_when_filed_and_when_already_filed(self):
+        with tempfile.TemporaryDirectory() as d:
+            for _ in range(2):
+                out = []
+                rc = f.main(["--tag", "v1.3.5", "--run-id", "1", "--out-dir", d, "--apply", "--wait", "0"], Reader(JOBS3), out.append, lambda n: None, Clock())
+                self.assertEqual(rc, 0)
+                self.assertTrue(any(l.startswith("FILED:") for l in out))
+
+    def test_a_planted_symlink_at_the_old_tmp_name_is_not_followed(self):
+        with tempfile.TemporaryDirectory() as d:
+            victim = os.path.join(d, "victim.txt")
+            with open(victim, "w") as fh:
+                fh.write("keep")
+            od = os.path.join(d, "o")
+            os.makedirs(od)
+            sh = f.settle(f.shard_states([job("macos 1/1", conclusion="failure")]), 1)
+            dr = f.drafts_for(sh, "v1.3.5", "1")
+            os.symlink(victim, os.path.join(od, f._fname(dr[0]["key"]) + ".tmp"))
+            os.symlink(victim, os.path.join(od, "keys.json.tmp"))
+            f.write_drafts(dr, od)
+            with open(victim) as fh:
+                self.assertEqual(fh.read(), "keep")
+            self.assertTrue(os.path.exists(os.path.join(od, f._fname(dr[0]["key"]))))
+            self.assertEqual(sorted(n for n in os.listdir(od) if n.startswith(".stage-")), [])
 
 
 if __name__ == "__main__":

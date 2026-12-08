@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import threading
 import time
 
@@ -187,6 +188,14 @@ def _fname(key):
     return "techdebt-macos-" + re.sub(r"[^A-Za-z0-9.]+", "-", key).strip("-") + "-" + hashlib.sha256(key.encode()).hexdigest()[:8] + ".json"
 
 
+def _stage(obj, out_dir):
+    # O_EXCL random name in the out dir: a planted symlink is never followed
+    fd, tmp = tempfile.mkstemp(prefix=".stage-", suffix=".tmp", dir=out_dir)
+    with os.fdopen(fd, "w") as f:
+        json.dump(obj, f, indent=1)
+    return tmp
+
+
 def write_drafts(drafts, out_dir):
     """write the drafts not yet keyed -> list of written keys. All files are staged first and moved in at the end; a failure removes what was staged or moved and leaves the earlier drafts and keys.json as they were (raises)"""
     for d in drafts:
@@ -206,13 +215,9 @@ def write_drafts(drafts, out_dir):
     try:
         for d in new:
             p = os.path.join(out_dir, _fname(d["key"]))
-            with open(p + ".tmp", "w") as f:
-                json.dump(d, f, indent=1)
-            staged.append((p + ".tmp", p))
+            staged.append((_stage(d, out_dir), p))
         nk = dict(keys, **{d["key"]: _fname(d["key"]) for d in new})
-        with open(kp + ".tmp", "w") as f:
-            json.dump(nk, f, indent=1)
-        staged.append((kp + ".tmp", kp))
+        staged.append((_stage(nk, out_dir), kp))
         for tmp, dst in staged:
             os.replace(tmp, dst)
             moved.append(dst)
@@ -272,7 +277,7 @@ def main(argv=None, reader=None, out=print, sleep=time.sleep, clock=time.monoton
         keys = write_drafts(drafts, a.out_dir)
     except Exception as e:  # noqa: BLE001
         out("NOT DONE: write failed (%s): earlier drafts kept; the cut is not blocked" % type(e).__name__)
-        return 0                 # a macOS result never blocks the cut (Alan 23-11, 26-11), even when the write fails
+        return 2                 # rc 2 = the filing itself failed (PM ruling); the caller ignores the rc, so the cut is never blocked
     out("FILED: %d new drafts in %s" % (len(keys), a.out_dir))
     return 0
 
