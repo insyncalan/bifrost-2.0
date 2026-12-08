@@ -137,14 +137,31 @@ def main(argv=None, reader=None):
     cutoff = a.cutoff or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = []
     import re
-    # baseline = newest v1.3.x published release, numeric sort (20-11 fix); its commit is the last cut. Every read is live (Dum-E READ ops at cut time).
+    # baseline = newest published release tag of any version line, numeric sort (20-11 fix, 2218); its commit is the last cut. Every read is live (Dum-E READ ops at cut time).
     rl = rd(reader, "release.list", "", {"n": 200, "max_pages": 5})
     if rl.get("complete") is not True:
         raise NotChecked("NOT CHECKED: release.list is not complete (count %s): no cut" % rl.get("count"))
-    names = [r["tag_name"] for r in rl.get("releases") or [] if not r.get("draft") and isinstance(r.get("tag_name"), str)]
-    found = {tuple(map(int, m.groups())) for n in names for m in [re.fullmatch(r"v(1)\.(3)\.(\d+)", n)] if m}
+    releases = rl.get("releases")
+    if not isinstance(releases, list):
+        raise NotChecked("NOT CHECKED: release.list gave no releases list: no cut")
+    names, found, skipped = [], set(), 0
+    for r in releases:
+        if not isinstance(r, dict):
+            raise NotChecked("NOT CHECKED: release.list has an entry that is not an object: no cut")
+        if r.get("draft") is not False and r.get("draft") is not True:
+            raise NotChecked("NOT CHECKED: release.list has an entry whose draft key is missing or not a boolean: no cut")
+        if r["draft"]:
+            continue
+        if not isinstance(r.get("tag_name"), str):
+            raise NotChecked("NOT CHECKED: release.list has a published release whose tag name is not a string: no cut")
+        names.append(r["tag_name"])
+        m = re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", r["tag_name"], re.ASCII)
+        if m and not r.get("prerelease"):   # 2218: the newest published tag of any version line, by number; a prerelease or a name that is not a version is skipped and counted
+            found.add(tuple(map(int, m.groups())))
+        else:
+            skipped += 1
     if not found:
-        raise NotChecked("NOT CHECKED: no published v1.3.x release in release.list: no base")
+        raise NotChecked("NOT CHECKED: no published version tag vX.Y.Z in release.list (%d skipped): no base" % skipped)
     base = max(found)
     last = "v%d.%d.%d" % base
     lc = os.path.join(STATE, "last_cut.json")
@@ -172,8 +189,11 @@ def main(argv=None, reader=None):
     allc = cl.get("commits") or []
     ids = [c.get("sha") for c in allc]
     if last_sha not in ids:
-        raise NotChecked(f"NOT CHECKED: the last release commit {last_sha[:8]} is not in commit.list main since {since}: no cut")
+        raise NotChecked(f"NOT CHECKED: the last release commit {last_sha[:8]} ({last}) is not in commit.list main since {since} (newest main commit {str(ids[0])[:8] if ids else 'none listed'}; a squash, a branch tag or an older date): no cut")
     commits = allc[:ids.index(last_sha)]   # newest first: the commits after the last release, at or before the cutoff
+    if not commits:   # 2218: nothing on main after the base tag is a stated no cut, not a "no green commit"
+        out.append(f"0 merged PRs since {last}; 0 user-visible: no commit on main after {last_sha[:8]}: no cut now.")
+        return report(out, False, quiet=a.min > 1, nosend=a.no_send)
     cand = None
     runs = {} if a.head_any else main_runs(reader, since)
     for c in commits[:60]:
@@ -242,9 +262,12 @@ def report(out, cut, quiet=False, nosend=False):
     print(txt)
     if nosend:
         return
-    os.makedirs(STATE, exist_ok=True)
-    with open(os.path.join(STATE, "daily_cut.log"), "a") as fh:
-        fh.write(dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).isoformat() + " " + txt + "\n")
+    try:
+        os.makedirs(STATE, exist_ok=True)
+        with open(os.path.join(STATE, "daily_cut.log"), "a") as fh:
+            fh.write(dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).isoformat() + " " + txt + "\n")
+    except OSError as x:   # 2218: a failed log write leaves the state as it was and is said, not a traceback
+        print("DAILY CUT log not written: %s" % x)
     wo = os.path.expanduser("~/wo/pipeline/wo.py")
     if quiet:   # the hourly between-run says nothing when it does not cut
         return

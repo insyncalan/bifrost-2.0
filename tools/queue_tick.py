@@ -73,7 +73,9 @@ def reads_of(row):
     commenter = read_record.norm_name(rr.get("commenter"))
     if commenter is None:
         return None, read_record.NC + "the read_record has no commenter (the gate does not count it)"
-    if commenter != by.casefold():
+    if verdict == "APPROVE" and read_record.signer_kind(by) == "relay":
+        return None, read_record.REF + "'%s' is a relay login, not a reader: the gate does not count the record" % by      # live_gates._record_signer: a relay-signed APPROVE never counts (read_record.py:292)
+    if commenter != by.casefold() and commenter not in read_record.RELAY_LOGINS:      # live_gates.py:159: the commenter is the reader OR a relay login that relays the reader's READ
         return None, read_record.REF + "commenter %s is not the reader %s: the gate does not count the record" % (rr.get("commenter"), by)
     at = read_record.at_value(rr.get("at"))
     if at is None:
