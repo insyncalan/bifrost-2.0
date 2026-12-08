@@ -93,7 +93,7 @@ def fix_line(by, row=T, cmd="move"):
     return TAB.join(("07-12-2026 08:00:00 Dubai", cmd, "row " + row, "by " + by, "stage 5 -> 6", "reason: x", "APPLIED", "rev 9"))
 
 
-GOOD_FIX = "\n".join([fix_line("merge-tick-run"), fix_line("drift-daily"), fix_line("release_tick"), fix_line("Alan", row="9")]) + "\n"
+GOOD_FIX = "\n".join([fix_line("merge-tick-run"), fix_line("drift-daily"), fix_line("release_tick"), fix_line("person-a", row="9")]) + "\n"
 
 
 class Run2231(unittest.TestCase):
@@ -134,7 +134,7 @@ class Run2231(unittest.TestCase):
         if "controls-dir" not in over:
             os.makedirs(ctl, exist_ok=True)
             with open(os.path.join(ctl, "controls-log.jsonl"), "w") as f:
-                f.write(json.dumps({"ts": 1, "cmd": "hold", "target": T, "by": "Jarvis", "reason": "r", "before": None, "after": "x"}) + "\n")
+                f.write(json.dumps({"ts": 1, "cmd": "hold", "target": T, "by": "person-b", "reason": "r", "before": None, "after": "x"}) + "\n")
             args += ["--controls-dir", ctl]
         elif over["controls-dir"] is not None:
             args += ["--controls-dir", over["controls-dir"]]
@@ -199,20 +199,46 @@ class Run2231(unittest.TestCase):
             self.assertEqual(rc, 2, (state, out))
             self.assertEqual(self.field(out, "gh_pr_facts")[1], "NOT CHECKED", (state, out))
 
+    # READ 1142 (Hawkeye) faults 1 and 2
+    def test_the_kv_merge_sha_and_the_github_merge_sha_must_be_the_same(self):
+        other = "c" * 40
+        rc, out = self.run_it(**{"gh-facts": {"ticket": T, "pr": 77, "pr_state": "merged", "head_sha": SHA2, "merge_sha": other, "merged_at": "2026-12-07T01:00:00Z"}})
+        p = self.field(out, "gh_pr_facts")
+        self.assertEqual(p[1], "NOT CHECKED", out)
+        self.assertIn("merge_sha", p[2])
+        self.assertEqual(rc, 2, out)
+        rc, out = self.run_it()      # control: the same sha reads
+        self.assertEqual(self.field(out, "gh_pr_facts")[1][:5], "pr=77")
+
+    def test_a_log_line_that_only_holds_the_number_inside_a_version_is_not_this_ticket_and_a_failed_last_line_is_not_clean(self):
+        rc, out = self.run_it(**{"job-log": "version 1.2231.4 released\n"})
+        self.assertEqual(self.field(out, "job_logs")[1], "NOT CHECKED", out)      # 2231 inside 1.2231.4 is not the ticket
+        self.assertEqual(rc, 2, out)
+        for last in ("ERROR failed ticket 2231 crashed", "ticket 2231 Traceback (most recent call last)", "merge 2231 timed out"):
+            rc, out = self.run_it(**{"job-log": "pickup 2231 ok\n" + last + "\n"})
+            p = self.field(out, "job_logs")
+            self.assertEqual(p[1], "NOT CHECKED", (last, out))
+            self.assertIn("failure word", p[2])
+            self.assertEqual(rc, 2, out)
+            rc, out = self.run_it(**{"watch-log": last + "\n"})
+            self.assertEqual(self.field(out, "headless_watch_log")[1], "NOT CHECKED", (last, out))
+        rc, out = self.run_it(**{"job-log": "ERROR failed ticket 2231 crashed\nmerge 2231 ok\n"})      # an earlier failure with a good last line shows the last line
+        self.assertEqual(self.field(out, "job_logs")[1], "lines=2 last=merge 2231 ok", out)
+
     # AP3
     def test_a_person_write_in_the_fix_log_is_listed_and_fails_rc_1(self):
-        log = "\n".join([fix_line("merge-tick-run"), fix_line("Alan"), fix_line("drift_daily"), fix_line("Wanda", row="9")]) + "\n"
+        log = "\n".join([fix_line("merge-tick-run"), fix_line("person-a"), fix_line("drift_daily"), fix_line("person-c", row="9")]) + "\n"
         rc, out = self.run_it(**{"fix-log": log})
         self.assertEqual(rc, 1, out)
         p = self.field(out, "fix_log")
         self.assertIn("lines=3 engine=2 person_writes=1", p[1])
         self.assertIn("person write", p[1])
-        self.assertIn("by Alan", p[1])
-        self.assertNotIn("Wanda", p[1])      # a line of another row is not this row's
-        lead = "\n".join([fix_line("merge-tick-run"), fix_line("Parker"), fix_line("drift_daily")]) + "\n"
+        self.assertIn("by person-a", p[1])
+        self.assertNotIn("person-c", p[1])      # a line of another row is not this row's
+        lead = "\n".join([fix_line("merge-tick-run"), fix_line("person-d"), fix_line("drift_daily")]) + "\n"
         rc, out = self.run_it(**{"fix-log": lead})
         self.assertEqual(rc, 1, out)
-        self.assertIn("by Parker", self.field(out, "fix_log")[1])
+        self.assertIn("by person-d", self.field(out, "fix_log")[1])
         rc, out = self.run_it()
         self.assertEqual(rc, 0, out)
         self.assertIn("person_writes=0", self.field(out, "fix_log")[1])
@@ -410,7 +436,7 @@ class Run2231(unittest.TestCase):
             old = f.read()
         mtime = os.stat(dest).st_mtime_ns
         with mock.patch("os.replace", side_effect=OSError("read-only")):
-            rc, out = self.run_it(extra=["--save", dest], **{"fix-log": fix_line("Alan") + "\n"})
+            rc, out = self.run_it(extra=["--save", dest], **{"fix-log": fix_line("person-a") + "\n"})
         self.assertEqual(rc, 2, out)
         with open(dest, "rb") as f:
             self.assertEqual(f.read(), old)

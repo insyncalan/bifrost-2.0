@@ -88,8 +88,11 @@ def whole_lines(text):
     return [l for l in text.split("\n") if l.strip()]      # split on \n only: a \r, \x0b or   inside a line stays in its field
 
 
+FAILURE = re.compile(r"error|fail|traceback|exception|crash|refused|not checked|timeout|timed out", re.I)      # a last line with one of these is never read as clean
+
+
 def has_ticket(line, ticket):
-    return re.search(r"(?<![0-9])%s(?![0-9])" % re.escape(ticket), line) is not None
+    return re.search(r"(?<![0-9.])%s(?![0-9])(?!\.[0-9])" % re.escape(ticket), line) is not None
 
 
 class Run:
@@ -191,6 +194,9 @@ class Run:
         mine = [l for l in whole_lines(text) if has_ticket(l, self.t)]
         if not mine:
             raise Bad("%s: no line for ticket %s" % (label, self.t))
+        hit = FAILURE.search(mine[-1])
+        if hit:
+            raise Bad("%s: the last line of ticket %s holds the failure word %s: %s" % (label, self.t, hit.group(0), clean(mine[-1])))
         return "lines=%d last=%s" % (len(mine), mine[-1]), file_source(path, mt, self.now)
 
     def job_logs(self):
@@ -210,6 +216,9 @@ class Run:
             raise Bad("the GitHub facts have no PR number")
         if self.row is not None and isinstance(self.row.get("pr"), int) and self.row["pr"] != pr:
             raise Bad("the GitHub facts are for PR %d, the KV row has PR %s" % (pr, clean(self.row["pr"])))
+        kv_sha = ((self.row or {}).get("gate7") or {}).get("merge_sha") if isinstance((self.row or {}).get("gate7"), dict) else None
+        if isinstance(kv_sha, str) and isinstance(f.get("merge_sha"), str) and kv_sha != f["merge_sha"]:
+            raise Bad("the KV gate7 merge_sha %s is not the GitHub merge_sha %s" % (clean(kv_sha), clean(f["merge_sha"])))
         if f.get("pr_state") != "merged":
             raise Bad("the PR is not merged (pr_state %s)" % clean(f.get("pr_state")))
         for k in ("head_sha", "merge_sha"):
