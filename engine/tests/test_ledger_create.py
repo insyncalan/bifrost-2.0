@@ -116,7 +116,7 @@ class Live(base.Env):
     def live(self, items, extra=(), floor=True):
         with open(self.state, "w") as f:
             json.dump({"last_id": 1}, f)
-        named = floor and "--entry-config" not in extra      # the entry rule must name min_number (row 2261, Jarvis ruling): these tests name --floor 1 unless they test the refusal
+        named = floor and "--entry-config" not in extra      # the entry rule must name min_number (row 2261, the ruling): these tests name --floor 1 unless they test the refusal
         return self.run_main(["--kv", "--apply", "--state-file", self.state, "--live-flag", self.flag, *(["--floor", "1"] if named else []), *extra], fetch=self.fetch_of(items), send=self.consumer)
 
 
@@ -139,7 +139,7 @@ class Intake(Live):
             self.assertIsNone(re.search(r"\b2196\b", re.sub(r'"""[\s\S]*?"""', "", t)), rel)      # no floor number in code
         self.assertFalse(hasattr(fe, "FLOOR") or hasattr(fe, "LABEL"))
         self.titles = {}
-        rc, out, err = self.live([opened(4, 100), opened(3, 12), opened(2, 2300)], floor=False)      # no --entry-config and no --floor: NOT CHECKED, nothing polled or sent (Jarvis ruling: it never enters every new issue)
+        rc, out, err = self.live([opened(4, 100), opened(3, 12), opened(2, 2300)], floor=False)      # no --entry-config and no --floor: NOT CHECKED, nothing polled or sent (the ruling: it never enters every new issue)
         self.assertEqual(rc, 2, out + err)
         self.assertIn("NOT CHECKED: the allow-list is empty", out)
         self.assertEqual((self.creates(), self.store), ([], {}))
