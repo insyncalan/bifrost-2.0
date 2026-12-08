@@ -157,6 +157,26 @@ def _ok_pairs(ga, gb, texts, notes):
     return found
 
 
+def open_pr_scope(o):
+    """Row 2243: the entries of an open pull request of another row for scope_clash -> (entries, whole). Without a readable "ranges" record (a record {file: [[a, b], ...]} that pr_ranges.with_ranges writes beside "files"): the file names, compared as whole files (whole True).
+    With it: a file with valid ranges is listed as `path:a-b` per range; every other file (and every name in "whole") is the bare path, the whole file (fail closed); whole is True when some file stayed whole. Pure."""
+    files, rng = o.get("files") or [], o.get("ranges")
+    if not isinstance(rng, dict) or not isinstance(files, list):
+        return files, True
+    extra = o.get("whole")
+    names = list(files) + [k for k in (extra if isinstance(extra, dict) else {}) if k not in files]
+    out, whole = [], False
+    for f in names:
+        r = rng.get(f) if isinstance(f, str) else None
+        ok = (isinstance(r, list) and 0 < len(r) <= 5000 and all(isinstance(x, (list, tuple)) and len(x) == 2 and all(isinstance(v, int) and not isinstance(v, bool) for v in x) and 1 <= x[0] <= x[1] for x in r))
+        if ok and isinstance(f, str) and ":" not in f:
+            out.extend("%s:%d-%d" % (f, x[0], x[1]) for x in r)
+        else:
+            out.append(f)
+            whole = True
+    return out, whole
+
+
 def _same(a, b):
     return a == b or a.startswith(b + ".") or b.startswith(a + ".")
 
@@ -357,12 +377,12 @@ def entry_check(f, _queue_gate=True, head_reader=None):
         unread = f.get("files_unreadable")
         nc = []
 
-        def add(label, theirs, cap=None):
-            got = scope_clash(files, theirs, unread, whole_theirs=bool(cap))
+        def add(label, theirs, cap=None, whole=True):
+            got = scope_clash(files, theirs, unread, whole_theirs=bool(cap) and whole)
             if cap:
                 got = got[:cap]
             if got:
-                clash.append("%s (%s%s)" % (label, "; ".join(t for t, _n in got), HUNKS if cap else ""))
+                clash.append("%s (%s%s)" % (label, "; ".join(t for t, _n in got), HUNKS if cap and whole else ""))
                 nc.extend(n for _t, n in got)
         for b in busy:
             if isinstance(b, dict) and str(b.get("ticket")) != str(f.get("ticket")):
@@ -371,7 +391,8 @@ def entry_check(f, _queue_gate=True, head_reader=None):
         if isinstance(opr, dict):      # open pull requests of other rows, whatever their stage; the ticket's own is not compared with itself
             for row_, o in sorted(opr.items(), key=lambda kv: str(kv[0])):
                 if str(row_) != str(f.get("ticket")) and isinstance(o, dict):
-                    add("%s open pull request #%s" % (_esc(row_), _esc(o.get("pr"))), o.get("files") or [], 3)
+                    theirs, whole = open_pr_scope(o)
+                    add("%s open pull request #%s" % (_esc(row_), _esc(o.get("pr"))), theirs, 3, whole)
         if clash:
             no("file_clash", (NC + "the lines or keys could not all be read, so it counts as a clash: " if any(nc) else "") + "same files as: " + "; ".join(clash))
     owners = (f.get("claim") or {}).get("owners") if isinstance(f.get("claim"), dict) else None
