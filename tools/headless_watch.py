@@ -14,11 +14,13 @@ RULES, per job (all reasons are listed on its one line):
 REPLAY (AP8): the tests replay SYNTHETIC qa_tick_run fixtures, not the plan-line-287 *.out logs (not read, NOT CHECKED); the plan's 8 jobs need later rows.
 NOT IN SLICE 1: stage age and manifest drift (no stage clock is written by any tool, and what a switch file must hold is not ruled), the alerting slice (a later row), the watcher-dead heartbeat.
 Exit 0 = all clear, 1 = a rule fired, 2 = anything NOT CHECKED (2 wins over 1). A report that cannot be written (a folder, a symlink, a folder not writable) is NOT CHECKED, rc 2, and the old report is left as it was (written to a temp file next to it, then renamed).
+ALERT SLICE (N2, tick 45), all off unless asked: --crontab FILE (the text of `crontab -l`) adds one rule, "silent: no active cron line" (the job name is not on an uncommented line; an unreadable file is NOT CHECKED for every job). --send --state FILE --send-cmd JSON sends ONE note per flagged job per Dubai day to jarvis and wanda: --send-cmd is a JSON argv list, never a shell string; it gets one JSON line {key, text, to} on stdin and exit 0 = sent. Without --send the notes are only printed ("would send"). The day's sent keys live in --state (a state file that cannot be read or written is NOT CHECKED, rc 2, nothing sent). A failed send is NOT CHECKED, rc 2, and is not recorded, so the next run tries again. A NOT CHECKED job is never sent as a flag. The only files written are --report and --state.
 LIMIT: not run against the real ~/wo/state, the live KV, the crontab or the tower page (NOT CHECKED)."""
 import argparse
 import datetime
 import json
 import os
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -307,12 +309,78 @@ def write_report(path, text):
         return type(e).__name__
 
 
-def main(argv=None, now=None):
+def cron_missing(text, name):
+    return not any(name in ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
+
+
+def load_sent(path, day):
+    """-> the keys already sent today, or raises NotChecked"""
+    if not os.path.lexists(path):
+        return {}
+    data, _ = _read(path, MAX_SMALL)
+    try:
+        d = _loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise NotChecked("state file is not json")
+    if type(d) is not dict or type(d.get("sent")) is not dict:
+        raise NotChecked("state file needs {\"sent\": {...}}")
+    return {k: v for k, v in d["sent"].items() if type(k) is str and k.endswith(":" + day)}
+
+
+def cmd_sender(argv):
+    def send(to, text, key):
+        try:
+            r = subprocess.run(argv, input=json.dumps({"key": key, "text": text, "to": to}) + "\n", text=True, capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return r.returncode == 0
+    return send
+
+
+def alert(rows, now, state_path, sender, out):
+    """one note per flagged job per Dubai day. -> (sent, not_checked lines)"""
+    day = now.strftime("%Y-%m-%d")
+    sent_keys, bad, sent = {}, [], 0
+    if state_path:
+        try:
+            sent_keys = load_sent(state_path, day)
+        except NotChecked as e:
+            return 0, ["NOT CHECKED: %s, nothing sent" % e]
+    for r in rows:
+        if r["status"] != "flag":
+            continue
+        key = "headless_watch:%s:%s" % (r["name"], day)
+        text = "headless_watch: job %s: %s" % (r["name"], "; ".join(r["reasons"]))
+        if key in sent_keys:
+            continue
+        if sender is None:
+            out.append("would send to jarvis,wanda: %s" % text)
+        elif sender("jarvis,wanda", text, key):
+            sent_keys[key] = now.timestamp()
+            sent += 1
+        else:
+            bad.append("NOT CHECKED: the note for job %s was not sent" % r["name"])
+    if sender is not None and sent:
+        tmp = "%s.tmp%d" % (state_path, os.getpid())
+        try:
+            with open(tmp, "w") as f:
+                json.dump({"sent": sent_keys}, f, sort_keys=True)
+            os.replace(tmp, state_path)
+        except OSError:
+            bad.append("NOT CHECKED: the state file cannot be written, the notes sent today may repeat")
+    return sent, bad
+
+
+def main(argv=None, now=None, sender=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--logs", required=True)
     ap.add_argument("--now")
     ap.add_argument("--report")
+    ap.add_argument("--crontab")
+    ap.add_argument("--state")
+    ap.add_argument("--send", action="store_true")
+    ap.add_argument("--send-cmd")
     try:
         a = ap.parse_args(argv)
     except SystemExit:
@@ -322,6 +390,22 @@ def main(argv=None, now=None):
         if not os.path.isdir(a.logs):
             raise NotChecked("--logs is not a folder")
         jobs = load_manifest(a.manifest)
+        if a.send and sender is None:
+            try:
+                cmd = _loads(a.send_cmd or "")
+            except ValueError:
+                cmd = None
+            if not a.state or type(cmd) is not list or not cmd or not all(type(c) is str for c in cmd):
+                raise NotChecked("REFUSED: --send needs --state and --send-cmd as a JSON list of strings")
+            sender = cmd_sender(cmd)
+        if not a.send:
+            sender = None
+        cron = None
+        if a.crontab:
+            try:
+                cron = _read(a.crontab, MAX_SMALL)[0].decode("utf-8")
+            except (NotChecked, UnicodeDecodeError):
+                raise NotChecked("the crontab text cannot be read")
     except NotChecked as e:
         print("NOT CHECKED: %s" % e)
         return 2
@@ -330,6 +414,8 @@ def main(argv=None, now=None):
     for j in jobs:
         status, reasons, half = judge(j, logs, now)
         half_total += half
+        if cron is not None and status != "not_checked" and cron_missing(cron, j["name"]):
+            status, reasons = "flag", reasons + ["silent: no active cron line"]
         rows.append({"name": j["name"], "status": "flag" if status == "flag" else status, "reasons": reasons, "switches": j["switches"]})
     word = {"flag": "FLAG", "clear": "clear", "not_checked": "NOT CHECKED"}
     out = []
@@ -341,13 +427,17 @@ def main(argv=None, now=None):
     summary = {"jobs": len(rows), "flagged": cnt["flag"], "not_checked": cnt["not_checked"], "clear": cnt["clear"]}
     out.append("headless_watch %s jobs=%d flagged=%d not_checked=%d clear=%d half_written=%d" % (
         now.strftime("%Y-%m-%d %H:%M"), summary["jobs"], summary["flagged"], summary["not_checked"], summary["clear"], half_total))
-    rc = 2 if summary["not_checked"] else (1 if summary["flagged"] else 0)
+    sent, bad = alert(rows, now, a.state, sender, out)
+    out.extend(bad)
+    rc = 2 if summary["not_checked"] or bad else (1 if summary["flagged"] else 0)
     if a.report:
         doc = {"now": now.strftime("%Y-%m-%d %H:%M"), "summary": summary, "half_written": half_total, "jobs": rows}
         err = write_report(a.report, json.dumps(doc, indent=1) + "\n")
         if err:
             out.append("NOT CHECKED: report %s not written (%s)" % (a.report, err))
             rc = 2
+    if sent:
+        out.append("sent=%d" % sent)
     print("\n".join(out))
     return rc
 
