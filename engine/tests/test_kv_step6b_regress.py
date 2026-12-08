@@ -25,6 +25,7 @@ import ledger_guard as lg  # noqa: E402
 import pickup_queue  # noqa: E402
 import release_tick  # noqa: E402
 import stage_renumber as sr  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 OLD = {"stage": 2}                                  # an old-numbered row: engine_view raises NotChecked
 GOOD2 = {"stage": 2, "stage_numbering": 2}
@@ -69,7 +70,7 @@ class Guard:
 
 
 def ledger(rows, log):
-    return kv_ledger.KVLedger(Bucket(rows), Guard, "stage-renumber", log_path=log)
+    return with_fake_sender(kv_ledger.KVLedger(Bucket(rows), Guard, "stage-renumber", log_path=log))
 
 
 class Back(unittest.TestCase):

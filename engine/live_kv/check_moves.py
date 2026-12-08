@@ -17,6 +17,21 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 from bifrost import back_move, kv_ledger  # noqa: E402
 
 KEY = "_test/step1"
+
+
+def guard_sender(kvl, g):
+    """Row 2276: a TEST-ONLY stage_sender for this live check of the guard on the throwaway key _test/step1. This file is not a tick; a tick never writes in its own process, but this check exists to see the guard accept or refuse a write, so its sender applies the request straight to ledger_guard.write (the request is the one KVLedger.send_stage built)."""
+    def sender(op, row, payload, key, by, reason):
+        got = kvl.get(row)
+        old, rev = got
+        new = dict(old, stage=payload["stage"])
+        if payload["sub_state"] is None:
+            new.pop("sub_state", None)
+        else:
+            new["sub_state"] = payload["sub_state"]
+        new.update(payload["fields"] or {})
+        return kvl._run(g.write(kvl.b, row, new, by=by, cmd=key[len("tick-"):].rsplit("-", 2)[0], mode="update", last=payload["if_rev"], old=old, reason=reason, log_path=kvl.log_path))
+    return sender
 NOT_DONE_LEFT = "NOT DONE: test key %s left, the owner removes it" % KEY
 
 
@@ -137,7 +152,7 @@ def run(kvl):
         add("run_kv dry leaves the revision unchanged", r[0] == 0 and kvl.get(KEY)[1] == before[1], r[1][0] if r[1] else "")
 
         # an empty name is refused by the guard, nothing written
-        k0 = kv_ledger.KVLedger(kvl.b, g, by=" ", loop=kvl.loop)
+        k0 = kv_ledger.KVLedger(kvl.b, g, by=" ", loop=kvl.loop, stage_sender=guard_sender(kvl, g))      # row 2276: a test-only sender, the check is of the guard
         try:
             k0.move(KEY, 1, "check_moves", "live empty by", apply=True)
             add("a move with an empty by is refused and writes nothing", False, "the move was accepted")
@@ -146,7 +161,8 @@ def run(kvl):
 
         # the apply path: one write, one log line, the other fields kept
         nb = _log_lines(log) if log else None
-        code, lines = back_move.run_kv(kvl, KEY, "1", apply=True)
+        kvs = kv_ledger.KVLedger(kvl.b, g, by=kvl.by, log_path=kvl.log_path, loop=kvl.loop, stage_sender=guard_sender(kvl, g))      # row 2276: the same test-only sender for the apply path of this check
+        code, lines = back_move.run_kv(kvs, KEY, "1", apply=True)
         row = kvl.get(KEY)
         na = _log_lines(log) if log else None
         add("run_kv apply moves the row through the guard", code == 0 and row is not None and row[0].get("stage") == 1 and row[0].get("title") == "check_moves test key" and row[1] != before[1], "; ".join(lines))

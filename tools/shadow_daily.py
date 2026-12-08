@@ -18,6 +18,7 @@ Board read: one project Issue without a string Status makes the WHOLE board unre
 The streak and the drills seen are counted from the day files in the state dir, in date order. The Status texts of the board that are not a Status text of transitions.json are listed in the line (the first live run must be read by eye).
 --kv: the live KV (bucket ITEMS, kv_ledger.cli_open('shadow-daily'); tower python) instead of --db, READ ONLY, and NO day file is written (the sqlite run is the one that records a day). --kv with --db is REFUSED (exit 2). The engine side is the rows' stage by name (kv_ledger.row_engine_stage; KV 7 = Merged, 8 = Released, sub_state refines 3..6; a 3..6 row with no sub_state is a provisional read), the release is the row's `release` of a Released ticket, the would-be writes are the fixes against the board.
   The KV holds NO event log: the github event COUNT is NOT CHECKED (the Keeper's events are not compared), so a KV day is never "clean": the line says NOT_CHECKED (or UNEXPLAINED when a stage/release/write differs) and the exit is 2 whenever a NOT CHECKED line exists (always, for the events). A key whose read failed, a stage outside 0..8, a (stage, sub_state) pair outside the rules and a Released row with no readable release are NOT CHECKED and left out of BOTH sides. The Keeper side and the board are still caller-supplied (--keeper-json, --board-json or the live Dum-E board read); absent = NOT CHECKED with the reason.
+--print-cron [--python P] [--checkout C] (row 2033): prints the one cron line (the job's `at` from heartbeat.JOBS, python, this tool; no argument, no --apply) and nothing else; it installs and writes nothing.
 LIMIT: the live board read and the allow rule are NOT CHECKED against the tower; the tests use fixtures and no network."""
 import argparse
 import pathlib
@@ -31,8 +32,9 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+CHECKOUT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import drift, kv_ledger, shadow  # noqa: E402
+from bifrost import drift, heartbeat, kv_ledger, shadow  # noqa: E402
 
 PLAN_REPO = "insyncalan/clark-plan"
 EVENTS_NC = "NOT CHECKED: events: the KV holds no event log, the github event count is not compared"
@@ -309,6 +311,9 @@ def _day(v):
 
 
 def main(argv=None):
+    rc = heartbeat.print_cron_if_asked("shadow_daily", argv, CHECKOUT)      # row 2033
+    if rc is not None:
+        return rc
     ap = argparse.ArgumentParser(description="W9-2c daily shadow runner")
     ap.add_argument("--db")      # BIFROST_DB is the default of the sqlite path only: with --kv it is not read
     ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; read only; tower python only")

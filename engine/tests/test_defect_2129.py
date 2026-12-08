@@ -13,7 +13,7 @@ sys.path.insert(0, str(HERE))
 from test_g11_v1_sweep_wiring import H, NOW, Stub, row  # noqa: E402
 import sweep_tick  # noqa: E402
 
-EV = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H}]}
+EV = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}]}
 PASS = "sweep 1 stage 2 hour 1 rung branch_exists pass"
 FAIL = "sweep 1 stage 2 hour 1 rung branch_exists fail"
 NC = "sweep 1 stage 2 hour 1 rung branch_exists not checked"
