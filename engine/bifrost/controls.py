@@ -318,7 +318,7 @@ def pause_view(ctl, job):
     live, path = is_live(ctl), os.path.join(ctl, job + ".pause")
     if not os.path.isdir(ctl):
         why = "the controls path is not a folder" if os.path.exists(ctl) else None
-    elif not os.path.exists(path):
+    elif not os.path.lexists(path):      # row 2189: a dangling link is an entry too (it does not run)
         why = None
     else:
         try:
@@ -326,7 +326,7 @@ def pause_view(ctl, job):
             why = None if isinstance(p, dict) else "the pause file is not a json object"
         except (OSError, ValueError) as ex:
             why = "the pause file cannot be read (%s)" % type(ex).__name__
-    if why is None and not os.path.exists(path):
+    if why is None and not os.path.lexists(path):
         return "run", []
     if not live:
         return "run", ["WOULD PAUSE " + job]
