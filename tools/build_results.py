@@ -173,9 +173,9 @@ def one_ticket(t, row, sweep, events, bodies, runs, now, head_reader=None):
         try:
             root = read_junit(runs, ref, head, name="%s-%s" % (ref, head[:8]))
         except NoRunFolder:
-            return {"named": named, "results": {i: "missing" for i in named}, "hour": hour, "since": since, "branch": ref}
-        return {"named": named, "results": results_of(root, named), "hour": hour, "since": since, "branch": ref}
-    return {"named": named, "results": results_of(read_junit(runs, pr, head), named), "hour": hour, "since": since}
+            return {"named": named, "results": {i: "missing" for i in named}, "hour": hour, "since": since, "head": head, "branch": ref}
+        return {"named": named, "results": results_of(root, named), "hour": hour, "since": since, "head": head, "branch": ref}
+    return {"named": named, "results": results_of(read_junit(runs, pr, head), named), "hour": hour, "since": since, "head": head}
 
 def load_history(path):
     try:
