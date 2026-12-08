@@ -242,12 +242,13 @@ class Defect2192(unittest.TestCase):
         self.assertEqual(kv.r["5"], row4r())
         self.assertTrue(any("no revision" in x["why"] for x in rep["not_checked"]), rep)
 
-    def test_an_escape_in_a_failing_step_is_not_checked(self):      # Hawkeye LIMIT: ESC or NUL went raw into the notice
+    def test_an_escape_in_a_failing_step_never_goes_raw_into_the_notice(self):      # Hawkeye LIMIT: ESC or NUL went raw into the notice
         make_outbox(self.ob, jobs=[("41", "lead-a", "aaaaaaaa", ["ok step"]), ("42", "lead-b", "bbbbbbbb", ["bad\x1b[31m step"]), ("43", "lead-c", "cccccccc", ["nul\x00"])])
         s = Sender()
         rc, out, err = notify(self.ob, True, s)
-        self.assertEqual([c[0] for c in s.calls], ["lead-a"], err)
-        self.assertEqual(err.count("NOT CHECKED"), 2, err)
+        self.assertEqual(sorted(c[0] for c in s.calls), ["lead-a", "lead-b", "lead-c"], err)
+        for c in s.calls:
+            self.assertTrue(all(ch.isprintable() for ch in " ".join(str(x) for x in c)), c)
 
     def test_an_open_job_of_an_old_head_does_not_hold_a_new_head_on_the_db_path(self):      # Hawkeye: job_heads_db had no test
         path = os.path.join(self.d.name, "db-ledger.sqlite")

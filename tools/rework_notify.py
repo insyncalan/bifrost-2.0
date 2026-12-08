@@ -58,8 +58,8 @@ def _read(path):
         why = None
         if not (isinstance(lead, str) and LEAD.match(lead.strip())):
             why = "no usable lead name"
-        elif not (fl is None or (isinstance(fl, list) and all(isinstance(x, str) and x.isprintable() for x in fl))):
-            why = "the failing steps are not a list of printable text"      # an ESC or NUL in a step would go raw into the notice
+        elif not (fl is None or (isinstance(fl, list) and all(isinstance(x, str) for x in fl))):
+            why = "the failing steps are not a list of text"
         elif p.get("head") is not None and not (isinstance(p["head"], str) and p["head"][:8] == head):
             why = "the head of the job differs from its key"
         elif p.get("ticket") is not None and p["ticket"] != t:
@@ -67,7 +67,7 @@ def _read(path):
         if why:
             bad.append("NOT CHECKED: the job row of ticket %s head %s: %s" % (safe_line(t), safe_line(head), why))
             continue
-        jobs.append((t, head, lead.strip(), ", ".join(fl or []) or "no step named"))
+        jobs.append((t, head, lead.strip(), "".join(c if c.isprintable() else " " for c in ", ".join(fl or [])) or "no step named"))      # an ESC, NUL or newline in a step is a blank in the notice, never raw
     return jobs, sent, bad
 
 
