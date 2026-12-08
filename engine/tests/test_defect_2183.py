@@ -208,6 +208,26 @@ class Defect2183(Base):
         self.assertTrue(any("5 orders deferred" in x for x in lines), lines)
         self.assertTrue(lines[-1].startswith("board-tick ") and "not_checked=1 " in lines[-1] and "deferred=5" in lines[-1], lines[-1])
 
+    def test_only_outbox_errors_are_not_checked_other_errors_are_raised(self):      # Wanda 11:55 read: the team step catches sqlite3.Error and OSError, not every Exception
+        import sqlite3
+        from unittest import mock
+        p = os.path.join(self.sd, "outbox.db")
+        con = sqlite3.connect(p)
+        con.execute("CREATE TABLE t (a)")
+        con.commit()
+        con.close()
+        argv = ["--state-dir", self.sd, "--team-outbox", p, "--team-field", "9"]
+        for exc in (sqlite3.OperationalError("boom"), PermissionError("no")):
+            lines = []
+            with mock.patch.object(board_tick.notifier, "open_outbox_readonly", side_effect=exc):
+                brc = board_tick.main(argv, opener=self.reopen, client=self.client, out=lines.append)
+            self.assertEqual(brc, 2, repr(exc))
+            self.assertTrue(any("cannot be opened" in x for x in lines), lines)
+        with mock.patch.object(board_tick.notifier, "open_outbox_readonly", side_effect=RuntimeError("a bug")):
+            with self.assertRaises(RuntimeError):
+                board_tick.main(argv, opener=self.reopen, client=self.client, out=[].append)
+        self.assertEqual(self.client.calls, [])
+
     def test_a_normal_merge_run_is_unchanged_2183(self):
         rc, out = self.run_it(["--send", "--status-field", str(FIELD)])
         self.assertEqual(rc, 0, out)

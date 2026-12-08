@@ -116,12 +116,12 @@ def _team(a, items, options, client, out, now):
         return ["NOT CHECKED: %s (no team order planned or sent)" % bad]
     try:
         con = notifier.open_outbox(a.team_outbox) if a.send else notifier.open_outbox_readonly(a.team_outbox)
-    except Exception as e:      # noqa: BLE001  (sqlite3.DatabaseError and kin: a file that cannot be opened is NOT CHECKED)
+    except notifier.outbox_errors() as e:      # sqlite3.Error and kin, OSError: a file that cannot be opened is NOT CHECKED (any other error is a bug and is raised)
         return ["NOT CHECKED: team outbox file %s cannot be opened (%s)" % (a.team_outbox, type(e).__name__)]
     try:
         ts = int((now or datetime.datetime.now(DUBAI)).timestamp())
         res = board_tick.send_team_orders(con, ts, client or board_apply.live_client, board_apply.item_ids(items), a.team_field, options, dry=not a.send)
-    except Exception as e:      # noqa: BLE001  (a missing outbox table or a damaged file)
+    except notifier.outbox_errors() as e:      # a missing outbox table or a damaged file (sqlite3.Error); any other error is raised, not hidden
         return ["NOT CHECKED: team outbox file %s cannot be read (%s: no outbox table?)" % (a.team_outbox, type(e).__name__)]
     finally:
         con.close()
