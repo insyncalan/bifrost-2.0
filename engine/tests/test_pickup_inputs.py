@@ -117,7 +117,7 @@ class Inputs(Tmp):
     def test_claims_deps_and_stamps_come_from_the_map_the_body_and_the_kv(self):
         files, notes = pi.build(["10", "11"], {"10": "lead-a"}, Src(), {"bifrost": self.d, "clark": self.d})
         self.assertEqual(notes, [])
-        self.assertEqual(files["claims"], {"10": ["lead-a"]})      # 11 is not in the map: no entry
+        self.assertEqual(files["claims"], {"10": ["lead-a"], "11": []})      # 11 is not in the map and its KV row has no owner: read, none (row 2131)
         self.assertEqual(files["deps"]["10"], [{"ticket": "5", "merged": True}, {"ticket": "6", "merged": False}])
         self.assertEqual(files["deps"]["11"], [])
         self.assertEqual(files["stamps"], {"10": "current", "11": "stale"})
