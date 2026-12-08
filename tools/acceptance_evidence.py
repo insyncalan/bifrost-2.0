@@ -5,12 +5,12 @@
             [--fix-log FILE] [--job-log FILE] [--gh-facts FILE] [--controls-dir DIR] [--watch-log FILE] [--save FILE]
 
 One line per field, tab separated: `field<TAB>value<TAB>source (file or command and its time)`; a field that cannot be read prints `field<TAB>NOT CHECKED<TAB>reason`. Then one count line `fields=N read=N not_checked=N`.
-Fields (Fix Plan 2.6, the nine items): kv_row (stage, pr, merge sha, release, gate0 by, gate7 by), fix_log (ledger-fixes.log lines of the row with their by), job_logs, gh_pr_facts, controls (controls-log and switch files), notifier_outbox, headless_watch_log, wall_time (hours, from the stage events), six_move_check (the verdict of row 2206's reader).
+Fields (Fix Plan 2.6, the nine items): kv_row (stage, pr, merge sha, release, gate0 by, gate7 by), fix_log (ledger-fixes.log lines of the row with their by), job_logs, gh_pr_facts, controls (controls-log and switch files), notifier_outbox, headless_watch_log, wall_time (per-stage hours and wall 0-6 from the stage events; the current stage from the row's `entered`), six_move_check (the verdict of row 2206's reader).
 Reuse, no copy: the ticket is normalised by v3_acceptance.norm_ticket (row 2211); the six-move check is v3_acceptance_run.main (row 2206), which feeds v3_acceptance.check; file opening, size cap and json loading are v3_acceptance_run's.
 Exit 0 = every field read and the six-move check PASS. 1 = a person write in the fix log or a six-move FAIL. 2 = anything NOT CHECKED or a bad argument (the 1 comes first, as in v3_acceptance_run). A NOT CHECKED is never a pass.
 Read only: the KV is opened through kv_ledger.cli_open and only rows() is called; no tick, no GitHub call (GitHub facts come from the file --gh-facts), no notifier send. Nothing is written unless --save FILE is given: then the printout is written atomically (temp file in the same folder, fsync, rename); a failed write keeps the old file and exits 2.
 Person write: the `by` of a fix log line is judged against the engine job names (heartbeat.JOBS, a '-' read as '_': the KV tools sign as 'drift-daily'). Any other name, a person, a lead or an unknown one, is a person write.
-LIMIT: the format of a job log and of the headless_watch log is NOT KNOWN here: a line counts when it holds the ticket as a whole number; no line = NOT CHECKED. The stage entry times are the `ts` of the stage events (the row's `entered` holds only the current stage)."""
+LIMIT: the format of a job log and of the headless_watch log is NOT KNOWN here: a line counts when it holds the ticket as a whole number; no line = NOT CHECKED. Rule (PM ruling, AP6): per-stage hours and wall 0-6 come from the stage events; the current stage comes from the row's `entered`, which holds only the CURRENT stage entry (overwritten by each move, never a log); neither readable = NOT CHECKED; a file time is never used."""
 import argparse
 import datetime
 import json
@@ -249,14 +249,14 @@ class Run:
         return ("rows=%d sent=%d" % (len(mine), sum(1 for r in mine if r.get("status") == "sent")),
                 "file %s, file time %s, read %s" % (self.a.notifier, iso(os.stat(self.a.notifier).st_mtime), iso(self.now)))
 
-    def wall_time(self):
+    def _stage_hours(self):
+        """(text, None) from the stage events (per-stage hours and wall 0-6), or (None, why) when they cannot give it."""
         if self.events is None:
-            raise Bad(self.events_why)
+            return None, self.events_why
         if self.row is None:
-            raise Bad(self.row_why)
-        numbering = kv_ledger.numbering_of(self.row)
-        if numbering != 2 or any(e.get("actor") == v3_acceptance_run.RENUMBER_ACTOR for e in self.events):
-            raise Bad("the stage numbering of the events is not readable (not 2, or a renumber event)")
+            return None, self.row_why
+        if kv_ledger.numbering_of(self.row) != 2 or any(e.get("actor") == v3_acceptance_run.RENUMBER_ACTOR for e in self.events):
+            return None, "the stage numbering of the events is not readable (not 2, or a renumber event)"
         first = {}
         for e in sorted(self.events, key=lambda e: e["ts"]):
             st = v3_acceptance_run.engine_stage(e.get("to"), 2)
@@ -264,11 +264,32 @@ class Run:
                 first[st] = e["ts"]
         missing = [s for s in PATH if s not in first]
         if missing:
-            raise Bad("no stage entry time for stage %s" % ",".join(map(str, missing)))
+            return None, "no stage entry time for stage %s" % ",".join(map(str, missing))
         if any(first[b] < first[a] for a, b in zip(PATH, PATH[1:])):
-            raise Bad("the stage entry times are not in stage order")
+            return None, "the stage entry times are not in stage order"
         held = ["%d:%.1fh" % (a, (first[b] - first[a]) / 3600.0) for a, b in zip(PATH, PATH[1:])]
-        return ("wall_0_to_6=%.1fh held %s" % ((first[6] - first[0]) / 3600.0, " ".join(held)), "stage events ENGINE_EVENTS ts of ticket %s, read %s" % (self.t, iso(self.now)))
+        return "wall_0_to_6=%.1fh held %s" % ((first[6] - first[0]) / 3600.0, " ".join(held)), None
+
+    def _current_stage(self):
+        """(text, None) from the row's `entered` (row 2207: the entry time of the CURRENT stage only, overwritten by each move), or (None, why)."""
+        if self.row is None:
+            return None, self.row_why
+        t, st = self.row.get("entered"), self.row.get("stage")
+        if isinstance(t, bool) or not isinstance(t, int) or t <= 0 or isinstance(st, bool) or not isinstance(st, int):
+            return None, "the row has no readable entered time or stage"
+        if t > self.now:
+            return None, "the row's entered time is in the future"
+        return "current stage %d entered %s held so far %.1fh" % (st, iso(t), (self.now - t) / 3600.0), None
+
+    def wall_time(self):
+        """Rule (PM ruling, row 2231 AP6): per-stage hours and wall 0-6 come from the stage events; the current stage comes from the row's `entered`
+        (it holds only the current stage entry, never a log); neither readable = NOT CHECKED; a file time is never used."""
+        hours, why_h = self._stage_hours()
+        cur, why_c = self._current_stage()
+        if hours is None and cur is None:
+            raise Bad("%s; %s" % (why_h, why_c))
+        parts = [hours if hours is not None else "wall_0_to_6=NOT CHECKED (%s)" % why_h, cur if cur is not None else "current stage NOT CHECKED (%s)" % why_c]
+        return ("; ".join(parts), "stage events ENGINE_EVENTS ts and row entered of ticket %s, read %s" % (self.t, iso(self.now)))
 
     def six_move_check(self):
         argv = [self.t]

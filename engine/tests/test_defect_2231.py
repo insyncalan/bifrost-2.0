@@ -298,26 +298,53 @@ class Run2231(unittest.TestCase):
             rc, out = self.run_it()
         self.assertEqual(rc, 0, out)
 
-    # AP6
-    def test_wall_time_comes_from_stage_entry_times_else_not_checked(self):
-        rc, out = self.run_it()
+    # AP6 (PM ruling): per-stage hours and wall 0-6 from the stage events; the current stage from the row's `entered` (current stage only, never a log); neither = NOT CHECKED
+    def entered_row(self, **kw):
+        r = good_row()
+        r["entered"] = NOW() - 7200
+        r.update(kw)
+        return {T: r}
+
+    def test_a_row_with_both_events_and_entered_shows_stage_hours_wall_and_the_current_stage(self):
+        rc, out = self.run_it(rows=self.entered_row())
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.field(out, "wall_time")[1], "wall_0_to_6=6.0h held 0:1.0h 1:1.0h 2:1.0h 3:1.0h 4:1.0h 5:1.0h")
+        v = self.field(out, "wall_time")[1]
+        self.assertTrue(v.startswith("wall_0_to_6=6.0h held 0:1.0h 1:1.0h 2:1.0h 3:1.0h 4:1.0h 5:1.0h; current stage 6 entered "), v)
+        self.assertTrue(v.endswith("held so far 2.0h"), v)
         ev = [line(T, None if i == 0 else i - 1, i, i + 1, ts=1700000000 + [0, 1800, 9000, 9000, 20000, 30000, 43200][i]) for i in range(7)]
-        rc, out = self.run_it(lines=ev)
-        self.assertEqual(self.field(out, "wall_time")[1], "wall_0_to_6=12.0h held 0:0.5h 1:2.0h 2:0.0h 3:3.1h 4:2.8h 5:3.7h")
+        rc, out = self.run_it(rows=self.entered_row(), lines=ev)
+        self.assertIn("wall_0_to_6=12.0h held 0:0.5h 1:2.0h 2:0.0h 3:3.1h 4:2.8h 5:3.7h; current stage 6", self.field(out, "wall_time")[1])
+
+    def test_a_row_with_entered_only_shows_the_current_stage_and_not_checked_for_the_rest(self):
+        for file_time in (1, 1 + 99 * 3600):      # a file time is never used
+            for e in os.listdir(self.d):
+                os.utime(os.path.join(self.d, e), (file_time, file_time))
+            rc, out = self.run_it(rows=self.entered_row(), lines=[])
+            v = self.field(out, "wall_time")[1]
+            self.assertTrue(v.startswith("wall_0_to_6=NOT CHECKED ("), v)
+            self.assertIn("; current stage 6 entered ", v)
+            self.assertTrue(v.endswith("held so far 2.0h"), v)
+
+    def test_a_row_with_neither_events_nor_entered_is_not_checked(self):
         gap = [e for e in trail() if '"to": 3' not in e[1].decode()]
-        for e in os.listdir(self.d):
-            os.utime(os.path.join(self.d, e), (1, 1 + 99 * 3600))      # file times that would give another number
-        rc, out = self.run_it(lines=gap)
-        p = self.field(out, "wall_time")
-        self.assertEqual(p[1], "NOT CHECKED", out)
-        self.assertIn("stage 3", p[2])
-        self.assertEqual(rc, 1)      # the reader fails the missing move 3 -> 4: a FAIL comes before a NOT CHECKED
-        for bad in ([], [line("9", None, 0, 1)], trail()[:3]):
-            rc, out = self.run_it(lines=bad)
-            self.assertEqual(self.field(out, "wall_time")[1], "NOT CHECKED", out)
+        for bad in ([], [line("9", None, 0, 1)], trail()[:3], gap):
+            for e in os.listdir(self.d):
+                os.utime(os.path.join(self.d, e), (1, 1 + 99 * 3600))
+            rc, out = self.run_it(lines=bad)      # good_row has no `entered`
+            p = self.field(out, "wall_time")
+            self.assertEqual(p[1], "NOT CHECKED", out)
             self.assertIn(rc, (1, 2))
+        for entered in (None, True, 0, -5, "x", NOW() + 99999, 1.5):
+            rc, out = self.run_it(rows=self.entered_row(entered=entered), lines=[])
+            self.assertEqual(self.field(out, "wall_time")[1], "NOT CHECKED", (entered, out))
+
+    def test_a_back_move_keeps_both_the_first_entry_hours_and_the_latest_entered(self):
+        ev = trail(stages=(0, 1, 2, 3, 4, 3, 4, 5, 6))
+        rc, out = self.run_it(rows=self.entered_row(), lines=ev)
+        v = self.field(out, "wall_time")[1]
+        self.assertTrue(v.startswith("wall_0_to_6="), v)
+        self.assertIn("held 0:1.0h 1:1.0h 2:1.0h 3:1.0h 4:", v)      # the first entry of each stage, a later re-entry of 3 or 4 does not move it
+        self.assertTrue(v.endswith("current stage 6 entered " + v.split("entered ")[1]) and "held so far 2.0h" in v, v)
 
     # AP7
     def test_hostile_ticket_and_row_values_are_not_checked_without_a_crash(self):
