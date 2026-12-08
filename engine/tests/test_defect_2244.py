@@ -107,9 +107,9 @@ class Defect2244(unittest.TestCase):
         items = [item(1, "P0"), item(1, "P2"), item(2, "P1"), item(9, "P0")]
         code, lines, kvl, b = run(items, rows, ["--apply"])
         self.assertEqual(b.updates, ["2"])
-        self.assertEqual(len(nc(lines)), 1, lines)
+        self.assertEqual(len(nc(lines)), 2, lines)      # the two-card ticket and the missing row, both NOT CHECKED (Jarvis 09:17)
         self.assertIn("ticket 1", nc(lines)[0])
-        self.assertTrue(any(x.startswith("missing ticket 9") for x in lines), lines)
+        self.assertTrue(any(x.startswith("NOT CHECKED: missing ticket 9") for x in lines), lines)
         self.assertNotIn("9", b.d)
         self.assertNotIn("p", b.row("1"))
 
