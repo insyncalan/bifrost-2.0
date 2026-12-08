@@ -74,7 +74,7 @@ class Ready(unittest.TestCase):
         self.assertEqual(c[c.index("--options") + 1], os.path.join(self.sd, "board-options.json"))
 
     def test_summary_must_start_with_the_tick_name_and_every_not_checked_count_be_zero(self):
-        for summary in ("NOT CHECKED: x not_checked=0", "ready_fix_tick a not_checked=1 not_checked=0", "ready_fix_tick a not_checked=2", "ready_fix_tick dry-run fix=on jobs=1 moves=0")      # the last one has no not_checked= at all: not clean:
+        for summary in ("NOT CHECKED: x not_checked=0", "ready_fix_tick a not_checked=1 not_checked=0", "ready_fix_tick a not_checked=2", "ready_fix_tick dry-run fix=on jobs=1 moves=0"):      # the last one has no not_checked= at all: not clean
             self.seed([self.line(summary=summary)] * 3)
             self.out.clear()
             self.assertEqual(self.go(APPLY + ["--status-field", "7"]), 2, summary)
