@@ -39,6 +39,7 @@ DEFAULT_ORDER_SENDER = "builder_order:tower_sender"      # tools/builder_order.p
 QUEUE_READ_MAX = 1048576
 CRON_TIMEOUT = "timeout -k 10 600"      # the cron line kills a stuck run: TERM at 600 s, KILL 10 s later
 SENDER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*")      # one module path, one name (used with fullmatch)
+ORDER_REPO_NAMES = {"code": "insyncalan/clark", "insyncalan/bifrost-2.0": "insyncalan/bifrost-2.0"}      # row 2169: the repos.json names and the owner/name the builder order prints
 INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs", "repos", "heads", "merged_prs")      # the pickup_path input flags, in its order
 
 
@@ -147,6 +148,14 @@ def counts(text):
     return "-", "-", "-"
 
 
+def no_result(text):
+    """row 2170: True when the text has no readable pickup result (a nested one that cannot be read counts as readable: the caller says so)."""
+    try:
+        return counts(text)[0] == "-"
+    except RecursionError:
+        return False
+
+
 def read_queue(path):
     """-> the ticket list as text; raises ValueError (with the reason) when it is not a non-empty list of tickets."""
     try:
@@ -221,7 +230,7 @@ def log_line(a, entry):
         os.close(fd)
 
 
-def finish(a, now, rc, text, c, out):
+def finish(a, now, rc, text, c, out, reason=None):
     """print the text, the run line, write the log line; a log that cannot be written is NOT CHECKED and exit 2, never silent."""
     mode = "apply" if a.apply else "dry"
     ts = now.strftime("%Y-%m-%d %H:%M")
@@ -229,7 +238,10 @@ def finish(a, now, rc, text, c, out):
         out(text.rstrip("\n"))
     clean = mode == "dry" and rc == 0 and not re.search(r"NOT CHECKED|REFUSED", text)
     out("pickup-tick-run %s mode=%s tickets=%s picked=%s skipped=%s exit=%d" % (ts, "live" if a.apply else "dry", c[0], c[1], c[2], rc))
-    if not log_line(a, {"ts": ts, "mode": mode, "rc": rc, "clean": clean, "tickets": c[0], "picked": c[1], "skipped": c[2]}):
+    entry = {"ts": ts, "mode": mode, "rc": rc, "clean": clean, "tickets": c[0], "picked": c[1], "skipped": c[2]}
+    if reason:
+        entry["not_checked"] = reason      # row 2170: the log shows why clean is False
+    if not log_line(a, entry):
         out("NOT CHECKED: run log %s not written" % os.path.join(a.state_dir, "pickup-tick-runs.jsonl"))
         return 2
     return rc
@@ -383,9 +395,16 @@ def signal_builders(a, text, out, notify):
             out("NOT SENT: row %s has no claim owner in the claims map" % t)
             continue
         owner = own[0].strip()
-        repo = repos.get(t) if isinstance(repos.get(t), str) and repos.get(t).strip() else "code"
+        repo = repos.get(t)      # row 2169: no default repo
+        if not isinstance(repo, str) or repo not in ORDER_REPO_NAMES:      # a list or dict value is unhashable: never a TypeError
+            out("NOT CHECKED: builder order not sent for row %s (no repo in the repos input)" % t)
+            continue
+        title = titles.get(t)
+        if not (isinstance(title, str) and title.strip()):
+            out("NOT CHECKED: builder order not sent for row %s (no title in the inputs)" % t)
+            continue
         sha = heads.get(repo) if isinstance(heads.get(repo), str) else head
-        msg = order_text(t, owner, titles.get(t) or "(no title in the inputs)", r.get("branch") or "row-%s" % t, repo, (sha or "-")[:8])
+        msg = order_text(t, owner, title, r.get("branch") or "row-%s" % t, ORDER_REPO_NAMES[repo], (sha or "-")[:8])
         if not live:
             out("WOULD SEND to %s: %s" % (owner, msg))
             continue
@@ -487,7 +506,7 @@ def _run(a, run, now, out, hooks=(None, None, None, None)):
         if not (a.quote or "").strip():
             out("REFUSED: --apply needs --quote")
             return 2
-    text, c, nc_input = "", ("-", "-", "-"), None
+    text, c, nc_input, reason = "", ("-", "-", "-"), None, None
     try:
         tickets = read_queue(a.queue) if a.queue else None
         if tickets is None:
@@ -507,9 +526,10 @@ def _run(a, run, now, out, hooks=(None, None, None, None)):
         except Exception as e:      # noqa: BLE001  (a call that raises is NOT CHECKED, never "no change")
             rc, text = 2, "NOT CHECKED: pickup_path did not run (%s)" % type(e).__name__
         else:
-            if rc not in (0, 1, 2):
-                text = "NOT CHECKED: pickup_path did not run (exit %s)" % rc + ("\n" + text.rstrip("\n") if text and text.strip() else "")
-                rc = 2
+            first = next((x.strip() for x in (text or "").splitlines() if x.strip()), "")[:200]
+            if rc not in (0, 1, 2) or (rc == 1 and first and not first.startswith("REFUSED") and no_result(text)):
+                # row 2170: only 0, 2 and a 1 with a readable result or REFUSED as the first line are documented; any other exit is a crash
+                text, rc, reason = "NOT CHECKED: pickup_path exited %s: %s" % (rc, first or "(no output)"), 2, "pickup_path rc %s" % rc
             elif not (text or "").strip():
                 text, rc = "NOT CHECKED: pickup_path did not run (no output)", 2
             else:
@@ -521,7 +541,7 @@ def _run(a, run, now, out, hooks=(None, None, None, None)):
                     line = undecided(rc, text, c, tickets)      # row 2201: a skipped row, a blocked queue or no readable result is never a pass
                     if line:
                         text, rc = text.rstrip("\n") + "\n" + line, 2
-    rc = finish(a, now, rc, text, c, out)
+    rc = finish(a, now, rc, text, c, out, reason)
     signal_builders(a, text, out, hooks[3] if len(hooks) > 3 else None)
     send_plan_digest(a, now, out, hooks)
     return rc

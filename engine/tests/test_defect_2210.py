@@ -682,11 +682,11 @@ class Fix2210ClosedForm(Base):
         self.assertIn("closed PR list", e)
 
     def test_pages_other_than_exactly_one_is_not_checked(self):
-        for v in (5, 0, True, 1.0, "1", None):
+        for v in (11, 0, True, 1.0, "1", None):      # 2258: pages 2 to 10 is a complete read now, 11 is the first value over the cap (R4 YES Romanoff 23:05)
             old = self.seed()
             rc, o, e = self.run_feed(lambda repo, v=v: self.two(complete=True, pages=v))
             self.assertEqual(rc, 2, repr(v))
-            self.assertIn("not one page", e, repr(v))
+            self.assertIn("pages is not a whole number from 1 to 10", e, repr(v))
             self.assertNotIn("Traceback", e)
             self.kept(old)
 
