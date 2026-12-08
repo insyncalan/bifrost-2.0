@@ -65,7 +65,14 @@ def claim_owners(f):
     return c.get("owners") if isinstance(c, dict) else None
 
 
-def plan(rows, queue, facts, lead, have, limit, failed=()):
+def own_branch(t, f):
+    """Row 2146 F2: gather is the only setter of the branch fact. A caller fact `branch` is kept only when it is exactly row-<ticket> and the fact ticket is this ticket; any other value is dropped (never passed to the reader)."""
+    if isinstance(f, dict) and f.get("branch") is not None and (f.get("branch") != "row-%s" % t or str(f.get("ticket")) != str(t)):      # second read: the reader gets f["ticket"], so it must be this row's
+        f = {k: v for k, v in f.items() if k != "branch"}
+    return f
+
+
+def plan(rows, queue, facts, lead, have, limit, failed=(), head_reader=None):
     """PURE (rows = {ticket: KV row dict}; nothing is read or put here). failed = the NOT CHECKED lines of the keys that could not be read."""
     facts = facts if isinstance(facts, dict) else {}     # a facts input that is not a dict reads as no facts
     st, nc = stops_of_rows(rows)
@@ -97,7 +104,7 @@ def plan(rows, queue, facts, lead, have, limit, failed=()):
         f = facts.get(t)
         if not isinstance(f, dict):
             raise LookupError("no entry facts")
-        res = entry_check.entry_check(f)
+        res = entry_check.entry_check(own_branch(t, f), **({} if head_reader is None else {"head_reader": head_reader}))
         og = None if t in stopped_set else kv_plan.owner_gate(rows.get(t), claim_owners(f))
         if res.get("result") == "pass" and og and not og["allow"]:      # row 1940: a stage-1 ticket that is not stopped needs claim lead == KV row owner
             return {"result": "fail", "failing": [{"check": og["line"]}]}
@@ -138,10 +145,10 @@ def _apply(kvl, rows, out):
         out["applied"].append({"ticket": t, "frm": res["frm"], "to": res["to"], "applied": res["applied"]})
 
 
-def run_kv(kvl, queue, facts=None, lead="lead", have=0, limit=10, apply=False):
+def run_kv(kvl, queue, facts=None, lead="lead", have=0, limit=10, apply=False, head_reader=None):
     """-> (exit code, plan). The one read is kvl.rows(); 2 when anything is not checked, else 0. apply: write the entering stopped tickets (see _apply), only when nothing is not checked."""
     rows = kvl.rows()
-    out = plan(rows, queue, facts, lead, have, limit, kv_failed(kvl))
+    out = plan(rows, queue, facts, lead, have, limit, kv_failed(kvl), **({} if head_reader is None else {"head_reader": head_reader}))
     if apply and not out["not_checked"]:
         _apply(kvl, rows, out)
     return (2 if out["not_checked"] else 0), out
