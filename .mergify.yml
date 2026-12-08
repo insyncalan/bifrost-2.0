@@ -1,5 +1,6 @@
 queue_rules:
   - name: main
+    branch_protection_injection_mode: none
     batch_size: 5
     batch_max_wait_time: 10 min
     queue_conditions:
