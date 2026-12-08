@@ -70,6 +70,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "tools/pr_list_feed.py": "the open PR list file {written_at, prs} made from one Dum-E pr.list read, written tmp + os.replace, and the bare prs array file made by --check-fresh --emit-array for pr_link (a producer output for pr_link, not row state; no gh call; row 2199)",
     "tools/guard_refusal_proof.py": "the proof output file (--out, atomic tmp + replace)",
     "tools/pickup_inputs.py": "the eight pickup input files (claims, deps, files, bodies, stamps, adds, on-main, open-prs) made from KV and Dum-E reads (a producer output for pickup_tick_run, not row state; no gh call)",
+    "tools/pickup_tick_run.py": "the pending builder-order file (orders not yet sent, atomic tmp + replace, row 2165; a producer file for the next tick, not row state; unreadable or special files are set aside)",
     "tools/reconcile_daily.py": "the one daily reconcile report file (a read-only comparison of the KV with GitHub and the board, written only with --write --report; a producer output for Jarvis, not row state)",
     "tools/keeper_off.py": "the observe record file keeper-off-record-observed-<ts>.jsonl (one new file per --observe run, O_EXCL; a read-only record of the nine observe steps, not row state)",
     "tools/headless_watch.py": "the report file (--report-file, regular file only)",
