@@ -278,8 +278,8 @@ class Defect2219Resolved(Base):
         self.assertIn("merge-tick-run", out)
 
 
-class Defect2219Hawkeye(Base):
-    """Hawkeye CHANGES at fad7c5b1: a bad event head is NOT CHECKED rc 2 (also dry); the pending file is written after the done-check."""
+class Defect2219BadHead(Base):
+    """Review CHANGES at fad7c5b1: a bad event head is NOT CHECKED rc 2 (also dry); the pending file is written after the done-check."""
     def merged(self, **k):
         return dict({"event_id": "m", "name": "MERGED", "source": "github", "ticket": None, "pr": 11, "evidence": MERGE_SHA, "head_sha": H, "time": "2026-11-28T10:00:00Z", "actor": "x"}, **k)
 
@@ -369,7 +369,7 @@ class Defect2219Hawkeye(Base):
 
 
 class Defect2219DefaultOn(Base):
-    """Wanda 15:25 (R4 YES): a tick run WITHOUT --no-done-check executes the done-check (dry and live); only the flag turns it off."""
+    """A tick run WITHOUT --no-done-check executes the done-check (dry and live); only the flag turns it off."""
     def counting(self):
         seen = []
 
@@ -412,6 +412,18 @@ class Defect2219DefaultOn(Base):
         self.assertNotIn("done_check", self.row())
         self.assertEqual(self.sent, [])
         self.assertEqual(len(json.loads(self.pend.read_text())), 1)
+
+    def test_an_empty_tick_never_imports_the_done_check_modules(self):
+        import builtins
+        real = builtins.__import__
+
+        def no_reader(name, g=None, l=None, fromlist=(), level=0):
+            if name == "tower" and "done_check" in (fromlist or ()):
+                raise ModuleNotFoundError("No module named 'dume_reads'")
+            return real(name, g, l, fromlist, level)
+        ns = types.SimpleNamespace(repo=PLAN)
+        with mock.patch.object(builtins, "__import__", no_reader):
+            self.assertIs(merge_tick_run._done_check(ns, self.sd, [], None, None, None, None, lambda s: None, None), False)
 
     def state_reset(self):
         for n in ("done-check-state.json", "done-check.live"):
