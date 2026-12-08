@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -180,6 +181,71 @@ class A5Parse(unittest.TestCase):
         self.assertIsNone(sig)
         self.assertIsInstance(why, str)
         self.assertEqual(exit_tick._signal_of(good, "2")[0]["ticket"], "2")  # the next run line is read as before
+
+
+class Parker2180(unittest.TestCase):
+    """Row 2180 Parker READ CHANGES 08-12 14:56: pins for the mutants that stayed green, and the fail-closed limits."""
+
+    def rc_of(self, patch=None, text=None):
+        with tempfile.TemporaryDirectory() as d:
+            fp = os.path.join(d, "f.json")
+            with open(fp, "w") as fh:
+                fh.write(text if text is not None else json.dumps({"ticket": "1"}))
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                if patch is None:
+                    code = exit_check.main([fp])
+                else:
+                    with unittest.mock.patch.object(exit_check, "exit_check", side_effect=patch):
+                        code = exit_check.main([fp])
+            return code, out.getvalue()
+
+    def test_a_keyerror_is_rc_2_not_a_traceback(self):
+        self.assertEqual(self.rc_of(patch=KeyError("k")), (2, ""))
+
+    def test_a_recursionerror_is_rc_2_not_a_traceback(self):
+        self.assertEqual(self.rc_of(patch=RecursionError("deep")), (2, ""))
+        self.assertEqual(self.rc_of(text="[" * 200000), (2, ""))           # a 200000-deep json raises it for real
+
+    def test_a_nul_separated_numstat_reads_a_binary_file_after_a_text_file(self):
+        nul = "1\t1\tdocs/a.md\0-\t-\timg/a.png\0"                         # git diff -z: one run, no newline: splitlines() sees one text record
+        need, _ = qa_feed.need_of("1", row(), feed_facts(), lambda r, b, h: nul, lambda r, h: "d" * 40)
+        self.assertTrue(need["read"])
+        nul = "1\t1\tdocs/a.md\0" + "2\t2\tdocs/b.md\0"
+        need, _ = qa_feed.need_of("1", row(), feed_facts(), lambda r, b, h: nul, lambda r, h: "d" * 40)
+        self.assertFalse(need["read"])                                      # control: no binary file
+
+    def test_the_out_marker_is_guarded_in_the_middle_of_a_word_or_path(self):
+        paths, _ = qa_scope.in_paths(body("In: tools/b.py x/Out: a/c.py"))
+        self.assertEqual(paths, ["tools/b.py", "x/Out", "a/c.py"])          # 'x/Out:' is part of a path, not a marker
+        paths, _ = qa_scope.in_paths(body("In: tools/b.py\nLayout: tools/c.py"))
+        self.assertEqual(paths, ["tools/b.py", "tools/c.py"])               # 'Layout:' is not 'Out:'
+
+    def test_the_kept_in_text_stops_exactly_before_the_marker(self):
+        self.assertEqual(qa_scope.body_in_text(body("In: tools/b.py **Out:** docs/o.md")), " tools/b.py ")      # the '**' prefix is cut with the marker
+        self.assertEqual(qa_scope.body_in_text(body("In: tools/b.py\n\t- Out: docs/o.md")), " tools/b.py ")     # so is the whitespace and '- ' prefix
+        self.assertEqual(qa_scope.body_in_text(body("In: tools/b.py\nOut of scope: docs/o.md")), " tools/b.py ")
+
+    def test_the_out_marker_is_case_insensitive(self):
+        for text in ("In: tools/b.py (out: docs/o.md)", "In: tools/b.py\nOUT: docs/o.md", "In: tools/b.py\nOut Of Scope: docs/o.md", "In: tools/b.py; OUT OF SCOPE: docs/o.md"):
+            with self.subTest(text=text):
+                paths, _ = qa_scope.in_paths(body(text))
+                self.assertEqual(paths, ["tools/b.py"])
+
+    def test_a_row_without_a_readable_head_does_not_move(self):
+        for name, gs in (("missing", {}), ("empty", {"head_sha": ""}), ("short", {"head_sha": H1[:8]}), ("int", {"head_sha": 5}),
+                         ("uppercase", {"head_sha": H1.upper()}), ("none", {"head_sha": None})):
+            with self.subTest(gh_state=name):
+                kv = FakeKV({"1": {"stage": 2, "stage_numbering": 2, "gh_state": gs}})
+                tickets, _, lines = exit_tick_kv.kv_tickets(kv, {"1": ready(H1)})
+                self.assertIsNone(tickets["1"]["ready_for_qa"])
+                self.assertEqual(len([x for x in lines if "NOT CHECKED: ticket 1" in x]), 1)
+        for name, row_ in (("no gh_state", {"stage": 2, "stage_numbering": 2}), ("non-dict gh_state", {"stage": 2, "stage_numbering": 2, "gh_state": 5}),
+                           ("list gh_state", {"stage": 2, "stage_numbering": 2, "gh_state": []})):
+            with self.subTest(row=name):
+                tickets, _, lines = exit_tick_kv.kv_tickets(FakeKV({"1": row_}), {"1": ready(H1)})
+                self.assertIsNone(tickets["1"]["ready_for_qa"])
+                self.assertEqual(len([x for x in lines if "NOT CHECKED: ticket 1" in x]), 1)
 
 
 if __name__ == "__main__":

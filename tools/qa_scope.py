@@ -41,7 +41,7 @@ SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 HEADING = re.compile(r"##[ \t]+scope in and out[ \t]*\Z", re.I)
 STOP = ("Facts", "Out:", "Rule used")
 CUT = re.compile(r"\. (?=[A-Z])")
-OUT = re.compile(r"(?<![\w/.-])[-*\s]*\*{0,2}Out(?: of scope)?:")      # any Out marker: Out:, **Out:**, - Out:, Out of scope:, inline "; Out:"
+OUT = re.compile(r"(?<![\w/.-])[-*\s]*\*{0,2}Out(?: of scope)?:", re.I)      # any Out marker, any case (HEADING is re.I too): Out:, **Out:**, - Out:, Out of scope:, inline "; Out:"
 class NotChecked(Exception):
     pass
 class TooLarge(NotChecked):

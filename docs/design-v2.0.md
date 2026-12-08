@@ -117,7 +117,7 @@ CI does not run at Build exit: pre-CI is the exit gate and CI runs once, in QA, 
 
 **Where QA runs (Alan 28-11 ~17:07):** all QA checks (CI-style test runs, by-eye, and the coordination of the Mac checks that run in parallel) run on the dedicated QA Server, owned by Hawkeye (QA Lead), both for building Bifrost and for operating it. Server details (address, slots) are not measured here.
 
-**Computed size and risk (at QA entry, script):** size from `git diff --shortstat` on the head; risk from the paths touched (html, css, js, jsx = visible UI; ledger, db, auth, secrets paths = data or security). If the computed size or risk is higher than the ticket declared, the read and the by-eye become required. The rules below use the higher of declared and computed.
+**Computed size and risk (at QA entry, script):** size from `git diff --shortstat` on the head; risk from the paths touched (html, css, js, jsx = visible UI; so are htm, scss, tsx, vue, svelte; ledger, db paths = data; auth, secrets paths = security, so are oauth, password paths). If the computed size or risk is higher than the ticket declared, the read and the by-eye become required. The rules below use the higher of declared and computed.
 
 **On the done signal the engine starts these in parallel, all on that exact head:**
 | Check | Who / what | Blocks QA? |

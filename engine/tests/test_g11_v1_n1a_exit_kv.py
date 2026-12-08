@@ -19,7 +19,7 @@ H1, H2 = "a" * 40, "b" * 40
 URL = "https://github.com/insyncalan/bifrost-2.0/pull/%d"
 NAMED = ["engine/tests/test_x.py::A::test_1"]
 OLD2 = {"stage": 2}
-NEW2 = {"stage": 2, "stage_numbering": 2}
+NEW2 = {"stage": 2, "stage_numbering": 2, "gh_state": {"head_sha": H1}}      # row 2180: a row with no readable gh_state head no longer moves
 
 
 def facts(ticket, head, scan="clean", pr=7):
@@ -197,7 +197,7 @@ class Dry(Base):
 
 class Pass(Base):
     def test_a_pass_moves_the_kv_row_from_2_to_3_once(self):
-        for row, want in ((NEW2, {"stage": 3, "sub_state": "qa", "stage_numbering": 2}),):   # the OLD2 case (a row without stage_numbering) is refused now: kv_ledger.engine_view raises NotChecked
+        for row, want in ((NEW2, {"stage": 3, "sub_state": "qa", "stage_numbering": 2, "gh_state": {"head_sha": H1}}),):   # the OLD2 case (a row without stage_numbering) is refused now: kv_ledger.engine_view raises NotChecked
             kv, log, fp = self.setup_one(row=row)
             self.out.clear()
             if os.path.exists(self.p("done.json")):
