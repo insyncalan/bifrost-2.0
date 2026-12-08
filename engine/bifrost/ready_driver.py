@@ -50,7 +50,7 @@ def drive(tickets, now, live=False, send=None, move=None, open_jobs=(), fix=None
     if live is True and not (callable(send) and callable(move)):
         raise DriverError("live needs both writers (send, move)")
     held_jobs = []
-    rep = {"shadow": live is not True, "writes": 0, "jobs": [], "moves": [], "held": [], "later": [], "not_checked": [], "fixes": []}
+    rep = {"shadow": live is not True, "writes": 0, "jobs": [], "moves": [], "held": [], "later": [], "not_checked": [], "fixes": [], "skipped_closed": []}
     for tk in sorted(tickets, key=str):
         t = tickets[tk]
         if not isinstance(t, dict) or t.get("stage") not in STAGES:
@@ -58,6 +58,9 @@ def drive(tickets, now, live=False, send=None, move=None, open_jobs=(), fix=None
         created = t.get("created")
         if isinstance(created, (int, float)) and created > now:
             rep["later"].append(tk)                  # made after this sweep started: the next sweep takes it
+            continue
+        if t.get("issue_state") == "closed":          # 2260: the GitHub issue is closed: not a job, not a move, not a fault; one line per run
+            rep["skipped_closed"].append(tk)
             continue
         reasons, codes, why = check(t)
         if why:

@@ -135,6 +135,7 @@ class Hard(unittest.TestCase):
         self.assertEqual(err.splitlines(), ["NOT CHECKED: read of ticket 9 failed: Boom", "NOT CHECKED: read of ticket 8 failed: Bang"])
 
     def fds(self):
+        import gc; gc.collect()      # an event loop dropped by an earlier test dies at a random gc run: collect first so the count is steady
         return len(os.listdir("/proc/self/fd"))
 
     def test_a_queue_only_dry_run_without_facts_runs_exit_0(self):

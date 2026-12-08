@@ -62,7 +62,25 @@ def lines(rep):
     return out
 
 
-def sweep(rows, board, item_by_ticket, status_field, options, client, send):
+def good_evidence(v):
+    """Row 2183: the merge sha of a MERGED event is a str of exactly 40 lowercase hex characters; anything else (a list, None, 'x') can never be written."""
+    return isinstance(v, str) and len(v) == 40 and all(c in "0123456789abcdef" for c in v)
+
+
+def bad_evidence(events, blocked):
+    """{index: {ticket, rows, why}} of the github MERGED events (not already blocked) whose evidence is not a 40-hex sha: refused before the writer, no row moved."""
+    out = {}
+    for i, e in enumerate(events):
+        if i in blocked or not (isinstance(e, dict) and e.get("name") == "MERGED" and e.get("source") == "github") or good_evidence(e.get("evidence")):
+            continue
+        t = e.get("ticket")
+        t = t.strip() if isinstance(t, str) and t.strip() else None
+        why = "the merge evidence is not a 40-character hex sha (type %s): refused, no row moved" % type(e.get("evidence")).__name__
+        out[i] = {"ticket": t, "rows": [], "why": why if t else "PR %s: %s" % (e.get("pr"), why)}
+    return out
+
+
+def sweep(rows, board, item_by_ticket, status_field, options, client, send, dups=frozenset()):
     """The board sweeper (row 1883). Re-derives the '5 Merged' Status orders from the KV rows at engine 5/6 (KV 7) whose board Status is not '5 Merged', through board_apply.kv_plan (its stage->status table is drift.STATUS; none is copied here).
     key BOARD_SET:<ticket>:status:merged:<merge_sha8> (sha8 of the row's gh_state.merge_sha; no merge sha = NOT CHECKED, no order); order {field: status, value: '5 Merged'}; sent through board_writer.payload(item, status_field, option id) by client(op, payload, key) (Dum-E dedups by key). send False = dry: nothing is called.
     Reads no KV, writes no KV, no sqlite; the only side effect is the injected client. -> {"orders": [{ticket, key, order, item, payload, state}], "sent", "same", "not_checked": [text]}; state is would_send | sent | failed. A lost order is derived again at the next run (the board still shows the old Status)."""
@@ -74,6 +92,14 @@ def sweep(rows, board, item_by_ticket, status_field, options, client, send):
         except kv_ledger.NotChecked:
             continue      # board_apply.kv_plan would list it too; the KV tick lists a bad row
         if st not in (5, 6):
+            continue
+        if str(t).strip() in dups:      # row 2183: two cards for one ticket: the card to move is unknown, so no order for it
+            out["not_checked"].append("NOT CHECKED: ticket %s: more than one board card (no order)" % t)
+            continue
+        g0 = r.get("gh_state") if isinstance(r.get("gh_state"), dict) else {}
+        sha0 = g0.get("merge_sha")
+        if sha0 is not None and not (isinstance(sha0, str) and 8 <= len(sha0) <= 40 and all(c in "0123456789abcdef" for c in sha0)):      # row 2242: a PRESENT merge sha is a str of 8 to 40 lowercase hex characters, whatever the board card says; anything else is NOT CHECKED (the type is named, never the value), no order
+            out["not_checked"].append("NOT CHECKED: ticket %s: the merge sha is not 8 to 40 lowercase hex characters (type %s) (no order)" % (t, type(sha0).__name__))
             continue
         b = board.get(t) if isinstance(board, dict) else None
         bs = b.get("status") if isinstance(b, dict) else None
@@ -95,7 +121,7 @@ def sweep(rows, board, item_by_ticket, status_field, options, client, send):
         t = o["ticket"]
         g = merged[t].get("gh_state") if isinstance(merged[t].get("gh_state"), dict) else {}
         sha = g.get("merge_sha")
-        if not isinstance(sha, str) or len(sha) < 8:
+        if sha is None:
             if merged[t].get("pr") is None and g.get("pr") is None:      # a shipped record row: no PR, so no file change and no merge sha is expected; no order, not a NOT CHECKED line
                 continue
             out["not_checked"].append("NOT CHECKED: ticket %s: no merge sha on the row (no order)" % t)
@@ -181,9 +207,10 @@ def main(argv=None, opener=None, client=None):
         return 2
     try:
         evs2, blocked = resolve_tickets(evs, kvl.rows())
+        blocked.update(bad_evidence(evs2, blocked))
         rep = merge_event.kv_merge_tick(kvl, [e for i, e in enumerate(evs2) if i not in blocked])
         rep["not_checked"] = [{k: x for k, x in v.items() if k != "rows"} for v in blocked.values()] + rep["not_checked"]
-        sw = sweep(kvl.rows(), board, board_apply.item_ids(items), a.status_field, options, client or board_apply.live_client, a.send) if board is not None else None
+        sw = sweep(kvl.rows(), board, board_apply.item_ids(items), a.status_field, options, client or board_apply.live_client, a.send, dups=shadow_daily.duplicate_cards(items)) if board is not None else None
     except kv_ledger.NotChecked as e:
         print(str(e))
         return 2
