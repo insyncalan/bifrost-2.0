@@ -608,7 +608,7 @@ def _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader=None)
     skipped = []      # (text)
     writes = 0
     transient = False
-    if r["new"] > 0 and r["mapped"] == 0:
+    if r["new"] - r.get("ignored", 0) > 0 and r["mapped"] == 0:      # 2259: items of the ignored types are not an unreadable source
         transient = True
         nc.append("NOT CHECKED: events=0 from a source with %d new items (none readable as an event), nothing written" % r["new"])
     try:
@@ -675,7 +675,7 @@ def _live_open(a, out, fetch, send, clock, kvl, state, floor, store_reader=None)
     skipped += ["ticket %s exists" % t for t in res["exists"] + ap["exists"]]
     skipped += ["ticket %s deferred" % t for t in ap["deferred"]]
     skipped += ["event %s not a ticket or merge" % n for n in sorted({e.get("name") for e in got if isinstance(e.get("name"), str)} - {"TICKET_CREATED", "MERGED"})]
-    out("feed live events=%d writes=%d skipped=%d%s floor=%d" % (len(got), writes, len(skipped), (" (" + "; ".join(skipped) + ")") if skipped else "", floor))
+    out("feed live events=%d writes=%d skipped=%d%s floor=%d%s" % (len(got), writes, len(skipped), (" (" + "; ".join(skipped) + ")") if skipped else "", floor, (" ignored=%d" % r["ignored"]) if r.get("ignored") else ""))
     for x in nc:
         out(x)
     if not (ap["transient"] or transient or res["unread_hit"] or ap["deferred"]):

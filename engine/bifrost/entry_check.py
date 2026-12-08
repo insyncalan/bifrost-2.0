@@ -204,30 +204,62 @@ def scope_clash(mine, theirs, unreadable=None, whole_theirs=False):
     return [(_esc(p, 120) + ((": " + "; ".join(sorted(x for x in v if x))) if any(v) else ""), nc) for (p, nc), v in sorted(out.items())]
 
 
-def queue_top(rows, ticket):
-    """(top, not_checked_why, skipped): walk `rows` (the facts of every queue row, in queue order) and return the first row that passes all its OTHER gates (every gate but queue_order).
+def _unread_clash(r, unread):
+    """Row 2200: why queue row `r` may not be picked while the rows in `unread` (skipped, gates not read) are ahead of it, or None. A skipped row whose files were not read is a clash; so is a shared file or a dependency on a skipped row."""
+    if not unread:
+        return None
+    files, deps = r.get("files"), r.get("depends_on")
+    mine = set(files) if isinstance(files, list) and all(isinstance(x, str) for x in files) else None
+    for u in unread:
+        if mine is None:
+            return NC + "file clash with skipped row %s cannot be told: the files of %s were not read" % (u["ticket"], r.get("ticket"))
+        if u["files"] is None:
+            return NC + "file clash with skipped row %s cannot be told: its files were not read" % u["ticket"]
+        if mine & set(u["files"]):
+            return "same files as skipped row %s (%s)" % (u["ticket"], ", ".join(sorted(mine & set(u["files"]))))
+        if isinstance(deps, list) and any(isinstance(d, dict) and str(d.get("ticket")) == u["ticket"] for d in deps):
+            return "depends on skipped row %s" % u["ticket"]
+    return None
+
+
+def queue_walk(rows, ticket):
+    """(top, not_checked_why, skipped, unread): walk `rows` (the facts of every queue row, in queue order) and return the first row that passes all its OTHER gates (every gate but queue_order).
     A row that truly FAILS one of them is skipped (it still reports its own failure for itself). The row of `ticket` itself, when reached, is the top: its own failures are reported by their own gates.
-    A row with no failure but an unread gate ("not checked") is NOT skipped and NOT a pass: the top is undecided -> (None, why). No row passing -> (None, None).
-    `skipped` is [{ticket, failing}] for each row actually skipped before the top (or the ticket's own row) was reached, in queue order, `failing` being that row's own failing gates ({check, why}); a not-checked row is never in it."""
-    skipped = []
+    Row 2200: a row with no failure but an unread gate ("not checked") is SKIPPED too, never picked, and listed in `unread` ({ticket, failing, files}; files None when not read), not in `skipped`. A row behind it is the top only if it
+    has no clash with the files of the unread rows ahead (unreadable = clash) and does not depend on one: else it is skipped with that failure. Nothing passing -> (None, why or None).
+    `skipped` is [{ticket, failing}] for each row skipped for a real failure before the top (or the ticket's own row), in queue order."""
+    skipped, unread = [], []
     for r in rows:
         if not isinstance(r, dict):
-            return None, "a queue row's facts are not a record", skipped
+            return None, "a queue row's facts are not a record", skipped, unread
         if str(r.get("ticket")) == str(ticket):
-            return str(ticket), None, skipped
+            return str(ticket), None, skipped, unread
         bad = entry_check(r, _queue_gate=False)["failing"]
         if not bad:
-            return str(r.get("ticket")), None, skipped
-        if all(str(x.get("why", "")).startswith(NC) for x in bad):
-            return None, "the top of the queue is undecided: queue row %s has gates that were not read (%s)" % (r.get("ticket"), ", ".join(str(x["check"]) for x in bad)), skipped
-        skipped.append({"ticket": str(r.get("ticket")), "failing": bad})
-    return None, None, skipped
+            clash = _unread_clash(r, unread)
+            if clash is None:
+                return str(r.get("ticket")), None, skipped, unread
+            skipped.append({"ticket": str(r.get("ticket")), "failing": [{"check": "file_clash", "why": clash}]})
+        elif all(str(x.get("why", "")).startswith(NC) for x in bad):
+            fl = r.get("files")
+            unread.append({"ticket": str(r.get("ticket")), "failing": bad, "files": list(fl) if isinstance(fl, list) and all(isinstance(x, str) for x in fl) else None})
+        else:
+            skipped.append({"ticket": str(r.get("ticket")), "failing": bad})
+    if unread:
+        return None, "no queue row ahead could be read: %s skipped, nothing is picked" % ", ".join(u["ticket"] for u in unread), skipped, unread
+    return None, None, skipped, unread
+
+
+def queue_top(rows, ticket):
+    """(top, not_checked_why, skipped): queue_walk without the unread rows (see there). A row with only unread gates is skipped (row 2200), never the top and never a pass; the caller gets it from queue_walk."""
+    top, why, skipped, _unread = queue_walk(rows, ticket)
+    return top, why, skipped
 
 
 def collect_queue_rows(queue, ticket, own, build, skip=lambda t: False):
     """The `queue_rows` fact, the ONE walk both fact gatherers use. queue: the ranked tickets, top first. own: the facts of `ticket` itself (the row where the walk ends). build(t): the facts of another queue row,
     made by the same code that builds the ticket's own facts. skip(t): True for a row that is not waiting any more (already picked, past stage 1). -> the facts in queue order up to the first row that decides the top
-    (passes its other gates, or has only unread gates: undecided) or up to `ticket`; later rows do not matter and are never built. None when `queue` is not a list or the ticket is not in it
+    (passes its other gates and clashes with no unread row ahead of it) or up to `ticket`; later rows do not matter and are never built. A row with only unread gates is kept in the list and the walk goes on (row 2200). None when `queue` is not a list or the ticket is not in it
     (the caller then keeps the old `queue_top` fact)."""
     if not isinstance(queue, list) or str(ticket) not in [str(x) for x in queue]:
         return None
@@ -240,8 +272,8 @@ def collect_queue_rows(queue, ticket, own, build, skip=lambda t: False):
             continue
         r = build(x)
         rows.append(r)
-        top, why, _sk = queue_top([r], ticket)
-        if top is not None or why:
+        top, why, _sk, _un = queue_walk(rows, ticket)
+        if top is not None or (why and not _un):
             return rows
     return rows
 
@@ -255,7 +287,8 @@ def entry_check(f, _queue_gate=True, head_reader=None):
     the result's `head` and `branch_head` are it. No reader, a None, a raise or a sha that is not 40 lowercase hex = failing check "branch_head" (NOT CHECKED, reason blocked) for that row only. A row without `branch` (key absent or None) is unchanged and never reads.
     The `branch` fact must be a non-blank str: any other present value ('', whitespace, 0, False, 5, bytes, list, dict ...) = failing check "branch_head" NOT CHECKED, and the reader is NOT called.
     Queue rows ahead (_queue_gate False) are not read. The reader writes nothing."""
-    head, bad, skipped = f.get("head"), [], []
+    head, bad, skipped, unread_rows = f.get("head"), [], [], []
+    clash_unread = False
     known = isinstance(head, str) and bool(SHA.match(head))
     bh = None
     has_branch = _queue_gate and f.get("branch") is not None      # only None / an absent key = "row without branch"
@@ -289,7 +322,7 @@ def entry_check(f, _queue_gate=True, head_reader=None):
     if _queue_gate:
         top = f.get("queue_top")
         if isinstance(f.get("queue_rows"), list):      # the facts of every queue row: the top is the first row that passes its OTHER gates
-            top, nc_why, skipped = queue_top(f["queue_rows"], f.get("ticket"))
+            top, nc_why, skipped, unread_rows = queue_walk(f["queue_rows"], f.get("ticket"))
             if nc_why:
                 no("queue_order", NC + nc_why)
             elif top is None:
@@ -298,6 +331,11 @@ def entry_check(f, _queue_gate=True, head_reader=None):
             no("queue_order", NC + "the queue was not read")
         if top is not None and str(top) != str(f.get("ticket")):
             no("queue_order", "the top of the queue is %s, not this ticket" % top)
+        if top is not None and str(top) == str(f.get("ticket")):      # row 2200: this ticket sits behind skipped unread rows: it passes its own checks incl. the clash with their files
+            c = _unread_clash(f, unread_rows)
+            if c:
+                no("file_clash", c)
+                clash_unread = True
     deps = f.get("depends_on")
     if not isinstance(deps, list):
         no("dependencies", NC + "the dependencies were not read")
@@ -339,6 +377,11 @@ def entry_check(f, _queue_gate=True, head_reader=None):
     owners = (f.get("claim") or {}).get("owners") if isinstance(f.get("claim"), dict) else None
     if not isinstance(owners, list):
         no("claim", NC + "the claim was not read")
+    elif not owners:
+        if (f.get("claim") or {}).get("owner_note") == "not a single name":      # the owner is there but is a list, a record or another non-name
+            no("claim", "no owner: row %s owner is not a single name (claims map or KV row)" % f.get("ticket"))
+        else:
+            no("claim", "no owner: row %s has no owner in the claims map or the KV row" % f.get("ticket"))      # row 2131: its own skip reason; not an NC text, so the row settles and blocks no row behind it
     elif len(set(owners)) != 1:
         no("claim", "the claim names %d owners, it must name one" % len(set(owners)))
     h = f.get("five_hash") if isinstance(f.get("five_hash"), dict) else {}
@@ -396,8 +439,11 @@ def entry_check(f, _queue_gate=True, head_reader=None):
     def echo(v, what):
         return v if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip() else NC + what + " not given"
     pr = "none yet" if "pr" in pk and pk["pr"] is None else echo(pk.get("pr"), "the PR")
-    out = {"result": "fail" if bad else "pass", "reason": None if not bad else ("clash" if clash else "blocked"), "failing": bad, "skipped": skipped,
+    out = {"result": "fail" if bad else "pass", "reason": None if not bad else ("clash" if clash or clash_unread else "blocked"), "failing": bad, "skipped": skipped,
            "head": head if known else NC + "no head", "pr": pr, "actor": echo(pk.get("actor"), "the actor"), "time": echo(pk.get("time"), "the time")}
+    if unread_rows:      # row 2200: each unread queue row skipped is named by ONE NOT CHECKED line; none is ever picked
+        out["unread_skipped"] = [{"ticket": u["ticket"], "failing": u["failing"]} for u in unread_rows]
+        out["not_checked_lines"] = [NC + "queue row %s skipped, its gates were not read (%s)" % (u["ticket"], ", ".join(str(x["check"]) for x in u["failing"])) for u in unread_rows]
     if has_branch:      # row 2145: the branch head is the head of this row's check
         out["branch_head"] = bh if bh else NC + "no branch head"
         if bh:
