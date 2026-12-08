@@ -113,7 +113,7 @@ class CutLive(Base):
             self.put(SLOTS[have], rec(SLOTS[have]))
         code, run, _ = self.go()
         self.assertEqual(code, 0)
-        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--apply", "--min", "1"])
+        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--state", self.state, "--apply", "--min", "1"])
         self.assertTrue(os.path.isfile(os.path.join(self.state, "cut.json")))
 
     def test_a_clean_record_older_than_72_hours_does_not_count(self):      # PM ruling 16:25 (row 2064 open question 4): the newest clean record (one slot is enough since 06-12) must be at most 72 h old at the run
@@ -353,7 +353,7 @@ class DecideOnce(Base):
 class Threshold(Base):
     def test_default_minimum_is_one(self):
         code, run, _ = self.go()
-        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--min", "1"])
+        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--no-send", "--state", self.state, "--min", "1"])
         self.assertIn("state=cut", self.lines[0])
         one = base.CUT_TXT.replace("2 user-visible: #7, #9", "1 user-visible: #7")
         self.lines.clear()

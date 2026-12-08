@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import qa_feed, qa_named, qa_results  # noqa: E402
 import exit_tick  # noqa: E402
-GUARDED = (".github/", "CODEOWNERS", "tools/qa_server/", "engine/bifrost/qa", "tools/qa_scope.py", "tools/qa_tick.py", "tools/qa_facts_make.py", "tools/qa_submit.py", "tools/qa_tick_run.py", "tools/exit_tick.py")
+GUARDED = (".github/", "CODEOWNERS", "tools/qa_server/", "engine/bifrost/qa", "tools/qa_scope.py", "tools/qa_tick.py", "tools/qa_facts_make.py", "tools/qa_submit.py", "tools/qa_tick_run.py", "tools/qa_facts_run.py", "tools/exit_tick.py")
 GUARDED_FILES = frozenset(g for g in GUARDED if g.endswith(".py") and g.startswith("tools/"))
 MAX_FACTS = 16 << 20
 MAX_BODY = 1 << 20
