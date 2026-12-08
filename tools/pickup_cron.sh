@@ -1,5 +1,5 @@
 #!/bin/bash
-# clark-plan #2116: build the pickup input files, then run ONE pickup_tick_run. DRY: no --apply (going live is a person adding --apply here; no dry-run count, row 2132).
+# clark-plan #2116: build the pickup input files, then run ONE pickup_tick_run. DRY: no --apply (going live is a person adding --apply here after 3 clean dry runs).
 # Paths come from the environment; the defaults are the tower's.
 # heads.json = git rev-parse origin/main in each checkout; this script does NOT fetch: keep the checkouts fetched (git fetch origin) before the tick.
 ST=${PICKUP_STATE:-$HOME/wo/state/bifrost-ticks-main}
