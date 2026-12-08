@@ -69,7 +69,7 @@ class Rig:
     def __init__(self, body, stage=1, owner="owner-a", get_mode="ok", dume_mode="ok", ready_hash="old", store_body=None, verdict=NONE_STAMP, comments=()):
         self.events = []
         self.items = ItemsHandle(self.events, "items", {"7": ({"stage": stage, "stage_numbering": 2, "owner": owner, "ready_hash": ready_hash}, 1)})
-        self.hist = ItemsHandle(self.events, "hist", {"7": ({"body": body if store_body is None else store_body, "comments": list(comments), "fetched_at": 1}, 1)})
+        self.hist = ItemsHandle(self.events, "hist", {"7": ({"body": body if store_body is None else store_body, "comments": list(comments), "state": "open", "fetched_at": 1}, 1)})
         self.dume = TDume(self.events, body, get_mode, dume_mode, store=lambda k, d: self.hist.b.d.__setitem__(k, (d, self.hist.b.d.get(k, (None, 0))[1] + 1)), comments=comments)
         self.sent, self.texts = [], []
         self.verdict = verdict
@@ -257,7 +257,7 @@ class Notify(unittest.TestCase):
     def test_a_failing_sender_is_not_checked_and_does_not_stop_the_sweep(self):
         r = Rig(UNFIXABLE, stage=0)
         r.items.b.d["8"] = ({"stage": 0, "stage_numbering": 2, "owner": "owner-b", "ready_hash": "old"}, 1)
-        r.hist.b.d["8"] = ({"body": UNFIXABLE, "comments": [], "fetched_at": 1}, 1)
+        r.hist.b.d["8"] = ({"body": UNFIXABLE, "comments": [], "state": "open", "fetched_at": 1}, 1)
         def boom(*a):
             raise RuntimeError("send failed")
         out = []

@@ -20,6 +20,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
@@ -29,6 +30,8 @@ import exit_tick  # noqa: E402  (open_regular, MAX_INPUT: the one safe file read
 CLEAN_NEEDED = 3
 CHECKOUT = os.path.join(HERE, "..")
 TIMEOUT = 60
+SWEEP_BUDGET = 100      # row 2194: seconds one live sweep may spend in write/send calls; the cron wrapper kills at 120 s (+10 s grace), so no call starts that could outlive the wrapper
+REQUESTER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}\Z")
 
 
 class Refused(Exception):
@@ -42,6 +45,7 @@ class KVUnreadable(Refused):
 
 
 TICKET_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+NUM_LOOK = re.compile(r"[0-9.eE+-]+\Z")      # row 2194: an id made only of digits and number signs ("12.5", "1e3", "-1") is not a plain id unless it is all digits
 NUM_LEAD0 = re.compile(r"0[0-9]+\Z")      # row 2214: digits only with a leading zero ("012") is a second key for 12: refused
 BY = "auto-stamp-tick"
 
@@ -102,7 +106,7 @@ def load_facts(path):
         raise Refused("the facts file is not readable")
     if not isinstance(d, list) or not all(isinstance(x, dict) and isinstance(x.get("ticket"), (str, int)) for x in d):
         raise Refused("the facts file must be a list of {ticket, body, lead, lint, expected}")
-    if not all(type(x["ticket"]) is int or (isinstance(x["ticket"], str) and TICKET_KEY.match(x["ticket"]) and not NUM_LEAD0.match(x["ticket"])) for x in d):
+    if not all((type(x["ticket"]) is int and x["ticket"] > 0) or (isinstance(x["ticket"], str) and TICKET_KEY.match(x["ticket"]) and not NUM_LEAD0.match(x["ticket"]) and not (NUM_LOOK.match(x["ticket"]) and not x["ticket"].isdigit()) and x["ticket"] != "0") for x in d):
         raise Refused("a ticket key in the facts file is not a plain id")
     ids = [str(x["ticket"]) for x in d]
     if len(set(ids)) != len(ids):
@@ -154,14 +158,25 @@ def argv_of(text, name):
     return v
 
 
-def runner(argv, name):
+def runner(argv, name, requester=None, deadline=None):
     def call(item):
+        left = TIMEOUT if deadline is None else min(TIMEOUT, deadline - time.monotonic())
+        if left <= 0:
+            raise RuntimeError("%s command not started: the sweep time budget is used up" % name)
+        env = dict(os.environ, AUTO_STAMP_REQUESTER=requester) if requester else None      # row 2194: the requester reaches the command in its environment (the stdin item is unchanged)
         try:
-            r = subprocess.run(argv, input=json.dumps(item, sort_keys=True), text=True, capture_output=True, timeout=TIMEOUT, shell=False)
+            r = subprocess.run(argv, input=json.dumps(item, sort_keys=True), text=True, capture_output=True, timeout=left, shell=False, env=env)
         except (OSError, subprocess.SubprocessError) as e:
             raise RuntimeError("%s command did not run (%s)" % (name, type(e).__name__))
         if r.returncode != 0:
             raise RuntimeError("%s command exit %s" % (name, r.returncode))
+        if name == "write":      # row 2194 (Romanoff 15:11): a write command that prints no valid success result ({"ok": true}) is a failed write, whatever its exit code
+            try:
+                got = json.loads((r.stdout or "").strip())
+            except ValueError:
+                got = None
+            if not (isinstance(got, dict) and got.get("ok") is True and not got.get("error")):
+                raise RuntimeError("write command printed no valid success result")
         return True
     return call
 
@@ -212,9 +227,12 @@ def main(argv=None, out=print, opener=None):
                 raise Refused("--live needs --requester, --state, --write-cmd and --send-cmd")
             if st["clean_dry"] < CLEAN_NEEDED:
                 raise Refused("--live needs %d clean dry runs in the state file (have %d)" % (CLEAN_NEEDED, st["clean_dry"]))
+            if not REQUESTER.match(a.requester):
+                raise Refused("--requester must be one plain name (letters, digits . _ -, at most 32)")
             if not a.kv:
                 raise Refused("--live needs --kv (the job lead is the KV owner, never the facts file lead)")
-            write, send = runner(argv_of(a.write_cmd, "--write-cmd"), "write"), runner(argv_of(a.send_cmd, "--send-cmd"), "send")
+            deadline = time.monotonic() + SWEEP_BUDGET
+            write, send = runner(argv_of(a.write_cmd, "--write-cmd"), "write", a.requester, deadline), runner(argv_of(a.send_cmd, "--send-cmd"), "send", a.requester, deadline)
         tickets = load_facts(a.facts)
         rows = read_rows(list(tickets), opener or open_kv) if a.kv else None
     except Refused as e:

@@ -314,8 +314,8 @@ class Write(Base):
         os.unlink(os.path.join(self.runs, "%s-%s" % (PR, H8), "junit.xml"))
         rc, lines = self.run_tool(self.write_args())
         self.assertEqual(rc, 2)
-        self.assertEqual(open(self.out_path).read(), good)
-        self.assertEqual(lines[-1], "build_results tickets=1 entries=0 not_checked=1 written=-")
+        self.assertEqual(open(self.out_path).read(), "{}\n")      # behaviour changed by row 2172: the file is rewritten, no stale entry
+        self.assertEqual(lines[-1], "build_results tickets=1 entries=0 not_checked=1 written=%s" % self.out_path)      # behaviour changed by row 2172
         for kind in ("folder", "fifo", "symlink"):
             for flag in ("--out", "--history"):
                 bad = os.path.join(self.dir, "bad-" + kind + flag[2:])
@@ -331,7 +331,7 @@ class Write(Base):
                     rc, lines = self.run_tool(args + write)
                     self.assertEqual(rc, 2, (kind, flag, write, lines))
                     self.assertIn("REFUSED: %s exists and is not a regular file" % bad, lines, (kind, flag, write))
-        self.assertEqual(open(self.out_path).read(), good)
+        self.assertEqual(open(self.out_path).read(), "{}\n")      # behaviour changed by row 2172
         rc, lines = self.run_tool(["--write"])      # --write needs both files named
         self.assertEqual(rc, 2)
 
