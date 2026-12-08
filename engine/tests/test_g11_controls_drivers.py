@@ -80,7 +80,7 @@ def gather_rows():
     return {"1": dict(ok, hold="lead-a"), "2": dict(ok), "3": {"stage": 2, "stage_numbering": 2, "entry_head": HEAD, "hold": "lead-b"}}
 
 
-DATA = dict(queue=["1", "2"], claims={"2": ["x"]}, deps={"2": []}, files={"2": ["a.py"]}, open_prs={})
+DATA = dict(queue=["1", "2"], claims={"2": ["cap"]}, deps={"2": []}, files={"2": ["a.py"]}, open_prs={})
 
 
 class Shadow(unittest.TestCase):

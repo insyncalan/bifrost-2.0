@@ -66,7 +66,7 @@ class Runner(unittest.TestCase):
 
     def run_it(self, extra=(), fetch=None, now=None):
         lines = []
-        rc = merge_tick_run.main(["--repo", PLAN, "--state-dir", self.sd] + list(extra), fetch=fetch or self.fetch, opener=self.reopen, client=self.client, out=lines.append, now=now)
+        rc = merge_tick_run.main(["--repo", PLAN, "--state-dir", self.sd, "--no-done-check"] + list(extra), fetch=fetch or self.fetch, opener=self.reopen, client=self.client, out=lines.append, now=now)
         return rc, "\n".join(lines)
 
     def test_poll_lines_become_a_list_and_the_status_line_is_dropped(self):

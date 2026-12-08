@@ -53,8 +53,8 @@ class Claims(unittest.TestCase):
 
     def test_the_map_owner_is_read(self):
         """regression pin: passes before the fix too (the map was always read)"""
-        files, _n = pi.build(["10"], {"10": "lead-a"}, Src(rows=rows_with(r10="kv-x")), self.co)
-        self.assertEqual(files["claims"], {"10": ["lead-a"]})
+        files, _n = pi.build(["10"], {"10": "banner"}, Src(rows=rows_with(r10="kv-x")), self.co)
+        self.assertEqual(files["claims"], {"10": ["banner"]})
 
     def test_the_claim_falls_back_to_the_kv_owner(self):
         files, _n = pi.build(["10"], {}, Src(rows=rows_with(r10="kv-x")), self.co)
@@ -63,10 +63,10 @@ class Claims(unittest.TestCase):
     def test_a_row_with_no_owner_is_one_skip_and_blocks_nothing(self):
         """AP3: three queue rows, the no-owner row first and TWO rows behind it. Facts built by pickup_inputs.build (real), decided by pickup_path.kv_decide (real, pure); the readers (KV, Dum-E store, git) are fakes.
         LIMIT: the live readers and the tower KV are not run."""
-        rows = rows_ready(r10="", r13="lead-b", r14="lead-c")
+        rows = rows_ready(r10="", r13="cap", r14="stark")
         files, notes = pi.build(["10", "13", "14"], {}, Src(docs=good_docs("10", "13", "14"), rows=rows), self.co)
         self.assertEqual(notes, [])
-        self.assertEqual(files["claims"], {"10": [], "13": ["lead-b"], "14": ["lead-c"]})      # read, none; never an absent entry
+        self.assertEqual(files["claims"], {"10": [], "13": ["cap"], "14": ["stark"]})      # read, none; never an absent entry
         out = decide(rows, ["10", "13", "14"], files)
         self.assertEqual([(r["ticket"], r["action"]) for r in out], [("10", "skip"), ("13", "pick"), ("14", "pick")])
         self.assertEqual([x["check"] for x in out[0]["check"]["failing"]], ["claim"])      # one skip, one reason
@@ -108,9 +108,9 @@ class Claims(unittest.TestCase):
         self.assertEqual(files["claims"], {"10": []})
 
     def test_the_map_owner_is_taken_as_is_not_matched_to_the_kv_owner(self):
-        """pin: the map wins verbatim; a case difference with the KV owner is not reconciled"""
-        files, _n = pi.build(["10"], {"10": "Lead-A"}, Src(rows=rows_with(r10="lead-a")), self.co)
-        self.assertEqual(files["claims"], {"10": ["Lead-A"]})
+        """pin (row 2188, PM ruling 2(1)): the map wins and is read as one lower-case name ('Banner' -> 'banner'), not verbatim; the KV owner ('wanda') is not matched to it and does not change it"""
+        files, _n = pi.build(["10"], {"10": "Banner"}, Src(rows=rows_with(r10="wanda")), self.co)
+        self.assertEqual(files["claims"], {"10": ["banner"]})
 
     def test_a_kv_owner_is_stripped(self):
         """pin"""
@@ -119,7 +119,7 @@ class Claims(unittest.TestCase):
 
 
 def owned_factory():
-    return Src(docs=good_docs("10", "13"), rows=rows_ready(r10="kv-a", r13="kv-b"))
+    return Src(docs=good_docs("10", "13"), rows=rows_ready(r10="parker", r13="wanda"))
 
 
 class DryTick(Tmp):
@@ -135,9 +135,9 @@ class DryTick(Tmp):
         rc = pi.main(["--queue", q, "--out", os.path.join(self.d, "out"), "--claims-map", c, "--checkout", self.d, "--clark-checkout", self.d, "--sources", "%s:owned_factory" % __name__])
         self.assertEqual(rc, 0)
         claims = self.out("claims")
-        self.assertEqual(claims, {"10": ["kv-a"], "13": ["kv-b"]})
+        self.assertEqual(claims, {"10": ["parker"], "13": ["wanda"]})
         files = {n: self.out(n) for n in pi.NAMES if os.path.exists(os.path.join(self.d, "out", n + ".json"))}
-        out = decide(rows_ready(r10="kv-a", r13="kv-b"), ["10", "13"], files)
+        out = decide(rows_ready(r10="parker", r13="wanda"), ["10", "13"], files)
         self.assertEqual([r["ticket"] for r in out if r["action"] == "pick"], ["10", "13"])      # picked 2
         self.assertEqual([(r["ticket"], r.get("skipped")) for r in out if r["action"] == "skip"], [])      # skipped 0
         for r in out:
@@ -173,16 +173,21 @@ class BlankMapOwner(unittest.TestCase):
                 if m in (["x"], 5, True) or m != m:      # row 2131 fix (read 3): a list, number, bool or NaN in the map is not replaced by the KV owner ([None] = not a name; pickup_path says so)
                     self.assertEqual(self.claims(m, "kv-x"), [None])
                     continue
+                if isinstance(m, str):      # row 2188 (AP1): a blank map value is kept as blank (never a lead, never the KV owner) with ONE NOT CHECKED note
+                    files, notes = pi.build(["10"], {"10": m}, Src(rows=rows_with(r10="kv-x")), self.co)
+                    self.assertEqual(files["claims"]["10"], [""])
+                    self.assertEqual(len([n for n in notes if n.startswith("NOT CHECKED")]), 1)
+                    continue
                 self.assertEqual(self.claims(m, "kv-x"), ["kv-x"])
 
     def test_a_blank_map_owner_with_no_kv_owner_is_no_owner(self):
         for m in ("", " ", "\n ", None, 5):
             for k in (None, "", "  "):
                 with self.subTest(m=m, k=k):
-                    self.assertEqual(self.claims(m, k), [None] if m == 5 else [])      # row 2131 fix: 5 is not "no owner" ([None] = not a name)
+                    self.assertEqual(self.claims(m, k), [None] if m == 5 else ([""] if isinstance(m, str) else []))      # row 2131 fix: 5 is not "no owner" ([None] = not a name); row 2188: a blank text is kept blank
 
     def test_a_map_owner_is_stripped(self):
-        self.assertEqual(self.claims(" lead-a ", "kv-x"), ["lead-a"])
+        self.assertEqual(self.claims(" banner ", "kv-x"), ["banner"])
 
 
 class BuilderOrder(unittest.TestCase):
@@ -193,9 +198,9 @@ class BuilderOrder(unittest.TestCase):
         LIMIT: the live tower KV and the cron tick are not run."""
         from tests.test_builder_assign_tool import FakeKV, run, bfile
         d = tempfile.mkdtemp()
-        rows = rows_ready(r10="lead-a", r11="")      # 10: KV owner only (no map claim); 11: no owner anywhere
+        rows = rows_ready(r10="banner", r11="")      # 10: KV owner only (no map claim); 11: no owner anywhere
         files, _n = pi.build(["10", "11"], {}, Src(docs=good_docs("10", "11"), rows=rows), {"bifrost": d, "clark": d})
-        self.assertEqual(files["claims"], {"10": ["lead-a"], "11": []})
+        self.assertEqual(files["claims"], {"10": ["banner"], "11": []})
         out = decide(rows, ["10", "11"], files)
         self.assertEqual([(r["ticket"], r["action"]) for r in out], [("10", "pick"), ("11", "skip")])
         picked = [r["ticket"] for r in out if r["action"] == "pick"]
@@ -206,7 +211,7 @@ class BuilderOrder(unittest.TestCase):
         self.assertIs(rep["shadow"], True)
         self.assertEqual([a["ticket"] for a in rep["assigned"]], ["10"])      # row 11 (no owner anywhere) is not assigned
         self.assertIn(rep["assigned"][0]["builder"], ("cap", "banner"))
-        self.assertNotEqual(rep["assigned"][0]["builder"], "lead-a")
+        self.assertNotEqual(rep["assigned"][0]["builder"], "banner")
 
 
 def _row(**more):
@@ -228,18 +233,18 @@ class SecondReadFindings(unittest.TestCase):
         from bifrost import kv_pickup_plan as kp
         for bad in ("x\nWOULD SEND to evil: hi", "a b", "a\x00b"):
             with self.subTest(bad=bad):
-                g = kp.owner_gate({"owner": bad}, ["lead-a"])
+                g = kp.owner_gate({"owner": bad}, ["banner"])
                 self.assertNotIn("\n", g["line"])
                 self.assertNotIn(bad, g["line"])
                 self.assertFalse(g["allow"])
-        self.assertEqual(kp.owner_gate({"owner": "other"}, ["lead-a"])["line"], "claim lead lead-a is not the KV row owner other")
+        self.assertEqual(kp.owner_gate({"owner": "other"}, ["banner"])["line"], "claim lead banner is not the KV row owner other")
 
     def test_claim_lead_rejects_control_char_owner(self):
         from bifrost import kv_pickup_plan as kp
         for bad in ("a\nb", "a b", "-x", "a" * 65):
             with self.subTest(bad=bad):
                 self.assertIsNone(kp.claim_lead([bad]))
-        self.assertEqual(kp.claim_lead(["lead-a"]), "lead-a")
+        self.assertEqual(kp.claim_lead(["banner"]), "banner")
 
     def test_stopped_gate_never_prints_a_hostile_claim_lead(self):
         from bifrost import kv_pickup_plan as kp
@@ -251,7 +256,7 @@ class SecondReadFindings(unittest.TestCase):
 
     def test_owner_gate_holds_a_hostile_claim_entry_as_not_a_name(self):
         from bifrost import kv_pickup_plan as kp
-        g = kp.owner_gate({"owner": "lead-a"}, ["lead-a\nforged"])
+        g = kp.owner_gate({"owner": "banner"}, ["banner\nforged"])
         self.assertEqual((g["line"], g["allow"]), (kp.NC_OWNER_TYPE, False))
 
 
@@ -305,7 +310,7 @@ class OwnerFindings(unittest.TestCase):
     def test_a_blank_claims_file_entry_is_not_picked(self):
         """O7: a claims file entry [""] (pickup_inputs.build never writes it) is not a name: no pick; row 2162 (main): NOT CHECKED, not the no-owner skip"""
         d = tempfile.mkdtemp()
-        rows = rows_ready(r10="kv-a")
+        rows = rows_ready(r10="parker")
         files, _n = pi.build(["10"], {}, Src(docs=good_docs("10"), rows=rows), {"bifrost": d, "clark": d})
         files["claims"] = {"10": [""]}
         r = decide(rows, ["10"], files)[0]
@@ -314,9 +319,9 @@ class OwnerFindings(unittest.TestCase):
 
     def test_a_map_owner_that_differs_from_the_kv_owner_skips(self):
         """P4: the map wins, then owner_gate (kv_pickup_plan) compares it with the KV row owner"""
-        c, r = _decide_one("kv-b", "lead-a")
-        self.assertEqual((c, r["action"]), (["lead-a"], "skip"))
-        self.assertIn("claim lead lead-a is not the KV row owner kv-b", r["skipped"])
+        c, r = _decide_one("wanda", "banner")
+        self.assertEqual((c, r["action"]), (["banner"], "skip"))
+        self.assertIn("claim lead banner is not the KV row owner wanda", r["skipped"])
 
     def test_an_unreadable_claims_map_exits_2_and_names_the_file(self):
         """AP5 / P3"""
@@ -338,9 +343,9 @@ class OwnerFindings(unittest.TestCase):
         import argparse
         import pickup_tick_run as ptr
         d = tempfile.mkdtemp()
-        rows = rows_ready(r10="lead-a")
+        rows = rows_ready(r10="banner")
         files, _n = pi.build(["10"], {}, Src(docs=good_docs("10"), rows=rows), {"bifrost": d, "clark": d})
-        self.assertEqual(files["claims"], {"10": ["lead-a"]})
+        self.assertEqual(files["claims"], {"10": ["banner"]})
         paths = {}
         for k in ("claims", "repos", "heads"):
             paths[k] = os.path.join(d, k + ".json")
@@ -349,14 +354,14 @@ class OwnerFindings(unittest.TestCase):
         out = decide(rows, ["10"], files)
         self.assertEqual(out[0]["action"], "pick")
         text = json.dumps({"head": "a" * 40, "rows": out}, indent=1)
-        for k, v in (("titles", {"10": "Row ten"}), ("builders", ["lead-a"])):      # row 2169 (title needed) and row 2162 (--builders lead registry) on main
+        for k, v in (("titles", {"10": "Row ten"}), ("builders", ["banner"])):      # row 2169 (title needed) and row 2162 (--builders lead registry) on main
             with open(os.path.join(d, k + ".json"), "w") as fh:
                 json.dump(v, fh)
         a = argparse.Namespace(claims=paths["claims"], repos=paths["repos"], heads=paths["heads"], titles=os.path.join(d, "titles.json"), builders=os.path.join(d, "builders.json"), apply=False, order_sender=None)
         lines = []
         ptr.signal_builders(a, text, lines.append, None)
         self.assertEqual(len(lines), 1, lines)
-        self.assertTrue(lines[0].startswith("WOULD SEND to lead-a: "), lines)
+        self.assertTrue(lines[0].startswith("WOULD SEND to banner: "), lines)
 
 
 class ReadThreeFindings(unittest.TestCase):

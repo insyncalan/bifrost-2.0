@@ -17,7 +17,7 @@ def old_gate(row, owners):
     """The rule of main for a text owner or a readable claim, copied as the reference."""
     lead = kv_pickup_plan.claim_lead(owners)
     if lead is None:
-        return None
+        return {"line": kv_pickup_plan.NC_CLAIM_COUNT, "allow": False} if isinstance(owners, list) and len(owners) > 1 and len(set(owners)) == 1 else None      # row 2188: the same lead twice is a skip
     owner = row.get("owner") if isinstance(row, dict) else None
     if owner in (None, ""):
         owner = None
@@ -34,7 +34,7 @@ class OwnerType(unittest.TestCase):
         self.assertEqual(len(wrong), 7)
         for owner in wrong:
             with self.subTest(owner=owner):
-                out, moves, orders = go({"7": row(1, owner=owner)}, ["7"], {"7": ["L1"]}, "go")
+                out, moves, orders = go({"7": row(1, owner=owner)}, ["7"], {"7": ["cap"]}, "go")
                 r = out["rows"][0]
                 self.assertEqual((r["action"], moves, orders), ("skip", [], []))
                 self.assertEqual(sum(NC_NAME in x for x in [r["skipped"]]), 1)
@@ -43,17 +43,17 @@ class OwnerType(unittest.TestCase):
     def test_none_missing_and_blank_owner_are_no_owner(self):
         for more in ({"owner": None}, {}, {"owner": "  "}):
             with self.subTest(more=more):
-                out, moves, orders = go({"7": row(1, **more)}, ["7"], {"7": ["L1"]}, "go")
+                out, moves, orders = go({"7": row(1, **more)}, ["7"], {"7": ["cap"]}, "go")
                 r = out["rows"][0]
                 self.assertEqual((r["action"], moves, orders), ("pick", [("7", 2)], ["refs/heads/row-7"]))
                 self.assertEqual(r["not_checked"].count(NC_NO_OWNER), 1)
 
     def test_a_good_owner_rule_is_unchanged(self):
         rnd = random.Random(2055)
-        names = ["L1", "l1", " L1 ", "L2", "L10", "Banner"]
+        names = ["cap", "CAP", " cap ", "banner", "cap0", "Banner"]
         for _ in range(200):
             r = {"owner": rnd.choice(names + [None, "", "  "])} if rnd.random() < 0.9 else {}
-            owners = rnd.choice([["L1"], ["l1"], ["L1", "L1"], ["L1", "L3"], None, [], "L1", ["L2"]])      # row 2162: a blank claim lead is now refused (test_defect_2162), so it left this old-rule list
+            owners = rnd.choice([["cap"], ["CAP"], ["cap", "cap"], ["cap", "stark"], None, [], "cap", ["banner"]])      # row 2162: a blank claim lead is now refused (test_defect_2162), so it left this old-rule list
             self.assertEqual(kv_pickup_plan.owner_gate(r, owners), old_gate(r, owners), (r, owners))
 
     def test_a_non_string_claim_lead_does_not_bypass_the_gate(self):

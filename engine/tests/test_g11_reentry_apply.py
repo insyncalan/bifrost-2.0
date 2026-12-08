@@ -15,11 +15,11 @@ import reentry_tick  # noqa: E402
 
 STOP = {"at": 1000, "reason": "waiting on a ruling", "by": "builder-x"}
 PASS = {"result": "pass", "failing": []}
-F = {"claim": {"owners": ["L1"]}}          # a stopped ticket enters for its claim lead
+F = {"claim": {"owners": ["cap"]}}          # a stopped ticket enters for its claim lead
 
 
 def row(stage=1, stopped=None):
-    r = {"row": 1, "stage": stage, "stage_numbering": 2}
+    r = {"row": 1, "stage": stage, "stage_numbering": 2, "owner": "cap"}
     if stopped:
         r["stopped"] = dict(STOP)
     return r
@@ -32,7 +32,7 @@ def kv(rows):
 def run(k, queue, apply, facts=None, **kw):
     facts = {t: F for t in queue} if facts is None else facts
     with mock.patch.object(reentry_tick.entry_check, "entry_check", return_value=PASS):
-        return reentry_tick.run_kv(k, queue, facts, "L1", 0, 10, apply=apply, **kw)
+        return reentry_tick.run_kv(k, queue, facts, "cap", 0, 10, apply=apply, **kw)
 
 
 class Apply(unittest.TestCase):
@@ -193,7 +193,7 @@ class LostWrite(unittest.TestCase):
         with mock.patch.object(reentry_tick.kv_ledger, "open_live", return_value=k), \
                 mock.patch.object(reentry_tick.entry_check, "entry_check", return_value=PASS), \
                 contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
-            code = reentry_tick.main(["--kv", "--apply", "--facts", fp, "--lead", "L1"])
+            code = reentry_tick.main(["--kv", "--apply", "--facts", fp, "--lead", "cap"])
         got = json.loads(buf.getvalue())
         self.assertEqual(code, 2)
         self.assertEqual([a["ticket"] for a in got["applied"]], ["7"])

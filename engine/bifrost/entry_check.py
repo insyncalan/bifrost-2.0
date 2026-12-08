@@ -17,6 +17,11 @@ try:
 except ImportError:      # run as a script: python3 engine/bifrost/entry_check.py
     import regfile
 
+def claim_count(owners):
+    """PURE (row 2188). The ONE count of a claim list (entry_check, claim_lead, owner_gate, stopped_gate, signal_builders): the number of ENTRIES (a list counts by its length, never as a set, so [cap, cap] is 2); None when `owners` is not a list."""
+    return len(owners) if isinstance(owners, list) else None
+
+
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 NC = "not checked: "
 HUNKS = "; hunks NOT CHECKED: whole-file compare, the stored diff is not read"      # the open-PR side of a pair (follow-up row 2243 reads the changed hunks)
@@ -382,8 +387,11 @@ def entry_check(f, _queue_gate=True, head_reader=None):
             no("claim", "no owner: row %s owner is not a single name (claims map or KV row)" % f.get("ticket"))
         else:
             no("claim", "no owner: row %s has no owner in the claims map or the KV row" % f.get("ticket"))      # row 2131: its own skip reason; not an NC text, so the row settles and blocks no row behind it
-    elif len(set(owners)) != 1:
-        no("claim", "the claim names %d owners, it must name one" % len(set(owners)))
+    elif claim_count(owners) != 1 or len(set(owners)) != 1:      # set(owners) is also what raises for an entry that is a list or a dict (could not run, rc 2, as before)
+        if len(set(owners)) == 1:      # row 2188: the same lead twice is one name written twice, not one claim
+            no("claim", "the claim names the same lead %d times, it must name one: NOT CHECKED row %s" % (claim_count(owners), f.get("ticket")))
+        else:
+            no("claim", "the claim names %d owners, it must name one" % len(set(owners)))
     h = f.get("five_hash") if isinstance(f.get("five_hash"), dict) else {}
     if not h.get("now") or not h.get("ready") or any(isinstance(h[k], str) and h[k].startswith(NC) for k in ("now", "ready")):      # entry_facts writes an unread hash as "not checked: ...": never a changed hash
         no("hash_matches", NC + "a five-item hash was not read")

@@ -14,13 +14,13 @@ OWNER_WORDS = "KV row owner"
 
 
 def facts_of(stage, **more):
-    out, _, _ = go({"7": row(stage, **more)}, ["7"], {"7": ["L1"]}, "L1", apply=False)
+    out, _, _ = go({"7": row(stage, **more)}, ["7"], {"7": ["cap"]}, "cap", apply=False)
     return out, out["rows"][0]
 
 
 class Pins(unittest.TestCase):
     def test_a_no_owner_row_does_not_change_the_exit_code(self):
-        out, r = facts_of(1)      # a stage-1 row, claim lead L1, no owner key
+        out, r = facts_of(1)      # a stage-1 row, claim lead cap, no owner key
         self.assertEqual(r["action"], "pick")
         self.assertEqual(r.get("not_checked"), [kv_pickup_plan.NC_OWNER])      # the one owner line
         self.assertEqual(pickup_path.kv_exit(out), 0)      # a row that is otherwise clean keeps exit 0
@@ -28,14 +28,14 @@ class Pins(unittest.TestCase):
         self.assertEqual(pickup_path.kv_exit(other), 2)      # any other NOT CHECKED line still gives 2
 
     def test_a_stopped_ticket_is_not_gated_by_the_owner(self):
-        _, f = facts_of(1, owner="L2", stopped=STOP)
-        r = {"7": {"row": 7, "stage": 1, "stage_numbering": 2, "owner": "L2", "stopped": dict(STOP, at=1000)}}
-        got = reentry_tick.plan(r, ["7"], {"7": f["facts"]}, "L1", 0, 10)
+        _, f = facts_of(1, owner="banner", stopped=STOP)
+        r = {"7": {"row": 7, "stage": 1, "stage_numbering": 2, "owner": "banner", "stopped": dict(STOP, at=1000)}}
+        got = reentry_tick.plan(r, ["7"], {"7": f["facts"]}, "cap", 0, 10)
         self.assertEqual([s for s in got["skipped"] if OWNER_WORDS in " ".join(s["why"])], [])      # 0 owner skips
-        self.assertEqual(got["enter"], [{"lead": "L1", "ticket": "7", "re_entry": True}])      # 1 re-entry
+        self.assertEqual(got["enter"], [{"lead": "cap", "ticket": "7", "re_entry": True}])      # 1 re-entry
 
     def test_a_stage_2_ticket_is_not_gated_by_the_owner(self):
-        out, r = facts_of(2, owner="L2", entry_head=RESUME_HEAD)
+        out, r = facts_of(2, owner="banner", entry_head=RESUME_HEAD)
         self.assertEqual(r["action"], "resume")
         self.assertNotIn(OWNER_WORDS, str(r.get("skipped", "")))      # 0 owner skips at stage 2
         self.assertNotIn(kv_pickup_plan.NC_OWNER, r.get("not_checked") or [])
