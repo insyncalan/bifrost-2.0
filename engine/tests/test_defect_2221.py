@@ -258,6 +258,20 @@ class T(unittest.TestCase):
                 e.log.write_event("Jarvis", tk, "c", "release", "", "1.2")
         self.assertEqual(e.log.write_event("Jarvis", 12, "c", "release", "", "1.2") and e.lines()[0]["ticket"], "12")
 
+    def test_an_old_numbering_row_at_stage_6_gets_no_release(self):
+        """READ 1056 (1): only stage_numbering 2 rows are read; old 6 = Ready to Merge is not Released."""
+        for old in ({"stage": 6, "release": "", "title": "t"}, {"stage": 6, "stage_numbering": 1, "release": "", "title": "t"}):
+            e = Env({"1": dict(old)})
+            with self.assertRaises(kv_ledger.NotChecked):
+                e.kv.set_release("1", "1.2", KNOWN, cmd="c", reason="r", apply=True)
+            self.assertEqual((e.guard.calls, e.lines(), e.bucket.row("1")["release"]), ([], [], ""))
+            plan = release_backfill.plan({"1": dict(old)}, {"1": {"merge_tag": "1.2"}}, KNOWN)
+            self.assertEqual((plan[0]["status"], plan[0]["release"]), ("NOT CHECKED", None))
+            self.assertIn("numbering", plan[0]["reason"])
+            out = []
+            self.assertEqual(release_backfill.run(e.kv, {"1": {"merge_tag": "1.2"}}, KNOWN, apply=True, out=out.append), 0)
+            self.assertEqual((e.guard.calls, e.lines()), ([], []))
+
     @staticmethod
     def _try(f):
         try:

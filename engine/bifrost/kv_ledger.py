@@ -622,6 +622,8 @@ class KVLedger:
         r = got[0] if got else None
         if not isinstance(r, dict):
             raise NotChecked("NOT CHECKED: ticket %s has no row in the KV, nothing written" % ticket)
+        if numbering_of(r) != 2:      # READ 1056 (1): only stage_numbering 2 rows are read; an old-number stage 6 is Ready to Merge, not Released
+            raise NotChecked("NOT CHECKED: ticket %s: stage_numbering is not 2, nothing written" % ticket)
         if isinstance(r.get("stage"), bool) or not isinstance(r.get("stage"), int):
             raise NotChecked("NOT CHECKED: ticket %s: stage %s is not a whole number, nothing written" % (ticket, _shown(r.get("stage"))))
         if r["stage"] != 6:      # READ 1056 (3): a release belongs to a row that is Released (KV stage 6)

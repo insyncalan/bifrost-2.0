@@ -26,6 +26,8 @@ def _plan_row(t, r, ev, known):
     nc = lambda why: dict(ticket=t, status="NOT CHECKED", release=None, evidence=None, reason=why)
     if not isinstance(r, dict):
         return nc("the row is not an object")
+    if kv_ledger.numbering_of(r) != 2:
+        return nc("the stage_numbering is not 2 (old-number rows are not read)")
     if isinstance(r.get("stage"), bool) or not isinstance(r.get("stage"), int):
         return nc("the stage is not a whole number")
     if r["stage"] != 6:
