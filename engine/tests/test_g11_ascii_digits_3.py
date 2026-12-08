@@ -106,7 +106,7 @@ def history_days(names):
 
 
 def history_old_names(names):
-    return [n[:-5] for n in sorted(set(names)) if n.endswith(".json") and n[:4].isdigit()]
+    return [n[:-5] for n in sorted(set(names)) if n.endswith(".json") and n[:4].isdigit() and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", n[:-5])]      # row 2193: only a regular <YYYY-MM-DD>.json counts
 
 
 def rxm(rx):
@@ -231,6 +231,8 @@ class Inline(unittest.TestCase):
         names = {rand(rng, "0123456789ab-", 6) + ".json" for _ in range(N)}
         names = {n for n in names if len(n) > 5}
         self.assertGreater(len(names), 1000)
+        names |= {"20%02d-%02d-%02d.json" % (rng.randint(0, 99), rng.randint(1, 12), rng.randint(1, 28)) for _ in range(40)}      # row 2193: regular day names, so the compare is not empty on both sides
+        self.assertTrue(history_old_names(names))
         self.assertEqual(history_days(sorted(names)), history_old_names(names))
 
 
