@@ -144,12 +144,14 @@ def main(argv=None, reader=None):
     for r in releases:
         if not isinstance(r, dict):
             raise NotChecked("NOT CHECKED: release.list has an entry that is not an object: no cut")
-        if r.get("draft"):
+        if r.get("draft") is not False and r.get("draft") is not True:
+            raise NotChecked("NOT CHECKED: release.list has an entry whose draft key is missing or not a boolean: no cut")
+        if r["draft"]:
             continue
         if not isinstance(r.get("tag_name"), str):
             raise NotChecked("NOT CHECKED: release.list has a published release whose tag name is not a string: no cut")
         names.append(r["tag_name"])
-        m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", r["tag_name"])
+        m = re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", r["tag_name"], re.ASCII)
         if m and not r.get("prerelease"):   # 2218: the newest published tag of any version line, by number; a prerelease or a name that is not a version is skipped and counted
             found.add(tuple(map(int, m.groups())))
         else:

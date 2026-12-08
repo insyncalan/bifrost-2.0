@@ -156,12 +156,35 @@ class Defect2218(unittest.TestCase):
                 raise OSError("disk full")
             return real(p, mode, *a, **k)
         builtins.open = bad
+        sent = []
+        real_run, real_exists = dc.subprocess.run, os.path.exists
+        dc.subprocess.run = lambda *a, **k: sent.append(a)   # READ 2218: never run wo.py send from a test
         try:
             out = self.run_cut(Fake(), nosend=False, state=st)
         finally:
             builtins.open = real
+            dc.subprocess.run = real_run
+        self.assertEqual(sent, [] if not real_exists(os.path.expanduser("~/wo/pipeline/wo.py")) else sent)
         self.assertIn("would cut v1.5.5", out)
         self.assertEqual(snapshot(st), before)
+
+    def test_a_release_without_a_draft_key_is_not_checked(self):
+        # READ 2218: {'tag_name': 'v1.5.4'} with no draft key must not count as published
+        for bad in ({"tag_name": "v1.5.9"}, {"tag_name": "v1.5.9", "draft": "false"}, {"tag_name": "v1.5.9", "draft": None}):
+            r = Fake({("release.list", ""): {"complete": True, "count": 2, "releases": [{"tag_name": "v1.5.4", "draft": False}, bad]}})
+            out = self.run_cut(r)
+            self.assertIn("NOT CHECKED", out)
+            self.assertNotIn("would cut", out)
+            self.assertEqual([c for c in r.calls if c[0] == "commit.get"], [])
+
+    def test_a_non_ascii_digit_or_leading_zero_tag_is_not_a_version(self):
+        # READ 2218: v1.<Arabic-Indic 5>.4 and v1.05.4 must not become v1.5.4
+        for tag in ("v1.\u0665.4", "v1.05.4", "v01.5.4"):
+            r = Fake({("release.list", ""): {"complete": True, "count": 1, "releases": [{"tag_name": tag, "draft": False}]}})
+            out = self.run_cut(r)
+            self.assertIn("NOT CHECKED", out, tag)
+            self.assertNotIn("would cut", out, tag)
+            self.assertEqual([c for c in r.calls if c[0] == "commit.get"], [], tag)
 
     def test_the_unpublished_cut_override_still_wins(self):
         t = Fake({("commit.get", C1): {"ref": C1, "sha": C1, "date": "2026-12-06T06:00:00Z", "committer_date": "2026-12-06T06:00:00Z"}})
