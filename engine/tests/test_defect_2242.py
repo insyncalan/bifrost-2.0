@@ -15,6 +15,7 @@ from bifrost import drift  # noqa: E402
 from tests import kvfake_merge as fk  # noqa: E402
 from tests.test_kv_merge_event import krow, col  # noqa: E402
 import merge_tick  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 REPO = "insyncalan/clark-plan"
 BIG = "x" * 100000
@@ -47,7 +48,7 @@ class Defect2242(unittest.TestCase):
         self.calls = []
 
         def opener(by):
-            n = fk.kv_ledger.KVLedger(k.bucket, k.guard, by="t")
+            n = with_fake_sender(fk.kv_ledger.KVLedger(k.bucket, k.guard, by="t"))
             n.bucket = k.bucket
             return n
 

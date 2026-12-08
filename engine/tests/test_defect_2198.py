@@ -20,6 +20,7 @@ import merged_to_5 as m5  # noqa: E402
 import sweep_tick  # noqa: E402
 import pr_merged_feed as feedmod  # noqa: E402
 import time  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 HEAD = "c" * 40
 MSHA = "a" * 40
@@ -61,7 +62,7 @@ def krow_ck(pr=7, head=HEAD, **k):
 
 def guarded(rows):
     b = fk.Bucket(rows)
-    k = kv_ledger.KVLedger(fk.ledger_guard.GuardedKV(b), fk.ledger_guard, by="t")
+    k = with_fake_sender(kv_ledger.KVLedger(fk.ledger_guard.GuardedKV(b), fk.ledger_guard, by="t"))
     k.bucket = b
     k.close = lambda: None      # main() closes the ledger; the tests reuse it
     return k

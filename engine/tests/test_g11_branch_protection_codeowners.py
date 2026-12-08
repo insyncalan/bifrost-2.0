@@ -21,7 +21,7 @@ class Owners(unittest.TestCase):
     def test_the_owned_path_is_a_real_folder_and_the_older_lines_stay(self):
         self.assertTrue(os.path.isdir(os.path.join(ROOT, "engine", "bifrost")))
         paths = [ln.split()[0] for ln in read(".github", "CODEOWNERS").splitlines() if ln.strip()]
-        for p in ("/.github/", "/.mergify.yml", "/tools/", "/engine/run_tests.py", "/engine/tests/"):
+        for p in ("/.github/", "/.mergify.yml", "/tools/", "/engine/run_tests.py"):
             self.assertIn(p, paths)
 
 

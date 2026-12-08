@@ -74,6 +74,20 @@ def _signal_matches(tickets, facts):
     return keep, facts, bad
 
 
+def _stale_heads(tickets, facts):
+    """-> (tickets, bad) for the --tickets source (Row 2177): a ticket whose facts (full sha head) say another head than the ticket's own ready_for_qa signal is NOT CHECKED (taken out, nothing written),
+    the same signal source as the --runlog check. A ticket with no signal dict, no facts or facts with no full sha head stays in (the driver lists it)."""
+    keep, bad = {}, []
+    for t, v in tickets.items():
+        sig, f = (v.get("ready_for_qa") if isinstance(v, dict) else None), facts.get(t)
+        fh = f.get("head") if isinstance(f, dict) else None
+        if isinstance(sig, dict) and isinstance(fh, str) and SHA40.match(fh) and fh != sig.get("head"):
+            bad.append({"ticket": t, "why": "the facts are for head %s, the ticket's ready_for_qa is for head %s" % (fh[:8], str(sig.get("head"))[:8])})
+            continue
+        keep[t] = v
+    return keep, bad
+
+
 def driven(tickets):
     """the tickets the driver will look at: stage 2 with a Ready for QA signal (the driver's own filter)"""
     return [t for t, v in tickets.items() if isinstance(v, dict) and v.get("stage") == exit_driver.STAGE and v.get("ready_for_qa")]
@@ -348,6 +362,9 @@ def _main(argv, out, writer):
         facts, rc = {}, 2
     if a.runlog:
         tickets, facts, bad = _signal_matches(tickets, facts)
+        pre_nc = pre_nc + bad
+    if not a.runlog:
+        tickets, bad = _stale_heads(tickets, facts)
         pre_nc = pre_nc + bad
     con = None
     try:

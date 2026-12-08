@@ -50,14 +50,16 @@ def _checked(body, h, lint_results, expected_codes):
     """-> {code: ok} or ValueError 'not checked'."""
     if not isinstance(body, str) or not _hash_ok(h) or ready.five_items_hash(body) != h:
         raise _nc("the hash is not the five_items_hash of the body")
+    if not ready.section_lines(body):
+        raise _nc("the Five items section is missing or empty")      # row 2178: an empty section hashes to e3b0c442 and must not stamp
     if not isinstance(lint_results, list) or not all(isinstance(r, dict) for r in lint_results):
         raise _nc("lint results must be a list of {code, ok}")
     if not isinstance(expected_codes, (list, tuple)) or not all(isinstance(c, str) for c in expected_codes):
         raise _nc("expected lint codes must be a list of strings")
     if len(lint_results) > MAX_LINT or len(expected_codes) > MAX_LINT:
         raise _nc("more than %d lint results or expected codes" % MAX_LINT)
-    if not [c for c in expected_codes if c != SKIP]:
-        raise _nc("no expected lint codes")
+    if not [c for c in expected_codes if c not in (SKIP, READY)]:
+        raise _nc("no expected lint codes")      # row 2178: READY alone is not a lint run
     if not all(isinstance(r.get("code"), str) for r in lint_results):
         raise _nc("every lint result needs a string code")
     got = {}
@@ -121,6 +123,13 @@ def stamp_valid(stamp, current_hash):
             and stamp.get("hash") == current_hash)
 
 
+def ticket_ok(t):
+    """row 2178: a ticket key is an int above 0 (not a bool) or a string of ASCII digits without a leading zero, nothing else"""
+    if type(t) is int:
+        return t > 0
+    return isinstance(t, str) and t.isascii() and t.isdigit() and not t.startswith("0")
+
+
 def drive(tickets, live=False, write=None, send=None, done=(), owners=None, persist=None):
     if not isinstance(tickets, dict):
         raise _nc("tickets must be a mapping of ticket to object")
@@ -137,6 +146,8 @@ def drive(tickets, live=False, write=None, send=None, done=(), owners=None, pers
         rep["lead_mismatch"] = []
     for t, f in tickets.items():
         try:
+            if not ticket_ok(t):
+                raise _nc("the ticket key is not ASCII digits without a leading zero")
             f = f if isinstance(f, dict) else {}
             body = f.get("body")
             lead, why = f.get("lead"), None
