@@ -29,7 +29,7 @@ class Names(unittest.TestCase):
     def test_mergify_check_is_a_ci_job(self):
         mergify = read(".mergify.yml")
         names = set(re.findall(r"(?m)^\s*-\s*check-success\s*=\s*(\S+)\s*$", mergify))
-        self.assertEqual(names, {"engine"})      # 1 name, in the queue, merge and rule conditions
+        self.assertEqual(names, {"engine", "read-gate", "Scan"})      # engine in the queue, merge and rule conditions; read-gate and Scan replace the review count (Alan 08-12)
         ci = read(".github", "workflows", "bifrost-ci.yml")
         jobs = re.search(r"(?m)^jobs:\s*\n((?:[ \t]+.*\n|\s*\n)*)", ci).group(1)
         ids = re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\s*$", jobs)
