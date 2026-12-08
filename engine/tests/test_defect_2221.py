@@ -286,7 +286,7 @@ class T(unittest.TestCase):
         self.assertEqual(e.bucket.row("1")["release"], "1.1")
 
     def test_a_set_release_result_that_is_not_applied_true_is_never_counted_as_written(self):
-        """READ 1056 (Hawkeye 18:42Z): None, a list or a dict without a held valid release stops with NOT CHECKED naming the row, rc 2; applied False with the row's own valid release is a named skip."""
+        """READ 1056 (18:42Z): None, a list or a dict without a held valid release stops with NOT CHECKED naming the row, rc 2; applied False with the row's own valid release is a named skip."""
         for bad in (None, [1], "x", {"applied": False}, {"applied": "yes"}, {"applied": 1, "release": "1.2"}, {"applied": False, "release": "9.9"}):
             e = Env({"1": row(6)})
             e.kv.set_release = lambda *a, _b=bad, **k: _b

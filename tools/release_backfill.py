@@ -86,7 +86,7 @@ def run(kvl, evidence, known, apply=False, out=print):
         elif isinstance(res, dict) and res.get("applied") is False and isinstance(res.get("release"), str) and res["release"] in known:
             skipped += 1      # READ 1056 (2): a row that gained a valid release meanwhile is kept, 0 writes, named, not counted
             out("row %s skipped: it already holds release %s, nothing written\n" % (p["ticket"], res["release"]))
-        else:      # READ 1056 (Hawkeye): any other result is not a write that happened
+        else:      # READ 1056: any other result is not a write that happened
             out("NOT CHECKED: stopped at row %s: set_release returned %s, not an applied write; %d written before it\n" % (p["ticket"], repr(res)[:80], done))
             return 2
     out("%d rows written%s\n" % (done, ", %d skipped" % skipped if skipped else ""))
