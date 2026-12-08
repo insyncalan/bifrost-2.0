@@ -170,7 +170,7 @@ class Defect2186(Base):
                 mock.patch.object(exit_check, "build_event", lambda got: {"result": "pass", "head": head}):
             rep = exit_driver.drive_exit({"12": {"stage": exit_driver.STAGE, "builder": "x", "ready_for_qa": {"head": head}}}, lambda t: {"head": head, "ticket": "12"}, live=True, write=w)
         self.assertEqual(rep["writes"], 0, rep)
-        self.assertEqual([(x["ticket"], x["why"][:36]) for x in rep["not_checked"]], [("12", "the event was not written: Refused:")], rep)
+        self.assertEqual([(x["ticket"], x["why"][:35]) for x in rep["not_checked"]], [("12", "the event was not written: Refused:")], rep)
         self.assertEqual((self.b.updates, self.b.row(), self.lines()), (0, ROW, []))
 
 
