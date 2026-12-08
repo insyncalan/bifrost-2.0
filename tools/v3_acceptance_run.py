@@ -154,6 +154,13 @@ def card_of(items, ticket):
     board = shadow_daily.board_from_items(items)
     if board is None:
         raise NotChecked("%s: board items: not a list of readable items" % NC)
+    n = 0
+    for it in items:      # board_from_items keeps the LAST card of a ticket: two cards would let their order decide the verdict
+        c = it.get("content") if isinstance(it.get("content"), dict) else {}
+        if it.get("type") == "Issue" and c.get("repository") == shadow_daily.PLAN_REPO and str(c.get("number")) == ticket:
+            n += 1
+    if n > 1:
+        raise NotChecked("%s: board items: two cards for the ticket (%d): not judged" % (NC, n))
     if ticket not in board:
         raise NotChecked("%s: board items: the ticket has no card" % NC)
     return board[ticket]

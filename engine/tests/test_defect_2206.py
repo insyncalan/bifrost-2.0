@@ -185,7 +185,6 @@ class Run2206(unittest.TestCase):
             "huge stage": dict(lines=trail()[:3] + [line(T, 2, 10 ** 40, 4)]),
             "nan stage": dict(lines=trail()[:3] + [("ENGINE_EVENTS.stage.%s" % T, b'{"ticket": "2027", "from": 2, "to": NaN, "ts": 1, "actor": "a", "role": null, "basis": "b", "pr": null, "source_rev": 4}')]),
             "missing ts": dict(lines=trail()[:3] + [line(T, 2, 3, 4, drop="ts")]),
-            "duplicate event ids": dict(lines=trail() + [line(T, 5, 6, 7), line(T, 0, 6, 7)]),
             "person is the cause": dict(messages=[{"ticket": T, "text": "move it"}]),
             "person role on a move": dict(lines=trail(role="Alan")),
             "release unset": dict(items=[item(release=None)]),
@@ -199,10 +198,24 @@ class Run2206(unittest.TestCase):
                 rc, out = self.run_it(**kw)
             except Exception as e:      # noqa: BLE001  a traceback is the failure this test is for
                 self.fail("%s: raised %r" % (name, e))
-            self.assertIn(rc, (1, 2) if name != "duplicate event ids" else (0, 1, 2), (name, out))
-            if name == "duplicate event ids":
-                continue      # the stream keeps one per key: the second copy is read once, the trail is the good one
+            self.assertIn(rc, (1, 2), (name, out))
             self.assertFalse(any(x.startswith("AP") and " PASS" in x for x in out) and rc == 0, (name, out))
+
+    def test_a_duplicate_event_is_read_once_and_the_trail_stays_good(self):
+        rc, out = self.run_it(lines=trail() + [line(T, 5, 6, 7), line(T, 0, 6, 7)])
+        self.assertEqual(rc, 0, out)      # exactly PASS: the stream keeps one event per key, the second copy is read once
+        self.assertEqual([x.split(":")[0] for x in out if x.startswith(("AP", "NOTIFY"))], ["AP1 PASS", "AP2 PASS", "NOTIFY PASS", "AP3 PASS"], out)
+
+    def test_two_cards_for_one_ticket_are_not_checked(self):
+        # board_from_items keeps the LAST card, so the order of the two must never decide: every order is NOT CHECKED rc 2, never PASS or FAIL
+        back = board_queue.status_text(1, None)
+        for name, items in (("backlog then released", [item(status=back, release=None), item()]), ("released twice", [item(), item()]), ("released then backlog", [item(), item(status=back, release=None)])):
+            rc, out = self.run_it(items=items)
+            self.assertEqual(rc, 2, (name, out))
+            self.assertFalse(any(" PASS" in x and x.startswith("AP3") for x in out), (name, out))
+            self.assertTrue(any("two cards" in x for x in out), (name, out))
+        rc, out = self.run_it(items=[item(), item(number=9999)])      # a card of another ticket is not a second card
+        self.assertEqual(rc, 0, out)
 
     def test_a_fail_result_on_an_event_reaches_the_judge(self):
         # the real result field of the stream event is carried: fail with no notifier row is rc 1; fail with a sent NOTIFY to a lead is not a fail
