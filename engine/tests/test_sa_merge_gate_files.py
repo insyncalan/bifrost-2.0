@@ -53,14 +53,16 @@ def steps(lines):
 
 
 class MergeGateFiles(unittest.TestCase):
-    def test_mergify_queue_requires_a_review(self):
+    def test_mergify_queue_requires_the_read_gate_and_scan(self):
         lines = code_lines(ROOT / ".mergify.yml")
         queue = list_items(lines, "queue_conditions")
         rules = list_items(lines, "conditions")
         self.assertEqual(len(queue), 1)
         self.assertEqual(len(rules), 1)
         for conds in queue + rules:
-            self.assertEqual(sum(1 for c in conds if REVIEW.match(c)), 1, conds)
+            self.assertEqual(sum(1 for c in conds if REVIEW.match(c)), 0, conds)   # the approved-reviews count is replaced by the read-gate check (Alan 08-12)
+            for want in ("check-success = read-gate", "check-success = Scan", "check-success = engine", "label = queue", "-draft", "base = main"):
+                self.assertEqual(conds.count(want), 1, (want, conds))
 
     def test_codeowners_covers_the_gate_files(self):
         path = ROOT / ".github" / "CODEOWNERS"
