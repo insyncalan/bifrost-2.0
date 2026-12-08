@@ -1,12 +1,14 @@
 diff -ruN a/dume_consumer.py b/dume_consumer.py
 --- a/dume_consumer.py
 +++ b/dume_consumer.py
-@@ -1317,12 +1317,17 @@
+@@ -1317,13 +1317,21 @@
      import ledger_pr_read as P
      def read(repo, n, d, by):
          if repo not in P.REPOS: raise P.NotRead("--repo is required, one of %s (PR numbers collide between the repos)" % " | ".join(P.REPOS))
 +        g = d.get("gh_state") or {}
-+        for have in (g.get("repo"), (g.get("checks") or {}).get("repo")):   # row 2281: the same repo check the CLI reader (ledger_pr_read.pr_data) makes
++        ck = g.get("checks") or {} if isinstance(g, dict) else None
++        if not isinstance(g, dict) or not isinstance(ck, dict): raise P.NotRead("the row's gh_state is not a table: not replaced")   # row 2281: a malformed row is refused, not an AttributeError
++        for have in (g.get("repo"), ck.get("repo")):   # row 2281: the same repo check the CLI reader (ledger_pr_read.pr_data) makes
 +            if have and have != repo: raise P.NotRead("the row's gh_state names repo %s, not %s: not replaced" % (have, repo))
 +        read.calls += 1   # row 2281: counted for the result line
          try: st, x = call("GET", "repos/%s/pulls/%d" % (repo, n))
@@ -18,9 +20,11 @@ diff -ruN a/dume_consumer.py b/dume_consumer.py
          return ({n: rec} if rec["state"] == "open" else {}), ({} if rec["state"] == "open" else {n: rec})
 +    read.calls = 0
      return read
++NOOP_TEXT = re.compile(r"REFUSED: (?:row \d+: )?row \d+ (?:is already at stage \d+, nothing to change|already has pr \d+|size_reason is already null|is already owned by [^ |]+|is already release [^ |]+)")   # row 2281: the exact ledger_cmds texts of 'the wanted value is already in the row'; the word 'already' in a title is not one
  async def execute_ledger(req, dry, opener=None, log_path=None, now=None, attempts=0, call=None):
      """D2 (22-11): ledger.release / own / correct / sizereason / mirrorpr. Runs the SAME code as the CLI (ledger_cmds.run: validation, exact-version rule of correct at stage 8, compare-and-set, fix_log line, ledger_guard fixes log), writer = the requester id.
-@@ -1340,11 +1345,12 @@
+     No GitHub call. Idempotent: 'already ...' (the wanted value is in the row) = noop. A refusal is final (failed); an unreadable ledger or a CAS conflict raises Transient (retried with the same key)."""
+@@ -1340,15 +1348,16 @@
      reason = "" if clear else why if cmd == "sizereason" else (why + tag).strip()
      a += ["--by", by] + (["--reason", reason] if reason else []) + (["--pin"] if cmd == "correct" and p.get("pin") else []) + (["--clear"] if clear else []) + ([] if dry else ["--apply"])
      lines = []; t0 = time.time()
@@ -35,6 +39,11 @@ diff -ruN a/dume_consumer.py b/dume_consumer.py
      if rc in (2, 3): raise Transient("ledger: " + out)
      if rc == 0 and dry: st, det = "dry_run", dict(would=lines, note="dry run: nothing written")
      elif rc == 0: st, det = "done", dict(output=out, row=int(req["target"]))
+-    elif "already" in out: st, det = "noop", dict(output=out, row=int(req["target"]))
++    elif NOOP_TEXT.fullmatch(out): st, det = "noop", dict(output=out, row=int(req["target"]))
+     else: st, det = "failed", dict(error=out)
+     res.update(status=st, detail=det); return res
+ def audit(res, extra=None):
 diff -ruN a/ledger_cmds.py b/ledger_cmds.py
 --- a/ledger_cmds.py
 +++ b/ledger_cmds.py

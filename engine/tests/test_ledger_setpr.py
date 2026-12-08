@@ -172,6 +172,18 @@ class Reader2281(Setpr):
         kv = KV({2244: ROW(pr=1104)}); tr = Transport({}); res = self.go(kv, self.req(2244), tr)   # refused before the reader
         self.assertEqual((res["status"], res["gh_calls"], tr.paths), ("failed", 0, []), res)
 
+    def test_a_refusal_that_says_already_is_not_a_noop(self):
+        for title, row in (("Row 2300: already fixed", 2244), ("Row 22441: already done", 2244)):
+            kv = KV({2244: ROW()}); tr = Transport({"repos/%s/pulls/1105" % BIF: PR(title=title)}); res = self.go(kv, self.req(row), tr)
+            self.assertEqual((res["status"], kv.writes), ("failed", 0), (title, res))
+        kv = KV({2244: ROW(pr=1105)}); res = self.go(kv, self.req(2244), Transport({}))   # the PR is already on the row: the one real noop of setpr
+        self.assertEqual((res["status"], kv.writes), ("noop", 0), res)
+
+    def test_a_non_dict_gh_state_is_refused(self):
+        for g in ("x", ["a"], 7, {"checks": "x"}, {"checks": ["a"]}):
+            kv = KV({2244: ROW(gh_state=g)}); tr = Transport({"repos/%s/pulls/1105" % BIF: PR()}); res = self.go(kv, self.req(2244), tr)
+            self.assertEqual((res["status"], kv.writes, tr.paths), ("failed", 0, []), (g, res))
+
 
 if __name__ == "__main__":
     unittest.main()
