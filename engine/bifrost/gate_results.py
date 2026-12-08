@@ -17,9 +17,9 @@ NC = "not checked: "
 REF = "REFUSED: "
 PASS, FAIL, NOT_CHECKED = "pass", "fail", "not_checked"
 RESULTS = (PASS, FAIL, NOT_CHECKED)
-STAGE_OF = {      # gate id -> the Bifrost 2.0 stage it sits on (15 gates: 3 + 3 + 5 + 2 + 1 + 1)
+STAGE_OF = {      # gate id -> the Bifrost 2.0 stage it sits on (16 gates: 3 + 4 + 5 + 2 + 1 + 1)
     "lint": 1, "review_stamp": 1, "no_file_clash": 1,
-    "branch_exists": 2, "pr_cites_row": 2, "scan": 2,
+    "branch_exists": 2, "pr_cites_row": 2, "scan": 2, "builder_tests": 2,
     "engine": 3, "closes_guard": 3, "point_map": 3, "test_exists": 3, "release_label": 3,
     "read_approve_on_head": 4, "merge_clean": 4,
     "donecheck": 5,
