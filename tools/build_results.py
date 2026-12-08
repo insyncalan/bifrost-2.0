@@ -302,13 +302,13 @@ def _main(argv, reader, clock, out, head_reader=None):
             out(ln)
         out(NO_COUNTS)
         return 2
-    if a.out and a.history and os.path.realpath(a.out) == os.path.realpath(a.history):
-        return stale("NOT CHECKED: REFUSED, --out and --history are the same path (%s), nothing written" % a.out)      # row 2172 AP3
     bad = [p for p in (a.out, a.history) if p and refused(p)]
     for p in bad:
         out("REFUSED: %s exists and is not a regular file" % p)
     if bad:
         return stale()
+    if a.out and a.history and os.path.realpath(a.out) == os.path.realpath(a.history):
+        return stale("NOT CHECKED: REFUSED, --out and --history are the same path (%s), nothing written" % a.out)      # row 2172 AP3
     try:
         got = (reader or build_progress_tick.live_reader)()
         if not (isinstance(got, (tuple, list)) and len(got) == 2 and isinstance(got[0], dict) and isinstance(got[1], list)):
