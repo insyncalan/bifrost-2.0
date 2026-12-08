@@ -140,7 +140,8 @@ class Defect2186(Base):
     def test_a_normal_move_is_applied_and_logged_as_today(self):
         r = self.k.move(12, "4", cmd="normal-cmd", reason="normal reason", apply=True, fields={"back_move_key": "k"}, if_rev=5)
         self.assertEqual((r["applied"], r["frm"], r["to"], r["sub"], r["rev"]), (True, 3, 4, "ready_to_merge", 6))
-        self.assertEqual(self.b.row(), dict(ROW, stage=4, sub_state="ready_to_merge", back_move_key="k"))
+        got = dict(self.b.row()); self.assertIsInstance(got.pop("entered"), int)   # row 2207: a stage move stamps `entered`
+        self.assertEqual(got, dict(ROW, stage=4, sub_state="ready_to_merge", back_move_key="k"))
         ls = self.lines()
         self.assertEqual(len(ls), 1)
         self.assertIn("normal-cmd", ls[0])
