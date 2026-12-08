@@ -295,7 +295,7 @@ class Verdict(Base):
         for t in rows:
             after = k.bucket.row(t)
             changed = {x for x in set(after) | set(before[t]) if after.get(x) != before[t].get(x)}
-            self.assertTrue(changed <= {"qa", "qa_events", "stage", "sub_state"}, changed)   # 0 other fields changed
+            self.assertTrue(changed <= {"qa", "qa_events", "stage", "sub_state", "entered"}, changed)   # 0 other fields changed
         # a failed write keeps the old row byte for byte and the old facts file
         green(self.runs, 79)
         k2 = self.kv({"2233": row(2233, 79)})

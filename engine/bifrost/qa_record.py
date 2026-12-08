@@ -169,8 +169,11 @@ def qa_patch(row, ticket, order, event, now, server_run=None):
         if not added:
             return None, ["already recorded: no change"], info
         return new, [], info
+    if isinstance(now, bool) or not isinstance(now, int) or now <= 0:
+        return None, [NC + "the clock gave %r, not a whole number of seconds above 0: no move, nothing written" % (now,)], info      # row 2234
     to = "4" if verdict == "QA_PASSED" else "2"
     new = kv_ledger.plan_move(new, ticket, to)["new"]
+    new["entered"] = now                                           # row 2234: the stage-entry time, the same `now` as the event ts, in the same write as the stage
     entry = {"type": verdict, "head8": h8, "ts": now, "results": ids}
     if cause:
         entry["cause"] = cause
