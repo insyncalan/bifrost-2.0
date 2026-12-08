@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Row 2217 (plan N6): the merge queued tick. FILE (--prs) is the stored Dum-E poll of the open PRs of bifrost-2.0, a json list of {pr: int, head: 40-hex, title: 'Row N: ...', labels: [text], ci: 'success'}.
+"""Row 2217 (plan N6): the merge queued tick. FILE (--prs) is the stored Dum-E poll of the open PRs of bifrost-2.0, a json list of {pr: int, head: 40-hex, title: 'Row N: ...', labels: [text], ci: 'success', draft: false, read: {sha8, verdict: 'APPROVE'}, engine: 'success', scan: 'success'}.
+GATE (PM ruling 07-12, the small gate re-implemented; every fact is read from that stored poll entry, none from GitHub by this tool): draft = the PR's draft flag (only the value false passes); read = the READ APPROVE of the live_gates read (sha8 equal to the first 8 of the exact PR head, verdict APPROVE); engine and scan = the conclusion of the engine check and the Scan check on that head (only 'success' passes); ci = Tests passed. A fact that is missing, of another type or not met is NOT CHECKED naming it, no write (fail closed). The tick never merges: it only writes MERGE_QUEUED.
 For every PR that carries the label `queue`, has a green head (ci success) and whose KV row is at engine stage 4 (not rework) with gh_state.head_sha equal to the PR head, ONE MERGE_QUEUED record is written on the row
 (field merge_queued {pr, head, source_id pr:N:queued:HEAD, at}) in ONE guarded compare-and-set write (the same guard.write the other ticks use). The same pr and head again writes 0.
 
@@ -44,6 +45,21 @@ def live_mode(apply, allow):
     return stat.S_ISREG(st.st_mode) and st.st_size > 0
 
 
+def gate_why(p, head):
+    """PURE. None when every gate fact of the poll entry is met for this exact head, else the first fact that is missing or not met (fail closed)."""
+    if p.get("draft") is not False:
+        return "draft flag is %r (only false passes)" % (p.get("draft"),)
+    r = p.get("read")
+    if not isinstance(r, dict) or r.get("verdict") != "APPROVE":
+        return "no READ APPROVE in the poll (read %r)" % (str(r)[:40],)
+    if r.get("sha8") != head[:8]:
+        return "the READ APPROVE is on another head (%r)" % (str(r.get("sha8"))[:8],)
+    for k in ("engine", "scan"):
+        if p.get(k) != "success":
+            return "%s check is not green on this head (%s %r)" % (k, k, p.get(k))
+    return None
+
+
 def plan(rows, prs):
     """PURE. -> {writes: [{ticket, pr, head, env}], same: int, ignored: int, not_checked: [text]}. Nothing is written, `rows` is not changed."""
     out = dict(writes=[], same=0, ignored=0, not_checked=[])
@@ -75,6 +91,10 @@ def plan(rows, prs):
             continue
         if p.get("ci") != "success":
             out["not_checked"].append("NOT CHECKED: ticket %s: PR %d head %s is not green (ci %r)" % (t, pr, head[:8], p.get("ci")))
+            continue
+        why = gate_why(p, head)
+        if why:
+            out["not_checked"].append("NOT CHECKED: ticket %s: PR %d head %s: %s" % (t, pr, head[:8], why))
             continue
         row = rows.get(t)
         if not isinstance(row, dict):
@@ -125,7 +145,7 @@ def run(kvl, prs, apply=False, now=None):
                     out["not_checked"].append("NOT CHECKED: ticket %s: the MERGE_QUEUED record is refused: %s" % (t, str(p)[:80]))
                     continue
                 got = kvl.get(t)
-                fresh = plan({t: got[0]} if got else {}, [dict(pr=w["pr"], head=w["head"], title="Row %s:" % t, labels=[QUEUE_LABEL], ci="success")])
+                fresh = plan({t: got[0]} if got else {}, [dict(pr=w["pr"], head=w["head"], title="Row %s:" % t, labels=[QUEUE_LABEL], ci="success", draft=False, read=dict(sha8=w["head"][:8], verdict="APPROVE"), engine="success", scan="success")])
                 if not fresh["writes"]:
                     out["not_checked"].append("NOT CHECKED: ticket %s: the row changed since the read, nothing written" % t)
                     continue

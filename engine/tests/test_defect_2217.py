@@ -29,7 +29,8 @@ def run_mod():
 
 
 def pr(n=7, head=HEAD, title="Row 1: x", labels=("queue",), ci="success", **more):
-    d = dict(pr=n, head=head, title=title, labels=labels if isinstance(labels, str) else list(labels), ci=ci)
+    d = dict(pr=n, head=head, title=title, labels=labels if isinstance(labels, str) else list(labels), ci=ci,
+             draft=False, read=dict(sha8=head[:8] if isinstance(head, str) else "", verdict="APPROVE"), engine="success", scan="success")
     d.update(more)
     return d
 
@@ -193,6 +194,48 @@ class Hostile(Env):
             rc = run_mod().main(["--repo", REPO, "--state-dir", sd], poll=lambda a, out=print: polls.append(a) or 0, tick=lambda a, out=print: 0, out=lines.append)
             self.assertEqual((rc, polls), (2, []), lines)
             self.assertTrue(any(x.startswith("NOT CHECKED") for x in lines), lines)
+
+
+class Gate(Env):
+    """PM ruling 07-12 (WO-M51177): the tick re-implements the small gate. Facts, all read from the stored poll entry (the tick never calls GitHub): draft (must be False), read {sha8, verdict} (a READ APPROVE on the first 8 of the exact head), engine and scan (conclusion on that head, only 'success' passes), ci (Tests passed). Any one missing or not met = NOT CHECKED, 0 writes."""
+    FACTS = ("draft", "read", "engine", "scan", "ci")
+
+    def one(self, **kw):
+        k = kvl({"1": row4()})
+        rc, out = self.tick(k, [pr(**kw)], "--apply", "--allow", self.allow())
+        return rc, out, k
+
+    def test_all_facts_present_writes_once(self):
+        rc, out, k = self.one()
+        self.assertEqual((rc, len(k.bucket.updates)), (0, 1), out)
+
+    def test_a_missing_fact_fails_closed(self):
+        for f in self.FACTS:
+            d = pr()
+            del d[f]
+            k = kvl({"1": row4()})
+            rc, out = self.tick(k, [d], "--apply", "--allow", self.allow())
+            self.assertEqual((rc, k.bucket.updates), (2, []), (f, out))
+            self.assertTrue(any(x.startswith("NOT CHECKED") and f in x for x in out), (f, out))
+
+    def test_an_unmet_fact_fails_closed(self):
+        bad = dict(draft=True, engine="failure", scan="pending", ci="failure",
+                   read=dict(sha8="deadbeef", verdict="APPROVE"))
+        for f, v in bad.items():
+            rc, out, k = self.one(**{f: v})
+            self.assertEqual((rc, k.bucket.updates), (2, []), (f, out))
+        for v in (dict(sha8=HEAD[:8], verdict="CHANGES"), dict(sha8=HEAD[:8]), "APPROVE", None):
+            rc, out, k = self.one(read=v)
+            self.assertEqual((rc, k.bucket.updates), (2, []), (v, out))
+        for v in ("False", 0, None, "false"):
+            rc, out, k = self.one(draft=v)
+            self.assertEqual((rc, k.bucket.updates), (2, []), (v, out))
+
+    def test_the_body_names_where_each_fact_is_read_from(self):
+        with open(os.path.join(ROOT, "tools", "merge_queued_tick.py")) as fh:
+            doc = fh.read().split('"""')[1]
+        for word in ("draft", "READ APPROVE", "engine", "scan"):
+            self.assertIn(word, doc)
 
 
 class Mismatch(Env):
