@@ -1,4 +1,4 @@
-"""Row 2276 (Hawkeye CHANGES, PR 1158): when the Dum-E queue is unreachable the apply loop of a tick stops after the first ticket; every ticket it never tried is listed NOT CHECKED and is never reported applied or moved. One test per site: cutover, seed_stage, merge_failed_tick, reentry_tick."""
+"""Row 2276 (review CHANGES, PR 1158): when the Dum-E queue is unreachable the apply loop of a tick stops after the first ticket; every ticket it never tried is listed NOT CHECKED and is never reported applied or moved. One test per site: cutover, seed_stage, merge_failed_tick, reentry_tick."""
 import os
 import sys
 import unittest
