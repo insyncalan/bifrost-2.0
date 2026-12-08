@@ -72,7 +72,7 @@ def run(kvl, evidence, known, apply=False, out=print):
     out("%d rows with release empty, %d planned, %d NOT CHECKED, %s\n" % (len(pl), len(todo), len(pl) - len(todo), "applying" if apply else "dry, nothing written"))
     if not apply:
         return 0
-    done = 0
+    done = skipped = 0
     for p in todo:
         try:
             res = kvl.set_release(p["ticket"], p["release"], known, cmd="release_backfill", reason="release backfill row 2221 from %s" % p["evidence"], apply=True)
@@ -81,9 +81,15 @@ def run(kvl, evidence, known, apply=False, out=print):
                 raise
             out("NOT CHECKED: stopped at row %s: %s; %d written before it\n" % (p["ticket"], str(e)[:120] or type(e).__name__, done))
             return 2
-        if res.get("applied"):      # READ 1056 (2): a row that gained a valid release meanwhile is kept, 0 writes, not counted
+        if isinstance(res, dict) and res.get("applied") is True:
             done += 1
-    out("%d rows written\n" % done)
+        elif isinstance(res, dict) and res.get("applied") is False and isinstance(res.get("release"), str) and res["release"] in known:
+            skipped += 1      # READ 1056 (2): a row that gained a valid release meanwhile is kept, 0 writes, named, not counted
+            out("row %s skipped: it already holds release %s, nothing written\n" % (p["ticket"], res["release"]))
+        else:      # READ 1056 (Hawkeye): any other result is not a write that happened
+            out("NOT CHECKED: stopped at row %s: set_release returned %s, not an applied write; %d written before it\n" % (p["ticket"], repr(res)[:80], done))
+            return 2
+    out("%d rows written%s\n" % (done, ", %d skipped" % skipped if skipped else ""))
     return 0
 
 

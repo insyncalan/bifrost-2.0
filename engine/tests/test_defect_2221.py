@@ -285,6 +285,23 @@ class T(unittest.TestCase):
         self.assertEqual(e.guard.calls, ["2"])
         self.assertEqual(e.bucket.row("1")["release"], "1.1")
 
+    def test_a_set_release_result_that_is_not_applied_true_is_never_counted_as_written(self):
+        """READ 1056 (Hawkeye 18:42Z): None, a list or a dict without a held valid release stops with NOT CHECKED naming the row, rc 2; applied False with the row's own valid release is a named skip."""
+        for bad in (None, [1], "x", {"applied": False}, {"applied": "yes"}, {"applied": 1, "release": "1.2"}, {"applied": False, "release": "9.9"}):
+            e = Env({"1": row(6)})
+            e.kv.set_release = lambda *a, _b=bad, **k: _b
+            out = io.StringIO()
+            rc = release_backfill.run(e.kv, {"1": {"merge_tag": "1.2"}}, KNOWN, apply=True, out=out.write)
+            self.assertEqual(rc, 2, repr(bad))
+            self.assertIn("NOT CHECKED: stopped at row 1", out.getvalue(), repr(bad))
+            self.assertNotIn("rows written", out.getvalue(), repr(bad))
+        e = Env({"1": row(6)})
+        e.kv.set_release = lambda *a, **k: {"applied": False, "release": "1.1"}
+        out = io.StringIO()
+        self.assertEqual(release_backfill.run(e.kv, {"1": {"merge_tag": "1.2"}}, KNOWN, apply=True, out=out.write), 0)
+        self.assertIn("row 1 skipped", out.getvalue())
+        self.assertIn("0 rows written, 1 skipped", out.getvalue())
+
     @staticmethod
     def _try(f):
         try:
