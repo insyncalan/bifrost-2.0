@@ -14,8 +14,10 @@ import asyncio
 import hashlib
 import json
 import os
+import stat
 import sys
 import time
+import weakref
 
 ENGINE_TO_KV = {0: 0, 1: 1, 2: 2, 5: 7, 6: 8}
 MERGE_NAMES = {"merged": 7, "released": 8}
@@ -282,6 +284,7 @@ def p_rank_cli(kvl, ticket, p=UNSET, rank=UNSET, apply=False, cmd="p_rank", reas
 WRITE_KEYS = ("kind", "ts", "by", "ticket", "cmd", "field", "before", "after")
 MAX_TEXT = 200
 RELEASE_MAX = 64
+MAX_LINE = 4096      # READ 1056 (4): an event line is at most this many characters
 
 
 class EventLogError(NotChecked):
@@ -292,6 +295,15 @@ def _clean_text(v, what):
     if not isinstance(v, str) or not v.strip() or len(v) > MAX_TEXT or not v.isprintable():
         raise NotChecked("NOT CHECKED: %s is not one printable line of 1..%d characters, nothing written" % (what, MAX_TEXT))
     return v
+
+
+def _clean_ticket(t):
+    """READ 1056 (4): the ticket of an event line is one canonical ASCII whole number (no space, zero, #, float, bool or other digits), else NotChecked."""
+    if isinstance(t, int) and not isinstance(t, bool) and t > 0:
+        return str(t)
+    if isinstance(t, str) and t.isascii() and t.isdigit() and t[0] != "0":
+        return t
+    raise NotChecked("NOT CHECKED: ticket %s is not a plain whole number, nothing written" % _shown(t))
 
 
 def _event_id(body):
@@ -305,17 +317,23 @@ class WriteLog:
 
     def _append(self, body):
         line = json.dumps(dict(body, id=_event_id(body)), sort_keys=True) + "\n"
+        if len(line) > MAX_LINE:
+            raise EventLogError("NOT CHECKED: the event line is %d characters, over the %d cap, nothing written" % (len(line), MAX_LINE))
         try:
-            with open(self.path, "a", encoding="utf-8") as f:
-                f.write(line)
-                f.flush()
-                os.fsync(f.fileno())
+            fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK, 0o644)      # READ 1056 (1): never block on a FIFO
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise OSError("not a regular file")
+                os.write(fd, line.encode("utf-8"))
+                os.fsync(fd)
+            finally:
+                os.close(fd)
         except (OSError, ValueError) as e:
             raise EventLogError("NOT CHECKED: the event line could not be appended (%s), nothing written" % type(e).__name__)
         return _event_id(body)
 
     def write_event(self, by, ticket, cmd, field, before, after):
-        return self._append(dict(kind="write", ts=self.now(), by=_clean_text(by, "by"), ticket=str(ticket), cmd=_clean_text(cmd, "cmd"), field=field, before=before, after=after))
+        return self._append(dict(kind="write", ts=self.now(), by=_clean_text(by, "by"), ticket=_clean_ticket(ticket), cmd=_clean_text(cmd, "cmd"), field=field, before=before, after=after))
 
     def not_applied(self, of, by):
         try:
@@ -327,8 +345,19 @@ class WriteLog:
 def read_log(path):
     """The events of a log file, in order. NotChecked for a file that is missing, unreadable, not UTF-8, truncated (no end of line on the last line), holds a line that is not JSON, has other keys than a write or not_applied line has, or whose id is not the hash of its own content (a forged line)."""
     try:
-        with open(path, "rb") as f:
-            raw = f.read()
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)      # READ 1056 (1): never block on a FIFO
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("not a regular file")
+            chunks = []
+            while True:
+                b = os.read(fd, 1 << 20)
+                if not b:
+                    break
+                chunks.append(b)
+            raw = b"".join(chunks)
+        finally:
+            os.close(fd)
         text = raw.decode("utf-8")
     except (OSError, UnicodeDecodeError) as e:
         raise NotChecked("NOT CHECKED: the event log is not readable (%s)" % type(e).__name__)
@@ -374,6 +403,8 @@ def verify_log(path, rows):
         events = read_log(path)
     except NotChecked as e:
         return 2, [str(e)]
+    if not events:
+        return 2, ["NOT CHECKED: the event log is empty, nothing to compare the rows with"]      # READ 1056 (2): empty is never a pass
     lines = log_disagreements(rows, events)
     return (1, lines) if lines else (0, [])
 
@@ -389,7 +420,26 @@ class KVLedger:
     def __init__(self, bucket, guard, by, log_path=None, loop=None, events=None):
         self.b, self.guard, self.by, self.log_path = bucket, guard, by, log_path
         self.events = events      # row 2221: a WriteLog; None = no event line (the old behaviour)
+        self._own_loop = loop is None      # row 2262: only a loop this ledger made itself is closed when it is dropped
         self.loop = loop or asyncio.new_event_loop()
+        self._lender = None
+        if self._own_loop:
+            try:
+                self.loop._kv_owner_ref = weakref.ref(self)      # a weak mark, so no cycle is made
+            except Exception:
+                pass
+        else:
+            ref = getattr(self.loop, "_kv_owner_ref", None)      # a ledger that borrows this loop (check_reads, check_moves) keeps its maker alive
+            self._lender = ref() if ref else None
+
+    def __del__(self):
+        """row 2262: a dropped ledger gives back the 3 descriptors of the loop it made itself (close() exists, nothing called it for a dropped ledger). A loop passed in (the factories below close their own) is never touched; no nats drain here; a loop already closed or running, or any error, is left alone and prints nothing."""
+        try:
+            loop = self.loop
+            if self._own_loop and not loop.is_closed() and not loop.is_running():
+                loop.close()
+        except Exception:
+            pass
 
     def _run(self, coro):
         return self.loop.run_until_complete(coro)
@@ -574,6 +624,8 @@ class KVLedger:
             raise NotChecked("NOT CHECKED: ticket %s has no row in the KV, nothing written" % ticket)
         if isinstance(r.get("stage"), bool) or not isinstance(r.get("stage"), int):
             raise NotChecked("NOT CHECKED: ticket %s: stage %s is not a whole number, nothing written" % (ticket, _shown(r.get("stage"))))
+        if r["stage"] != 6:      # READ 1056 (3): a release belongs to a row that is Released (KV stage 6)
+            raise NotChecked("NOT CHECKED: ticket %s is at stage %s, a release is set only at stage 6, nothing written" % (ticket, r["stage"]))
         cur = r.get("release")
         res = dict(ticket=str(ticket), release=cur, applied=False, rev=None)
         if cur not in (None, ""):

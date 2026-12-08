@@ -62,7 +62,7 @@ def run(site, d, target, race=False):
         spec["argv"] = build(target, d)
     else:
         spec["code"] = build(target, d)
-    env = dict(os.environ, HOME=d + "/home", PYTHONPATH="%s:%s" % (ROOT / "engine", TOOLS), PYTHONDONTWRITEBYTECODE="1")
+    env = dict(os.environ, HOME=d + "/home", PYTHONPATH="%s:%s" % (ROOT / "engine", TOOLS), PYTHONDONTWRITEBYTECODE="1", BIFROST_HEARTBEATS=d + "/beats.jsonl")
     env.pop("GH_TOKEN", None)
     t0 = time.monotonic()
     try:

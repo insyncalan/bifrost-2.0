@@ -52,11 +52,18 @@ def _cron_lines(a):
                                                                                    q(os.path.join(logs, "builder-assign.out")))]
 
 
+def _stage_of(row, ticket):
+    try:
+        return kv_ledger.row_engine_stage(row, ticket)[0]
+    except Exception:      # noqa: BLE001  (an unreadable stage is not stage 1)
+        return None
+
+
 def guarded_writer(kvl):
     """The one guarded row write: re-read the row, refuse if its revision moved or a builder is set, write `builder` only (all other fields as read)."""
     def write(item):
         got = kvl.get(item["ticket"])
-        if got is None or got[1] != item["rev"] or builder_assign._set(got[0]) is not None:
+        if got is None or got[1] != item["rev"] or builder_assign._set(got[0]) is not None or _stage_of(got[0], item["ticket"]) != 1:      # row 2194: the stage of the FRESH row must still be 1
             raise kv_ledger.NotChecked("NOT CHECKED: ticket %s changed since the read, nothing written" % item["ticket"])
         new = dict(got[0], builder=item["builder"])
         kvl._run(kvl.guard.write(kvl.b, str(item["ticket"]), new, by=kvl.by, cmd="builder-assign", mode="update", last=got[1], old=got[0],
@@ -64,9 +71,13 @@ def guarded_writer(kvl):
     return write
 
 
-def picked_of(kvl, tickets, head, quote, a):
+def picked_of(kvl, tickets, head, quote, a, unpicked=None):
     import pickup_path
     out = pickup_path.run_kv(kvl, tickets, head, quote, {k: getattr(a, k, None) for k in pickup_path.INPUTS}, actor=a.actor, apply=False)
+    if unpicked is not None:      # row 2194: a ticket the plan did not pick is listed with the plan's reason
+        for r in out["rows"]:
+            if r.get("action") != "pick":
+                unpicked.append({"ticket": str(r.get("ticket")), "why": str(r.get("skipped") or r.get("reason") or r.get("note") or "action %s" % r.get("action"))[:200]})
     return [r["ticket"] for r in out["rows"] if r.get("action") == "pick"], list(out.get("not_checked_reads") or [])
 
 
@@ -110,13 +121,20 @@ def main(argv=None, kvl=None, write=None, notify=None, picked=None):
         return 2
     try:
         rows = kvl.rows()
+        injected, unpicked = picked is not None, []
         nc = list(kvl.failed_lines()) if callable(getattr(kvl, "failed_lines", None)) else []
         if picked is None:
             if not a.head or not (a.quote or "").strip():
                 print("NOT CHECKED: --head and --quote are needed to read the pickup plan")
                 return 2
-            picked, more = picked_of(kvl, a.tickets, a.head, a.quote, a)
+            picked, more = picked_of(kvl, a.tickets, a.head, a.quote, a, unpicked)
             nc += more
+            if not any(getattr(a, k, None) for k in ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs")):
+                nc.append("NOT CHECKED: no pickup input file (--queue, --claims, --deps ...) was given, nothing can be picked")
+        have = {str(x) for x in picked}
+        for t in a.tickets:      # row 2194: a ticket that is not picked is listed, never invisible
+            if str(t) not in have and not any(u["ticket"] == str(t) for u in unpicked):
+                unpicked.append({"ticket": str(t), "why": "not in the picked list" if injected else "not in the pickup plan"})
         revs = {}
         for t in picked:
             try:
@@ -143,6 +161,8 @@ def main(argv=None, kvl=None, write=None, notify=None, picked=None):
     finally:
         if own and kvl is not None:
             kvl.close()
+    if unpicked:
+        rep["unpicked"] = unpicked
     rep["not_checked"] = rep["not_checked"] + [{"ticket": "?", "why": x} for x in nc]
     print(json.dumps(rep, indent=1, sort_keys=True))
     return 2 if rep["not_checked"] else 0

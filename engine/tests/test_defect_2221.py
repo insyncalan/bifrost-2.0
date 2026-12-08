@@ -34,7 +34,7 @@ class Guard:
         return await b.update(key, json.dumps(new).encode(), last=kw["last"])
 
 
-def row(stage=2, release="", **kw):
+def row(stage=6, release="", **kw):
     return dict({"stage": stage, "stage_numbering": 2, "release": release, "title": "t", "by": "x"}, **kw)
 
 
@@ -63,7 +63,7 @@ class T(unittest.TestCase):
             e.tmp.cleanup()
 
     def test_every_ledger_write_appends_one_event_line(self):
-        e = Env({"1": row(1, stage_numbering=2), "2": row(2), "3": row(2, p="P1")})
+        e = Env({"1": row(1, stage_numbering=2), "2": row(6), "3": row(6, p="P1")})
         e.kv.move("1", "2", cmd="move", reason="r", apply=True)
         e.kv.set_p_rank("3", p="P0", cmd="p_rank", reason="r", apply=True)
         e.kv.set_release("2", "1.2", KNOWN, cmd="release", reason="r", apply=True)
@@ -83,7 +83,7 @@ class T(unittest.TestCase):
         self.assertEqual(len(e.lines()), 3)
 
     def test_a_failed_append_or_write_keeps_the_old_state(self):
-        e = Env({"1": row(1), "2": row(2)})
+        e = Env({"1": row(1), "2": row(6)})
         with open(e.path, "w") as f:
             f.write("")
         os.chmod(e.path, 0o400)
@@ -106,8 +106,8 @@ class T(unittest.TestCase):
         self.assertEqual(kv_ledger.verify_log(e.path, e.kv.rows()), (0, []))
 
     def test_the_release_plan_names_evidence_per_row_and_never_guesses(self):
-        rows = {str(i): row(2) for i in range(1, 36)}
-        rows["36"] = row(2, release="1.1")
+        rows = {str(i): row(6) for i in range(1, 36)}
+        rows["36"] = row(6, release="1.1")
         ev = {"1": {"merge_tag": "1.2"}, "2": {"board_release": "1.3"}, "3": {"merge_tag": "1.1", "board_release": "1.1"},
               "4": {"merge_tag": "1.1", "board_release": "1.2"}, "5": {"merge_tag": "9.9"}, "36": {"merge_tag": "1.3"}}
         plan = release_backfill.plan(rows, ev, KNOWN)
@@ -122,7 +122,7 @@ class T(unittest.TestCase):
         self.assertEqual(sum(1 for p in plan if p["status"] == "plan"), 3)
 
     def test_apply_writes_only_release_one_row_at_a_time_and_stops_on_failure(self):
-        rows = {"1": row(2, p="P1"), "2": row(3, sub_state="qa"), "3": row(2), "4": row(2)}
+        rows = {"1": row(6, p="P1"), "2": row(6, sub_state="qa"), "3": row(6), "4": row(6)}
         ev = {k: {"merge_tag": "1.2"} for k in rows}
         e = Env(rows, fail_on={"3"})
         out = io.StringIO()
@@ -141,24 +141,24 @@ class T(unittest.TestCase):
 
     def test_an_existing_or_bad_release_is_never_written(self):
         bad = [True, ["1.2"], "1.2\n", "9.9"]
-        rows = {"1": row(2, release="1.1")}
+        rows = {"1": row(6, release="1.1")}
         e = Env(rows)
         r = e.kv.set_release("1", "1.2", KNOWN, cmd="release", reason="r", apply=True)      # 1 existing value kept
         self.assertFalse(r["applied"])
         self.assertEqual((e.bucket.row("1")["release"], e.guard.calls, e.lines()), ("1.1", [], []))
-        e = Env({"1": row(2)})
+        e = Env({"1": row(6)})
         for v in bad:
             with self.assertRaises(kv_ledger.NotChecked):
                 e.kv.set_release("1", v, KNOWN, cmd="release", reason="r", apply=True)
         self.assertEqual((e.bucket.row("1")["release"], e.guard.calls, e.lines()), ("", [], []))
         for v in bad:      # an existing bad release is not overwritten either
-            e = Env({"1": row(2, release=v)})
+            e = Env({"1": row(6, release=v)})
             with self.assertRaises(kv_ledger.NotChecked):
                 e.kv.set_release("1", "1.2", KNOWN, cmd="release", reason="r", apply=True)
             self.assertEqual(e.guard.calls, [])
 
     def test_a_log_that_disagrees_or_is_unreadable_is_not_a_pass(self):
-        e = Env({"1": row(2), "2": row(2)})
+        e = Env({"1": row(6), "2": row(6)})
         e.kv.set_release("1", "1.2", KNOWN, cmd="release", reason="r", apply=True)
         e.kv.set_release("2", "1.3", KNOWN, cmd="release", reason="r", apply=True)
         self.assertEqual(kv_ledger.verify_log(e.path, e.kv.rows()), (0, []))
@@ -182,14 +182,14 @@ class T(unittest.TestCase):
             self.assertTrue(lines[0].startswith("NOT CHECKED"))
 
     def test_hostile_ledger_input_is_not_checked_without_a_crash(self):
-        e = Env({"1": row(2), "2": "not a dict", "3": row(True), "4": row(2)})
+        e = Env({"1": row(6), "2": "not a dict", "3": row(True), "4": row(6)})
         n = 0
         cases = [
             lambda: e.kv.set_release("2", "1.2", KNOWN, cmd="c", reason="r", apply=True),      # a row that is not a dict
             lambda: e.kv.set_release("3", "1.2", KNOWN, cmd="c", reason="r", apply=True),      # a stage that is a bool
             lambda: e.kv.set_release("4", "1" * 100000, KNOWN, cmd="c", reason="r", apply=True),      # a 100000-char release
         ]
-        e2 = Env({"1": row(2)}, by="Jar\nvis")      # a by with a newline
+        e2 = Env({"1": row(6)}, by="Jar\nvis")      # a by with a newline
         cases.append(lambda: e2.kv.set_release("1", "1.2", KNOWN, cmd="c", reason="r", apply=True))
         for c in cases:
             with self.assertRaises(kv_ledger.NotChecked):
@@ -197,7 +197,7 @@ class T(unittest.TestCase):
             n += 1
         self.assertEqual((e.guard.calls, e.lines(), e2.guard.calls, e2.lines()), ([], [], [], []))
         # an event file holding a forged line (id does not match its content)
-        e3 = Env({"1": row(2)})
+        e3 = Env({"1": row(6)})
         e3.kv.set_release("1", "1.2", KNOWN, cmd="c", reason="r", apply=True)
         ev = e3.lines()[0]
         ev["after"] = "1.3"
@@ -207,9 +207,64 @@ class T(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertEqual(n, 4)
         # the plan lists the hostile rows as NOT CHECKED, no traceback
-        plan = release_backfill.plan({"2": "x", "3": row(True), "5": row(2, release="x" * 100000)}, {}, KNOWN)
+        plan = release_backfill.plan({"2": "x", "3": row(True), "5": row(6, release="x" * 100000)}, {}, KNOWN)
         self.assertTrue(all(p["status"] == "NOT CHECKED" for p in plan))
         self.assertEqual(len(plan), 2)      # a row that holds a (bad) release is not an empty row: left as it is
+
+    def test_read_1056_findings(self):
+        import threading
+        # (1) an events path that is a FIFO is NOT CHECKED, never a block (a reader thread makes the open succeed)
+        e = Env({"1": row(6)})
+        fifo = os.path.join(e.tmp.name, "fifo")
+        os.mkfifo(fifo)
+        e.log.path = fifo
+        res = []
+        t = threading.Thread(target=lambda: res.append(self._try(lambda: e.kv.set_release("1", "1.2", KNOWN, cmd="c", reason="r", apply=True))), daemon=True)
+        t.start()
+        t.join(5)
+        self.assertFalse(t.is_alive(), "append blocked on a FIFO")
+        self.assertEqual(res, ["NotChecked"])
+        self.assertEqual(e.bucket.row("1")["release"], "")
+        t = threading.Thread(target=lambda: res.append(kv_ledger.verify_log(fifo, {})), daemon=True)
+        t.start()
+        t.join(5)
+        self.assertFalse(t.is_alive(), "read blocked on a FIFO")
+        self.assertEqual(res[1][0], 2)
+        # (2) an empty log is NOT CHECKED, even for a row with release ''
+        e = Env({"1": row(6)})
+        open(e.path, "w").close()
+        rc, lines = kv_ledger.verify_log(e.path, e.kv.rows())
+        self.assertEqual(rc, 2)
+        self.assertTrue(lines[0].startswith("NOT CHECKED"))
+        # (3) a release is set only at stage 6
+        for st in (0, 1, 2, 3, 4, 5):
+            e = Env({"1": row(st)})
+            with self.assertRaises(kv_ledger.NotChecked):
+                e.kv.set_release("1", "1.2", KNOWN, cmd="c", reason="r", apply=True)
+            self.assertEqual((e.guard.calls, e.lines()), ([], []))
+        e = Env({"1": row(6)})
+        self.assertTrue(e.kv.set_release("1", "1.2", KNOWN, cmd="c", reason="r", apply=True)["applied"])
+        plan = release_backfill.plan({"1": row(5)}, {"1": {"merge_tag": "1.2"}}, KNOWN)
+        self.assertEqual(plan[0]["status"], "NOT CHECKED")
+        # (4) a 100 KB value is refused, not logged as a 100 KB line
+        e = Env({"1": row(6, title="x")})
+        with self.assertRaises(kv_ledger.NotChecked):
+            e.log.write_event("Jarvis", "1", "c", "title", "a", "x" * 100000)
+        self.assertEqual(e.lines(), [])
+        # (4) a ticket that is not a plain whole number is refused
+        e = Env({"1": row(6)})
+        for tk in (" 12", "012", "#12", 12.0, True, "\u0661\u0662", "", None, -1, "1 "):
+            with self.assertRaises(kv_ledger.NotChecked, msg=repr(tk)):
+                e.log.write_event("Jarvis", tk, "c", "release", "", "1.2")
+        self.assertEqual(e.log.write_event("Jarvis", 12, "c", "release", "", "1.2") and e.lines()[0]["ticket"], "12")
+
+    @staticmethod
+    def _try(f):
+        try:
+            f()
+        except kv_ledger.NotChecked:
+            return "NotChecked"
+        return "ok"
 
     def test_the_guard_and_the_verifier_files_are_not_edited(self):
         pins = {"tower-ref/ledger_guard.py": "ad4ec57f8cb5217a30157e609c51869b422647be268ad9e1e0defce170bffca0",

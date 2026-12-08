@@ -28,6 +28,8 @@ def _plan_row(t, r, ev, known):
         return nc("the row is not an object")
     if isinstance(r.get("stage"), bool) or not isinstance(r.get("stage"), int):
         return nc("the stage is not a whole number")
+    if r["stage"] != 6:
+        return nc("the stage is %s, a release is set only at stage 6" % r["stage"])
     if not isinstance(ev, dict):
         return nc("no recorded evidence (merge tag or board Release)")
     got = {s: ev[s] for s in SOURCES if not _empty(ev.get(s))}
