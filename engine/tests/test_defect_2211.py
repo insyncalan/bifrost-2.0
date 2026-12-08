@@ -83,7 +83,7 @@ class Defect2211(unittest.TestCase):
             except BaseException as e:
                 self.fail("%s for a hostile row ticket" % type(e).__name__)
 
-    def test_an_event_result_missing_or_unknown_is_not_checked_and_fail_without_notifier_fails(self):
+    def test_an_event_result_of_none_passes_and_a_bad_result_is_not_checked(self):
         r = judge(l=led(over={2: {"result": None}}))        # ruling A: None is the default word of an unread-by-runner event, kept as PASS
         self.assertEqual(r["verdict"], "PASS", r["why"])
         miss = led()
