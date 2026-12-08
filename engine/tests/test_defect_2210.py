@@ -267,7 +267,7 @@ class Wrapper(Base):
 
     def run_wrapper(self):
         env = dict(os.environ, PR_MERGED_STATE=self.st, PR_MERGED_PYTHON=sys.executable, PR_MERGED_TOOL=self.tool,
-                   PR_MERGED_FEEDER=self.feed_stub, PR_MERGED_FRESH=FEEDER, PR_MERGED_MOVER=self.mover_stub)
+                   PR_MERGED_FEEDER=self.feed_stub, PR_MERGED_FRESH=FEEDER, PR_MERGED_MOVER=self.mover_stub, PR_MERGED_GSTATE=self.mover_stub)
         r = subprocess.run(["bash", WRAPPER], env=env, capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout, r.stderr
 
