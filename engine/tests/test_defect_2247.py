@@ -94,5 +94,16 @@ class Defect2247(unittest.TestCase):
             self.assertEqual((kl.bucket.updates, kl.bucket.row("5")["stage"]), ([], 2), (repr(t), outm))
 
 
+    def test_a_second_row_after_a_hash_is_two_rows_for_both_callers(self):      # Hawkeye CHANGES e50ab3a8: 'Row 5 and #6' named row 5 only
+        for t in ("Row 5 and #6", "Row 5 & #6", "Row 5 / #6", "Row 5 or #6", "Row 5 + #6", "Row 5, #6", "Row 5 - #6"):
+            n, why = row_title.title_row(t)
+            self.assertIsNone(n, t)
+            self.assertIn(why, (row_title.TWO_ROWS, row_title.NO_START), t)      # the mover keeps its row-2198 wording for a non-strict lead ('Row 5, #6')
+            self.assertEqual(row_title.read(t)[1], row_title.TWO, t)
+            k, rc, out, err = linker(t)
+            self.assertEqual((k.bucket.updates, k.bucket.row("5")["pr"], rc), ([], None, 2), (t, out, err))
+            kl, rcm, outm = mover(t)
+            self.assertEqual((kl.bucket.updates, kl.bucket.row("5")["stage"]), ([], 2), (t, outm))
+
 if __name__ == "__main__":
     unittest.main()

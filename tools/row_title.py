@@ -14,7 +14,7 @@ TWO_ROWS = "the title names two rows"
 # the kinds of read(): OK, NO_START (no Row N at the start at all), TWO (two rows), ZERO (Row 05), FORM (starts like Row N but not in the strict form), BAD (not text, too long, a control character)
 OK, NO_START_KIND, TWO, ZERO, FORM, BAD = "ok", "no_start", "two", "zero", "form", "bad"
 _ROW_LEAD = re.compile(r"\ARow ((?:0|[1-9][0-9]*))(?=[ \t:]|\Z)")
-_SECOND = re.compile(r"\A\s*(?:[-\u2013\u2014,/&+]|and\b|or\b|row\b)\s*(?:row\s*)?[0-9]", re.I)
+_SECOND = re.compile(r"\A\s*(?:[-\u2013\u2014,/&+]|and\b|or\b|row\b)\s*(?:row\s*)?#?[0-9]", re.I)
 _MORE = re.compile(r"\s*(?:[-\u2013\u2014./,&+]\s*#?[0-9]|(?:and|or)\s+#?[0-9])", re.I | re.A)
 _ROW_ANY = re.compile(r"(?<![A-Za-z0-9])Row\s+[0-9]+", re.I)
 _LOOSE = re.compile(r"\s*row\s+([0-9]+)", re.I | re.A)
