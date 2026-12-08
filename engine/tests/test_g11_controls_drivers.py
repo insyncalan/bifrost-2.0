@@ -62,10 +62,11 @@ def pick(test, ctl, rows, tickets, data):
         calls["move"].append(t)
         return {"frm": 1, "to": 2, "applied": True, "rev": 1}
 
-    def client(op, args, key):
+    def client(op, args, key, repo=None):
         calls["client"].append(args["ref"])
         return {"status": "done"}
     files = {}
+    data = dict(data, repos={t: "insyncalan/bifrost-2.0" for t in tickets}, heads={"insyncalan/bifrost-2.0": HEAD})      # row 2171 AP3: no default repo
     for k, v in data.items():
         files[k] = os.path.join(folder(test), k + ".json")
         open(files[k], "w").write(json.dumps(v))

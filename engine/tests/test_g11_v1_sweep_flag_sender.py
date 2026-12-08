@@ -226,8 +226,11 @@ class Live(Base):
         os.remove(self.box)
         self.go(ROWS5, "--apply", "--state", st, gather=read, verify=red, events=EV5)
         self.assertEqual((self.kv.guard.calls, self.fake.calls, os.path.exists(self.box)), ([], [], False))
+        # the same with an explicit --allowed (ALLOWED of the file stays empty): live, and still no outbox and no sender
+        self.go(ROWS5, "--apply", "--state", st, "--allowed", "act:baseline", gather=read, verify=red, events=EV5)
+        self.assertEqual((self.fake.calls, os.path.exists(self.box)), ([], False))
         # both together: the outbox part still writes nothing to the KV
-        self.go(ROWS5, "--apply", "--state", st, "--send-outbox", self.box, "--requester", "req1", gather=read, verify=red, events=EV5)
+        self.go(ROWS5, "--apply", "--state", st, "--allowed", "act:baseline", "--send-outbox", self.box, "--requester", "req1", gather=read, verify=red, events=EV5)
         self.assertEqual(self.kv.guard.calls, [])
         self.assertEqual(len(self.fake.calls), 2)
 
