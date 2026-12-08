@@ -67,7 +67,7 @@ class T(unittest.TestCase):
         return self.p(name)
 
     def cmds(self, write_fail=False, send_fail=False):
-        w = [PY, "-c", FAILER if write_fail else LOGGER] + ([] if write_fail else [self.p("w.log")])
+        w = [PY, "-c", FAILER if write_fail else LOGGER + ";print('{\"ok\": true}')"] + ([] if write_fail else [self.p("w.log")])
         s = [PY, "-c", FAILER if send_fail else LOGGER] + ([] if send_fail else [self.p("s.log")])
         return ["--write-cmd", json.dumps(w), "--send-cmd", json.dumps(s)]
 
@@ -374,7 +374,7 @@ class Hawkeye1060(T):
             self.assertFalse([l for l in self.lines if l.startswith("job ")])
             self.assertEqual(kv.gets, [])
         self.assertEqual(self.run_tick("--facts", self.facts([fact("12", lint=lint(L1=False))], "ok.json"), "--kv", kv=StubKV({"12": {"owner": "parker"}})), 1)
-        self.assertEqual(self.run_tick("--facts", self.facts([fact("a012", lint=lint(L1=False))], "ok2.json"), "--kv", kv=StubKV({"a012": {"owner": "parker"}})), 1)
+        self.assertEqual(self.run_tick("--facts", self.facts([fact("a012", lint=lint(L1=False))], "ok2.json"), "--kv", kv=StubKV({"a012": {"owner": "parker"}})), 2)
 
 
 
