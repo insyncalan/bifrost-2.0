@@ -1,4 +1,4 @@
-diff -ruN -x __pycache__ a/dume_consumer.py b/dume_consumer.py
+diff -ruN a/dume_consumer.py b/dume_consumer.py
 --- a/dume_consumer.py
 +++ b/dume_consumer.py
 @@ -1317,12 +1317,17 @@
@@ -35,7 +35,7 @@ diff -ruN -x __pycache__ a/dume_consumer.py b/dume_consumer.py
      if rc in (2, 3): raise Transient("ledger: " + out)
      if rc == 0 and dry: st, det = "dry_run", dict(would=lines, note="dry run: nothing written")
      elif rc == 0: st, det = "done", dict(output=out, row=int(req["target"]))
-diff -ruN -x __pycache__ a/ledger_cmds.py b/ledger_cmds.py
+diff -ruN a/ledger_cmds.py b/ledger_cmds.py
 --- a/ledger_cmds.py
 +++ b/ledger_cmds.py
 @@ -74,7 +74,7 @@
@@ -47,7 +47,7 @@ diff -ruN -x __pycache__ a/ledger_cmds.py b/ledger_cmds.py
      return out
  def plan(cmd, a, d, now, tags=None):
      """pure: -> (new record, old dict, new dict, reason text, by). Raises Refused. d = the row as read NOW; never mutated."""
-diff -ruN -x __pycache__ a/ledger.py b/ledger.py
+diff -ruN a/ledger.py b/ledger.py
 --- a/ledger.py
 +++ b/ledger.py
 @@ -83,8 +83,8 @@
