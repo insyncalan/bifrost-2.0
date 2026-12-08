@@ -53,7 +53,7 @@ class Defect2262(unittest.TestCase):
             asyncio.set_event_loop(None)
             ran = []
             running.loop.call_soon(lambda: (running.__del__(), ran.append(1), running.loop.stop()))
-            running.loop.call_later(3, running.loop.stop)      # a guard: where __del__ is missing the loop would run for ever; it stops here and the assert below fails
+            running.loop.call_later(10, running.loop.stop)      # a 10 s guard: where __del__ is missing the loop would run for ever; it stops here and the assert below fails
             running.loop.run_forever()
             self.assertEqual(ran, [1])
             self.assertFalse(running.loop.is_closed())
@@ -75,7 +75,7 @@ class Defect2262(unittest.TestCase):
         loop = second.loop
         del first
         self.assertFalse(loop.is_closed())
-        self.assertEqual(loop.run_until_complete(asyncio.sleep(0, "ok")), "ok")
+        self.assertEqual(loop.run_until_complete(asyncio.wait_for(asyncio.sleep(0, "ok"), 10)), "ok")      # a 10 s guard: on a closed loop this raises at once, it never waits
         del second, loop
         self.assertEqual(fds(), before)
 
