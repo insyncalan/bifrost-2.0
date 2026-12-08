@@ -43,8 +43,8 @@ REFUSED_KV_FLAGS = "REFUSED: --kv needs --runlog and takes neither --db nor --ti
 REFUSED_KV_APPLY = "REFUSED: --kv --apply needs --outbox and --done (the job rows and the checked heads must be kept)"
 KV_PREFIX = "the event was not written: KvStop: "      # how drive() words a KvStop from kv_writer
 SHA40 = re.compile(r"^[0-9a-f]{40}\Z")
-PR_URL = re.compile(r"/pull/(\d+)/?\Z")
-READY_ID = re.compile(r"^github:pr:(\d+):ready:")      # the READY_FOR_QA event id (collector.py:108): the PR number is in it
+PR_URL = re.compile(r"\Ahttps://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/([0-9]{1,15})/?\Z")
+READY_ID = re.compile(r"^github:pr:([0-9]{1,15}):ready:")      # the READY_FOR_QA event id (collector.py:108): the PR number is in it
 NO_COUNTS = "exit_tick tickets=- checked=- jobs=- written=- not_checked=-"
 MAX_INPUT = 8 * 1024 * 1024      # an input file (tickets, facts, done) bigger than this is NOT CHECKED, never read whole
 

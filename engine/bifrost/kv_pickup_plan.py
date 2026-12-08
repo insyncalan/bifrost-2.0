@@ -6,11 +6,13 @@ checks {ticket: entry check result dict {"result": "pass"|"fail", "failing": [..
 
 A ticket that fails, is skipped or is not checked is SKIPPED with its reason and the plan goes on with the next one: one bad row never blocks the queue. (A not checked ticket still counts in the queue walk of the tickets behind it: pickup_path leaves a planned ticket out of `passed` unless it passed or truly failed.)
 """
+import re
 from bifrost import kv_ledger, pickup
 from bifrost.entry_check import claim_count      # row 2188: the ONE count of the claim list (re-exported here)
 
 NC_READY = "NOT CHECKED: the KV row has no ready_hash"
 NC_HEAD = "NOT CHECKED: the KV row has no entry_head"
+NC_BAD_HEAD = "NOT CHECKED: the KV row entry_head is not a full 40-hex lowercase sha"      # row 2154
 NC_STOP_CLAIM = "NOT CHECKED: stopped: the claim lead was not read or is not one name"
 NC_STOP_OWNER = "NOT CHECKED: stopped: the KV row has no owner, only the owner may re-enter this ticket"
 NC_CLAIM_COUNT = "NOT CHECKED: the claim names the same lead more than once, it must name one"
@@ -230,6 +232,8 @@ def plan_row(ticket, row, check, hashes_ok_note=None):
         head = row_field(row, "entry_head")
         if head is None:
             out.update(action="skip", reason="stage 2, the entry check head: " + NC_HEAD, not_checked=[NC_HEAD])
+        elif not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head)):      # row 2154: this row only, no branch order
+            out.update(action="skip", reason="stage 2, the entry check head: " + NC_BAD_HEAD, not_checked=[NC_BAD_HEAD])
         else:
             out.update(action="resume", head=head, reason="branch order only: the pickup and the entry check are already recorded")
         return out
