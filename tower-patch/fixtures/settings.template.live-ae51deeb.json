@@ -1,0 +1,44 @@
+{
+  "env": {"CLARK_CHROME_SLOTS": "__SLOTS__", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000", "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", "TZ": "Asia/Dubai", "CLARK_CHROME": "/usr/local/bin/clark-chrome", "CLARK_BROWSER": "/usr/local/bin/clark-chrome"},
+  "permissions": {"defaultMode": "auto", "allow": [], "deny": []},
+  "model": "sonnet",
+  "tui": "fullscreen",
+  "theme": "auto",
+  "autoCompactEnabled": true,
+  "hooks": {
+    "Notification": [{"hooks": [{"type": "command", "command": "python3 -S -E __HOME__/wo/hooks/status_hook.py Notification"}]}],
+    "PostToolUse": [{"hooks": [{"type": "command", "command": "python3 -S -E __HOME__/wo/hooks/status_hook.py PostToolUse"}]}],
+    "PreCompact": [{"hooks": [{"type": "command", "command": "python3 __HOME__/wo/hooks/wo_hook.py PreCompact"}]}],
+    "PreToolUse": [
+      {"hooks": [{"type": "command", "command": "python3 -S -E __HOME__/wo/hooks/status_hook.py PreToolUse"}]},
+      {"matcher": "Agent", "hooks": [{"type": "command", "command": "python3 __HOME__/.claude/hooks/agent_model_gate.py"}]},
+      {"matcher": "Workflow", "hooks": [{"type": "command", "command": "python3 __HOME__/.claude/hooks/agent_model_gate.py"}]}
+    ],
+    "SessionStart": [
+      {"matcher": "startup|resume|clear|compact", "hooks": [{"type": "command", "command": "python3 __HOME__/wo/hooks/wo_hook.py SessionStart"}]},
+      {"hooks": [{"type": "command", "command": "python3 -S -E __HOME__/wo/hooks/status_hook.py SessionStart"}]},
+      {"matcher": "compact", "hooks": [{"type": "command", "command": "python3 __HOME__/memory-hook/memory_inject.py --compact"}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "python3 __HOME__/wo/hooks/wo_hook.py Stop"}]},
+      {"hooks": [{"type": "command", "command": "python3 -S -E __HOME__/wo/hooks/status_hook.py Stop"}]},
+      {"hooks": [{"type": "command", "command": "python3 __HOME__/wo/hooks/stop_verify.py"}]},
+      {"hooks": [{"type": "command", "command": "python3 __HOME__/wo/hooks/stop_queue.py"}]},
+      {"hooks": [{"type": "command", "command": "STOP_REPORT_WHO=__LEAD__ python3 __HOME__/wo/hooks/stop_report.py"}]}
+    ],
+    "SubagentStart": [
+      {"hooks": [{"type": "command", "command": "python3 __HOME__/wo/hooks/wo_hook.py SubagentStart"}]},
+      {"hooks": [{"type": "command", "command": "python3 -S -E __HOME__/wo/hooks/status_hook.py SubagentStart"}]}
+    ],
+    "SubagentStop": [
+      {"hooks": [{"type": "command", "command": "python3 __HOME__/wo/hooks/wo_hook.py SubagentStop"}]},
+      {"hooks": [{"type": "command", "command": "python3 -S -E __HOME__/wo/hooks/status_hook.py SubagentStop"}]},
+      {"hooks": [{"type": "command", "command": "STOP_REPORT_WHO=__LEAD__ python3 __HOME__/wo/hooks/stop_report.py"}]}
+    ],
+    "UserPromptSubmit": [
+      {"hooks": [{"type": "command", "command": "python3 __HOME__/wo/hooks/wo_hook.py UserPromptSubmit"}]},
+      {"hooks": [{"type": "command", "command": "python3 -S -E __HOME__/wo/hooks/status_hook.py UserPromptSubmit"}]},
+      {"hooks": [{"type": "command", "command": "python3 __HOME__/memory-hook/memory_inject.py"}]}
+    ]
+  }
+}
