@@ -84,6 +84,10 @@ def gh_state_patch(row, facts):
     if same:
         g = copy.deepcopy(old)
         left = "left as it is"
+    elif not _present(old.get("pr")) and _present(old.get("head_sha")) and str(old["head_sha"]) == str(facts.get("head_sha")):
+        # row 2250: a gh_state with NO pr but the SAME head as the facts (head_sha, repo, checks recorded for that head) keeps its keys; it is not an earlier PR's
+        g = copy.deepcopy(old)
+        left = "left as it is"
     else:
         # an earlier PR's gh_state (or one with no pr): only the keys that are not about a PR survive; every PR key starts absent
         g = {k: copy.deepcopy(v) for k, v in old.items() if k in NON_PR_KEYS}

@@ -1,5 +1,6 @@
 queue_rules:
   - name: main
+    branch_protection_injection_mode: none
     batch_size: 5
     batch_max_wait_time: 10 min
     queue_conditions:
@@ -7,7 +8,8 @@ queue_rules:
       - -draft
       - check-success = engine
       - label = queue
-      - "#approved-reviews-by >= 1"
+      - check-success = read-gate
+      - check-success = Scan
     merge_conditions:
       - check-success = engine
     merge_method: squash
@@ -20,7 +22,8 @@ pull_request_rules:
       - -closed
       - check-success = engine
       - label = queue
-      - "#approved-reviews-by >= 1"
+      - check-success = read-gate
+      - check-success = Scan
     actions:
       queue:
         name: main

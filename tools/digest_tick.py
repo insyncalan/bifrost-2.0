@@ -81,7 +81,7 @@ def lock(state_dir):
     return fd
 
 
-def entries_of(rows, queue, facts):
+def entries_of(rows, queue, facts, head_reader=None):
     """PURE. [(ticket, entry_check result)] of the queue tickets that are Ready for Build in the KV (engine stage 1), have facts, and fail their entry check, whether or not the lead has a free slot.
     A ticket the KV does not hold, holds at another stage or cannot be staged is not checked here (reentry_tick.plan lists it as not checked)."""
     got = []
@@ -92,7 +92,7 @@ def entries_of(rows, queue, facts):
         except kv_ledger.NotChecked:
             ready = False
         if ready and isinstance(f, dict):
-            r = entry_check.entry_check(dict(f))
+            r = entry_check.entry_check(dict(reentry_tick.own_branch(t, f)), **({} if head_reader is None else {"head_reader": head_reader}))
             if r["result"] == "fail":
                 got.append((t, r))
     return got
@@ -103,11 +103,11 @@ def pickup_plan_of(plan):
     return {"entries": [(e["lead"], e["ticket"]) for e in plan["enter"]], "shortfall": [(x["lead"], x["have"], x["short"], x["why"]) for x in plan["shortfall"]]}
 
 
-def run(kvl, queue, facts, lead, have, limit, deadline, send, con, sender, now, out=print):
+def run(kvl, queue, facts, lead, have, limit, deadline, send, con, sender, now, out=print, head_reader=None):
     """-> (exit code, [NOT CHECKED lines]). One read of the KV; the messages are printed; with send each goes through digest_send.send_digest."""
     rows = kvl.rows()
-    got = reentry_tick.plan(rows, queue, facts, lead, have, limit, reentry_tick.kv_failed(kvl))
-    nc, plan, ents = list(got["not_checked"]), pickup_plan_of(got), entries_of(rows, got["queue"], facts)
+    got = reentry_tick.plan(rows, queue, facts, lead, have, limit, reentry_tick.kv_failed(kvl), **({} if head_reader is None else {"head_reader": head_reader}))
+    nc, plan, ents = list(got["not_checked"]), pickup_plan_of(got), entries_of(rows, got["queue"], facts, **({} if head_reader is None else {"head_reader": head_reader}))
     lines = []
     for t, r in ents:
         lines += digest_send.lines_of(entry=(t, r))
