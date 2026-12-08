@@ -200,7 +200,12 @@ def run_kv(kvl, items, prs=None, bodies=None, skip=(), lint=None, apply=False, o
     if not apply:
         return code, out
     by_t = {m["ticket"]: m for m in out["moves"]}
+    stopped = False
     for t, stage, reason in todo:
+        if stopped:      # row 2276: the queue was unreachable on an earlier ticket; this one was never tried, so it is NOT CHECKED and never reported as a move
+            out["moves"].remove(by_t[t])
+            out["not_checked"].append((t, "NOT CHECKED: ticket %s not tried: the queue stopped the run, nothing written" % t))
+            continue
         try:
             got = kvl.get(t)      # row 2191 AP4: the write is made on the revision of a read that still shows the row the plan was made on
             if got is None or got[0] != kv_rows.get(t):
@@ -209,7 +214,8 @@ def run_kv(kvl, items, prs=None, bodies=None, skip=(), lint=None, apply=False, o
         except kv_ledger.QueueUnreachable as e:      # row 2276: one entry, the loop stops, no direct write
             out["moves"].remove(by_t[t])
             out["not_checked"].append((t, str(e)))
-            break
+            stopped = True
+            continue
         except kv_ledger.NotChecked as e:
             out["moves"].remove(by_t[t])
             out["not_checked"].append((t, str(e)))

@@ -222,8 +222,12 @@ def run(kvl, events, apply=False, now=None):
     out["not_checked"] = kvl.failed_lines() + out["not_checked"]
     out["applied"], out["failed"] = [], []
     if apply is True:
+        stopped = False
         for m in out["moves"]:
             t = m["ticket"]
+            if stopped:      # row 2276: the queue was unreachable on an earlier ticket; this one was never tried: NOT CHECKED, never applied
+                out["not_checked"].append("NOT CHECKED: ticket %s not tried: the queue stopped the run, nothing written" % t)
+                continue
             try:
                 got = kvl.get(t)       # decide at write time, from this read and not from the earlier rows()
                 seen = rows.get(t) if t in rows else rows.get(str(t))
@@ -267,7 +271,7 @@ def run(kvl, events, apply=False, now=None):
                     out["not_checked"].append("NOT CHECKED: ticket %s: move returned not applied, 0 writes" % t)
             except kv_ledger.QueueUnreachable:      # row 2276: the queue is down for every ticket: one line, the run stops, nothing falls back to a direct write
                 out["not_checked"].append(kv_ledger.QUEUE_UNREACHABLE)
-                break
+                stopped = True
             except kv_ledger.NotChecked as e:
                 out["not_checked"].append("NOT CHECKED: ticket %s: row changed since the read, nothing written (%s)" % (t, str(e)[:100]))
             except Exception as e:      # noqa: BLE001  (a refused or lost write leaves the row as it was; the next run takes it again)
