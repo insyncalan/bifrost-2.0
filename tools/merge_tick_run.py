@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """merge_tick_run: the one hourly entry that turns a poll into KV merge records and a board sweep (G11 row R1, plan row 1886). It decides nothing about WHICH pr merges (the queue label and the merge queue do that); it records merges that already happened.
 
-    python3 tools/merge_tick_run.py --repo OWNER/NAME --state-dir DIR [--plan-repo OWNER/NAME] [--requester NAME] [--board-json FILE] [--options FILE] [--status-field ID] [--send] [--max-board-age-min N]
+    python3 tools/merge_tick_run.py --repo OWNER/NAME --state-dir DIR [--plan-repo OWNER/NAME] [--requester NAME] [--board-json FILE] [--options FILE] [--status-field ID] [--send] [--max-board-age-min N] [--first-run]
     python3 tools/merge_tick_run.py --print-cron --repo OWNER/NAME --state-dir DIR [--python PATH] [--logs-dir DIR] [--checkout DIR]
 
 One run: (1) lock (a held lock = one line, exit 0, nothing done); (2) tools/poll_events.main with its state in DIR/poll.json: each event line is put into DIR/merge-events.json (a json list, dedup on event_id, newest 500 kept, atomic tmp + os.replace) AT THE MOMENT it is printed, i.e. before poll_events saves its own state, so a crash never loses an event;
@@ -11,6 +11,7 @@ The board sweep is DRY unless --send is given. The field id and the option ids a
 There is no way to send except the explicit --send flag; the printed cron line never carries --send (sending is a decision typed into the crontab by a person). A send problem (--send with no --status-field, an options file that is missing, empty or not a json object) NEVER stops the merge recording: the run still polls and records merges, skips only the board sweep, prints "REFUSED: sweep not sent ..." and exits 2.
 With --send the items file must be fresh: its mtime older than --max-board-age-min (default 90) skips the sweep (merges still recorded), prints "NOT CHECKED: board items file is <n> min old (max <m>): sweep skipped, merges still recorded" and exits 2. A dry sweep (no --send) still reads an old file and prints "board items file is <n> min old (dry sweep, no max applied)".
 --print-cron only PRINTS two lines, a comment line with the `mkdir -p LOGS` to run once by hand and the hourly crontab line (logs default DIR/logs); it installs nothing, opens nothing, writes nothing. A normal run creates DIR/logs (os.makedirs, exist_ok) and nothing else outside DIR; --logs-dir is never created by the runner.
+Row 2183: a poll.json that is missing or empty is NOT CHECKED (exit 2, no poll, no priming, nothing dropped): a first poll that primes would silently drop every merge since the last poll. --first-run, given by hand once, lets a really new state file prime. A last_id that is not a whole number from 0 to 2**53-1 is NOT CHECKED with or without the flag.
 An empty first poll writes no event and never touches an existing pending file; it says "poll returned no events" and records 0.
 Exit 0 = ok (or lock held), 1 = REFUSED before anything is polled or written (bad arguments, --state-dir not a folder), 2 = anything NOT CHECKED (poll failed or gap, board items not read, the KV not reachable, a merge refused). A part that fails is NOT CHECKED for that part only; the others still run.
 LIMIT: not run against the live KV, the live poll or the live board (NOT CHECKED here); the tower python, crontab and timezone are NOT CHECKED."""
@@ -36,6 +37,7 @@ import shadow_daily  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 KEEP = 500          # newest events kept in the pending file
+FUTURE_SLACK_S = 300   # row 2183: more than this ahead of now = in the future
 CRON_MINUTE = 7     # the feed uses 3,8,13,...: this one is off its minutes
 
 
@@ -54,8 +56,11 @@ def load_pending(path):
     """-> the list, [] when the file is not there yet; raises ValueError when it is there and not a json list (never overwritten then)."""
     if not os.path.isfile(path):
         return []
-    with open(path) as f:
-        v = json.load(f)
+    try:
+        with open(path) as f:
+            v = json.load(f)
+    except RecursionError:      # row 2183: nested too deep
+        raise ValueError("json nested too deep") from None
     if not isinstance(v, list):
         raise ValueError("not a list")
     return v
@@ -181,12 +186,17 @@ def revert_step(sd, pending, opener, out, requester=None):
     return [e for e in evs if not any(e is h for h in rep["handled"])], 2 if rep["not_checked"] else 0
 
 
+def _bad_evidence(e):
+    """Row 2183: a MERGED event whose evidence is not a 40-hex str: merge_tick refuses it (told once) and it can never be written, so it is dropped, not kept for ever."""
+    return _is_merged(e) and not merge_tick.good_evidence(e.get("evidence"))
+
+
 def prune(pending, done, merged_rows=(), keep_events=()):
-    """-> the events still pending, or None when `done` is None (KV not read after the tick: drop nothing). Dropped: a MERGED event whose (ticket, evidence sha) is in done (the KV shows it merged: recorded now or earlier), or whose identity (ticket, pr, merged_at, sha) equals the merge_event marker of its row at any stage (a row sent back for rework keeps the marker), or whose ticket row is merged now with no merge sha (`merged_rows`); a CI_RESULT whose head sha belongs to such a dropped merge and to no kept one; every other event name (nothing reads it) except a PR_REVERTED event in keep_events (row 2220: the revert step did not finish it). Kept: a MERGED event the KV did not take, and every other CI_RESULT (it may arrive before its MERGED)."""
+    """-> the events still pending, or None when `done` is None (KV not read after the tick: drop nothing). Dropped: a MERGED event whose (ticket, evidence sha) is in done (the KV shows it merged: recorded now or earlier), or whose identity (ticket, pr, merged_at, sha) equals the merge_event marker of its row at any stage (a row sent back for rework keeps the marker), or whose ticket row is merged now with no merge sha (`merged_rows`); a CI_RESULT whose head sha belongs to such a dropped merge and to no kept one; every other event name (nothing reads it). Kept: a MERGED event the KV did not take, and every other CI_RESULT (it may arrive before its MERGED). Row 2220: a PR_REVERTED event in keep_events (the revert step did not finish it) is also kept."""
     if done is None:
         return None
     merged = [e for e in pending if _is_merged(e)]
-    kept = [e for e in merged if (str(e.get("ticket")).strip(), e.get("evidence")) not in done and not _marked(done, e) and str(e.get("ticket")).strip() not in merged_rows]
+    kept = [e for e in merged if not _bad_evidence(e) and (str(e.get("ticket")).strip(), e.get("evidence")) not in done and not _marked(done, e) and str(e.get("ticket")).strip() not in merged_rows]
     gone = {e.get("head_sha") for e in merged if e not in kept} - {e.get("head_sha") for e in kept}
     ci = [e for e in pending if isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github" and e.get("head_sha") not in gone]
     keep = set(map(id, kept + ci + [e for e in keep_events if any(e is p for p in pending)]))
@@ -211,7 +221,9 @@ def prune_resolved(pending, probe, keep_events=()):
     out = []
     for i, (e, r) in enumerate(zip(pending, resolved)):
         ci = isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github"
-        if i in blocked:
+        if _bad_evidence(e):
+            ok = False
+        elif i in blocked:
             ok = i not in stale
         elif ci:
             ok = (id(r) in keep and e.get("head_sha") not in freed) or e.get("head_sha") in held      # a blocked event's checks are never dropped
@@ -220,6 +232,28 @@ def prune_resolved(pending, probe, keep_events=()):
         if ok:
             out.append(e)
     return out
+
+
+POLL_ID_MAX = 2 ** 53
+
+
+def poll_state_problem(path, first_run):
+    """Row 2183. -> None when a poll may run on the state file, else why not. Missing, empty or without last_id = a poll would prime and drop every merge since the last poll: refused unless first_run. A last_id that is not an int from 0 to 2**53-1 is refused whatever the flag. An unreadable file is left to poll_events (it says NOT CHECKED itself)."""
+    if not os.path.isfile(path):
+        return None if first_run else "the state file %s is missing" % path
+    try:
+        with open(path) as f:
+            st = json.load(f)
+    except (OSError, ValueError, RecursionError, MemoryError):
+        return None
+    if not isinstance(st, dict):
+        return None
+    if "last_id" not in st or st["last_id"] is None:
+        return None if first_run and not st else "the state file %s has no last_id" % path
+    v = st["last_id"]
+    if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v < POLL_ID_MAX:
+        return "last_id in %s is not a whole number from 0 to 2**53-1" % path
+    return None
 
 
 def logs_dir(a):
@@ -256,6 +290,7 @@ def main(argv=None, fetch=None, opener=None, client=None, out=print, now=None):
     ap.add_argument("--status-field", type=int)
     ap.add_argument("--send", action="store_true")
     ap.add_argument("--max-board-age-min", type=int, default=90, help="with --send: the oldest items file (minutes) a sweep may use")
+    ap.add_argument("--first-run", action="store_true", help="once, by hand: a missing or empty poll.json may prime (every merge before it is then not recorded)")
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--python", default="python3")
     ap.add_argument("--logs-dir")
@@ -303,10 +338,14 @@ def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now):
             sweep_on, rc = False, 2
     if sweep_on and os.path.isfile(board_p):
         try:
-            age = max(0, int(((now or datetime.datetime.now(DUBAI)).timestamp() - os.path.getmtime(board_p)) // 60))
+            raw = (now or datetime.datetime.now(DUBAI)).timestamp() - os.path.getmtime(board_p)
+            age = max(0, int(raw // 60))
         except OSError:
-            age = None
-        if age is not None and not send:
+            raw = age = None
+        if send and raw is not None and raw < -FUTURE_SLACK_S:      # row 2183: a file from the future is not fresh
+            out("NOT CHECKED: board items file is in the future (modified %d min ahead of now): sweep skipped, merges still recorded" % (-raw // 60))
+            sweep_on, rc = False, 2
+        elif age is not None and not send:
             out("board items file is %d min old (dry sweep, no max applied)" % age)
         elif age is not None and age > a.max_board_age_min:
             out("NOT CHECKED: board items file is %d min old (max %d): sweep skipped, merges still recorded" % (age, a.max_board_age_min))
@@ -332,8 +371,13 @@ def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now):
         elif line.startswith("poll "):
             status["v"] = line.split()[1]
     pargv = ["--repo", a.repo, "--state-file", os.path.join(sd, "poll.json"), "--requester", a.requester] + (["--plan-repo", a.plan_repo] if a.plan_repo else [])
+    why = poll_state_problem(os.path.join(sd, "poll.json"), a.first_run)
     try:
-        prc = poll_events.main(pargv, fetch=fetch, out=take)
+        if why:
+            out("NOT CHECKED: poll state: %s (no poll, no priming; the pending file is still processed; --first-run by hand once if the file is really new)" % why)
+            prc = 2
+        else:
+            prc = poll_events.main(pargv, fetch=fetch, out=take)
     except Exception as e:      # noqa: BLE001  (a crashed poll is NOT CHECKED, the pending file still runs)
         out("NOT CHECKED: poll crashed (%s)" % type(e).__name__)
         prc = 2

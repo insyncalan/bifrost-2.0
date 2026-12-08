@@ -240,12 +240,19 @@ def _kv_refusal(kvl, e):
     return 2, "NOT CHECKED: the write failed: %s: %s" % (type(e).__name__, e)
 
 
+def _one_line(text):
+    """PURE. True when text is one line: no control character (tab, newline, escape ...) and no Unicode line or paragraph separator."""
+    return not any(ord(c) < 32 or ord(c) == 127 or c in "\x85\u2028\u2029" for c in text)
+
+
 def plan_kv(ticket, row, to, done_check=None):
     """PURE decision of --kv over one row dict (None = no row). -> dict(code, lines, move): code/lines are final when move is None; else move = dict(step, reason, frm, to, sub, changed) and the lines come from kv_lines().
     A forward move (to a higher KV stage) needs done_check; it goes into the guard's reason, the KV row holds no event."""
     to = str(to)
     if row is None:
         return dict(code=2, lines=["NOT CHECKED: %s: ticket has no row in the KV, nothing written" % ticket], move=None)
+    if not isinstance(row, dict):      # row 2191 AP2: a stored row that is not an object is NOT CHECKED for this ticket
+        return dict(code=2, lines=["NOT CHECKED: %s: the stored row is a %s, not an object, nothing written" % (ticket, type(row).__name__)], move=None)
     cur = row.get("stage")
     if kv_ledger.numbering_of(row) is None:
         return dict(code=2, lines=["NOT CHECKED: %s: stage_numbering %r is not 1 or 2, nothing written" % (ticket, row.get("stage_numbering"))], move=None)
@@ -258,9 +265,16 @@ def plan_kv(ticket, row, to, done_check=None):
             cur = kv_ledger.engine_view(row)[0]
         except kv_ledger.NotChecked as e:      # row 1878 step 6b: a stage 7 or 8 row is refused
             return dict(code=2, lines=["NOT CHECKED: %s: %s, nothing written" % (ticket, e)], move=None)
-    if isinstance(cur, int) and cur < want and not (isinstance(done_check, str) and done_check.strip()):
+    if isinstance(cur, bool) or not isinstance(cur, int):      # row 2191 AP1: a stage that cannot be read never skips the gate
+        return dict(code=2, lines=["NOT CHECKED: %s: the row's stage %r (sub_state %r) cannot be read, so the done-check gate cannot be applied, nothing written" % (ticket, row.get("stage"), row.get("sub_state"))], move=None)
+    has_check = isinstance(done_check, str) and bool(done_check.strip())
+    if has_check and not _one_line(done_check):      # row 2191 AP3: the text goes into the guard's reason
+        return dict(code=2, lines=["NOT CHECKED: %s: --done-check must be one line of text without control characters, nothing written" % ticket], move=None)
+    if cur < want and not has_check:
         return dict(code=2, lines=["NOT CHECKED: %s: a forward move (KV %s -> %s) needs --done-check TEXT, nothing written" % (ticket, cur, want)], move=None)
-    reason = "back_move to %s" % to + (" done_check %s" % done_check if isinstance(done_check, str) and done_check.strip() else "")
+    if cur < want and want != cur + 1:      # row 2191 AP1 (Romanoff PM 07-12): forward moves go one stage at a time
+        return dict(code=2, lines=["NOT CHECKED: %s: a forward move goes one stage at a time (KV %s -> %s skips a stage), nothing written" % (ticket, cur, want)], move=None)
+    reason = "back_move to %s" % to + (" done_check %s" % done_check if has_check else "")
     try:
         m = kv_ledger.plan_move(row, ticket, to)
     except kv_ledger.NotChecked as e:
