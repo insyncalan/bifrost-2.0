@@ -1,4 +1,6 @@
 """Row 2211: the acceptance judge (engine/bifrost/v3_acceptance.py) sees every person message of a number ticket and never passes on a ticket it cannot decide."""
+import hashlib
+import os
 import unittest
 
 from bifrost import board_queue, v3_acceptance as v
@@ -117,6 +119,34 @@ class Defect2211(unittest.TestCase):
         self.assertEqual(v._plain(1.5), "1.5")
         self.assertEqual(v._norm("x", deep(100000), [])[1], True)      # an item that is not a dict: a type test, no str()
         self.assertEqual(v._norm("x", [deep(100000)], [])[1], True)
+
+    def test_a_19_digit_ticket_is_not_decidable_and_an_18_digit_ticket_is(self):
+        """AP3 digit limit: 18 digits are a ticket id (every normalised form counts), 19 are not (NOT CHECKED, never counted)."""
+        n18, n19 = "1" * 18, "1" * 19
+
+        def run(judge_ticket, msg):
+            r = v.check(judge_ticket, [], [], [], [{"ticket": msg}], read_at=1)
+            return len(r["person_messages"]), any("cannot be decided" in w for w in r["why"]), r["verdict"]
+        for form in ("#" + n18, "0" + n18, " " + n18 + " ", n18):
+            self.assertEqual(run(n18, form)[0], 1, form)
+        self.assertEqual(run("12", "0" * 19 + "12")[0], 1)      # leading zeros are not digits of the id
+        for judge_ticket in ("12", n18):
+            count, undecided, verdict = run(judge_ticket, n19)
+            self.assertEqual((count, undecided), (0, True), judge_ticket)
+            self.assertNotEqual(verdict, "PASS")
+        for as_int in (int(n19), [int(n19)], float(10 ** 18)):      # READ (own review): the digit limit holds for an int, a one-element list of it and a float too
+            count, undecided, _ = run("12", as_int)
+            self.assertEqual((count, undecided), (0, True), as_int)
+        self.assertEqual(run(n18, int(n18))[0], 1)      # 18 digits as an int are a ticket id
+        count, _, verdict = run(n19, "#" + n19)      # a 19-digit judge ticket is not numeric for the judge: the form is not matched, never a pass
+        self.assertEqual(count, 0)
+        self.assertNotEqual(verdict, "PASS")
+
+    def test_the_existing_judge_asserts_are_unchanged(self):
+        """AP7: engine/tests/test_v3_acceptance.py keeps every assert; a change to it needs the PM R4 and a new pin here (the PR body says none changed)."""
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_v3_acceptance.py")
+        with open(path, "rb") as f:
+            self.assertEqual(hashlib.sha256(f.read()).hexdigest(), "65e4f8e658f3ce5bc983e7dc8467620da1b6513c5f8af842d98ef0c1052fea07")
 
     def test_the_existing_judge_tests_load_and_pass_and_the_kept_rulings_hold(self):
         from tests import test_v3_acceptance as mod
