@@ -15,6 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 from bifrost import kv_intake, kv_ledger  # noqa: E402
 import feed_events as fe  # noqa: E402
+from tests import dume_create_fake  # noqa: E402  (row 2261, the package form like kvfake_merge)
 
 PLAN = "insyncalan/clark-plan"
 
@@ -32,6 +33,7 @@ class RecGuard:
     DirectWriteRefused = Refused
     def __init__(self, store, refuse=(), race=()):
         self.store, self.calls, self.refuse, self.race = store, [], set(refuse), set(race)
+        self.revs = {}      # row 2261: the revision the write gave, which Kvl.get now answers (the create is read back, not returned)
 
     async def write(self, b, key, new, *, by, cmd, mode="update", last=None, old=None, reason="", log_path=None, **kw):
         self.calls.append(dict(key=key, mode=mode, by=by, cmd=cmd, new=copy.deepcopy(new), reason=reason))
@@ -44,6 +46,7 @@ class RecGuard:
         if key in self.store:
             raise KeyExists(key)
         self.store[key] = copy.deepcopy(new)
+        self.revs[key] = len(self.store)
         return len(self.store)
 
 class DirectBucket:
@@ -66,7 +69,7 @@ class Kvl:
     def get(self, t):
         if t in self.get_fails:
             raise kv_ledger.NotChecked("NOT CHECKED: read of ticket %s failed: X" % t)
-        return (copy.deepcopy(self.store[t]), 1) if t in self.store else None
+        return (copy.deepcopy(self.store[t]), getattr(self.guard, "revs", {}).get(t, 1)) if t in self.store else None
     def close(self):
         self.closed = True
 
@@ -119,7 +122,7 @@ class Env(unittest.TestCase):
     def run_main(self, args, fetch=None, send=None):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = fe.main(args, fetch=fetch, send=send)
+            rc = fe.main(args, fetch=fetch, send=dume_create_fake.wrap(send, self.kvl) if send else send)
         return rc, out.getvalue(), err.getvalue()
     def fetch_of(self, items):
         def fetch(repo, etag, page, per_page=None):

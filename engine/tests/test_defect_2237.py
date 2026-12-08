@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import test_g11_feed_intake as base
+import dume_create_fake
 from test_g11_feed_intake import opened, reply
 from bifrost import db, poller
 import feed_events as fe
@@ -52,10 +53,10 @@ class Paths(base.Env):
             self.save_state(state)
         args = ["--kv", "--apply", "--state-file", self.state, "--run-log", self.log, *extra]
         if path == "live":
-            args += ["--live-flag", self.flag, "--floor", "10"]
+            args += ["--live-flag", self.flag, "--floor", "10", "--entry-config", dume_create_fake.label_config(self.d.name)]
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = fe.main(args, fetch=fetch or cut_fetch(), send=self.send_ok, store_reader=self.store_reader)
+            rc = fe.main(args, fetch=fetch or cut_fetch(), send=dume_create_fake.wrap(self.send_ok, self.kvl), store_reader=self.store_reader)
         return rc, out.getvalue(), err.getvalue()
 
     def log_text(self):
@@ -343,7 +344,7 @@ class Rework(base.Env):
                 with mock.patch.dict(os.environ, env):
                     out_, err_ = io.StringIO(), io.StringIO()
                     with contextlib.redirect_stdout(out_), contextlib.redirect_stderr(err_):
-                        rc = fe.main(["--kv", "--apply", "--state-file", self.state, "--run-log", self.log, "--reset-cursor", "why", *args], fetch=cut_fetch(calls), send=self.send_ok, store_reader=self.store_reader)
+                        rc = fe.main(["--kv", "--apply", "--state-file", self.state, "--run-log", self.log, "--reset-cursor", "why", *args], fetch=cut_fetch(calls), send=dume_create_fake.wrap(self.send_ok, self.kvl), store_reader=self.store_reader)
                 out = out_.getvalue()
                 self.assertEqual(rc, 2, out)
                 self.assertRegex(out, r"^NOT CHECKED: .*reset.*did NOT run")

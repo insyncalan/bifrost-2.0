@@ -91,9 +91,9 @@ class Kv(unittest.TestCase):
                 return None if self.got is None else (self.got, 1)      # the real KVLedger.get: (row, revision)
 
         full = kv_intake.new_row({"ticket": "42", "time": "2026-12-03T10:00:00Z"}, "t")
-        st, info = kv_intake.create_row(Kvl({"stage": 0}), "42", full, "r")      # the partial-row stub
+        st, info = kv_intake.existing_info(Kvl({"stage": 0}), "42")      # the partial-row stub
         self.assertEqual((st, info), ("exists", {"stage": 0, "incomplete": True}))
-        st, info = kv_intake.create_row(Kvl(full), "42", full, "r")
+        st, info = kv_intake.existing_info(Kvl(full), "42")
         self.assertEqual((st, info), ("exists", {"stage": 0, "incomplete": False}))
 
 
@@ -116,11 +116,11 @@ class Kv(unittest.TestCase):
 
         full = kv_intake.new_row({"ticket": "42", "time": "2026-12-03T10:00:00Z"}, "t")
         creates = [("42", {"ticket": "42", "time": "2026-12-03T10:00:00Z", "evidence": None, "actor": "a"})]
-        res = kv_intake.apply_creates(Kvl({"stage": 0}), creates, lambda t: {"status": "done", "_data": {"42": {"title": "A title"}}})
+        res = kv_intake.apply_creates(Kvl({"stage": 0}), creates, lambda t: {"status": "done", "_data": {"42": {"title": "A title"}}}, create=lambda t, r, why: ("exists", None))
         self.assertEqual((res["exists"], res["created"]), (["42"], []))
         self.assertEqual(len(res["not_checked"]), 1, res)
         self.assertIn("incomplete", res["not_checked"][0])
-        res = kv_intake.apply_creates(Kvl(full), creates, lambda t: {"status": "done", "_data": {"42": {"title": "A title"}}})
+        res = kv_intake.apply_creates(Kvl(full), creates, lambda t: {"status": "done", "_data": {"42": {"title": "A title"}}}, create=lambda t, r, why: ("exists", None))
         self.assertEqual((res["exists"], res["not_checked"]), (["42"], []))
 
 if __name__ == "__main__":

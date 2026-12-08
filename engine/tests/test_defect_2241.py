@@ -9,6 +9,7 @@ import time
 import unittest
 
 import test_g11_feed_intake as base
+import dume_create_fake
 from test_g11_feed_intake import opened
 import feed_events as fe
 from bifrost import kv_intake
@@ -51,7 +52,7 @@ class Both(base.Env):
         if mode == "live":
             with open(self.flag, "w") as f:
                 f.write("live\n")
-            args = ["--kv", "--apply", "--state-file", self.state, "--live-flag", self.flag, "--floor", "1"]
+            args = ["--kv", "--apply", "--state-file", self.state, "--live-flag", self.flag, "--floor", "1", "--entry-config", dume_create_fake.label_config(self.d.name)]
             os.environ.pop(fe.KILL_ENV, None)
         else:
             args = ["--kv", "--apply", "--state-file", self.state]
@@ -64,7 +65,7 @@ class Both(base.Env):
             return x
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = fe.main(args, fetch=self.fetch_of([opened(2, n)]), send=send, store_reader=self.read_store)
+            rc = fe.main(args, fetch=self.fetch_of([opened(2, n)]), send=dume_create_fake.wrap(send, self.kvl), store_reader=self.read_store)
         return rc, out.getvalue(), err.getvalue()
 
     def last_id(self):
@@ -298,7 +299,7 @@ class Unit(unittest.TestCase):
 
     def test_apply_creates_without_a_stored_source_keeps_the_old_line(self):
         kvl = base.Kvl({})
-        res = kv_intake.apply_creates(kvl, [("7", base.tc("7"))], lambda t: POPPED)
+        res = kv_intake.apply_creates(kvl, [("7", base.tc("7"))], lambda t: POPPED, create=dume_create_fake.direct_create(kvl))
         self.assertEqual(res["not_checked"], ["NOT CHECKED: ticket 7: issue.get gave no title"])
         self.assertTrue(res["transient"])
 
@@ -307,7 +308,7 @@ class Unit(unittest.TestCase):
             raise RuntimeError("x")
         for fn, why in ((boom, "not read"), (lambda t: ("x" * (kv_intake.MAX_TITLE + 1), None), "no title"), (lambda t: (None, "z" * 100), "not read")):
             kvl = base.Kvl({})
-            res = kv_intake.apply_creates(kvl, [("7", base.tc("7"))], lambda t: POPPED, stored_title=fn)
+            res = kv_intake.apply_creates(kvl, [("7", base.tc("7"))], lambda t: POPPED, stored_title=fn, create=dume_create_fake.direct_create(kvl))
             self.assertIn("stored copy: %s)" % why, res["not_checked"][0])
             self.assertEqual(kvl.store, {})
 
