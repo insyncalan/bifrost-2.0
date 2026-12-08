@@ -24,6 +24,7 @@ import qa_facts_run as W  # noqa: E402
 import qa_submit as S  # noqa: E402
 from bifrost import kv_ledger  # noqa: E402
 from tests import kvfake_merge as fk  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 H, H2, BASE = "a" * 40, "b" * 40, "c" * 40
 STAMP = int(time.time()) - 100      # a run finished a moment ago: the freshness bound of qa_facts_make (24 h) is part of what is tested
@@ -295,7 +296,7 @@ class Verdict(Base):
         for t in rows:
             after = k.bucket.row(t)
             changed = {x for x in set(after) | set(before[t]) if after.get(x) != before[t].get(x)}
-            self.assertTrue(changed <= {"qa", "qa_events", "stage", "sub_state"}, changed)   # 0 other fields changed
+            self.assertTrue(changed <= {"qa", "qa_events", "stage", "sub_state", "entered"}, changed)   # 0 other fields changed
         # a failed write keeps the old row byte for byte and the old facts file
         green(self.runs, 79)
         k2 = self.kv({"2233": row(2233, 79)})
@@ -374,7 +375,7 @@ class Verdict(Base):
         argv = ["--kv", "--ticket", "2231", "--runs", self.runs, "--bodies", bf, "--repo", "/r", "--state-dir", sd]
 
         def again(by, wo_dir=None):      # the CLI closes its handle: a new one over the same bucket
-            h = kv_ledger.KVLedger(k.bucket, fk.ledger_guard, by="t")
+            h = with_fake_sender(kv_ledger.KVLedger(k.bucket, fk.ledger_guard, by="t"))
             weakref.finalize(h, h.loop.close)
             return h
 

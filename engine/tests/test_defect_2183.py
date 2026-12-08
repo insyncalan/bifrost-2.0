@@ -18,6 +18,7 @@ from bifrost.collector import Collector  # noqa: E402
 import board_tick  # noqa: E402
 import merge_tick_run  # noqa: E402
 import shadow_daily  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 PLANREPO = "insyncalan/clark-plan"
 FIELD = 4242
@@ -64,7 +65,7 @@ class Base(unittest.TestCase):
         return json.loads(Path(self.sd, "merge-events.json").read_text())
 
     def reopen(self, by):
-        n = fk.kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by="t")
+        n = with_fake_sender(fk.kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by="t"))
         n.bucket = self.kv.bucket
         return n
 

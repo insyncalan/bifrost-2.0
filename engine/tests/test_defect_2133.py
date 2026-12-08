@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "engine"))
 from bifrost import kv_intake, kv_ledger, sweep_runner  # noqa: E402
 import sweep_tick  # noqa: E402
 import sweep_events  # noqa: E402
+import dume_create_fake  # noqa: E402
 
 SWEEP = json.loads((ROOT / "engine" / "rules" / "sweep.json").read_text())
 EV = {"ticket": "7", "time": "2026-12-01T04:00:00Z", "event_id": "e"}
@@ -66,7 +67,8 @@ class NewRow(unittest.TestCase):
 class ApplyCreates(unittest.TestCase):
     def test_the_create_write_holds_entered(self):
         kvl = Kvl()
-        res = kv_intake.apply_creates(kvl, [("7", EV)], lambda t: {"status": "done", "detail": {"_data": {t: {"title": "T", "number": int(t), "body": "x"}}}})
+        kvl.get = lambda t: (kvl.guard.calls[-1]["new"], 1)      # row 2261: the create is read back
+        res = kv_intake.apply_creates(kvl, [("7", EV)], lambda t: {"status": "done", "detail": {"_data": {t: {"title": "T", "number": int(t), "body": "x"}}}}, create=dume_create_fake.direct_create(kvl))
         self.assertEqual(res["created"], [("7", 1)], res)
         self.assertEqual(len(kvl.guard.calls), 1)
         self.assertEqual(kvl.guard.calls[0]["mode"], "create")
