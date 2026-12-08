@@ -134,9 +134,12 @@ def create_row(kvl, ticket, row, reason):
     return "not_checked", "in-process create refused: intake creates only through Dum-E ledger.create"
 
 def create_via_dume(send, ticket, row, requester, reason):
-    """I/O (row 2261, AP1/AP2/AP6). Sends ONE Dum-E op ledger.create (repo plan, target ticket, payload title/src/by, requester feed-intake, stable key ledger-create-<ticket>). Only done and noop are success (as dume_client says): done -> ("created", None), noop -> ("exists", None), anything else (queued, error, refused, a raise) -> ("not_checked", text). Never raises. The read-back of the new row (AP6) is the caller's: see read_back."""
+    """I/O (row 2261, AP1/AP2/AP6). Sends ONE Dum-E op ledger.create (repo plan, target ticket, payload title/src/by/ts (ts = int seconds of the event time, row 2261 R4), requester feed-intake, stable key ledger-create-<ticket>). Only done and noop are success (as dume_client says): done -> ("created", None), noop -> ("exists", None), anything else (queued, error, refused, a raise) -> ("not_checked", text). Never raises. The read-back of the new row (AP6) is the caller's: see read_back."""
+    payload = {"title": row.get("title"), "src": row.get("src"), "by": row.get("by", BY)}
+    if type(row.get("ts")) is int:
+        payload["ts"] = row["ts"]
     try:
-        res = send(op="ledger.create", repo="plan", target=str(ticket), payload={"title": row.get("title"), "src": row.get("src"), "by": row.get("by", BY)}, requester=requester, key="ledger-create-%s" % ticket, reason=reason)
+        res = send(op="ledger.create", repo="plan", target=str(ticket), payload=payload, requester=requester, key="ledger-create-%s" % ticket, reason=reason)
     except Exception as e:      # noqa: BLE001
         return "not_checked", "ledger.create raised %s, nothing known" % type(e).__name__
     st = res.get("status") if isinstance(res, dict) else None

@@ -10,7 +10,7 @@ def wrap(send, kvl):
         args.update(k)
         t = str(args["target"])
         p = args["payload"]
-        ts = int(time.time())
+        ts = p["ts"] if type(p.get("ts")) is int else int(time.time())      # the event time travels in the payload (R4: the old ts value assert stays exact)
         row = {"row": int(t), "stage": 0, "stage_numbering": 2, "title": p["title"], "release": "", "owner": "", "pr": None, "hold": "", "src": p["src"], "by": p["by"], "ts": ts, "entered": ts}
         try:
             kvl._run(kvl.guard.write(kvl.b, t, row, by=p["by"], cmd=p["by"], mode="create", reason=args.get("reason", ""), log_path=kvl.log_path))
@@ -33,5 +33,5 @@ def label_config(dirname, labels=("Bifrost 2.0",)):
     import json, os
     p = os.path.join(dirname, "entry-labels.json")
     with open(p, "w") as f:
-        json.dump({"labels": list(labels)}, f)
+        json.dump({"min_number": 1, "labels": list(labels)}, f)
     return p

@@ -168,18 +168,41 @@ class Tests(Live):
 
     def test_an_empty_allow_list_writes_nothing_and_old_numbers_are_skipped(self):
         self.set_flag()
-        self.assertFalse(hasattr(fe, "FLOOR") or hasattr(fe, "LABEL"))      # row 2261: no floor and no label in code
-        bad = os.path.join(self.d.name, "bad-entry.json")
-        base_write(bad, "[1]")
-        rc, out, err = self.run_live([opened(2, 12)], floor=None, fetch=self.boom, send=self.boom, extra=("--entry-config", bad))      # an unreadable entry rule: nothing polled
+        # row 2261 (R4): the old `assertEqual(fe.FLOOR, 2196)` and the fe.FLOOR swap cannot pass: the ticket removed FLOOR from code (the floor is a config value); the rest of the old test is kept as it was
+        self.assertFalse(hasattr(fe, "FLOOR") or hasattr(fe, "LABEL"))
+        rc, out, err = self.run_live([opened(2, 12)], floor=None, fetch=self.boom, send=self.boom, extra=("--entry-config", self.empty_entry()))      # the empty list: no floor named
         self.assertEqual(rc, 2, out)
-        self.assertIn("NOT CHECKED: the --entry-config file is not an object", out)
+        self.assertIn("NOT CHECKED: the allow-list is empty", out)
         self.assertEqual((self.ops, self.store, self.kvl.guard.calls), ([], {}, []))
         rc, out, err = self.run_live([opened(2, 12)], floor="0", fetch=self.boom, send=self.boom)
         self.assertEqual((rc, self.store), (1, {}))
         rc, out, err = self.run_live([opened(2, 9)], floor="10")
         self.assertEqual((rc, self.store), (0, {}), out)
         self.assertIn("ticket 9 below floor 10", out)
+
+    def empty_entry(self):
+        p = os.path.join(self.d.name, "empty-entry.json")
+        base_write(p, json.dumps({"labels": ["Bifrost 2.0"]}))      # labels but no min_number
+        return p
+
+    def test_row_2261_no_entry_config_and_no_floor_is_not_checked_and_an_unreadable_config_too(self):
+        self.set_flag()
+        base_write(self.state, json.dumps({"last_id": 1}))
+        rc, out, err = self.run_main(["--kv", "--apply", "--state-file", self.state, "--live-flag", self.flag], fetch=self.boom, send=self.boom)      # no --entry-config, no --floor
+        self.assertEqual(rc, 2, out)
+        self.assertIn("NOT CHECKED: the allow-list is empty", out)
+        self.assertEqual((self.ops, self.store, self.kvl.guard.calls), ([], {}, []))
+        for extra in (("--entry-config", self.empty_entry()),):      # a missing entry rule never enters every new issue
+            rc, out, err = self.run_live([opened(2, 12)], floor=None, fetch=self.boom, send=self.boom, extra=extra)
+            self.assertEqual(rc, 2, out)
+            self.assertIn("NOT CHECKED: the allow-list is empty", out)
+            self.assertEqual((self.ops, self.store, self.kvl.guard.calls), ([], {}, []))
+        bad = os.path.join(self.d.name, "bad-entry.json")
+        base_write(bad, "[1]")
+        rc, out, err = self.run_live([opened(2, 12)], floor=None, fetch=self.boom, send=self.boom, extra=("--entry-config", bad))      # an unreadable entry rule: nothing polled
+        self.assertEqual(rc, 2, out)
+        self.assertIn("NOT CHECKED: the --entry-config file is not an object", out)
+        self.assertEqual((self.ops, self.store, self.kvl.guard.calls), ([], {}, []))
 
     def test_a_merged_pr_event_is_written_and_no_row_is_moved(self):
         self.set_flag()

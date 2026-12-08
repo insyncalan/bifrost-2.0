@@ -7,7 +7,7 @@ It is the ledger's writer's job (Dum-E identity on the tower): nothing else writ
 A second run while the lock is held does nothing and says so (exit 0). Exit 0 ok/unchanged/skipped, 2 not checked (a failed read, an engine failure or a GAP, row 2237; the dry --db path too: it prints ONE named line, saves no state, and takes --reset-cursor with the same rules, the log line goes to --run-log). GAP: a saved last_id that has left the 300-event window is a NAMED stop on every path: `NOT CHECKED: events.list gap: last_id OLD is not in the last 300 events (newest seen NEW) ...`, rc 2, the state file and the KV untouched, nothing created, the same line every run. The cursor moves past it ONLY by one explicit run of `--kv --apply ... --reset-cursor REASON` (REASON 1 to 200 printable characters, else REFUSED rc 1): it moves last_id to the newest id seen, creates nothing, appends ONE json line {ts, old_id, new_id, reason} to --run-log (default STATE.log) and names the ids not seen (rc 2); a failed write of the state or the log keeps both as they were (rc 2). --reset-cursor with no gap, or with --kv without --apply (or with --events), is REFUSED rc 1 and changes nothing. --reset-cursor with the live switch (env or --live-flag) unset is NOT CHECKED rc 2 `... --reset-cursor did NOT run`, nothing polled. The reset writes the STATE first, then the LOG (a crash leaves a moved cursor and no log line, never a log line for a cursor that did not move; a failed log write puts the old state back); a FIFO, link or other non-regular file at a tmp name is refused, never waited on. The --db path looks at the ledger read-only first and never migrates: migrations not applied = NOT CHECKED rc 2, nothing written.
 --kv --apply --state-file FILE (row 1918, live ticket intake): polls events.list (GET) with the state file, reads the title with ONE issue.get per NEW ticket, and creates the stage 0 KV row (stage, stage_numbering 2, title, src, by, ts; no owner) through the guarded write (mode create) ONLY, by feed-intake; a key that is there is `exists`, never touched; a failed read or write is NOT CHECKED for that ticket (the next is still done, exit 2, the poll state is kept so the event is read again); an events.list gap is NOT CHECKED. OPT-IN (row 1945): --apply creates rows ONLY when the env BIFROST_FEED_INTAKE_LIVE is exactly 1 (after strip); unset or any other text = dry: nothing polled, read or written, `intake: live switch not set, dry`, exit 0. No cron line with --apply is installed by anyone until this row is merged and the tower owner has set BIFROST_FEED_INTAKE_LIVE=1 on purpose. --max-creates N (default 20, below 1 is REFUSED, exit 1) caps the creates of one run: the rest are `deferred: ticket T` lines and the poll state is NOT advanced, so the next run reads them again. The stored title has control characters replaced by a space and is cut at 256 (NOT CHECKED note, the row is still created). The last line is `intake: created=N deferred=M not_checked=K`. KNOWN LIMIT (poison ticket): a ticket whose issue.get or write keeps failing keeps the poll state at the old last_id, so every run reads again from the same id and exits 2 until it is fixed; the tickets after it are still created (idempotent); a retry cap per ticket is a later row. Lock: STATE.lock (held = nothing done, exit 0). --apply with --events is not built (exit 2). --repo defaults to --plan-repo. Reads on a dry run: the events file and the KV rows (0 issue.get, 0 writes); it prints one `feed intake` shadow line (events, kinds, new, exists, not_checked, the first new ticket numbers).
 --kv without --apply: the live KV (bucket ITEMS, kv_ledger.cli_open('feed-events'); tower python) instead of --db, DRY ONLY: --kv --events FILE (a json list of Collector events, made by the caller from GitHub: the tool never polls or calls GitHub) prints the plan it would make as guarded KV moves, one `plan:` line each, and writes nothing (no ledger, no state file, no lock, no run log, no closed log, no refresh). --kv with --db is REFUSED (exit 2); no readable --events is NOT CHECKED (exit 2). A failed-read key and a row with a stage outside 0..8 or a pair outside the rules are NOT CHECKED (exit 2). The move of an event is read from rules/transitions.json by the engine stage of the row (kv_ledger.row_engine_stage; sub_state rework = 4R): one target = a move (kv_ledger.plan_move), '=' or the same stage = no move, no matching row stage = outside the pipeline (feed.py: github_fact, no move), several targets = NOT CHECKED. The KV holds no event log: the event record itself is not written, a BODY_CHANGED is compared with the row's ready_hash (absent = NOT CHECKED), a TICKET_CREATED with no row is planned as a stage 0 create (row 1918; kv_plan without intake= keeps the old NOT CHECKED).
---kv --apply --live-flag FILE (row 2209, live intake with an explicit allow-list): the flag FILE is the live switch (a regular file, not empty; a missing file, a symlink, a directory or an empty file = dry: `intake: live flag not set, dry`, nothing polled, read or written; checked at EVERY run, so removing the file stops the writes at the next tick). Row 2261: the entry rule is ONE config value, --entry-config FILE (json, optional keys min_number and labels; no file = every new issue of the plan repo, any label or none, any number; --floor N sets min_number for a run); no label and no floor is in code. A MERGED event of CODE_REPO goes to --merge-events FILE, the file merge_tick reads, and no KV row is moved here. Every new row is made ONLY by the Dum-E op ledger.create (requester feed-intake, key ledger-create-N) and read back; nothing is written in this process. `--kv --replay N1,N2,...` (row 2261): a one-off list of issue numbers, dry plan first (one line each: create, exists or refused; 0 sent), `--replay-apply --live-flag FILE` sends one ledger.create per `create` line; a closed issue is refused, a number with a row is `exists` and not sent. Anything else is skipped and named with its reason. A short page, a count that is not the page size, an unreadable source, or items with no readable event are NOT CHECKED (exit 2, nothing written). ONE `feed live events=N writes=W skipped=...` line per run. The legacy env switch of --apply is unchanged and is not read when --live-flag is given.
+--kv --apply --live-flag FILE (row 2209, live intake with an explicit allow-list): the flag FILE is the live switch (a regular file, not empty; a missing file, a symlink, a directory or an empty file = dry: `intake: live flag not set, dry`, nothing polled, read or written; checked at EVERY run, so removing the file stops the writes at the next tick). Row 2261: the entry rule is ONE config value, --entry-config FILE (json, optional keys min_number and labels; min_number is REQUIRED, from the file or --floor N: no file and no --floor = NOT CHECKED, nothing polled, nothing written; Jarvis ruling 08-12); no label and no floor is in code. A MERGED event of CODE_REPO goes to --merge-events FILE, the file merge_tick reads, and no KV row is moved here. Every new row is made ONLY by the Dum-E op ledger.create (requester feed-intake, key ledger-create-N) and read back; nothing is written in this process. `--kv --replay N1,N2,...` (row 2261): a one-off list of issue numbers, dry plan first (one line each: create, exists or refused; 0 sent), `--replay-apply --live-flag FILE` sends one ledger.create per `create` line; a closed issue is refused, a number with a row is `exists` and not sent. Anything else is skipped and named with its reason. A short page, a count that is not the page size, an unreadable source, or items with no readable event are NOT CHECKED (exit 2, nothing written). ONE `feed live events=N writes=W skipped=...` line per run. The legacy env switch of --apply is unchanged and is not read when --live-flag is given.
 LIMIT: the live KV path is NOT CHECKED here (no NATS access); the live ledger path, the requester's allow rule and a real events.list reply are NOT CHECKED here (tests use fakes)."""
 import argparse
 import datetime
@@ -402,7 +402,7 @@ def _lock_ok(path):
     return _state_ok(path)
 
 
-ENTRY_KEYS = ("min_number", "labels")      # row 2261: the entry rule is ONE config value (--entry-config FILE, a json object); no key = every new issue of the plan repo. min_number: the lowest issue number taken; labels: the issue needs one of these label names. A label never decides entry unless the config names it.
+ENTRY_KEYS = ("min_number", "labels")      # row 2261: the entry rule is ONE config value (--entry-config FILE, a json object); min_number is required. min_number: the lowest issue number taken; labels: the issue needs one of these label names. A label never decides entry unless the config names it.
 CODE_REPO = "insyncalan/bifrost-2.0"      # the code repo whose merged PRs may be written for merge_tick
 FLAG_TEXT = "intake: live flag not set, dry"
 NO_RESET_TEXT = "NOT CHECKED: the %s is not set, so --reset-cursor did NOT run: nothing polled, the cursor and the log are unchanged"
@@ -420,7 +420,7 @@ def live_flag_on(path):
 
 
 def load_entry(path, floor=None):
-    """Row 2261 (AP3). -> (entry dict, None) or (None, why). path None = {} = every new issue of the plan repo. --floor N (floor) sets min_number for the run. Unknown keys, a min_number that is not an int of 1 or more, labels that are not a non-empty list of text, or an unreadable file are refused."""
+    """Row 2261 (AP3). -> (entry dict, None) or (None, why). --floor N (floor) sets min_number for the run. No min_number from the file or --floor is refused (Jarvis ruling 08-12: a missing entry rule must not enter every new issue). Unknown keys, a min_number that is not an int of 1 or more, labels that are not a non-empty list of text, or an unreadable file are refused."""
     entry = {}
     if path is not None:
         try:
@@ -438,6 +438,8 @@ def load_entry(path, floor=None):
     lb = entry.get("labels")
     if "labels" in entry and (not isinstance(lb, list) or not lb or not all(isinstance(x, str) and x for x in lb)):
         return None, "labels must be a non-empty list of label names"
+    if "min_number" not in entry:
+        return None, "the allow-list is empty: no min_number (name it in --entry-config or with --floor); a missing entry rule never enters every new issue"
     return entry, None
 
 
@@ -759,6 +761,16 @@ def _state_of_issue(d):
     return None
 
 
+def is_pull_request(reply, ticket):
+    """PURE. True when _data[N] of the issue.get reply (top or under detail) carries a pull_request key (a PR is not an issue)."""
+    for box in ((reply, reply.get("detail")) if isinstance(reply, dict) else ()):
+        data = box.get("_data") if isinstance(box, dict) else None
+        d = data.get(str(ticket)) if isinstance(data, dict) else None
+        if isinstance(d, dict) and d.get("pull_request"):
+            return True
+    return False
+
+
 def replay_numbers(text):
     """PURE. -> (list of ticket texts in order without repeats, None) or (None, why)."""
     parts = [x.strip() for x in str(text).split(",")]
@@ -799,6 +811,9 @@ def replay_plan(kvl, nums, get_send, read_store, plan_repo, requester, clock):
             doc = read_store(t)
         except Exception:      # noqa: BLE001
             doc = None
+        if is_pull_request(reply, t):
+            plan.append((t, "refused", "a pull request, not an issue", None))
+            continue
         title = kv_intake.title_of(reply, t)
         if title is None:
             title, _ = stored_title(doc, t, started)
@@ -831,6 +846,9 @@ def main_replay(a, out, fetch, send, clock, store_reader=None):
     if apply_ and not live_flag_on(a.live_flag):
         out(FLAG_TEXT)
         apply_ = False
+    elif apply_ and os.environ.get(KILL_ENV, "").strip() != LIVE_VALUE:
+        out("NOT CHECKED: --replay-apply needs the live flag AND the env %s=1 (the same gate as --apply); nothing sent" % KILL_ENV)
+        return 2
     if send is None:
         sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
         import dume_client
@@ -1009,8 +1027,8 @@ def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None, send=N
     ap.add_argument("--apply", action="store_true", help="with --kv: poll events.list (needs --state-file; --repo defaults to --plan-repo) and create the stage 0 KV row of each new ticket through the guarded write, create only; needs the env BIFROST_FEED_INTAKE_LIVE=1, else dry; no cron line with --apply until the owner has set it; dry without it")
     ap.add_argument("--max-creates", type=int, default=kv_intake.DEFAULT_MAX_CREATES, help="with --kv --apply: at most N rows created per run (default 20, below 1 is REFUSED); the rest are deferred and read again next run")
     ap.add_argument("--live-flag", help="with --kv --apply (row 2209): the live switch FILE (regular, not empty, checked each run) and the allow-list gate: FLOOR, label, source set; see the docstring")
-    ap.add_argument("--floor", type=int, help="with --live-flag: sets min_number of the entry rule for this run (default: none, no floor)")
-    ap.add_argument("--entry-config", help="with --live-flag (row 2261): json file with the entry rule, keys min_number and labels, both optional; no file = every new issue of the plan repo")
+    ap.add_argument("--floor", type=int, help="with --live-flag: sets min_number of the entry rule for this run (default: none; with no --entry-config either, the run is NOT CHECKED)")
+    ap.add_argument("--entry-config", help="with --live-flag (row 2261): json file with the entry rule, keys min_number (required here or by --floor) and labels (optional); no min_number = NOT CHECKED, nothing sent")
     ap.add_argument("--replay", metavar="N1,N2,...", help="with --kv (row 2261): a one-off list of issue numbers: dry plan (create / exists / refused per number, 0 sent) unless --replay-apply")
     ap.add_argument("--replay-apply", action="store_true", help="with --replay and --live-flag: send one ledger.create per planned number (key ledger-create-N)")
     ap.add_argument("--merge-events", help="with --live-flag: the json list FILE merge_tick reads; a MERGED event of the code repo is added once")

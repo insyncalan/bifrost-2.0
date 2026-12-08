@@ -94,6 +94,8 @@ class Live(base.Env):
             r = base.doc_reply(target, title=self.titles.get(str(target), "Title of %s"))
             r["detail"]["_data"][str(target)]["state"] = "closed" if str(target) in self.closed else "open"
             r["detail"]["_data"][str(target)]["labels"] = []
+            if str(target) in getattr(self, "prs", ()):
+                r["detail"]["_data"][str(target)]["pull_request"] = {"url": "x"}
             return r
         if op == "ledger.create":
             if str(target) in self.store:
@@ -111,10 +113,11 @@ class Live(base.Env):
             rc = fe.main(args, fetch=fetch, send=send, store_reader=lambda t: None)
         return rc, out.getvalue(), err.getvalue()
 
-    def live(self, items, extra=()):
+    def live(self, items, extra=(), floor=True):
         with open(self.state, "w") as f:
             json.dump({"last_id": 1}, f)
-        return self.run_main(["--kv", "--apply", "--state-file", self.state, "--live-flag", self.flag, *extra], fetch=self.fetch_of(items), send=self.consumer)
+        named = floor and "--entry-config" not in extra      # the entry rule must name min_number (row 2261, Jarvis ruling): these tests name --floor 1 unless they test the refusal
+        return self.run_main(["--kv", "--apply", "--state-file", self.state, "--live-flag", self.flag, *(["--floor", "1"] if named else []), *extra], fetch=self.fetch_of(items), send=self.consumer)
 
 
 class Intake(Live):
@@ -136,13 +139,20 @@ class Intake(Live):
             self.assertIsNone(re.search(r"\b2196\b", re.sub(r'"""[\s\S]*?"""', "", t)), rel)      # no floor number in code
         self.assertFalse(hasattr(fe, "FLOOR") or hasattr(fe, "LABEL"))
         self.titles = {}
-        rc, out, err = self.live([opened(4, 100), opened(3, 12), opened(2, 2300)])      # a number below 2196, an unlabelled one, a high one: no config = all accepted
+        rc, out, err = self.live([opened(4, 100), opened(3, 12), opened(2, 2300)], floor=False)      # no --entry-config and no --floor: NOT CHECKED, nothing polled or sent (Jarvis ruling: it never enters every new issue)
+        self.assertEqual(rc, 2, out + err)
+        self.assertIn("NOT CHECKED: the allow-list is empty", out)
+        self.assertEqual((self.creates(), self.store), ([], {}))
+        floor_cfg = os.path.join(self.d.name, "floor.json")
+        with open(floor_cfg, "w") as f:
+            json.dump({"min_number": 1}, f)
+        rc, out, err = self.live([opened(4, 100), opened(3, 12), opened(2, 2300)], extra=("--entry-config", floor_cfg))      # a floor named: a low number, an unlabelled one, a high one are all accepted
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(sorted(x[1] for x in self.creates()), ["100", "12", "2300"])
         # the label may be a config value; then it decides, and only because the config names it
         cfg = os.path.join(self.d.name, "entry.json")
         with open(cfg, "w") as f:
-            json.dump({"labels": ["wanted"]}, f)
+            json.dump({"min_number": 1, "labels": ["wanted"]}, f)
         self.store.clear()
         self.sent.clear()
         rc, out, err = self.live([opened(2, 12)], extra=("--entry-config", cfg))
@@ -159,7 +169,7 @@ class Intake(Live):
             return {"status": "queued"} if op == "ledger.create" else self.consumer(op, *a, **k)
         with open(self.state, "w") as f:
             json.dump({"last_id": 1}, f)
-        rc, out, err = self.run_main(["--kv", "--apply", "--state-file", self.state, "--live-flag", self.flag], fetch=self.fetch_of([opened(2, 12)]), send=queued)
+        rc, out, err = self.run_main(["--kv", "--apply", "--state-file", self.state, "--live-flag", self.flag, "--floor", "1"], fetch=self.fetch_of([opened(2, 12)]), send=queued)
         self.assertEqual(rc, 2, out)
         self.assertIn("NOT CHECKED: ticket 12", out)
         with open(self.state) as f:
@@ -188,13 +198,39 @@ class Replay(Live):
         rc, out = self.replay("20,21,22", "--replay-apply")      # no live flag: still dry
         self.assertEqual(self.creates(), [])
         self.assertIn(fe.FLAG_TEXT, out)
-        rc, out = self.replay("20,21,22", "--replay-apply", "--live-flag", self.flag)
+        rc, out = self.replay("20,21,22", "--replay-apply", "--live-flag", self.flag)      # row 2261: the flag alone is not the full gate
+        self.assertEqual(rc, 2, out)
+        self.assertIn("NOT CHECKED: --replay-apply needs the live flag AND the env", out)
+        self.assertEqual(self.creates(), [])
+        with mock.patch.dict(os.environ, {fe.KILL_ENV: "1"}):
+            rc, out = self.replay("20,21,22", "--replay-apply", "--live-flag", self.flag)
         self.assertEqual(rc, 0, out)
         self.assertEqual([(x[1], x[3], x[4]) for x in self.creates()], [("20", "feed-intake", "ledger-create-20")])      # 1 key per ticket; closed and existing not sent
         self.assertEqual(self.store["21"]["title"], "old")
         self.assertEqual(self.store["20"]["stage"], 0)
         self.assertIn("read back equal", out)
         self.assertEqual(self.kvl.guard.calls, [])
+
+    def test_replay_apply_with_only_the_env_or_only_the_flag_sends_nothing(self):
+        with mock.patch.dict(os.environ, {fe.KILL_ENV: "1"}):
+            rc, out = self.replay("20", "--replay-apply")      # env but no flag: dry
+        self.assertIn(fe.FLAG_TEXT, out)
+        rc, out = self.replay("20", "--replay-apply", "--live-flag", self.flag)      # flag but no env: NOT CHECKED
+        self.assertEqual(rc, 2, out)
+        self.assertIn("BIFROST_FEED_INTAKE_LIVE", out)
+        with mock.patch.dict(os.environ, {fe.KILL_ENV: "0"}):
+            rc, out = self.replay("20", "--replay-apply", "--live-flag", self.flag)
+        self.assertEqual(rc, 2, out)
+        self.assertEqual((self.creates(), self.store), ([], {}))
+
+    def test_replay_skips_a_pull_request(self):
+        self.prs = {"40"}
+        rc, out = self.replay("40,41")
+        self.assertIn("replay refused: 40 (a pull request, not an issue)", out)
+        self.assertIn("replay create: 41", out)
+        with mock.patch.dict(os.environ, {fe.KILL_ENV: "1"}):
+            rc, out = self.replay("40,41", "--replay-apply", "--live-flag", self.flag)
+        self.assertEqual([x[1] for x in self.creates()], ["41"])      # the PR is never sent
 
     def test_replay_refuses_bad_numbers_and_an_unreadable_state(self):
         for bad in ("0", "-5", "12a", "1,,2", ""):

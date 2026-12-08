@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 from bifrost import kv_intake, kv_ledger  # noqa: E402
 import feed_events as fe  # noqa: E402
-import dume_create_fake  # noqa: E402  (row 2261)
+from tests import dume_create_fake  # noqa: E402  (row 2261, the package form like kvfake_merge)
 
 PLAN = "insyncalan/clark-plan"
 
@@ -33,6 +33,7 @@ class RecGuard:
     DirectWriteRefused = Refused
     def __init__(self, store, refuse=(), race=()):
         self.store, self.calls, self.refuse, self.race = store, [], set(refuse), set(race)
+        self.revs = {}      # row 2261: the revision the write gave, which Kvl.get now answers (the create is read back, not returned)
 
     async def write(self, b, key, new, *, by, cmd, mode="update", last=None, old=None, reason="", log_path=None, **kw):
         self.calls.append(dict(key=key, mode=mode, by=by, cmd=cmd, new=copy.deepcopy(new), reason=reason))
@@ -45,6 +46,7 @@ class RecGuard:
         if key in self.store:
             raise KeyExists(key)
         self.store[key] = copy.deepcopy(new)
+        self.revs[key] = len(self.store)
         return len(self.store)
 
 class DirectBucket:
@@ -67,7 +69,7 @@ class Kvl:
     def get(self, t):
         if t in self.get_fails:
             raise kv_ledger.NotChecked("NOT CHECKED: read of ticket %s failed: X" % t)
-        return (copy.deepcopy(self.store[t]), 1) if t in self.store else None
+        return (copy.deepcopy(self.store[t]), getattr(self.guard, "revs", {}).get(t, 1)) if t in self.store else None
     def close(self):
         self.closed = True
 
@@ -171,7 +173,7 @@ class Apply(Env):
     def test_the_new_row_has_no_stage_numbering_and_no_owner_key(self):
         self.apply([opened(2, 7)])
         self.assertEqual(self.store["7"]["stage_numbering"], 2)
-        self.assertEqual((self.store["7"]["owner"], self.store["7"]["row"], type(self.store["7"]["ts"])), ("", 7, int))      # empty owner (the lead sets it); row int; ts int seconds of 2026-12-01T04:00:00Z (clark-plan #2115)
+        self.assertEqual((self.store["7"]["owner"], self.store["7"]["row"], self.store["7"]["ts"]), ("", 7, 1796097600))      # empty owner (the lead sets it); row int; ts int seconds of 2026-12-01T04:00:00Z (clark-plan #2115)
         self.assertEqual(kv_ledger.row_engine_stage(self.store["7"], "7")[0], 0)
     def test_apply_without_state_file_is_not_checked_and_opens_nothing(self):
         with mock.patch.object(kv_ledger, "open_live", self.boom):
