@@ -23,7 +23,7 @@ def run_rung(ticket, comments):
     """The real sweep_runner.run over the real sweep.json, stage 5 hour 0, with the real default gather and verify."""
     facts = []
     gather = sweep_tick.default_gather({}, facts, comments=v2(comments))
-    tickets = {ticket: {"stage": 5, "events": [{"event": "MERGED", "ts": NOW}], "entered": None, "closed_by_hand": False}}
+    tickets = {ticket: {"stage": 5, "events": [{"event": "MERGED", "ts": NOW}], "entered": NOW, "closed_by_hand": False}}
     return sweep_runner.run(tickets, NOW, gather, sweep_tick.default_verify), facts
 
 

@@ -27,7 +27,7 @@ CLOCK = NOW - 5 * H - 10
 
 def ticket(stage, clock_ts=100, names=None):
     names = SWEEP["clocks"][str(stage)] if names is None else names
-    return {"stage": stage, "events": [{"event": names[0], "ts": clock_ts}] if names else [], "entered": 0, "closed_by_hand": False}
+    return {"stage": stage, "events": [{"event": names[0], "ts": clock_ts, "entered": clock_ts, "written": clock_ts}] if names else [], "entered": 0, "closed_by_hand": False}
 
 
 def report(stage, hour, verdict=False, tid="101", gather=True):
@@ -57,8 +57,8 @@ class Orders(unittest.TestCase):
     def test_build_stopped_gives_one_red_order_with_the_clock_as_seq(self):
         tickets, rep = report(2, 5)
         self.assertEqual([(i["result"], i["rung"]["action"]["fail"]["event"]) for i in rep["items"]], [("fail", "BUILD_STOPPED")])
-        tickets["101"]["events"].append({"event": "QA_FAILED", "ts": 250})      # the latest clock event is the seq
-        tickets["101"]["events"].append({"event": "OTHER", "ts": 900})
+        tickets["101"]["events"].append({"event": "QA_FAILED", "ts": 250, "entered": 250, "written": 250})      # the latest clock event is the seq
+        tickets["101"]["events"].append({"event": "OTHER", "ts": 900, "entered": 900, "written": 900})
         orders, nc = sweep_flags.marker_orders(rep, tickets, [])
         self.assertEqual((orders, nc), ([{"ticket": "101", "value": "red", "seq": 250}], []))
         tickets["101"]["events"] = []
@@ -104,7 +104,7 @@ class Fake:
 
 
 def row(stage):
-    return {"stage": stage, "stage_numbering": 2, "title": "t"}
+    return {"stage": stage, "stage_numbering": 2, "entered": 1, "title": "t"}
 
 
 class Base(unittest.TestCase):
@@ -120,7 +120,7 @@ class Base(unittest.TestCase):
     def go(self, rows, *extra, env=None, now=NOW, events=None):
         self.lines = []
         self.kv = Fake(rows)
-        ev = events if events is not None else {t: [{"event": SWEEP["clocks"][str(r["stage"])][0], "ts": CLOCK}] for t, r in rows.items() if SWEEP["clocks"].get(str(r["stage"]))}
+        ev = events if events is not None else {t: [{"event": SWEEP["clocks"][str(r["stage"])][0], "ts": CLOCK, "entered": CLOCK, "written": CLOCK}] for t, r in rows.items() if SWEEP["clocks"].get(str(r["stage"]))}
         return sweep_tick.main(["--state-dir", self.sub, *extra], opener=lambda by: self.kv, out=self.lines.append, gather=lambda n, t: {"x": 1}, verify=lambda n, t, d: False if n == "movement" else True, now=now, env=env if env is not None else {}, events=ev)
 
     def keys(self, path=None):
@@ -294,7 +294,7 @@ class Hostile(Base):
         # bad values: no order and ONE NOT CHECKED line each
         tickets, rep = report(2, 5)
         for bad in (-1, 10 ** 15, True, float("nan"), "100"):
-            tk = {"101": dict(tickets["101"], events=[{"event": "BUILD_ENTRY_CHECKED", "ts": bad}])}
+            tk = {"101": dict(tickets["101"], events=[{"event": "BUILD_ENTRY_CHECKED", "ts": bad, "entered": bad, "written": bad}])}
             orders, nc = sweep_flags.marker_orders(rep, tk, [])
             self.assertEqual(orders, [], bad)
             self.assertEqual(len(nc), 1, bad)

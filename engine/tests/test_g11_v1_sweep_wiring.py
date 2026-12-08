@@ -50,7 +50,7 @@ class Stub:
 
 
 def row(stage, **kw):
-    return {"stage": stage, "stage_numbering": 2, "title": "t", **kw}
+    return {"stage": stage, "stage_numbering": 2, "entered": 1, "title": "t", **kw}
 
 
 class Wiring(unittest.TestCase):
@@ -125,7 +125,7 @@ class Wiring(unittest.TestCase):
             json.dump(obj, f)
 
     def test_branch_exists_is_read_from_the_pr_in_the_row_and_absence_is_not_read(self):      # name kept (test honesty); row 2129: the source is the refs copy; a branch in it = pass, absence = not read
-        ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H}], "2": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H}]}
+        ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}], "2": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}]}
         self.go({"1": row(2, gh_state={"pr": 77}), "2": row(2)}, events=ev)      # no copy: both not read
         self.assertIn("sweep 1 stage 2 hour 1 rung branch_exists not checked", self.lines)
         self.assertIn("sweep 2 stage 2 hour 1 rung branch_exists not checked", self.lines)
@@ -137,7 +137,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("NOT CHECKED: ticket 2: gather branch_exists was not read", self.lines)
 
     def test_a_rung_whose_fact_no_code_can_gather_is_not_read_never_a_pass(self):
-        ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW}], "2": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW}], "3": [{"event": "QA_PASSED", "ts": NOW}], "4": [{"event": "MERGED", "ts": NOW - H}]}
+        ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW, "entered": NOW, "written": NOW}], "2": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW, "entered": NOW, "written": NOW}], "3": [{"event": "QA_PASSED", "ts": NOW, "entered": NOW, "written": NOW}], "4": [{"event": "MERGED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}]}
         rc = self.go({"1": row(2), "2": row(3), "3": row(4), "4": row(5)}, events=ev)
         self.assertEqual(rc, 2)
         for t, g in (("1", "build_progress"), ("2", "checks"), ("4", "cut")):
@@ -145,7 +145,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("pass=1 ", self.lines[-1])
 
     def branch_line(self, rw):
-        ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H}]}
+        ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}]}
         self.write_refs({"row-1": "a"})
         self.lines.clear()
         self.go({"1": rw}, events=ev)

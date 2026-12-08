@@ -34,7 +34,7 @@ T1, T2, T3 = "tests/test_n3a_fix.py::test_one", "tests/test_n3a_fix.py::test_two
 BODY = "x\nDoD-1 | one | engine/tests/test_n3a_fix.py::A::test_one\nDoD-2 | two | engine/tests/test_n3a_fix.py::A::test_two\nDoD-3 | three | engine/tests/test_n3a_fix.py::A::test_three\n"
 
 def row(pr=PR, head=HEAD):
-    return {"stage": 2, "stage_numbering": 2, "pr": pr, "gh_state": {"head_sha": head}}
+    return {"stage": 2, "stage_numbering": 2, "entered": 1, "pr": pr, "gh_state": {"head_sha": head}}
 
 def junit_text(cases, head=HEAD, ref=PR):
     root = '<testsuites head="%s" ref="%s">' % (head, ref) if head is not None else '<testsuites ref="%s">' % ref
@@ -57,7 +57,7 @@ class Base(unittest.TestCase):
         self.bodies_path = os.path.join(self.dir, "bodies.json")
         self.out_path = os.path.join(self.dir, "results.json")
         self.hist_path = os.path.join(self.dir, "history.json")
-        self.events([{"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE}])
+        self.events([{"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE, "entered": SINCE, "written": SINCE}])
         self.bodies({"10": BODY})
     def events(self, lst):
         with open(self.events_path, "w") as f:
@@ -91,19 +91,19 @@ class Base(unittest.TestCase):
 class Hour(Base):
     def test_hour_and_since_from_the_stage_clock_event(self):
         self.junit(junit_text(GOOD))
-        self.events([{"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE - 7300}, {"ticket": "10", "event": "QA_FAILED", "ts": SINCE - 3700},
-                     {"ticket": "10", "event": "MERGED", "ts": SINCE - 10}, {"ticket": "11", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE + 99999},
-                     {"ticket": "12", "event": "MERGED", "ts": SINCE - 5}])
+        self.events([{"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE - 7300, "entered": SINCE - 7300, "written": SINCE - 7300}, {"ticket": "10", "event": "QA_FAILED", "ts": SINCE - 3700, "entered": SINCE - 3700, "written": SINCE - 3700},
+                     {"ticket": "10", "event": "MERGED", "ts": SINCE - 10, "entered": SINCE - 10, "written": SINCE - 10}, {"ticket": "11", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE + 99999, "entered": SINCE + 99999, "written": SINCE + 99999},
+                     {"ticket": "12", "event": "MERGED", "ts": SINCE - 5, "entered": SINCE - 5, "written": SINCE - 5}])
         self.bodies({"10": BODY, "11": BODY, "12": BODY, "13": BODY})
-        rows = {"10": row(), "11": row(), "12": row(), "13": row(), "14": {"stage": 1, "stage_numbering": 2}}
+        rows = {"10": row(), "11": row(), "12": row(), "13": row(), "14": {"stage": 1, "stage_numbering": 2, "entered": 1}}
         rc, lines = self.run_tool(self.write_args(), rows=rows, now=SINCE)
         e = self.made()
         self.assertEqual(sorted(e), ["10"])
         self.assertEqual(e["10"]["hour"], 1)                       # latest clock event is QA_FAILED at SINCE-3700, MERGED is not a clock event
         self.assertEqual(e["10"]["since"], SINCE - 3700)
         for t in ("11", "12", "13"):                               # future clock, no clock event of stage 2, no event at all
-            self.assertEqual(len(self.not_checked(lines, t)), 1, lines)
-            self.assertIn("no stage 2 clock event in the events file", self.not_checked(lines, t)[0])
+            self.assertEqual(len(self.not_checked(lines, t)), 2 if t == "11" else 1, lines)      # row 2233: a future entry also has its own "after now" line
+            self.assertIn("no stage 2 clock event in the events file", self.not_checked(lines, t)[-1])
         self.assertFalse(self.not_checked(lines, "14"))            # not at stage 2: no line
         self.assertEqual(rc, 2)
 
@@ -115,7 +115,7 @@ class Named(Base):
         self.assertEqual(rc, 0, lines)
         self.assertEqual(self.made()["10"]["named"], [T1, T2, T3])
         rows = {"10": row(), "20": row(), "30": row(), "40": row()}
-        self.events([{"ticket": t, "event": "BUILD_ENTRY_CHECKED", "ts": SINCE} for t in rows])
+        self.events([{"ticket": t, "event": "BUILD_ENTRY_CHECKED", "ts": SINCE, "entered": SINCE, "written": SINCE} for t in rows])
         many = "".join("DoD-%d | t | tests/test_n3a_fix.py::test_%d\n" % (i, i) for i in range(201))
         self.bodies({"10": BODY, "20": "no dod line here\n", "30": "DoD-1 | bad | not-a-test-id\n", "40": many})
         rc, lines = self.run_tool(self.write_args(), rows=rows)
@@ -167,7 +167,7 @@ class Results(Base):
         self.assertEqual(rc, 2)
         self.assertEqual(self.not_checked(lines), ["NOT CHECKED: ticket 10: no junit.xml in the QA run folder %s-%s" % (PR, H8)])
         self.assertFalse(os.path.exists(self.out_path))
-        for r in ({"stage": 2, "stage_numbering": 2, "gh_state": {"head_sha": HEAD}}, {"stage": 2, "stage_numbering": 2, "pr": PR}, {"stage": 2, "stage_numbering": 2, "pr": PR, "gh_state": {"head_sha": "abc"}}, {"stage": 2, "stage_numbering": 2, "pr": "../x", "gh_state": {"head_sha": HEAD}}):
+        for r in ({"stage": 2, "stage_numbering": 2, "entered": 1, "gh_state": {"head_sha": HEAD}}, {"stage": 2, "stage_numbering": 2, "entered": 1, "pr": PR}, {"stage": 2, "stage_numbering": 2, "entered": 1, "pr": PR, "gh_state": {"head_sha": "abc"}}, {"stage": 2, "stage_numbering": 2, "entered": 1, "pr": "../x", "gh_state": {"head_sha": HEAD}}):
             rc, lines = self.run_tool(rows={"10": r})
             self.assertEqual(self.not_checked(lines), ["NOT CHECKED: ticket 10: no pr or head on the row"])
     def test_hostile_junit_files_are_not_checked(self):
@@ -258,7 +258,7 @@ class History(Base):
     def go(self, now, cases, extra_events=()):
         self.junit(junit_text(cases))
         if extra_events:
-            self.events([{"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE}] + list(extra_events))
+            self.events([{"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE, "entered": SINCE, "written": SINCE}] + list(extra_events))
         rc, lines = self.run_tool(self.write_args(), now=now)
         self.assertEqual(rc, 0, lines)
         return self.made()["10"]
@@ -275,7 +275,7 @@ class History(Base):
         e = self.go(SINCE + 3 * HOUR, two)                # hour 2 skipped: history is what was logged, oldest first
         self.assertEqual((e["hour"], e["history"]), (3, [1, 3]))
         qa = SINCE + 4 * HOUR
-        e = self.go(qa + 10, one, [{"ticket": "10", "event": "QA_FAILED", "ts": qa}])      # a new since: a new window
+        e = self.go(qa + 10, one, [{"ticket": "10", "event": "QA_FAILED", "ts": qa, "entered": qa, "written": qa}])      # a new since: a new window
         self.assertEqual((e["hour"], e["since"], e["history"]), (0, qa, []))
         self.assertEqual(self.hist(), {"10": {"since": qa, "by_hour": {"0": 1}}})
     def test_the_caller_reads_the_made_file(self):
@@ -343,7 +343,7 @@ class Lines(Base):
         rc, lines = self.run_tool(rows={})      # no ticket at stage 2
         self.assertEqual((rc, lines), (0, ["build_results tickets=0 entries=0 not_checked=0 written=-"]))
         rows = {"10": row(), "20": row(pr="900")}
-        self.events([{"ticket": "10", "event": "QA_FAILED", "ts": SINCE}, {"ticket": "20", "event": "QA_FAILED", "ts": SINCE}])
+        self.events([{"ticket": "10", "event": "QA_FAILED", "ts": SINCE, "entered": SINCE, "written": SINCE}, {"ticket": "20", "event": "QA_FAILED", "ts": SINCE, "entered": SINCE, "written": SINCE}])
         self.bodies({"10": BODY, "20": BODY})
         rc, lines = self.run_tool(rows=rows)
         self.assertEqual(rc, 2)

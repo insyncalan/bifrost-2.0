@@ -42,7 +42,7 @@ class Rec:
 
 
 def qa_ticket(hours):
-    return {"1": {"stage": 3, "events": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW - hours * H}], "entered": None}}
+    return {"1": {"stage": 3, "events": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW - hours * H}], "entered": 0}}
 
 
 class QaRung(unittest.TestCase):

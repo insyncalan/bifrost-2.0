@@ -60,7 +60,7 @@ class Defect2153(Sweep):
     def test_a_qa_result_must_be_a_producer_verdict_word(self):
         def row(result):
             lines = [{"check": c, "ticket": "1", "head": HEAD, "result": result if c == "scope" else "pass", "run_id": 1, "finished_at": "2026-11-30T01:00:00+00:00"} for c in qa.ALWAYS]
-            return {"row": 1, "stage": 3, "sub_state": "qa", "stage_numbering": 2, "title": "t", "gh_state": {"head_sha": HEAD}, "qa": {HEAD[:8]: lines}}
+            return {"row": 1, "stage": 3, "sub_state": "qa", "stage_numbering": 2, "entered": 1, "title": "t", "gh_state": {"head_sha": HEAD}, "qa": {HEAD[:8]: lines}}
         for bad in ("", "PASS"):
             self.assertIsNone(sweep_readers.checks_data(row(bad)), repr(bad))
             self.sweep({"1": row(bad)}, "1", "BUILD_EXIT_CHECKED", 2)
@@ -98,7 +98,7 @@ class Defect2153(Sweep):
 
     def test_build_results_writes_the_head_of_each_entry(self):
         self.write("junit.xml", junit(bad=("test_three",)), os.path.join(self.runs, "%s-%s" % (PR, H8)))
-        self.write("sweep-events.json", json.dumps([{"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE}]))
+        self.write("sweep-events.json", json.dumps([{"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE, "entered": SINCE, "written": SINCE}]))
         self.write("bodies.json", json.dumps({"10": BODY}))
         out = []
         rc = build_results.main(["--events", os.path.join(self.sd, "sweep-events.json"), "--bodies", os.path.join(self.sd, "bodies.json"), "--runs", self.runs,
