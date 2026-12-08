@@ -62,7 +62,7 @@ class Base(unittest.TestCase):
 
     def run_tool(self, rows, apply=False, notify=None, claims=True):
         doc = json.dumps({"head": HEAD, "rows": rows})
-        a = ["--state-dir", self.state, "--checkout", "/x/co", "--queue", self.queue, "--quote", "pickup, as relayed", "--repos", self.repos, "--heads", self.heads, "--titles", self.titles]
+        a = ["--state-dir", self.state, "--checkout", "/x/co", "--queue", self.queue, "--quote", "pickup, as relayed", "--repos", self.repos, "--heads", self.heads, "--titles", self.titles, "--builders", self.write("builders-2162.json", ["Parker", "Wanda", "Cap"])]      # row 2162: an order goes only to a name in the tower registry
         if claims:
             a += ["--claims", self.claims]
         if apply:
