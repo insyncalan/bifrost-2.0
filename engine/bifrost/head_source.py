@@ -30,6 +30,9 @@ def read_head(ticket, reader, repo):
         st = res.get("status") if isinstance(res, dict) else None
         return _row(ticket, None, NC + "Dum-E did not read %s (answer %r): the branch may not exist" % (branch_of(ticket), st))
     d = res.get("detail")
+    for k in ("ref", "branch"):      # Row 2156: a reply that names another branch than the one asked is not this row's head (a key the reply does not carry is not checked)
+        if isinstance(d, dict) and k in d and d[k] != branch_of(ticket):
+            return _row(ticket, None, NC + "Dum-E answered for %s %s, not %s" % (k, repr(d[k])[:40], branch_of(ticket)))
     sha = d.get("sha") if isinstance(d, dict) else None
     if not (isinstance(sha, str) and SHA.match(sha)):
         return _row(ticket, None, NC + "Dum-E answered for %s without a 40-hex sha" % branch_of(ticket))
@@ -68,7 +71,9 @@ def dume_reader(client, requester="head_source", key_of=None):
 
 def as_head_reader(runner, repo):
     """adapter for the injected head_reader(ticket, row) of build_results (row 2128, branch_head): runner = reader(repo, branch) (e.g. dume_reader(client)).
-    -> head_reader returning the 40-hex head of row-<ticket>, or None = NOT CHECKED there (build_results turns None, a raise or a non-40-hex into Cannot). `row` is not a source and is ignored."""
+    -> head_reader returning the 40-hex head of row-<ticket>, or None = NOT CHECKED there (build_results turns None, a raise or a non-40-hex into Cannot). Row 2156: a row whose `branch` fact is not exactly row-<ticket> is NOT CHECKED (None) and the reader is NOT called."""
     def head_reader(ticket, row=None):
+        if isinstance(row, dict) and row.get("branch") is not None and row["branch"] != branch_of(ticket):
+            return None
         return read_head(str(ticket), runner, repo)["sha"]
     return head_reader
