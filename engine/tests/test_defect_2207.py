@@ -141,7 +141,7 @@ class T(unittest.TestCase):
         k2.clock, k2.horizon = (lambda: T2), (lambda: HORIZON)
         k2.set_p_rank("1", p="P1", apply=True)
         self.assertEqual(k2.get("1")[0]["entered"], T1)
-        self.assertFalse(k2.move("1", "2", "t", "same", apply=True, fields={"x": 1})["applied"])
+        self.assertFalse(k2.move("1", "2", "t", "same", apply=True, fields={"back_move_key": "k"})["applied"])
         self.assertEqual(k2.get("1")[0]["entered"], T1)
         # a sub_state-only change keeps the stage entry too
         k3, g3 = kvl_of(row(3, sub_state="qa", entered=T0), clock=T2)
@@ -158,7 +158,7 @@ class T(unittest.TestCase):
         k.move("1", "5", "t", "r", apply=True)
         self.assertEqual(g.writes[0][1]["entered"], T2)
         k, g = kvl_of(row(2, entered=T0), clock=T2)
-        k.move("1", "2", "t", "r", apply=True, fields={"x": 1})
+        k.move("1", "2", "t", "r", apply=True, fields={"back_move_key": "k"})
         self.assertEqual(g.writes, [])
         k, g = kvl_of(row(2, entered=T0), clock=T2)
         self.assertEqual(k.set_p_rank("1", p="P1", apply=True)["applied"], True)
