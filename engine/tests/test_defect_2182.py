@@ -88,7 +88,7 @@ class Kv(unittest.TestCase):
                 return asyncio.run(c)
 
             def get(self, t):
-                return self.got
+                return None if self.got is None else (self.got, 1)      # the real KVLedger.get: (row, revision)
 
         full = kv_intake.new_row({"ticket": "42", "time": "2026-12-03T10:00:00Z"}, "t")
         st, info = kv_intake.create_row(Kvl({"stage": 0}), "42", full, "r")      # the partial-row stub
@@ -112,7 +112,7 @@ class Kv(unittest.TestCase):
                 return asyncio.run(c)
 
             def get(self, t):
-                return self.got
+                return None if self.got is None else (self.got, 1)      # the real KVLedger.get: (row, revision)
 
         full = kv_intake.new_row({"ticket": "42", "time": "2026-12-03T10:00:00Z"}, "t")
         creates = [("42", {"ticket": "42", "time": "2026-12-03T10:00:00Z", "evidence": None, "actor": "a"})]

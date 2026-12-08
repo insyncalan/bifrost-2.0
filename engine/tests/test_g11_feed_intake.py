@@ -18,6 +18,9 @@ import feed_events as fe  # noqa: E402
 
 PLAN = "insyncalan/clark-plan"
 
+OTHER_ROW = {"row": 7, "stage": 5, "stage_numbering": 2, "title": "other", "release": "", "owner": "", "pr": None, "hold": "", "src": "other", "by": "other", "ts": 1, "entered": 1}
+
+
 class KeyExists(Exception):
     pass
 
@@ -37,7 +40,7 @@ class RecGuard:
         if mode != "create":
             raise AssertionError("only mode create is allowed here, got %s" % mode)
         if key in self.race:      # another writer creates the key just before ours
-            self.store[key] = {"stage": 5, "title": "other"}
+            self.store[key] = dict(OTHER_ROW)      # row 2182: a whole row (every key new_row sets), so the lost-race case is not an incomplete stored row
         if key in self.store:
             raise KeyExists(key)
         self.store[key] = copy.deepcopy(new)
@@ -216,7 +219,7 @@ class Idem(Env):
         self.kvl.guard.race.add("7")
         rc, out, err = self.apply([opened(2, 7)])
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.store["7"], {"stage": 5, "title": "other"})
+        self.assertEqual(self.store["7"], OTHER_ROW)
         self.assertEqual([c["mode"] for c in self.kvl.guard.calls], ["create"])
         self.assertIn("exists: KV row 7, not touched", out)
         self.assertNotIn("created KV row", out)

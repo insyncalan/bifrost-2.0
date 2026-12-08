@@ -141,6 +141,8 @@ def create_row(kvl, ticket, row, reason):
     except Exception:      # noqa: BLE001
         return "not_checked", "the create raised %s and the key could not be read again" % err
     if got is not None:
+        if isinstance(got, tuple) and len(got) == 2:      # the real KVLedger.get answers (row dict, revision); a plain dict is also read
+            got = got[0]
         return "exists", {"stage": got.get("stage") if isinstance(got, dict) else None, "incomplete": not isinstance(got, dict) or any(k not in got for k in ROW_KEYS)}
     return "not_checked", "the create raised %s, nothing written" % err
 
