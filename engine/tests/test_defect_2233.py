@@ -237,7 +237,7 @@ class Migration(unittest.TestCase):
         for m, n in self.ENTERED.items():
             self.assertGreaterEqual((HERE / (m + ".py")).read_text().count('"entered"'), n, m)      # the migration is there
         files = self.changed()
-        if files is None:      # no origin/main ref (a CI checkout): the diff cannot be read, the field counts above still hold
+        if not files or not any(os.path.basename(f) in self.REWRITTEN for f in files):      # no origin/main ref (None), an empty diff (a push to main: HEAD is origin/main) or a diff that does not carry the row 2233 migration (a later change): the migration diff cannot be read here, the field counts above still hold
             return
         checked = 0
         for f, (old, new) in files.items():
