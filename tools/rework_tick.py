@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 import sqlite3
+import stat
 import sys
 import time
 from datetime import datetime, timezone
@@ -284,8 +285,22 @@ def kv_tickets(rows, prs, hold=()):
     return out, nc
 
 
+def outbox_refusal(path):
+    """None when `path` is missing (apply makes it) or a regular file; else the reason (a FIFO, device, folder or LINK is never opened: sqlite3.connect on a FIFO blocks forever). lstat, so a symlink is refused too."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        return type(e).__name__
+    return None if stat.S_ISREG(st.st_mode) else "not a regular file"
+
+
 def outbox_jobs(path, apply, tickets):
     """(open tickets, {ticket: why unreadable}, connection or None) from the REWORK_JOB rows of the outbox-only file. Dry reads an existing file read-only and never makes one; apply opens (makes) it. A file that cannot be read makes every ticket NOT CHECKED."""
+    why = outbox_refusal(path)
+    if why:
+        return set(), {t: "the outbox cannot be read (%s)" % why for t in tickets}, None
     try:
         if apply:
             con = notifier.open_outbox(path)
@@ -334,6 +349,8 @@ def run_kv(kvl, prs, now=None, apply=False, outbox=None, controls=None):
         if fresh is None:
             raise kv_ledger.NotChecked("NOT CHECKED: ticket %s has no row any more, nothing written" % t)
         row, rev = fresh
+        if rev is None:
+            raise kv_ledger.NotChecked("NOT CHECKED: ticket %s has no revision to compare, nothing written" % t)      # a move without if_rev would overwrite whatever another writer wrote
         now_t, _ = kv_tickets({t: row}, prs, hold)
         if t not in now_t or now_t[t]["work"] != "active":
             raise kv_ledger.NotChecked("NOT CHECKED: ticket %s is no longer at 4R and active (changed, merged, stopped or held since the read), nothing moved" % t)
@@ -348,7 +365,7 @@ def run_kv(kvl, prs, now=None, apply=False, outbox=None, controls=None):
             close_jobs(con, t, now)                                     # the open REWORK_JOB outbox row of the ticket too
 
     heads = job_heads_kv(rows)
-    if outbox and os.path.isfile(outbox):                               # a regular file only: a FIFO or a device would block sqlite3.connect forever (outbox_jobs already said NOT CHECKED for it)
+    if outbox and os.path.lexists(outbox) and outbox_refusal(outbox) is None:      # a regular file only (lstat): a FIFO, a device or a link is never opened
         try:
             ro = sqlite3.connect("file:%s?mode=ro" % Path(outbox).resolve(), uri=True)
             try:

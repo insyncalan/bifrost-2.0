@@ -12,6 +12,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -195,22 +196,71 @@ class Defect2192(unittest.TestCase):
         self.assertTrue(any(x["ticket"] == "31" and "NOT CHECKED" in x["why"] for x in rep["not_checked"]), rep["not_checked"])
         self.assertTrue(any(q["ticket"] == "32" for q in rep["queue"]), rep)      # the good row is still decided
 
+    def bounded(self, fn, secs=20):
+        """run fn in a daemon thread: a hang FAILS the test instead of freezing the suite (a blocked sqlite3.connect cannot be interrupted)"""
+        import threading
+        box = {}
+        th = threading.Thread(target=lambda: box.update(v=fn()), daemon=True)
+        th.start()
+        th.join(secs)
+        self.assertFalse(th.is_alive(), "the call hangs")
+        return box.get("v")
+
     def test_a_fifo_outbox_is_not_checked_and_does_not_hang(self):      # Hawkeye 09:0x: --kv --apply with a FIFO as --outbox hung at sqlite3.connect
         fifo = os.path.join(self.d.name, "fifo.sqlite")
         os.mkfifo(fifo)
-        import signal
+        link = os.path.join(self.d.name, "link.sqlite")
+        os.symlink(self.ob, link)
+        for apply in (True, False):
+            for target in (fifo, link):
+                with self.subTest(apply=apply, outbox=os.path.basename(target)):
+                    kv = FakeKV({"5": row4r()})
+                    rep = self.bounded(lambda: rt.run_kv(kv, {"5": facts()}, now=NOW, apply=apply, outbox=target))
+                    self.assertTrue(any(x["ticket"] == "5" for x in rep["not_checked"]), rep)      # the ticket is NOT CHECKED, nothing moved
+                    self.assertEqual(kv.r["5"], row4r())
+        self.assertFalse(os.path.exists(self.ob))      # a refused link made nothing
 
-        def boom(*_a):
-            raise AssertionError("run_kv hangs on a FIFO outbox")
-        old = signal.signal(signal.SIGALRM, boom)
-        signal.alarm(20)
-        try:
-            rep = rt.run_kv(FakeKV({"5": row4r()}), {"5": facts()}, now=NOW, apply=True, outbox=fifo)
-        finally:
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, old)
-        self.assertTrue(rep["not_checked"], rep)      # the ticket is NOT CHECKED, nothing moved
-        self.assertEqual(rep["moved"] if "moved" in rep else [], [])
+    def test_main_with_a_fifo_outbox_exits_2_and_does_not_hang(self):      # the CLI path: main --kv --apply --outbox FIFO
+        fifo = os.path.join(self.d.name, "fifo2.sqlite")
+        os.mkfifo(fifo)
+        prs = os.path.join(self.d.name, "prs.json")
+        with open(prs, "w") as fh:
+            json.dump({"5": facts()}, fh)
+        kv = FakeKV({"5": row4r()})
+        out, err = io.StringIO(), io.StringIO()
+
+        def go():
+            with mock.patch.object(rt.kv_ledger, "cli_open", lambda name: kv), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                return rt.main(["--kv", "--apply", "--outbox", fifo, "--prs", prs])
+        self.assertEqual(self.bounded(go), 2, (out.getvalue(), err.getvalue()))
+        self.assertEqual(kv.r["5"], row4r())
+
+    def test_a_missing_revision_is_not_checked(self):      # Hawkeye LIMIT: kv.get with rev None ran with if_rev None
+        kv = FakeKV({"5": row4r()})
+        kv.get = lambda t: (json.loads(json.dumps(kv.r[t])), None)
+        rep = self.tick(kv)
+        self.assertEqual(kv.r["5"], row4r())
+        self.assertTrue(any("no revision" in x["why"] for x in rep["not_checked"]), rep)
+
+    def test_an_escape_in_a_failing_step_is_not_checked(self):      # Hawkeye LIMIT: ESC or NUL went raw into the notice
+        make_outbox(self.ob, jobs=[("41", "lead-a", "aaaaaaaa", ["ok step"]), ("42", "lead-b", "bbbbbbbb", ["bad\x1b[31m step"]), ("43", "lead-c", "cccccccc", ["nul\x00"])])
+        s = Sender()
+        rc, out, err = notify(self.ob, True, s)
+        self.assertEqual([c[0] for c in s.calls], ["lead-a"], err)
+        self.assertEqual(err.count("NOT CHECKED"), 2, err)
+
+    def test_an_open_job_of_an_old_head_does_not_hold_a_new_head_on_the_db_path(self):      # Hawkeye: job_heads_db had no test
+        path = os.path.join(self.d.name, "db-ledger.sqlite")
+        con = db.migrate(db.connect(path))
+        con.execute("INSERT INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES (?, 1, 4, NULL, 'active', ?, 1)", ("51", json.dumps({"state": "4R", "work": "active"})))
+        con.commit()
+        con.close()
+        first = rt.run(path, {"51": facts(head=H, failed=OLD, proofs={})}, apply=True, now=10)
+        self.assertEqual([j["ticket"] for j in first["jobs"]], ["51"], first)
+        same = rt.run(path, {"51": facts(head=H, failed=OLD, proofs={})}, apply=True, now=20)
+        self.assertEqual((same["held"], same["jobs"]), (["51"], []), same)      # the same head: held by the open job
+        new = rt.run(path, {"51": facts(head=NEW, failed=H, proofs={})}, apply=True, now=30)
+        self.assertEqual(([j["ticket"] for j in new["jobs"]], new["held"]), (["51"], []), new)      # a NEW head: a new job, not held by the old one
 
 
 if __name__ == "__main__":

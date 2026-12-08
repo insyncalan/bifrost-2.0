@@ -58,8 +58,8 @@ def _read(path):
         why = None
         if not (isinstance(lead, str) and LEAD.match(lead.strip())):
             why = "no usable lead name"
-        elif not (fl is None or (isinstance(fl, list) and all(isinstance(x, str) for x in fl))):
-            why = "the failing steps are not a list of text"
+        elif not (fl is None or (isinstance(fl, list) and all(isinstance(x, str) and x.isprintable() for x in fl))):
+            why = "the failing steps are not a list of printable text"      # an ESC or NUL in a step would go raw into the notice
         elif p.get("head") is not None and not (isinstance(p["head"], str) and p["head"][:8] == head):
             why = "the head of the job differs from its key"
         elif p.get("ticket") is not None and p["ticket"] != t:
