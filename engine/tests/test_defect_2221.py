@@ -272,6 +272,19 @@ class T(unittest.TestCase):
             self.assertEqual(release_backfill.run(e.kv, {"1": {"merge_tag": "1.2"}}, KNOWN, apply=True, out=out.append), 0)
             self.assertEqual((e.guard.calls, e.lines()), ([], []))
 
+    def test_a_row_that_gained_a_release_between_plan_and_write_is_not_counted(self):
+        """READ 1056 (2): set_release applied False (0 writes) must not be counted or printed as written."""
+        stale = {"1": row(6), "2": row(6)}
+        e = Env({"1": row(6, release="1.1"), "2": row(6)})      # row 1 already holds a valid release at write time
+        e.kv.rows = lambda: stale      # the plan was made from the older read
+        out = io.StringIO()
+        rc = release_backfill.run(e.kv, {"1": {"merge_tag": "1.2"}, "2": {"merge_tag": "1.2"}}, KNOWN, apply=True, out=out.write)
+        self.assertEqual(rc, 0)
+        self.assertIn("1 rows written", out.getvalue())
+        self.assertNotIn("2 rows written", out.getvalue())
+        self.assertEqual(e.guard.calls, ["2"])
+        self.assertEqual(e.bucket.row("1")["release"], "1.1")
+
     @staticmethod
     def _try(f):
         try:

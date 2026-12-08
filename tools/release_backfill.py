@@ -75,13 +75,14 @@ def run(kvl, evidence, known, apply=False, out=print):
     done = 0
     for p in todo:
         try:
-            kvl.set_release(p["ticket"], p["release"], known, cmd="release_backfill", reason="release backfill row 2221 from %s" % p["evidence"], apply=True)
+            res = kvl.set_release(p["ticket"], p["release"], known, cmd="release_backfill", reason="release backfill row 2221 from %s" % p["evidence"], apply=True)
         except BaseException as e:
             if isinstance(e, KeyboardInterrupt):
                 raise
             out("NOT CHECKED: stopped at row %s: %s; %d written before it\n" % (p["ticket"], str(e)[:120] or type(e).__name__, done))
             return 2
-        done += 1
+        if res.get("applied"):      # READ 1056 (2): a row that gained a valid release meanwhile is kept, 0 writes, not counted
+            done += 1
     out("%d rows written\n" % done)
     return 0
 
