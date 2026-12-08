@@ -69,8 +69,8 @@ class T(unittest.TestCase):
         e.kv.set_release("2", "1.2", KNOWN, cmd="release", reason="r", apply=True)
         ev = e.lines()
         self.assertEqual(len(ev), 3)
-        self.assertEqual([x["field"] for x in ev], ["stage", "p", "release"])
-        self.assertEqual((ev[0]["before"], ev[0]["after"]), (1, 2))
+        self.assertEqual([x["field"] for x in ev], ["entered+stage", "p", "release"])
+        self.assertEqual((ev[0]["before"]["stage"], ev[0]["after"]["stage"]), (1, 2))      # row 2207: a stage move also writes entered, so the line names both fields
         self.assertEqual((ev[1]["before"], ev[1]["after"]), ("P1", "P0"))
         self.assertEqual((ev[2]["before"], ev[2]["after"]), ("", "1.2"))
         for x in ev:
