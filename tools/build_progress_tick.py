@@ -55,7 +55,7 @@ REFUSED_BUNDLE = "REFUSED: --apply needs --bundle-dir, a folder that exists or c
 WRITER_NAME = "ledger-event"
 MAX_SINCE = 4102444800      # year 2100: a larger time is not a time
 MAX_HOUR = 100000           # a stop at a larger hour is not a build hour
-MAX_RESULTS_AGE = 24 * 3600    # row 2195: a results file older than this (seconds, by its mtime) is stale: every ticket is NOT CHECKED
+MAX_RESULTS_AGE = 24 * 3600    # row 2195: a results file whose own `written_at` is older than this (seconds) is NOT CHECKED for every ticket; no `written_at` = input age NOT CHECKED (LIMIT), never the file time
 SUMMARY = "build-progress tickets=%s not_checked=%s"
 SPLIT = "SPLIT: sqlite stage 1, KV stage %s, ticket %s"
 SPLIT_DOC = "docs/build-progress-install.md, section The SPLIT line"
@@ -295,12 +295,11 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None):
     except (OSError, ValueError, RecursionError) as e:
         why = "results file not read (%s: %s)" % (type(e).__name__, e)
     else:
-        try:
-            age = clock() - os.stat(a.results).st_mtime
-        except OSError:
-            age = 0
-        if age > MAX_RESULTS_AGE:      # row 2195: an old file is not today's result (an old hour >= 5 must not stop a ticket)
-            why, results = "the results file is stale (older than %d hours)" % (MAX_RESULTS_AGE // 3600), None
+        if "written_at" in results:      # row 2195 (PM ruling 15:30): only a timestamp INSIDE the file may judge its age; the file time (mtime) is never used
+            w = results["written_at"]
+            if not isinstance(w, int) or isinstance(w, bool) or w <= 0 or w > clock() or clock() - w > MAX_RESULTS_AGE:
+                why, results = "the results file's written_at is not a past whole number of seconds within %d hours: input age NOT CHECKED" % (MAX_RESULTS_AGE // 3600), None
+        # LIMIT (named in the PR body): a results file with no written_at has an input age that is NOT CHECKED; it is decided on as before, never judged by its file time
     bad, con, kv = 0, None, None
     try:
         if a.apply and a.db and tickets:

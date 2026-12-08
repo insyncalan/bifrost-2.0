@@ -181,13 +181,24 @@ class Cut(unittest.TestCase):
             self.assertEqual(rc, 2)
             self.assertTrue(any(x.startswith("ticket 10 ") and "NOT CHECKED" not in x for x in lines), lines)
             self.assertTrue(any(x.startswith("ticket 20 NOT CHECKED") for x in lines), lines)
-            stale = b.results({"10": n3b.entry(hour=5)}, "old.json")      # (3) an old results file (LIMIT: a since in the future and an hour beyond the elapsed time are NOT built here: they change existing asserts, asked of Romanoff)
-            os.utime(stale, (n3b.NOW - 7 * 86400, n3b.NOW - 7 * 86400))
-            for name, path, clock, key in (("old", stale, n3b.NOW, "stale"),):
+            def written(w):
+                return b.results({"10": n3b.entry(hour=5), "written_at": w}, "w%s.json" % abs(hash(repr(w))))
+            old = n3b.NOW - 7 * 86400
+            for w in (old, n3b.NOW + 100, True, 0, -5, "x", 1.5, None):      # (3) a timestamp INSIDE the file that is old, future or unreadable is NOT CHECKED
                 lines = []
-                rc = bpt.main(["--results", path], reader=lambda: ({"10": n3b.ROWS["10"]}, []), out=lines.append, clock=lambda c=clock: c)
-                self.assertEqual(rc, 2, (name, lines))
-                self.assertTrue(any(x.startswith("ticket 10 NOT CHECKED") and key in x for x in lines), (name, lines))
+                path = written(w)
+                rc = bpt.main(["--results", path], reader=lambda: ({"10": n3b.ROWS["10"]}, []), out=lines.append, clock=lambda: n3b.NOW)
+                self.assertEqual(rc, 2, (w, lines))
+                self.assertTrue(any(x.startswith("ticket 10 NOT CHECKED") and "written_at" in x for x in lines), (w, lines))
+            nots = b.results({"10": n3b.entry(hour=5)}, "none.json")      # no timestamp inside: the file time is never used, however old the file is
+            os.utime(nots, (n3b.NOW - 7 * 86400, n3b.NOW - 7 * 86400))
+            lines = []
+            bpt.main(["--results", nots], reader=lambda: ({"10": n3b.ROWS["10"]}, []), out=lines.append, clock=lambda: n3b.NOW)
+            self.assertFalse(any("written_at" in x or "stale" in x for x in lines), lines)
+            ok = written(n3b.NOW - 3600)
+            lines = []
+            bpt.main(["--results", ok], reader=lambda: ({"10": n3b.ROWS["10"]}, []), out=lines.append, clock=lambda: n3b.NOW)
+            self.assertFalse(any("written_at" in x for x in lines), lines)
         finally:
             b.doCleanups()
 
