@@ -219,5 +219,50 @@ class Defect2220Hawkeye(unittest.TestCase):
         self._bad_requests_file("[" * 100000 + "]" * 100000)
 
 
+class Defect2220BadHead(unittest.TestCase):
+    """Reader CHANGES at 88a89801: a stale event is dropped, the 5 to 2 move drops the stale build fields, a folder at revert-requests.json asks nothing."""
+
+    def test_the_same_revert_on_a_row_already_moved_on_to_stage_3_is_handled_not_kept(self):
+        kv = kv_with({"7": merged_row()})
+        bm.run_reverts(kv, [rev_event()], apply=True, requester=Req())
+        row = dict(kv.bucket.row("7"), stage=3, sub_state="qa")
+        kv = kv_with({"7": row})
+        r = bm.run_reverts(kv, [rev_event()], apply=True, requester=Req())
+        self.assertEqual((len(r["handled"]), r["not_checked"], r["kept"], kv.bucket.updates), (1, [], [], []))
+
+    def test_a_second_revert_of_the_same_pr_on_a_row_already_sent_back_is_handled_not_kept(self):
+        kv = kv_with({"7": merged_row()})
+        bm.run_reverts(kv, [rev_event()], apply=True, requester=Req())
+        r = bm.run_reverts(kv, [rev_event(revert_pr=22)], apply=True, requester=Req())
+        self.assertEqual((len(r["handled"]), r["not_checked"], r["kept"]), (1, [], []))
+        self.assertEqual(kv.bucket.row("7")["revert_event"], {"revert_pr": 21, "reverted_pr": 11})
+
+    def test_the_move_to_2_drops_the_stale_build_fields(self):
+        kv = kv_with({"7": merged_row(entry_head=SHA, ready_hash="h", qa={"abcd1234": [{"r": 1}]})})
+        bm.run_reverts(kv, [rev_event()], apply=True, requester=Req())
+        row = kv.bucket.row("7")
+        for k in ("entry_head", "ready_hash", "qa"):
+            self.assertNotIn(k, row)
+        self.assertNotIn("merge_sha", row["gh_state"])
+        self.assertEqual(row["owner"], "lead-orig")
+
+    def test_a_folder_at_revert_requests_json_is_not_checked_and_asks_nothing(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        Path(d, "poll.json").write_text(json.dumps({"last_id": 50}))
+        Path(d, "merge-events.json").write_text(json.dumps([rev_event()]))
+        Path(d, "revert-live").write_text("")
+        os.mkdir(os.path.join(d, "revert-requests.json"))
+        kv = kv_with({"7": released_row()})
+        op = lambda name: fk.kv_ledger.KVLedger(kv.bucket, kv.guard, by=name)
+        req, lines = Req(), []
+        rc = merge_tick_run.main(["--repo", "o/n", "--state-dir", d], fetch=Fake([], per_page=30), opener=op, client=req, out=lines.append)
+        text = "\n".join(lines)
+        self.assertEqual((rc, req.calls), (2, []), text)
+        self.assertIn("NOT CHECKED: revert events kept: request file", text)
+        self.assertNotIn("Traceback", text)
+        self.assertEqual(len(json.loads(Path(d, "merge-events.json").read_text())), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

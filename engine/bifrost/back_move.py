@@ -351,6 +351,7 @@ def run_kv(kvl, ticket, to, apply=False, done_check=None, event_id=None):
 REVERT_BY = "back-move"      # the engine identity of every revert write: never the reverter, never an agent or a person
 REVERT_KEY = "revert_event"      # marker written with the T29 move: {revert_pr, reverted_pr}; a repeat of the same event finds it and writes nothing
 REVERT_CLEARED = ("scan", "checks", "approval", "approvals")      # T29 effect.clear: row fields dropped on the move (and gh_state.checks, which holds the Scan runs)
+REVERT_STALE = ("entry_head", "ready_hash", "qa")      # belong to the reverted build (its head, its body hash, its QA runs): a row back at stage 2 starts those again; gh_state.merge_sha goes too
 _TICKET = re.compile(r"[0-9]{1,9}\Z", re.ASCII)
 _BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z")
 MAX_TEXT = 1000
@@ -399,8 +400,8 @@ def revert_plan(row, ev):
     except kv_ledger.NotChecked as e:
         return "nc", str(e), False
     mark = row.get(REVERT_KEY)
-    if isinstance(mark, dict) and mark.get("revert_pr") == rp and mark.get("reverted_pr") == op and st == 2:
-        return "dup", "%s: duplicate, the revert of PR %d (revert PR %d) is already recorded: nothing written" % (t, op, rp)
+    if isinstance(mark, dict) and mark.get("reverted_pr") == op and st not in (5, 6):      # the row was already sent back for this PR (by this revert or an earlier one) and may have moved on since (stage 2, 3, 4): the event is spent
+        return "dup", "%s: duplicate, the revert of PR %d (revert PR %d) is already recorded (row sent back by revert PR %s, now engine stage %s): nothing written" % (t, op, rp, mark.get("revert_pr"), st)
     g = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}
     pr = row.get("pr") if row.get("pr") is not None else g.get("pr")
     if pr != op:
@@ -417,6 +418,10 @@ def revert_plan(row, ev):
         new.pop(k, None)
     if isinstance(new.get("gh_state"), dict):
         new["gh_state"] = {k: v for k, v in new["gh_state"].items() if k != "checks"}
+    for k in REVERT_STALE:
+        new.pop(k, None)
+    if isinstance(new.get("gh_state"), dict):
+        new["gh_state"] = {k: v for k, v in new["gh_state"].items() if k != "merge_sha"}
     new["branch"] = branch
     new[REVERT_KEY] = {"revert_pr": rp, "reverted_pr": op}
     return "move", new, "KV stage 5 -> 2 on fresh branch %s, lead %s kept" % (branch, row.get("owner"))

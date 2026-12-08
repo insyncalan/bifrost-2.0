@@ -159,6 +159,11 @@ def revert_step(sd, pending, opener, out, requester=None):
     live = revert_live(sd)
     rp = os.path.join(sd, "revert-requests.json")
     try:
+        try:
+            if not stat.S_ISREG(os.lstat(rp).st_mode):
+                raise ValueError("not a regular file")      # a folder, link or pipe there: the keys could never be saved after a request
+        except FileNotFoundError:
+            pass
         keys = load_pending(rp)
         if not all(isinstance(k, str) for k in keys):
             raise ValueError("a key is not text")
