@@ -37,8 +37,9 @@ class MergifyConfig(unittest.TestCase):
     def test_mergify_check_name_is_a_ci_job(self):
         checks = values("check-success")
         self.assertTrue(checks)
-        self.assertEqual(len(set(checks)), 1, checks)
-        self.assertIn(checks[0], ci_job_names())
+        self.assertEqual(set(checks), {"engine", "read-gate", "Scan"}, checks)   # review count replaced by the read gate and Scan (Alan 08-12)
+        for c in set(checks):
+            self.assertIn(c, ci_job_names(), c)
 
     def test_the_queue_uses_the_queue_label_and_squash(self):
         labels = values("label")
