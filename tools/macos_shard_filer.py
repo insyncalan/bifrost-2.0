@@ -3,12 +3,13 @@
 
     python3 tools/macos_shard_filer.py --tag vX.Y.Z --run-id DIGITS --out-dir DIR [--log FILE] [--wait 5400] [--poll 60] [--apply]
 
-Dry by default: without --apply the drafts are only printed and nothing is written. The filer makes no gh call, installs no workflow and no cron, and never touches cut_run's gates. A draft is keyed by tag and shard (DIR/keys.json): a second run writes nothing new. Exit 0 always for a read that went through (never blocks), 2 for a bad argument only; a failed write prints NOT DONE and still exits 0 (never blocks). No macOS job read, an empty or unreadable or hung read, or an unreadable macOS job name is FILED as not run."""
+Dry by default: without --apply the drafts are only printed and nothing is written. The filer makes no gh call, installs no workflow and no cron, and never touches cut_run's gates. A draft is keyed by tag and shard (DIR/keys.json): a second run writes nothing new. Exit 0 when the drafts were filed or already filed (or nothing failed); 2 when the filing itself failed (NOT DONE) or a failed or not-run shard could not be filed because the tag is not vN.N.N (NOT CHECKED); the caller ignores the rc, so the cut is never blocked. No macOS job read, an empty or unreadable or hung read, or an unreadable macOS job name is FILED as not run."""
 import argparse
 import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 import threading
@@ -177,9 +178,13 @@ def check_draft(d):
     return isinstance(d, dict) and d.get("board_release") == BOARD_RELEASE and d.get("ledger_release") == LEDGER_RELEASE and isinstance(d.get("key"), str)
 
 
+def tag_ok(tag):
+    return isinstance(tag, str) and re.fullmatch(r"v?\d+\.\d+\.\d+[\w.-]*", tag) is not None
+
+
 def drafts_for(shards, tag, run_id, log=None):
     """one draft per failed or not-run shard; none for a pass"""
-    if not isinstance(tag, str) or not re.fullmatch(r"v?\d+\.\d+\.\d+[\w.-]*", tag):
+    if not tag_ok(tag):
         return []
     return [build_draft(s, tag, run_id, log) for s in shards if s["state"] in ("fail", "not run")]
 
@@ -204,7 +209,10 @@ def write_drafts(drafts, out_dir):
     os.makedirs(out_dir, exist_ok=True)
     kp = os.path.join(out_dir, "keys.json")
     try:
-        with open(kp) as f:
+        fd = os.open(kp, os.O_RDONLY | os.O_NONBLOCK)     # a FIFO never blocks the open
+        with os.fdopen(fd) as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise ValueError("keys.json is not a regular file")
             keys = json.load(f)
         if not isinstance(keys, dict):
             raise ValueError("keys.json is not an object")
@@ -268,6 +276,9 @@ def main(argv=None, reader=None, out=print, sleep=time.sleep, clock=time.monoton
     shards, waited = wait_shards(read, max(1, a.poll), max(0, a.wait), sleep, clock)
     drafts = drafts_for(shards, a.tag, a.run_id, _read_log(a.log))
     out("MACOS SHARDS: %s (waited %s s)" % (", ".join("%d/%d %s" % (s["i"], s["n"], s["state"]) for s in shards) or "none", waited))
+    if not tag_ok(a.tag) and any(s["state"] in ("fail", "not run") for s in shards):
+        out("NOT CHECKED: tag is not vN.N.N: %d failed or not-run shards are NOT filed; give a tag like v1.3.5 (the cut is not blocked)" % sum(s["state"] in ("fail", "not run") for s in shards))
+        return 2
     for d in drafts:
         out(d["body"])
     if not a.apply:

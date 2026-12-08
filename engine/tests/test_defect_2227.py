@@ -247,6 +247,21 @@ class T(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(od, f._fname(dr[0]["key"]))))
             self.assertEqual(sorted(n for n in os.listdir(od) if n.startswith(".stage-")), [])
 
+    def test_a_bad_tag_with_a_non_pass_shard_is_not_checked_rc_2_and_a_fifo_keys_file_does_not_hang(self):
+        failed = [job("macos 1/1", conclusion="failure")]
+        for tag in ("latest", "v1.3", "v1.3.5+b", "1.3.5\n"):
+            out = []
+            rc = f.main(["--tag", tag, "--run-id", "1", "--out-dir", tempfile.gettempdir(), "--wait", "0"], Reader(failed), out.append, lambda n: None, Clock())
+            self.assertEqual(rc, 2, tag)
+            self.assertTrue(any(l.startswith("NOT CHECKED:") for l in out), tag)
+        out = []
+        rc = f.main(["--tag", "latest", "--run-id", "1", "--out-dir", tempfile.gettempdir(), "--wait", "0"], Reader([job("macos 1/1")]), out.append, lambda n: None, Clock())
+        self.assertEqual(rc, 0)       # an all-pass read needs no filing: no NOT CHECKED
+        with tempfile.TemporaryDirectory() as d:
+            os.mkfifo(os.path.join(d, "keys.json"))
+            with self.assertRaises(Exception):
+                f.write_drafts(f.drafts_for(f.settle(f.shard_states(failed), 1), "v1.3.5", "1"), d)   # raises at once, never blocks on the FIFO
+
 
 if __name__ == "__main__":
     unittest.main()
