@@ -348,7 +348,7 @@ def run_kv(kvl, prs, now=None, apply=False, outbox=None, controls=None):
             close_jobs(con, t, now)                                     # the open REWORK_JOB outbox row of the ticket too
 
     heads = job_heads_kv(rows)
-    if outbox and Path(outbox).exists():
+    if outbox and os.path.isfile(outbox):                               # a regular file only: a FIFO or a device would block sqlite3.connect forever (outbox_jobs already said NOT CHECKED for it)
         try:
             ro = sqlite3.connect("file:%s?mode=ro" % Path(outbox).resolve(), uri=True)
             try:

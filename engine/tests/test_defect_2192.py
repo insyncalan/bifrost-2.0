@@ -195,6 +195,23 @@ class Defect2192(unittest.TestCase):
         self.assertTrue(any(x["ticket"] == "31" and "NOT CHECKED" in x["why"] for x in rep["not_checked"]), rep["not_checked"])
         self.assertTrue(any(q["ticket"] == "32" for q in rep["queue"]), rep)      # the good row is still decided
 
+    def test_a_fifo_outbox_is_not_checked_and_does_not_hang(self):      # Hawkeye 09:0x: --kv --apply with a FIFO as --outbox hung at sqlite3.connect
+        fifo = os.path.join(self.d.name, "fifo.sqlite")
+        os.mkfifo(fifo)
+        import signal
+
+        def boom(*_a):
+            raise AssertionError("run_kv hangs on a FIFO outbox")
+        old = signal.signal(signal.SIGALRM, boom)
+        signal.alarm(20)
+        try:
+            rep = rt.run_kv(FakeKV({"5": row4r()}), {"5": facts()}, now=NOW, apply=True, outbox=fifo)
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old)
+        self.assertTrue(rep["not_checked"], rep)      # the ticket is NOT CHECKED, nothing moved
+        self.assertEqual(rep["moved"] if "moved" in rep else [], [])
+
 
 if __name__ == "__main__":
     unittest.main()
