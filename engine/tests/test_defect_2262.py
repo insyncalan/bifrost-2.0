@@ -66,6 +66,19 @@ class Defect2262(unittest.TestCase):
             make()
         self.assertEqual(fds(), before)
 
+    def test_a_ledger_that_borrows_the_loop_keeps_the_maker_alive(self):
+        """check_reads and check_moves build a second ledger over loop=first.loop and let the first go: the loop must stay open while the second lives, and be given back after."""
+        before = fds()
+        first = make()
+        second = make(loop=first.loop)
+        loop = second.loop
+        del first
+        gc.collect()
+        self.assertFalse(loop.is_closed())
+        self.assertEqual(loop.run_until_complete(asyncio.sleep(0, "ok")), "ok")
+        del second, loop
+        self.assertEqual(fds(), before)
+
 
 if __name__ == "__main__":
     unittest.main()
