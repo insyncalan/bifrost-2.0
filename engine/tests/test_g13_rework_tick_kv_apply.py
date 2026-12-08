@@ -34,6 +34,9 @@ class FakeKV:
     def rows(self):
         return self.r
 
+    def get(self, ticket):      # row 2192: the fresh row and its revision (the tick re-reads the row before it moves it)
+        return (dict(self.r[ticket]), 1) if ticket in self.r else None
+
     def failed_lines(self):
         return []
 
