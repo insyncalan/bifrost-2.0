@@ -125,7 +125,10 @@ class StageSevenGate(unittest.TestCase):
                 self.assertEqual((m["to"], m["sub"], m["changed"], m["new"]["stage"], m["new"]["stage_numbering"]), (to, None, True, to, 2), step)
                 self.assertEqual(kv_ledger.plan_for_row(r, step), (to, None))
             p = back_move.plan_kv("1", row(4, "ready_to_merge", numbering=2), step, done_check="c")
-            self.assertEqual((p["code"], p["move"]["to"]), (0, to), step)
+            if to == 5:
+                self.assertEqual((p["code"], p["move"]["to"]), (0, 5), step)
+            else:
+                self.assertEqual((p["code"], p["move"]), (2, None), step)      # row 2191: 4 -> 6 skips Merged, one stage at a time
             g = FakeGuard()
             kvl = kv_ledger.KVLedger(FakeBucket({"1": row(4, "ready_to_merge", numbering=2)}), g, by="t", loop=asyncio.new_event_loop())
             self.assertFalse(kvl.move("1", step, "cmd", "why", apply=False)["applied"])      # a dry run writes nothing
@@ -217,7 +220,7 @@ class Sites(unittest.TestCase):
             for f in sorted(os.listdir(os.path.join(ROOT, base))):
                 if f.endswith(".py") and re.search(r"guard\.write\(", open(os.path.join(ROOT, base, f)).read()):
                     w.append(base + "/" + f)
-        self.assertEqual(w, ["engine/bifrost/controls.py", "engine/bifrost/gate_results.py", "engine/bifrost/gh_state_writer.py", "engine/bifrost/kv_intake.py", "engine/bifrost/kv_ledger.py", "engine/bifrost/live_gates.py", "engine/bifrost/merge_event.py", "engine/bifrost/pr_set.py", "engine/bifrost/qa_record.py", "engine/bifrost/read_record.py", "engine/bifrost/ready_fix_live.py", "tools/builder_assign_tick.py", "tools/plan_tick.py", "tools/stage_renumber.py", "tools/sweep_tick.py"])
+        self.assertEqual(w, ["engine/bifrost/controls.py", "engine/bifrost/gate_results.py", "engine/bifrost/gh_state_writer.py", "engine/bifrost/kv_intake.py", "engine/bifrost/kv_ledger.py", "engine/bifrost/live_gates.py", "engine/bifrost/merge_event.py", "engine/bifrost/pr_set.py", "engine/bifrost/qa_record.py", "engine/bifrost/read_record.py", "engine/bifrost/ready_fix_live.py", "tools/builder_assign_tick.py", "tools/entered_backfill_cli.py", "tools/plan_tick.py", "tools/stage_renumber.py", "tools/sweep_tick.py"])
 
 
 if __name__ == "__main__":

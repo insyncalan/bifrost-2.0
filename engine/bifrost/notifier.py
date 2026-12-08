@@ -47,6 +47,21 @@ def open_outbox(path):
     return con
 
 
+def outbox_errors():
+    """Row 2183: the errors of an unreadable outbox file (sqlite3.Error and its kin, OSError): the only ones board_tick turns into NOT CHECKED. Anything else is a bug and is raised."""
+    import sqlite3
+    return (sqlite3.Error, OSError)
+
+
+def open_outbox_readonly(path):
+    """Row 2183: the outbox file opened READ ONLY (mode=ro): nothing is made, no table is created, no mode is changed. A missing table or a file that is not sqlite raises sqlite3.DatabaseError at the first read; the caller says NOT CHECKED."""
+    import os
+    import sqlite3
+    con = sqlite3.connect("file:%s?mode=ro" % os.path.realpath(path), uri=True)
+    con.row_factory = sqlite3.Row
+    return con
+
+
 def _day(now):
     return datetime.datetime.fromtimestamp(now, ZoneInfo("Asia/Dubai")).strftime("%Y-%m-%d")
 
@@ -66,11 +81,20 @@ def _text(ticket, reason, deadline=None):
     return " ".join(x for x in (str(reason), str(ticket), deadline) if x)
 
 
+def failed_result(r):
+    """True when a sender's return value says the send failed: False, or a dict with status error/failed/not sent or ok False. None (a sender that only raises on failure) is not a failure here."""
+    if r is False:
+        return True
+    if isinstance(r, dict):
+        return r.get("ok") is False or str(r.get("status", "")).lower() in ("error", "failed", "failure", "not sent", "not_sent")
+    return False
+
+
 def _send(con, sender, to, text, key, now):
-    """One attempt: attempts counts every try; the row turns 'sent' only when the sender did not raise. A ledger failure after a good send does not undo it."""
+    """One attempt: attempts counts every try; the row turns 'sent' only when the sender did not raise and did not return a failure (False or an error status dict). A ledger failure after a good send does not undo it."""
     ok = True
     try:
-        sender(to, text, key)
+        ok = not failed_result(sender(to, text, key))
     except Exception:      # any sender failure leaves the row pending
         ok = False
     try:
