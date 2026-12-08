@@ -1,6 +1,6 @@
 """Row 2264: `ledger.setpr` is a Dum-E queue op: it sets a row's FIRST PR number, only when that PR exists on GitHub and names the row, through ledger_guard.write; the consumer reads the PR with its own GitHub call, never through dume_cli (it would wait for itself).
 Base files: the pinned live tower files in tower-patch/fixtures (sha256 checked), then tower-patch/dume_ledger_remove_dispose.patch (row 2263) and tower-patch/dume_ledger_setpr.patch applied to a temp copy with `patch -p1`.
-Fake KV, a stub GitHub transport, no NATS, nothing written outside a temp directory. It is SKIPPED where the patch binary is missing."""
+Fake KV, a stub GitHub transport, no NATS, nothing written outside a temp directory. It needs the `patch` program (a missing one is an error, never a skip)."""
 import asyncio, hashlib, importlib, json, os, shutil, subprocess, sys, tempfile, time, types, unittest
 HERE = os.path.dirname(os.path.abspath(__file__)); TP = os.path.join(HERE, "..", "..", "tower-patch"); FX = os.path.join(TP, "fixtures")
 PATCHES = [os.path.join(TP, "dume_ledger_remove_dispose.patch"), os.path.join(TP, "dume_ledger_setpr.patch")]
@@ -16,7 +16,6 @@ BASE = {  # name in the tower -> (file, sha256 prefix of the live file)
     "state/dume-allow.json": (os.path.join(FX, "dume-allow.live-e3503089.json"), "e350308937c6e14a"),
 }
 MODS = ("dume_queue", "dume_consumer", "ledger_remove", "ledger_cmds", "ledger_guard", "gh_shared", "ledger", "ledger_pr_read")
-HAVE = bool(shutil.which("patch")) and all(os.path.isfile(p) for p in PATCHES)
 NOW = 1796700000
 BIF = "insyncalan/bifrost-2.0"
 
@@ -57,7 +56,6 @@ def PR(n=1105, title="Row 2244: p and rank on the KV row", state="closed", merge
     return (200, dict(number=n, title=title, body=body, state=state, merged_at=merged))
 
 
-@unittest.skipUnless(HAVE, "no patch binary or a tower-patch patch file is missing")
 class Setpr(unittest.TestCase):
     @classmethod
     def setUpClass(c):
