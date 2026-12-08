@@ -39,10 +39,10 @@ Every row: the tool, its install doc (`none` if no docs/*-install.md matches the
 | job | tool | install doc | print-cron | switch | owner | now |
 |---|---|---|---|---|---|---|
 | `feed_events` | `tools/feed_events.py` | none | no | BIFROST_FEED_INTAKE_LIVE=1 with --kv --apply | owner to confirm | dry / not installed |
-| `shadow_daily` | `tools/shadow_daily.py` | none | no | none found (reads ledger, writes day file) | Wanda | dry / not installed |
-| `drift_daily` | `tools/drift_daily.py` | docs/drift-install.md | no | --apply (see install doc) | Wanda | dry / not installed |
-| `ledger_recompute_daily` | `tools/ledger_recompute_daily.py` | none | no | none (read-only) | owner to confirm | dry / not installed |
-| `board_apply` | `tools/board_apply.py` | docs/board-apply-install.md | no | --apply (see install doc) | Wanda | dry / not installed |
+| `shadow_daily` | `tools/shadow_daily.py` | none | yes | none found (reads ledger, writes day file) | Wanda | dry / not installed |
+| `drift_daily` | `tools/drift_daily.py` | docs/drift-install.md | yes | --apply (see install doc) | Wanda | dry / not installed |
+| `ledger_recompute_daily` | `tools/ledger_recompute_daily.py` | none | yes | none (read-only) | owner to confirm | dry / not installed |
+| `board_apply` | `tools/board_apply.py` | docs/board-apply-install.md | yes | --apply (see install doc) | Wanda | dry / not installed |
 | `merge_tick_run` | `tools/merge_tick_run.py` | docs/merge-tick-install.md | yes | --send typed by a person | Jarvis | LIVE line: minute 7 (apply flag not checked) |
 | `pickup_tick_run` | `tools/pickup_tick_run.py` | docs/pickup-tick-install.md | yes | --apply (see install doc) | Parker | dry / not installed |
 | `pickup_queue_run` | `tools/pickup_queue_run.py` | none | yes | none found | Parker | dry / not installed |
@@ -72,6 +72,8 @@ Every row: the tool, its install doc (`none` if no docs/*-install.md matches the
 | `rework_notify_run` | `tools/rework_notify_run.py` | docs/rework-notify-install.md | yes | none found | owner to confirm | dry / not installed |
 | `build_progress_tick` | `tools/build_progress_tick.py` | docs/build-progress-install.md | no | none: --apply is refused (no writer named) | owner to confirm | dry / not installed |
 | `live_gates_run` | `tools/live_gates_run.py` | docs/live-gates-run-install.md | yes | --apply (passed to each writer) | owner to confirm | LIVE line: minutes 5,20,35,50 with --apply |
+
+Row 2033: `tools/feed_events.py --print-cron [--python P] [--checkout C]` prints its one cron line too (through `heartbeat.print_cron_if_asked`; the tool names no such flag, so its cell stays `no`: `tests/test_g11_feed_intake_optin.py` pins that the tool source holds no `--print-cron`). The other four tools of the rows above print theirs the same way.
 
 ## Install order
 

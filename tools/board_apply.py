@@ -5,6 +5,7 @@
 
 Without --apply it runs on a COPY of the ledger, calls Dum-E not at all and the file is not touched. --board-json is the project items list (each item's "id" is the item id). --options is JSON {"status": {"<text>": "<option id>"}, "release": {...}}: Dum-E takes the option id as value, never the text; a text with no mapping is a failed row, pending, no call. Exit 0 = ran, 2 = NOT CHECKED (no ledger, board file unreadable, a rejected order, --apply with a missing/unreadable --options file: nothing sent).
 --kv (tower python only): the plan only, from the live KV rows (bucket ITEMS) and --board-json; no --db, no --apply (NOT CHECKED: --apply is not built for --kv), no Dum-E call, nothing written. Prints "board_apply DAY kv would_set=N same=N not_on_board=N not_checked=N dry-run" and one "would set" line per card whose board Status is not the KV row's. Exit 2 when anything is NOT CHECKED.
+--print-cron [--python P] [--checkout C] (row 2033): prints the one cron line (the job's `at` from heartbeat.JOBS, python, this tool; no argument, no --apply) and nothing else; it installs and writes nothing.
 LIMIT: --kv has no outbox (the BOARD_SET orders live in the sqlite ledger) and no send path: the plan is the Status, the Team (the row's builder) and the Release (the row's tag, stage 6 or later) each KV row implies; Team and Release need the option ids in --options (\"team\": {builder: id}, \"release\": {tag: id}), absent = that line NOT CHECKED with its reason.
 LIMIT: the field ids may be stale; none is hard-coded.
 LIMIT: live Dum-E, the live board and the real field ids are NOT CHECKED; the tests use a fake client."""
@@ -19,9 +20,10 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+CHECKOUT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
-from bifrost import board_writer, db, drift, kv_ledger  # noqa: E402
+from bifrost import board_writer, db, drift, heartbeat, kv_ledger  # noqa: E402
 import shadow_daily  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
@@ -209,6 +211,9 @@ def stderr_notifier(ticket, reason):
 
 
 def main(argv=None, client=None, clock=None, notifier=None):
+    rc = heartbeat.print_cron_if_asked("board_apply", argv, CHECKOUT)      # row 2033
+    if rc is not None:
+        return rc
     ap = argparse.ArgumentParser(description="W9-4i: send the pending board orders")
     ap.add_argument("--db")
     ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; plan only, dry; tower python only")

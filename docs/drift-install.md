@@ -43,4 +43,4 @@ Cron line (the time of day is NOT CHECKED: set `MIN HOUR` by hand; the line has 
 
 MIN HOUR * * * BIFROST_HEARTBEATS=/var/lib/bifrost/state/heartbeats.jsonl flock -n /var/lib/bifrost/state/drift-daily.cron.lock timeout -k 10 300 /usr/bin/python3 /opt/bifrost-2.0/tools/drift_daily.py --kv --closed-log /var/lib/bifrost/state/closed-by-hand.jsonl --old-merged /var/lib/bifrost/state/old-merged.json >> /var/lib/bifrost/state/logs/drift-daily.out 2>&1
 
-NOT CHECKED: who produces the `--closed-log` and `--old-merged` files (no producer found on main), the cron time of day, and the live board read. There is no `--print-cron` for the daily tool; the line above is documentation only.
+NOT CHECKED: who produces the `--closed-log` and `--old-merged` files (no producer found on main), the cron time of day, and the live board read. `python3 tools/drift_daily.py --print-cron [--python P] [--checkout C]` (row 2033) prints the one schedule line with the tool and no argument; the arguments above are added by hand.

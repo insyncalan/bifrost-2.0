@@ -20,8 +20,9 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+CHECKOUT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import db, feed, kv_intake, kv_ledger, poller  # noqa: E402
+from bifrost import db, feed, heartbeat, kv_intake, kv_ledger, poller  # noqa: E402
 from bifrost.collector import Collector  # noqa: E402
 import poll_events  # noqa: E402
 import exit_tick  # noqa: E402
@@ -822,6 +823,9 @@ def _apply_open(a, out, fetch, send, clock, kvl, state, store_reader=None):
 
 
 def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None, send=None, store_reader=None):
+    rc = heartbeat.print_cron_if_asked("feed_events", argv, CHECKOUT, out)      # row 2033
+    if rc is not None:
+        return rc
     ap = argparse.ArgumentParser(description="W9-4e: one feed run")
     for a in ("--repo", "--db", "--state-file", "--lock-file", "--run-log"):
         ap.add_argument(a)      # required without --kv (checked below)

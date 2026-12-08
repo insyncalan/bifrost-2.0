@@ -11,6 +11,7 @@ GitHub events are not read here (github=not checked): the feed (W9-4e) takes the
 --kv: the live KV (bucket ITEMS, kv_ledger.cli_open('drift-daily'); tower python) instead of --db, READ ONLY: nothing is written to the ledger, no copy, no outbox order (the fixes are listed). --kv with --db is REFUSED (exit 2); --kv with --apply or --merged-json is NOT CHECKED (exit 2). A KV that cannot be reached: one line, exit 2, no fallback to --db.
 In --kv the status of a ticket is its engine stage by name (kv_ledger.engine_view), the release is the row's `release` of a Released ticket. A key whose read failed, a stage outside 0..8 and a (stage, sub_state) pair outside the rules are NOT CHECKED (exit 2). The KV holds no ISSUE_CLOSED/ISSUE_REOPENED events: --closed-log alone speaks for closed by hand (without it: NOT CHECKED, exit 2).
 --old-merged FILE (--kv): a json list of tickets whose PR GitHub shows merged, made by the caller from the GitHub merge events (the tool never calls GitHub). Checks: a ticket in the list whose row is below engine 5 (merge_missing), a row at engine 5/6 that is not in the list (merged_unconfirmed). Absent: 'NOT CHECKED: old_merged not given' for both, never a guess.
+--print-cron [--python P] [--checkout C] (row 2033): prints the one cron line (the job's `at` from heartbeat.JOBS, python, this tool; no argument, no --apply) and nothing else; it installs and writes nothing.
 LIMIT: the live board read and the cron are NOT CHECKED against the tower; the tests use fixtures."""
 import argparse
 import datetime
@@ -21,9 +22,10 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+CHECKOUT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
-from bifrost import db, drift, kv_ledger, merge_event  # noqa: E402
+from bifrost import db, drift, heartbeat, kv_ledger, merge_event  # noqa: E402
 import shadow_daily  # noqa: E402
 from drift_hourly import planning_label  # noqa: E402  (row 2056: one label rule for the hourly and the daily compare)
 
@@ -182,6 +184,9 @@ def main_kv(a, now, day, read_board):
 
 
 def main(argv=None, read_board=None, clock=None):
+    rc = heartbeat.print_cron_if_asked("drift_daily", argv, CHECKOUT)      # row 2033
+    if rc is not None:
+        return rc
     ap = argparse.ArgumentParser(description="W9-4g: the daily drift job")
     ap.add_argument("--db")
     ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; read only; tower python only")

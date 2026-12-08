@@ -50,6 +50,34 @@ JOBS = {
     "rework_notify_run": dict(interval=600, at="8-58/10 *", tz="UTC", schedule="every 10 minutes"),
     "byeye_tick": dict(interval=3600, at="40 *", tz="UTC", schedule="hourly at minute 40"),
 }
+def print_cron_if_asked(job, argv, checkout, out=print):
+    """Row 2033: the whole of `--print-cron [--python P] [--checkout C]` for a tool of JOBS, read from argv BEFORE the tool's own parser (the tool adds no flag). Returns None when argv has no --print-cron (the tool goes on), 0 after printing the one line, 2 (one REFUSED line, nothing printed) when argv holds anything else with it. Writes nothing, installs nothing."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--print-cron" not in argv:
+        return None
+    rest = [x for x in argv if x != "--print-cron"]
+    python, where = "python3", checkout
+    try:
+        while rest:
+            flag = rest.pop(0)
+            if flag == "--python":
+                python = rest.pop(0)
+            elif flag == "--checkout":
+                where = rest.pop(0)
+            else:
+                raise IndexError(flag)
+    except IndexError:
+        out("REFUSED: --print-cron takes only --python P and --checkout C")
+        return 2
+    out(cron_line(job, os.path.abspath(where), python))
+    return 0
+
+
+def cron_line(job, checkout, python="python3"):
+    """Row 2033: the one cron line of a job of JOBS: its `at` (minute hour) as the first two fields, then the tool. PURE: no clock, no file, no install. The tool's own arguments are in its install doc; the line holds no --apply and no live flag."""
+    return "%s * * * %s %s" % (JOBS[job]["at"], python, os.path.join(checkout, "tools", job + ".py"))
+
+
 # The state files each job touches, DERIVED from the job's own source (tools/<job>.py): every string literal that names a .json or .jsonl file. A literal may be a read as well as a write, so this over-counts (safe for a clash check); a job whose tool names no file has () and is NOT CHECKED beyond that, never "writes nothing". No hand list: it cannot drift from the code (row 2029, AP3).
 _FILE_LITERAL = re.compile(r"[\"']([A-Za-z0-9_./-]*[A-Za-z0-9_-]+\.jsonl?)[\"']")
 TOOLS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools")
