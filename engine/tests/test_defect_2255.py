@@ -39,7 +39,7 @@ class Clear(Base):
         # AP2: 1 case cleared (9); 3 left alone: read failed (8), two cards (7), no Status (6)
         self.setup({"1": row(3)}, [item(1, "2 Build"), item(9, "3 QA"), item(8, "3 QA"), item(7, "3 QA"), dict(item(7, "3 QA"), id="PVTI_X7"), clear_item(6, "")])
         self.kv.bucket.d["8"] = (b"{", 99)
-        rc, out = self.send()
+        rc, out = self.send(["--clear"])
         self.assertEqual(sorted(c[0] for c in self.calls() if c[2]), ["PVTI_9"])
         self.assertEqual(len([c for c in self.calls() if c[2]]), 1)
         c = [c for c in self.client.calls if c[1]["item_id"] == "PVTI_9"][0]
@@ -62,12 +62,12 @@ class Keys(Base):
         self.assertEqual(b[1]["key"], "BOARD_SET:9:clear:4_Ready_to_Merge")
         # through the tool: after the move the board matches and a second run sends nothing
         self.setup({"1": row(2)}, [item(1, "4 Ready to Merge"), item(9, "3 QA")])
-        rc, out = self.send()
+        rc, out = self.send(["--clear"])
         self.assertEqual(len(self.client.calls), 2, out)
         self.assertTrue(all(re.fullmatch(r"BOARD_SET:(1:back:build:\d+|9:clear:3_QA)", c[3]) for c in self.calls()), self.calls())
         self.put("items.json", [item(1, "2 Build")])
         self.client.calls.clear()
-        rc, out = self.send()
+        rc, out = self.send(["--clear"])
         self.assertEqual((rc, self.client.calls), (0, []), out)
 
 
@@ -79,7 +79,7 @@ class Unchanged(Base):
         self.setup({"1": row(3), "2": row(3), "3": row(2), "4": row(2)}, [item(1, "2 Build"), item(2, "3 QA"), item(3, "4 Ready to Merge"), item(4, "4 Ready to Merge"), item(8, "3 QA"), item(9, "3 QA")])
         rc, out = self.send(["--max-orders", "2"])
         self.assertEqual(len(self.client.calls), 2)
-        self.assertIn("deferred=3", out)
+        self.assertIn("deferred=1", out)      # 3 moves, cap 2; the two clears are held (flag off) and do not count
         self.assertIn("same=1", out)
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools", "board_tick.py")) as f:
             src = f.read()
@@ -95,9 +95,31 @@ class Dry(Base):
         self.assertIn("would send ticket 1 status '4 Ready to Merge' -> '2 Build'", out)
         self.assertIn("would clear ticket 9 status '3 QA'", out)
         self.assertIn("back=1 clear=1", out)
-        rc, out = self.send()
+        rc, out = self.send(["--clear"])
         self.assertEqual({c[0] for c in self.client.calls}, {"project.field.set"})
         self.assertEqual(len(self.client.calls), 2)
+
+
+class Flag(Base):
+    def test_a_clear_is_sent_only_under_the_clear_flag_which_the_cron_line_never_carries(self):
+        # AP7 (Q2): no flag = the clear is listed as 'would clear' and 0 clear calls, back and forward orders still go; --clear sends it; the printed cron line has no --clear
+        self.setup({"1": row(2), "2": row(2)}, [item(1, "4 Ready to Merge"), item(2, "1 Ready for Build"), item(9, "3 QA")])
+        rc, out = self.send()
+        self.assertEqual([c[2] for c in self.client.calls if c[1].get("clear")], [])
+        self.assertEqual(len(self.client.calls), 2, out)      # the back order and the forward move
+        self.assertIn("would clear ticket 9 status '3 QA'", out)
+        self.assertNotIn("sent clear", out)
+        self.assertEqual(rc, 0, out)
+        self.client.calls.clear()
+        rc, out = self.send(["--clear"])
+        self.assertEqual([c[1]["item_id"] for c in self.client.calls if c[1].get("clear")], ["PVTI_9"], out)
+        self.assertIn("sent clear ticket 9", out)
+        lines = []
+        board_tick = h.board_tick
+        self.assertEqual(board_tick.main(["--print-cron", "--state-dir", self.sd, "--python", "/py/python3", "--checkout", "/co"], out=lines.append), 0)
+        self.assertEqual(len(lines), 2)
+        self.assertNotIn("--clear", "\n".join(lines))
+        self.assertNotIn("--send", "\n".join(lines))
 
 
 class Refused(Base):
@@ -109,7 +131,7 @@ class Refused(Base):
                 return {"status": "failed"} if pl.get("clear") else {"status": "done"}
         cl = Refusing()
         self.setup({"1": row(2)}, [item(1, "4 Ready to Merge"), item(8, "3 QA"), item(9, "3 QA")])
-        rc, out = self.run_it(["--send", "--status-field", str(FIELD)], client=cl)
+        rc, out = self.run_it(["--send", "--clear", "--status-field", str(FIELD)], client=cl)
         self.assertEqual(rc, 2)
         self.assertEqual(len([c for c in cl.calls if c[1].get("clear")]), 1)      # one probe, the rest are not called
         self.assertEqual(len([c for c in cl.calls if not c[1].get("clear")]), 1)      # the back order went
