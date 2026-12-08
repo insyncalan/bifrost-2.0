@@ -159,7 +159,7 @@ def main(argv=None, out=print, store_read=None, opener=None, clock=None):
             try:
                 got = kvl.get(t)
                 if got is None:
-                    out("missing ticket %s: no row in the KV, nothing created" % t)
+                    out("NOT CHECKED: missing ticket %s: no row in the KV, nothing created" % t)
                     n["missing"] += 1
                     continue
                 if not isinstance(got[0], dict):
