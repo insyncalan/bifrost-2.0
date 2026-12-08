@@ -133,7 +133,8 @@ class T(unittest.TestCase):
 
         def cut(macos):
             with tempfile.TemporaryDirectory() as st:
-                open(os.path.join(st, "cut.apply"), "w").close()
+                with open(os.path.join(st, "cut.apply"), "w") as fh:
+                    fh.write("1\n")                                    # row 2195: an empty cut.apply is refused (no cut)
                 os.makedirs(os.path.join(st, "cut-dry"))
                 for slot in ("2026-11-30-12", "2026-12-01-00", "2026-12-01-12"):
                     with open(os.path.join(st, "cut-dry", slot + ".json"), "w") as fh:
