@@ -13,7 +13,6 @@ from zoneinfo import ZoneInfo
 from . import db, ledger
 
 ESCALATE_TO = ("Jarvis", "Wanda")
-SEND_WINDOW = 600      # row 2192: seconds. The cron run is killed at 540 s; a SENDING marker younger than this is a send that may still be going out (or was killed after it): not sent again inside it
 
 # The notifier's own file holds the outbox and nothing else: the same columns, checks and index as migration 0002.
 _OUTBOX_DDL = """
@@ -114,10 +113,8 @@ def _blank(x):
     return x is None or not str(x).strip()
 
 
-def notify(con, flag, now, sender, deadline=None, key=None, once=False):
-    """flag = {ticket, reason, lead}; deadline is required; key (optional) replaces the reason hash in the dedupe key, so one ticket and day sends once whatever the reason text. -> {status: sent|duplicate|sending|failed|no_lead|invalid}. A pending row (an earlier failed send) is tried again; a sent row is a duplicate.
-    once=True (row 2192, at least once and not twice): the key carries NO Dubai day, and a SENDING marker (its own row, kind NOTIFY_SENDING, written BEFORE the send) turns sent/failed after it; a pending row whose marker is still SENDING and younger than SEND_WINDOW is not sent again
-    (status 'sending': the send may have gone out before a kill); an older one is sent ONCE more. A send that failed (the sender raised or answered a failure) clears the marker: it is tried again at once, as before."""
+def notify(con, flag, now, sender, deadline=None, key=None):
+    """flag = {ticket, reason, lead}; deadline is required; key (optional) replaces the reason hash in the dedupe key, so one ticket and day sends once whatever the reason text. -> {status: sent|duplicate|failed|no_lead|invalid}. A pending row (an earlier failed send) is tried again; a sent row is a duplicate."""
     ticket, reason, lead = str(flag.get("ticket")), flag.get("reason"), flag.get("lead")
     day = _day(now)
     if _blank(flag.get("ticket")) or _blank(reason) or _blank(deadline):
@@ -132,7 +129,7 @@ def notify(con, flag, now, sender, deadline=None, key=None, once=False):
             pass
         return {"status": "no_lead"}
     lead = str(lead).strip()
-    key = f"NOTIFY:{ticket}:{lead}:{key or h}" + ("" if once else f":{day}")
+    key = f"NOTIFY:{ticket}:{lead}:{key or h}:{day}"
     text = _text(ticket, reason, deadline)
     try:
         st = _put(con, ticket, "NOTIFY", {"lead": lead, "reason": reason, "deadline": deadline}, key, now)
@@ -141,18 +138,7 @@ def notify(con, flag, now, sender, deadline=None, key=None, once=False):
         return {"status": "failed", "escalated": done, "escalation_failed": bad}
     if st == "sent":
         return {"status": "duplicate"}
-    if once:
-        mkey = key + ":SENDING"
-        m = con.execute("SELECT status, updated_ts FROM outbox WHERE idem_key = ?", (mkey,)).fetchone()
-        if m is not None and m[0] == "pending" and now - m[1] < SEND_WINDOW:
-            return {"status": "sending"}
-        _put(con, ticket, "NOTIFY_SENDING", {"lead": lead, "deadline": deadline}, mkey, now)
-        con.execute("UPDATE outbox SET status = 'pending', attempts = attempts + 1, updated_ts = ? WHERE idem_key = ?", (now, mkey))      # the marker, BEFORE the send
-        ok = _send(con, sender, lead, text, key, now)      # a kill inside the sender (BaseException) leaves the marker pending
-        con.execute("UPDATE outbox SET status = ?, updated_ts = ? WHERE idem_key = ?", ("sent" if ok else "failed", now, mkey))
-        if ok:
-            return {"status": "sent"}
-    elif _send(con, sender, lead, text, key, now):
+    if _send(con, sender, lead, text, key, now):
         return {"status": "sent"}
     done, bad = _escalate(con, sender, ticket, key, text, now, lead, lead, reason)
     return {"status": "failed", "escalated": done, "escalation_failed": bad}

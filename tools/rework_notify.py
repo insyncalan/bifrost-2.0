@@ -71,6 +71,29 @@ def _read(path):
     return jobs, sent, bad
 
 
+SEND_WINDOW = 600      # seconds: the cron run is killed at 540 s; a SENDING marker younger than this belongs to a send that may still be going out, or was killed just after it
+
+
+def notify_once(con, flag, now, sender, head):
+    """Row 2192 AP4 (at least once, not twice). A SENDING marker row (kind NOTIFY_SENDING, key NOTIFY:<ticket>:<lead>:<head>:SENDING, no Dubai day) is written BEFORE notifier.notify and turned sent or failed after it.
+    A kill after the send leaves it pending: a pending marker younger than SEND_WINDOW sends nothing ('sending'); an older one allows ONE more send (the marker is then rewritten). A day change cannot send twice: the marker key has no day.
+    -> the notifier result, or {'status': 'sending'}."""
+    mkey = "NOTIFY:%s:%s:%s:SENDING" % (flag["ticket"], str(flag["lead"]).strip(), head)
+    m = con.execute("SELECT status, updated_ts FROM outbox WHERE idem_key = ?", (mkey,)).fetchone()
+    if m is not None and m[0] == "pending" and now - m[1] < SEND_WINDOW:
+        return {"status": "sending"}
+    if m is not None and m[0] == "sent":
+        return {"status": "duplicate"}
+    if m is None:
+        con.execute("INSERT OR IGNORE INTO outbox (ticket, kind, payload, idem_key, created_ts, updated_ts) VALUES (?, 'NOTIFY_SENDING', '{}', ?, ?, ?)", (str(flag["ticket"]), mkey, now, now))
+    con.execute("UPDATE outbox SET status = 'pending', updated_ts = ? WHERE idem_key = ?", (now, mkey))
+    con.commit()      # the marker is on disk BEFORE the send
+    got = notifier.notify(con, flag, now, sender, deadline=head, key=head)
+    con.execute("UPDATE outbox SET status = ?, updated_ts = ? WHERE idem_key = ?", ("sent" if got["status"] in ("sent", "duplicate") else "failed", now, mkey))
+    con.commit()
+    return got
+
+
 def _done(sent, t, lead, head):
     prefix = "NOTIFY:%s:%s:%s" % (t, str(lead).strip(), head)
     return any(st == t and (k == prefix or k.startswith(prefix + ":")) for st, k in sent)      # the key has no Dubai day now; an older sent row still carries one
@@ -130,7 +153,7 @@ def main(argv=None, sender=None, con=None, now=None, tickets=None):
             failed += 1
             print("NOT CHECKED: ticket %s head %s not sent in this run (send budget used up, the next run goes on)" % (safe_line(t), head), file=sys.stderr)
             continue
-        st = notifier.notify(con, {"ticket": t, "reason": reason, "lead": lead}, now, counted, deadline=head, key=head, once=True)["status"]
+        st = notify_once(con, {"ticket": t, "reason": reason, "lead": lead}, now, counted, head)["status"]
         if st in ("sent", "duplicate"):
             n += st == "sent"
         elif st == "sending":
