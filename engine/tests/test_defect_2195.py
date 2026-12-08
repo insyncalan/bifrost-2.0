@@ -1,4 +1,4 @@
-"""Row 2195: the cut runner, the by-eye line, the build-stop tick (Hawkeye's hostile read of the cut_run / byeye / build_progress files; the real cut, the real Node ledger, KV, Dum-E and gh are NOT run).
+"""Row 2195: the cut runner, the by-eye line, the build-stop tick (the hostile read of the cut_run / byeye / build_progress files; the real cut, the real Node ledger, KV, Dum-E and gh are NOT run).
 AP1 cut_run: a dry run passes --no-send and --state, cut.apply must be a non-empty regular file, an unreadable or non-X.Y.Z cut.version is NOT CHECKED rc 2, a skip never overwrites an unpublished real cut;
 AP2 byeye: NO allow-list; a bot (the - _ and case strip), the PR author, the row owner or a bad shape is refused, one other valid login counts (LIMIT: any other valid login counts);
 AP3 build_progress_tick: one BUILD_STOPPED per stop, a wrong-type result entry is NOT CHECKED for that ticket only, stale results / future since / an hour beyond the elapsed time are NOT CHECKED;
