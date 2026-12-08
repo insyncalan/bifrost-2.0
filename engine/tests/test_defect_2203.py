@@ -453,6 +453,20 @@ class Fix2203(Base):
         self.assertEqual(len(self.sends()), before)
         self.assertTrue(any("lead=cap" in l and "escalated to jarvis already" in l for l in out), out)
 
+    def test_ap7_a_busy_tick_after_the_escalation_is_a_recovery_so_a_later_idle_tick_wakes_again(self):
+        for _ in range(2):
+            self.pane("cap", IDLE, 8)
+            self.run_tick(live=True)
+        self.assertEqual(len(self.calls("wo.log")), 1)
+        self.pane("cap", BUSY, 8)
+        self.run_tick(live=True)
+        self.assertIs(self.state_of()["cap"]["escalated"], False)
+        before = len(self.sends())
+        self.pane("cap", IDLE, 8)
+        _, out = self.run_tick(live=True)
+        self.assertEqual(len(self.sends()), before + 2, out)
+        self.assertTrue(any("lead=cap" in l and "nudged=yes" in l for l in out), out)
+
     def test_a_refused_escalation_is_not_marked_sent(self):
         self.wo.write_text('print("NOT SENT: refused")\n')
         for _ in range(2):
@@ -463,8 +477,8 @@ class Fix2203(Base):
         self.assertIs(self.state_of()["cap"]["escalated"], False)
 
 
-class Hawkeye2203(Base):
-    """Hawkeye CHANGES at cc32bb81, points 1 to 3."""
+class ReadFixesFirst2203(Base):
+    """Read fixes, first pass: state per lead, pane shapes, footer lines."""
 
     def test_state_is_written_per_lead_so_a_crash_on_a_later_lead_keeps_the_first(self):
         for lead in ("cap", "stark", "parker", "banner"):
@@ -513,8 +527,8 @@ class Hawkeye2203(Base):
         self.assertEqual(t.judge_pane("x\n│ > \n  8/30 agents\n"), (8, "idle"))
 
 
-class Hawkeye2203Second(Base):
-    """Hawkeye CHANGES at cc32bb81, points 4, 5 and the real footer shape (synthetic lines only)."""
+class ReadFixesSecond2203(Base):
+    """Read fixes, second pass: pane shapes and the real footer shape (synthetic lines only)."""
 
     def state_of(self):
         return json.loads(self.state.read_text())

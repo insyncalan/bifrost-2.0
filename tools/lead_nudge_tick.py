@@ -9,11 +9,11 @@ Nudge when rows are owed AND (count < 15 OR the pane is idle at an empty prompt)
 no `esc to interrupt` on the screen). A busy pane or a half-typed input line is logged `busy` and never typed into. A pane with neither a prompt nor a busy mark, a missing count, a count outside 0..30,
 a login prompt (/login, Not logged in: another login), an unreadable pane or KV is NOT CHECKED for that lead: no nudge, the others are still read.
 The ONLY tmux calls (argv list, no shell): `capture-pane -p -t S` (before every send-keys), `send-keys -t S -l TEXT` (the one fixed text, ticket digits only), `send-keys -t S Enter` (after a second capture shows the text on the input line).
-After 2 consecutive nudged ticks with the lead not recovered: ONE message to jarvis by wo.py (`send --from wanda --lead jarvis --no-gh`), then silence until recovery (no rows owed, or count >= 15 and the pane not idle).
+After 2 consecutive nudged ticks with the lead not recovered: ONE message to jarvis by wo.py (`send --from wanda --lead jarvis --no-gh`), then silence until recovery (no rows owed, or a pane that is not idle).
 Dry is the default: it prints what it would type or send and writes nothing (no pane write, no message, no log, no state). --live is explicit. --log is appended one line per lead per tick; --state is a JSON file written whole;
 both must be regular files (a symlink or folder = NOT CHECKED, nothing written).
 Targets are sent in the exact form `=NAME:` (no tmux prefix match). Two leads on one session = REFUSED. A failed type or an Enter that finds the text not alone on the last input line is NOT CHECKED for that lead (text may be left typed: no clearing call is allowed); the others go on.
-After the escalation nothing more is typed until recovery. A busy or failed tick restarts the nudged count; a gap over 90 minutes restarts it; a bad stored value resets that lead only; --live without a writable --state turns escalation off (NOT CHECKED).
+After the escalation nothing more is typed until recovery. A busy tick restarts the nudged count and re-arms the escalation; a failed tick restarts the nudged count; a gap over 90 minutes restarts it; a bad stored value resets that lead only; --live without a writable --state turns escalation off (NOT CHECKED).
 LIMIT: a pane in copy mode, a count quoted in the scrollback and two overlapping runs are not detected (no other tmux call allowed; no lock): run it from one cron line under flock.
 A KV row of the builder with no `stage_numbering` 2 (or a bad stage) is named in the lead's run line and counts as NOT CHECKED (rc 2); a state entry with no integer `at` is stale (reset). Status footer lines below the prompt (a `⏵` mode line, shells/agents/tasks counters, agent rows after the mode line, box borders) do not make the prompt stale.
 Exit 0 = every lead checked, 2 = anything NOT CHECKED or a bad argument. LIMIT: not run against a real pane, the live KV or wo.py (NOT CHECKED)."""
@@ -324,7 +324,7 @@ def _main(argv, reader, out, clock):
             entry = (0, False)
             why = "no rows owed" if not owed else "count %d at or above %d and pane %s" % (count, FLOOR, pane)
         elif pane != "idle":
-            entry = (0, esc0)       # a busy tick is not a nudged tick: "consecutive" restarts
+            entry = (0, False)      # a busy tick is not a nudged tick ("consecutive" restarts) and is a recovery: escalation re-arms (AP7)
             why = "busy: pane %s, nothing typed" % pane
         elif esc0:
             entry = (n0, True)
