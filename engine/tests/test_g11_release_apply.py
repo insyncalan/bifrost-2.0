@@ -14,6 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 from bifrost import kv_ledger, release_driver  # noqa: E402
 import release_tick as rt  # noqa: E402
+from fake_stage_sender import FakeStageSender  # noqa: E402
 
 SHA1, SHA2, SHA3, TAG = "a" * 40, "b" * 40, "c" * 40, "v2.0.1"
 CUT = {"tag": TAG, "ubuntu": "pass", "macos": "pass", "published": False, "skipped": False, "actor": "bot", "when": "2026-12-01T00:00:00+04:00"}
@@ -79,12 +80,12 @@ class Base(unittest.TestCase):
 
     def kvl(self, rows):
         self.guard, self.bucket = Guard(), Bucket(rows)
-        self.live = kv_ledger.KVLedger(self.bucket, self.guard, by="release-tick")
+        self.live = kv_ledger.KVLedger(self.bucket, self.guard, by="release-tick", stage_sender=FakeStageSender(self.bucket, self.guard))
         return self.live
 
     def reopen(self):
         """a new KVLedger over the same bucket and guard (the tool closes its ledger after each run)"""
-        self.live = kv_ledger.KVLedger(self.bucket, self.guard, by="release-tick")
+        self.live = kv_ledger.KVLedger(self.bucket, self.guard, by="release-tick", stage_sender=FakeStageSender(self.bucket, self.guard))
 
     def apply(self, git=None, cut=None, extra=(), kvl=None):
         out, err = [], io.StringIO()

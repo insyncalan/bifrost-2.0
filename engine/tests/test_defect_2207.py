@@ -10,6 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 from bifrost import back_move, kv_ledger  # noqa: E402
 import sweep_tick  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 T0, T1, T2 = 1796600000, 1796600100, 1796600200
 HORIZON = 1796700000
@@ -50,7 +51,7 @@ def row(stage, **kw):
 
 def kvl_of(stored, clock=T1, guard=None):
     g = guard or FakeGuard()
-    k = kv_ledger.KVLedger(FakeBucket({"1": stored}), g, by="t", loop=asyncio.new_event_loop())
+    k = with_fake_sender(kv_ledger.KVLedger(FakeBucket({"1": stored}), g, by="t", loop=asyncio.new_event_loop()))
     k.clock, k.horizon = (lambda: clock), (lambda: HORIZON)     # set as attributes, so on a KVLedger without the clock kwarg the tests fail on their assertions, not on a TypeError
     return k, g
 
@@ -137,7 +138,7 @@ class T(unittest.TestCase):
         tk, nc = sweep_tick.tickets_from_rows({"1": stored})
         self.assertEqual(tk["1"]["entered"], T1)     # the reader's own function
         # a same-stage rewrite of other fields (set_p_rank, and a move to the same stage) leaves it unchanged
-        k2 = kv_ledger.KVLedger(k.b, g, by="t", loop=asyncio.new_event_loop())
+        k2 = with_fake_sender(kv_ledger.KVLedger(k.b, g, by="t", loop=asyncio.new_event_loop()))
         k2.clock, k2.horizon = (lambda: T2), (lambda: HORIZON)
         k2.set_p_rank("1", p="P1", apply=True)
         self.assertEqual(k2.get("1")[0]["entered"], T1)

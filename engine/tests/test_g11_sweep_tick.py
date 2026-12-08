@@ -3,6 +3,7 @@ import asyncio
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -52,7 +53,7 @@ class Stub:
 
 
 def row(stage, **kw):
-    return {"stage": stage, "stage_numbering": 2, "title": "t", **kw}
+    return {"stage": stage, "stage_numbering": 2, "entered": 1, "title": "t", **kw}
 
 
 def read(name, ticket):
@@ -88,8 +89,8 @@ class Base(unittest.TestCase):
 
 class Dry(Base):
     def test_dry_run_prints_one_line_per_ticket_and_writes_nothing(self):
-        rows = {"1": row(0, entered=NOW - 2 * H), "2": row(1, entered=NOW)}
-        rc = self.go(rows, gather=read, verify=good, events={"2": [{"event": "READY_CHECK_PASSED", "ts": NOW - H}]})
+        rows = {"1": row(0, entered=NOW - 2 * H), "2": row(1, entered=NOW - 2 * H)}
+        rc = self.go(rows, gather=read, verify=good, events={"2": [{"event": "READY_CHECK_PASSED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}]})
         self.assertEqual(rc, 0)
         self.assertEqual(self.lines[0], "sweep 1 stage 0 hour 2 rung intake_check pass")
         self.assertEqual(self.lines[1], "sweep 2 stage 1 hour 1 rung intake_check pass")
@@ -112,18 +113,40 @@ class Dry(Base):
         self.assertNotIn("ticket 4", text)                                                      # closed by hand: skipped
         self.assertIn("NOT CHECKED: ticket 5: KV stage 9", text)                               # outside the rules
         t, notes = sweep_tick.tickets_from_rows({"3": row(4, sub_state="rework"), "4": row(1, closed_by_hand=True)}, None, {"7"})
-        self.assertEqual((t["3"]["stage"], t["3"]["events"], t["3"]["entered"], t["4"]["closed_by_hand"], notes), ("4R", [], None, True, []))
+        self.assertEqual((t["3"]["stage"], t["3"]["events"], t["3"]["entered"], t["4"]["closed_by_hand"], notes), ("4R", [], 1, True, []))
         self.assertTrue(sweep_tick.tickets_from_rows({"7": row(1)}, None, {"7"})[0]["7"]["closed_by_hand"])
+
+    @staticmethod
+    def only_entered_added(diff):
+        """Changed lines of a -U0 diff that are NOT the entered-field migration: a removed line must come back as an added line that differs only in its "entered": <value> field."""
+        strip = lambda x: re.sub(r', "entered": [^,}]*', "", x)
+        old = [x[1:] for x in diff.split("\n") if x.startswith("-") and not x.startswith("---")]
+        new = [x[1:] for x in diff.split("\n") if x.startswith("+") and not x.startswith("+++")]
+        if len(old) != len(new):
+            return old + new
+        return [o for o, n in zip(old, new) if o == n or strip(o) != strip(n) or '"entered"' not in n]
+
+    def test_the_entered_guard_ignores_only_the_entered_field(self):
+        mk = lambda o, n: "--- a/f\n+++ b/f\n@@ -1 +1 @@\n-%s\n+%s\n" % (o, n)
+        ok = mk('    return {"stage": s, "entered": None, **kw}', '    return {"stage": s, "entered": 0, **kw}')
+        self.assertEqual(self.only_entered_added(ok), [])
+        added = mk('    return {"stage": s, **kw}', '    return {"stage": s, "entered": 1, **kw}')
+        self.assertEqual(self.only_entered_added(added), [])
+        self.assertNotEqual(self.only_entered_added(mk('    x = 1  # entered', '    x = 2  # entered')), [])      # a different change on a line that mentions entered still fails
+        self.assertNotEqual(self.only_entered_added(mk('    assertEqual(a, 1)', '    assertEqual(a, 2)')), [])
+        self.assertNotEqual(self.only_entered_added(mk('    return {"stage": s, "entered": None}', '    return {"stage": t, "entered": 0}')), [])      # the entered field changes AND something else does
+        self.assertNotEqual(self.only_entered_added("--- a/f\n+++ b/f\n@@ -1 +1,0 @@\n-    keep()\n"), [])      # a removed line with no counterpart
 
     def test_runner_and_rules_unchanged_and_doc_exists(self):
         env = dict(os.environ, GIT_CONFIG_COUNT="0")
         have = subprocess.run(["git", "rev-parse", "--verify", "-q", "origin/main"], cwd=ROOT, env=env, capture_output=True).returncode == 0
         compared = []
         for f in ("engine/tests/test_p2_sweep_runner.py",):      # row 2134 changed engine/rules/sweep.json (stage 5 hour 0 gather)
-            r = subprocess.run(["git", "diff", "--quiet", "origin/main", "--", f], cwd=ROOT, env=env)
+            r = subprocess.run(["git", "diff", "-U0", "origin/main", "--", f], cwd=ROOT, env=env, capture_output=True, text=True)
             if r.returncode == 128 or not have:
                 continue      # no origin/main ref here (CI checkout): the runner files cannot be compared
             self.assertEqual(r.returncode, 0, f)
+            self.assertEqual(self.only_entered_added(r.stdout), [], f)      # row 2233: only a line that adds or changes the entered field of a fixture row is allowed to differ
             compared.append(f)
         self.assertEqual(len(compared), 1 if have else 0)      # every runner file was compared when the ref exists
         doc = (ROOT / "docs" / "sweep-tick-install.md").read_text()
@@ -135,8 +158,8 @@ class Dry(Base):
 
 class Volume(Base):
     def test_a_negative_entered_is_not_checked_and_the_output_is_bounded(self):
-        t = sweep_tick.tickets_from_rows({"1": row(0, entered=-5), "2": row(0, entered=0), "3": row(0, entered=True)})[0]
-        self.assertEqual((t["1"]["entered"], t["2"]["entered"], t["3"]["entered"]), (None, 0, None))
+        t, notes = sweep_tick.tickets_from_rows({"1": row(0, entered=-5), "2": row(0, entered=0), "3": row(0, entered=True)}, require_entered=True)
+        self.assertEqual((sorted(t), t["2"]["entered"], len(notes)), (["2"], 0, 2))      # row 2233: a row with a bad entered is NOT CHECKED, no ticket
         rows = {str(i): row(0, entered=NOW) for i in range(1, 501)}
         self.assertEqual(self.go(rows), 2)
         self.assertLess(len(self.lines), 120)
@@ -166,8 +189,8 @@ class Volume(Base):
 
 
 class Apply(Base):
-    rows = {"1": row(2, entered=None), "2": row(2)}
-    ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW}], "2": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW}]}
+    rows = {"1": row(2), "2": row(2)}
+    ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW, "entered": NOW, "written": NOW}], "2": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW, "entered": NOW, "written": NOW}]}
 
     def test_apply_needs_state_and_writes_only_through_guard_once(self):
         rc = self.go(self.rows, "--apply", gather=read, verify=good, events=self.ev)
@@ -299,7 +322,7 @@ class Skip(Base):
                 raise RuntimeError("refused: wrong last sequence")
             return await real(bucket, key, new, **kw)
         kv.guard.write = w
-        ev = {t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW}] for t in ("1", "2")}
+        ev = {t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW, "entered": NOW, "written": NOW}] for t in ("1", "2")}
         rc = self.go(None, "--apply", "--state", os.path.join(self.sd, "s.json"), kv=kv, gather=read, verify=good, events=ev)
         self.assertEqual(rc, 2)
         self.assertTrue(any("ticket 1: write" in ln and "refused" in ln for ln in self.lines))
@@ -319,7 +342,7 @@ class Events(Base):
         return put(os.path.join(self.sd, "ev.json"), evs)
 
     def test_ap1_a_stage_3_row_with_an_old_event_gives_the_item(self):
-        f = self.ev_file([{"ticket": "1", "event": "BUILD_EXIT_CHECKED", "ts": NOW - 3 * H}, {"ticket": 2, "event": "BUILD_EXIT_CHECKED", "ts": NOW - 3 * H}])
+        f = self.ev_file([{"ticket": "1", "event": "BUILD_EXIT_CHECKED", "ts": NOW - 3 * H, "entered": NOW - 3 * H, "written": NOW - 3 * H}, {"ticket": 2, "event": "BUILD_EXIT_CHECKED", "ts": NOW - 3 * H, "entered": NOW - 3 * H, "written": NOW - 3 * H}])
         rc = self.go({"1": row(3), "2": row(3), "3": row(3)}, "--events", f, gather=read, verify=lambda n, t, d: False)
         self.assertEqual(self.lines[:2], ["sweep 1 stage 3 hour 3 rung checks fail", "sweep 2 stage 3 hour 3 rung checks fail"])
         self.assertIn("NOT CHECKED: ticket 3: no stage clock start for stage 3", self.lines)      # a row with no event
@@ -336,7 +359,7 @@ class Events(Base):
             self.assertFalse(any(" pass" in ln and ln.startswith("sweep 1") for ln in self.lines))
             if why:
                 self.assertTrue(any(ln.endswith(": " + why) and ln.startswith("NOT CHECKED: --events") for ln in self.lines), self.lines)
-        for text, why in (("{}", "not a json list"), ("xx", "not readable json"), ("[1, {\"ticket\": \"1\", \"event\": \"BUILD_EXIT_CHECKED\", \"ts\": -1}]", "2 events skipped")):
+        for text, why in (("{}", "not a json list"), ("xx", "not readable json"), ("[1, {\"ticket\": \"1\", \"event\": \"BUILD_EXIT_CHECKED\", \"ts\": -1, \"entered\": 1, \"written\": 1}]", "2 events skipped")):
             self.lines.clear()
             rc = self.go(rows, "--events", self.ev_file(text), gather=read, verify=good)
             self.assertEqual(rc, 2)
@@ -351,7 +374,7 @@ class Events(Base):
         sweep_tick.MAX_EVENTS_BYTES = 10
         self.addCleanup(setattr, sweep_tick, "MAX_EVENTS_BYTES", old)
         self.lines.clear()
-        self.assertEqual(self.go({"1": row(3)}, "--events", self.ev_file([{"ticket": "1", "event": "BUILD_EXIT_CHECKED", "ts": 1}])), 2)
+        self.assertEqual(self.go({"1": row(3)}, "--events", self.ev_file([{"ticket": "1", "event": "BUILD_EXIT_CHECKED", "ts": 1, "entered": 1, "written": 1}])), 2)
         self.assertTrue(any("larger than 10 bytes" in ln for ln in self.lines), self.lines)
 
     def test_ap2_a_fifo_as_the_events_file_is_not_checked_and_does_not_hang(self):
@@ -365,7 +388,7 @@ class Events(Base):
         old = sweep_tick.ALLOWED
         sweep_tick.ALLOWED = frozenset({"act:baseline"})
         self.addCleanup(setattr, sweep_tick, "ALLOWED", old)
-        f = self.ev_file([{"ticket": "1", "event": "BUILD_ENTRY_CHECKED", "ts": NOW}])
+        f = self.ev_file([{"ticket": "1", "event": "BUILD_ENTRY_CHECKED", "ts": NOW, "entered": NOW, "written": NOW}])
         st = os.path.join(self.sd, "state.json")
         rows = {"1": row(2)}
         self.go(rows, "--events", f, "--apply", "--state", st, gather=read, verify=good)
@@ -418,7 +441,7 @@ class Hang(Base):
         self.assertEqual(sweep_tick.read_json(fifo, 100), (None, "not a regular file"))
 
     def test_rows_that_are_not_objects_are_not_checked_and_counted_and_a_close_that_raises_is_too(self):
-        rows = {"1": 5, "2": None, "3": "x", "4": {"stage": 2, "stage_numbering": 2}}
+        rows = {"1": 5, "2": None, "3": "x", "4": {"stage": 2, "stage_numbering": 2, "entered": 1}}
         self.assertEqual(self.go(rows), 2)
         for t, c in (("1", "int"), ("2", "NoneType"), ("3", "str")):
             self.assertIn("NOT CHECKED: ticket %s: row is not an object (%s)" % (t, c), self.lines)
