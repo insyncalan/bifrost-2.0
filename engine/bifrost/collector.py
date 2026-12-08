@@ -11,6 +11,7 @@ from .ready import five_items_hash  # noqa: E402
 MERGIFY = "mergify[bot]"
 PIPELINE_ACTORS = (MERGIFY, "github-actions[bot]")
 QUEUE_LABEL = "queue"
+PLAN_LABEL = "Bifrost 2.0"      # 2259: the plan-repo label that makes an issue a ticket
 DUBAI = timezone(timedelta(hours=4))
 _ROW = re.compile(r"(?:^|[^A-Za-z0-9])row[-\s:#]*([0-9]+)", re.I)
 ALLOWED_AUTHOR = "insyncalan"      # row 2042: the only PR author whose PR is attributed to a ticket
@@ -87,6 +88,15 @@ class Collector:
         if p["repository"]["full_name"] != self.plan_repo or "pull_request" in i:
             return []
         n, who = need(i["number"], int), p["sender"]["login"]
+        if not isinstance(act, str):
+            raise ValueError("the issue action is not text")
+        if act == "labeled":      # 2259: GitHub can send 'labeled' for a ticket made with its label and no (or a very late) 'opened': the label Bifrost 2.0 is the ticket's entry, same event id as 'opened'
+            lab = p.get("label")
+            name = lab.get("name") if isinstance(lab, dict) else None
+            if not isinstance(name, str) or len(name) > 200:
+                raise ValueError("a labeled event without a readable label name")
+            if name == PLAN_LABEL:
+                act = "opened"
         if act == "opened":
             return [self._ev("issue:%d:opened" % n, "TICKET_CREATED", who, i["created_at"], ticket=str(n), result="pass", evidence=i.get("html_url"), body_hash=five_items_hash(i.get("body") or ""))]
         if act == "edited":      # the five-item section is the only part that counts; whether it CHANGED is the feed's call (it holds the ledger's last hash)
