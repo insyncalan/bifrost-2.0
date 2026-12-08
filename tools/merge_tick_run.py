@@ -247,6 +247,8 @@ def _dc_sender(env=None):
 
 def _done_check(a, sd, merged, opener, sender, doc_of, check_of, out, now):
     """Row 2219 (T28): after the merge write, the done-check of each merge this run recorded. -> True when something is NOT CHECKED (live or dry). Dry unless live_flag; --no-done-check turns it off. It never touches the merge: the merge is already on the KV."""
+    if not merged:      # nothing recorded this run: nothing to check, and a box without the Dum-E reader modules must not fail an empty tick
+        return False
     from bifrost import notifier
     from tower import done_check
     live = live_flag(sd)
