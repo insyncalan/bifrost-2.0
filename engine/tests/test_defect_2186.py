@@ -147,6 +147,16 @@ class Defect2186(Base):
         self.assertIn("reason: normal reason", ls[0])
         self.assertTrue(ls[0].endswith("rev 6"))
 
+    def test_exit_tick_writer_with_no_revision_is_refused_before_any_write(self):
+        """tools/exit_tick_kv.py kv_writer passes if_rev=revs.get(t): a ticket missing from revs gives None, which is now Refused (it was: no check). exit_driver.py :57 catches Exception per item, so the tick lists that one ticket as not written and goes on; kv_tickets always sets revs[t] for every ticket it returns."""
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+        import exit_tick_kv
+        w = exit_tick_kv.kv_writer(self.k, {}, lambda item: None)
+        item = {"ticket": "12", "event": {"result": "pass", "head": "a" * 40}, "job": None}
+        with self.assertRaises(kv_ledger.Refused):
+            w(item)
+        self.assertEqual((self.b.updates, self.b.row(), self.lines()), (0, ROW, []))
+
 
 if __name__ == "__main__":
     unittest.main()
