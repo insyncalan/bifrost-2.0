@@ -261,7 +261,9 @@ def last(path, now=None):
 
 def _beat(path, job, result, clock):
     """Best effort: a beat that cannot be written (no dir, a directory, read-only, disk full) never changes what the job returned or raised; it prints ONE NOT CHECKED line to stderr (never a traceback)."""
-    if path:
+    if not path:      # row 2174: an unset or empty BIFROST_HEARTBEATS was silent: the cron line that lost the variable looked like a job that never ran
+        print("NOT CHECKED: BIFROST_HEARTBEATS is not set, no beat written for %s" % job, file=sys.stderr)
+    else:
         try:
             if os.path.exists(path) and not stat.S_ISREG(os.stat(path).st_mode):
                 print("NOT CHECKED: heartbeat of %s not written (%s is not a regular file)" % (job, path), file=sys.stderr)
@@ -271,12 +273,18 @@ def _beat(path, job, result, clock):
             print("NOT CHECKED: heartbeat of %s not written (%s)" % (job, e.strerror or type(e).__name__), file=sys.stderr)
 
 
+def _asked_for_help():
+    """row 2174: True when the command line asks for --help (argparse prints the usage and exits 0 before the tool did anything): that run is no sign of life, so it writes no beat."""
+    return any(a in ("-h", "--help") for a in sys.argv[1:])
+
+
 def run(job, fn, path, clock=time.time):
     """Run fn() (returns an exit code, None = 0) and write one heartbeat: ok for 0, fail for any other code or a raise (which is re-raised). A SystemExit with code 0 or None is ok (--help), any other SystemExit code is fail. path None writes nothing (NOT CHECKED: the heartbeat file is not set). The write is best effort (OSError only): the job's own exit code or exception always wins."""
     try:
         code = fn()
     except SystemExit as e:
-        _beat(path, job, "ok" if e.code in (None, 0) else "fail", clock)
+        if not (e.code in (None, 0) and _asked_for_help()):
+            _beat(path, job, "ok" if e.code in (None, 0) else "fail", clock)
         raise
     except BaseException:
         _beat(path, job, "fail", clock)
@@ -290,7 +298,8 @@ def run_exit1_ok(job, fn, path, clock=time.time):
     try:
         code = fn()
     except SystemExit as e:
-        _beat(path, job, "ok" if e.code in (None, 0, 1) else "fail", clock)
+        if not (e.code in (None, 0, 1) and _asked_for_help()):
+            _beat(path, job, "ok" if e.code in (None, 0, 1) else "fail", clock)
         raise
     except BaseException:
         _beat(path, job, "fail", clock)
