@@ -38,6 +38,7 @@ def go(rows, tickets, claims, caller, apply=True, limit=None, **more):
     """kv_run with the inputs as files, a recording mover and a recording Dum-E client -> (out, mover calls, client calls). claims None: no --claims file."""
     d = data(list(tickets), {t: ["a%s.py" % t] for t in tickets}, open_prs={}, **more)
     d["claims"] = claims
+    d["repos"], d["heads"] = {str(t): "insyncalan/bifrost-2.0" for t in tickets}, {"insyncalan/bifrost-2.0": HEAD}      # row 2171 AP3: no default repo
     tmp = tempfile.mkdtemp()
     inputs = {}
     for k, v in d.items():
@@ -51,7 +52,7 @@ def go(rows, tickets, claims, caller, apply=True, limit=None, **more):
         moves.append((t, step))
         return {"frm": 1, "to": 2, "applied": True, "rev": 1}
 
-    def client(cmd, params, key):
+    def client(cmd, params, key, repo=None):
         orders.append(params["ref"])
         return {"status": "done"}
     out = pickup_path.kv_run(rows, [], list(tickets), HEAD, "go", inputs, actor=caller, apply=apply, mover=mover, client=client, limit=limit)
