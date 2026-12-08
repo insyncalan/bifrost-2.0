@@ -178,6 +178,8 @@ class Forward(Base):
                    [item(1, "4 Ready to Merge"), item(2, "6 Released"), item(3, "4 Ready to Merge"), item(4, "7 Merged"), item(5, "3 QA")])
         rc, out = self.send()
         self.assertEqual((rc, [c[2] for c in self.client.calls]), (0, ["BOARD_SET:1:back:build:1", "BOARD_SET:2:back:merged:ab12cd34"]))
+        self.assertNotIn("ahead of", out)
+        self.assertIn("back=2", out)
         self.assertIn("ahead=2", out)
         self.assertIn("same=3", out)      # rework vs ready to merge and old '7 Merged' at 5 are the same rank; ticket 5 is the same too
         self.assertNotIn("ticket 3: the board", out)
