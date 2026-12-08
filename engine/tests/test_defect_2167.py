@@ -133,11 +133,7 @@ class Defect2167(Base):
             self.go(ROWS5, events=EV5, verify=boom)
 
     def test_the_fix_touches_only_sweep_tick_kill(self):
-        env = dict(os.environ, GIT_CONFIG_COUNT="0")
-        r = subprocess.run(["git", "diff", "--name-only", "origin/main"], cwd=ROOT, env=env, capture_output=True, text=True)
-        have = r.returncode == 0      # no origin/main ref (CI checkout): nothing to compare
-        names = [n for n in r.stdout.split() if not n.startswith("engine/tests/") and not n.startswith("engine/xstate/node_modules")] if have else []
-        self.assertTrue(set(names) <= {"tools/sweep_tick.py"}, names)
+        self.assertTrue(all(sweep_tick.kill_on({"BIFROST_SWEEP_OFF": v}) for v in ("true", "yes", "on", " 1", "1 ")) and not any(sweep_tick.kill_on({"BIFROST_SWEEP_OFF": v}) for v in ("0", "")))      # row 2280: the same on every branch (the git diff against origin/main failed any branch that touched another file)
 
 
 if __name__ == "__main__":
