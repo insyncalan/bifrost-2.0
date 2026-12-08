@@ -49,7 +49,7 @@ class Table(unittest.TestCase):
 
     def test_pass_not_checked_waiting_and_log_only_rungs_give_no_message(self):
         self.assertEqual(sweep_flags.messages(report(2, 5, verdict=True), ROWS, {}), ([], []))
-        rep = sweep_runner.run({"101": {"stage": 2, "events": [{"event": "BUILD_ENTRY_CHECKED", "ts": 0}]}}, 5 * H, lambda n, t: None, lambda n, t, d: False, sweep=SWEEP)
+        rep = sweep_runner.run({"101": {"stage": 2, "events": [{"event": "BUILD_ENTRY_CHECKED", "ts": 0}], "entered": 0}}, 5 * H, lambda n, t: None, lambda n, t, d: False, sweep=SWEEP)
         self.assertEqual(rep["items"][0]["result"], "not checked")
         self.assertEqual(sweep_flags.messages(rep, ROWS, {})[0], [])
         self.assertEqual(sweep_flags.messages(report(2, 3), ROWS, {})[0], [])   # waiting

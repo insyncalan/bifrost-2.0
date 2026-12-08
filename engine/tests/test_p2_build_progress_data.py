@@ -8,7 +8,7 @@ from bifrost import build_progress as bp
 
 
 def row(ticket, branch=None, pr=None, plus=0, minus=0, files=0, review=None, started=False):
-    return {"ticket": ticket, "branch": branch, "pr": pr, "build_started": started, "plus": plus, "minus": minus,
+    return {"ticket": ticket, "branch": branch, "pr": pr, "entered": 1, "build_started": started, "plus": plus, "minus": minus,
             "files": files, "last_commit": "x", "status": "Build", "review": review}
 
 

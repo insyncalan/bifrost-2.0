@@ -62,7 +62,7 @@ class BrokenGet(Stub):
 
 
 def row(stage, **kw):
-    return {"stage": stage, "stage_numbering": 2, "title": "t", **kw}
+    return {"stage": stage, "stage_numbering": 2, "entered": 1, "title": "t", **kw}
 
 
 def merged(sha=SHA, **kw):
@@ -142,7 +142,7 @@ class Queue(Base):
         self.assertIsNone(v("left_stage", "1", None))
 
     def test_sweep_tick_stage_4_and_4r_rungs(self):
-        t = lambda *ev: {"1": [{"event": e, "ts": NOW - h * H} for e, h in ev]}
+        t = lambda *ev: {"1": [{"event": e, "ts": NOW - h * H, "entered": NOW - h * H, "written": NOW - h * H} for e, h in ev]}
         rows = {"1": row(4)}
         # hour 0: always passes with data
         rc = self.go(rows, events=t(("QA_PASSED", 0)))
@@ -207,7 +207,7 @@ class Cut(Base):
         self.assertIsNone(sweep_tick.default_verify("not_left_out_of_a_cut", "1", None))
         # in the report, from a cut file and a repo
         p = self.cut_file(GOOD_CUT)
-        ev = {t: [{"event": "MERGED", "ts": NOW - H}] for t in ("1", "2")}
+        ev = {t: [{"event": "MERGED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}] for t in ("1", "2")}
         self.go({"1": merged(), "2": merged()}, "--cut", p, "--repo", self.sd, events=ev, git=FakeGit(0))
         self.assertIn("sweep 1 stage 5 hour 1 rung cut fail", self.lines)
         self.go({"1": merged(), "2": merged()}, "--cut", p, "--repo", self.sd, events=ev, git=FakeGit(1))
@@ -219,7 +219,7 @@ class Cut(Base):
     def test_one_git_call_per_ticket_and_linear_cost(self):
         n = 5000
         rows = {str(i): merged() for i in range(1, n + 1)}
-        ev = {t: [{"event": "MERGED", "ts": NOW - 3 * H}] for t in rows}
+        ev = {t: [{"event": "MERGED", "ts": NOW - 3 * H, "entered": NOW - 3 * H, "written": NOW - 3 * H}] for t in rows}
         git = FakeGit(1)
         self.go(rows, "--cut", self.cut_file(GOOD_CUT), "--repo", self.sd, "--verbose", events=ev, git=git)
         self.assertEqual(len(git.calls), n)
@@ -227,13 +227,13 @@ class Cut(Base):
         self.assertIn("pass=%d " % n, self.lines[-1])
         # stage 5 at hour 0 (no gather) and other stages: no git call
         git = FakeGit(1)
-        self.go({"1": merged(), "2": row(4)}, "--cut", self.cut_file(GOOD_CUT), "--repo", self.sd, events={"1": [{"event": "MERGED", "ts": NOW}], "2": [{"event": "QA_PASSED", "ts": NOW - 2 * H}]}, git=git)
+        self.go({"1": merged(), "2": row(4)}, "--cut", self.cut_file(GOOD_CUT), "--repo", self.sd, events={"1": [{"event": "MERGED", "ts": NOW, "entered": NOW, "written": NOW}], "2": [{"event": "QA_PASSED", "ts": NOW - 2 * H, "entered": NOW - 2 * H, "written": NOW - 2 * H}]}, git=git)
         self.assertEqual(git.calls, [])
         # the flags are made absolute
         git = FakeGit(1)
         rel = os.path.relpath(self.cut_file(GOOD_CUT))
         relrepo = os.path.relpath(self.sd)
-        self.go({"1": merged()}, "--cut", rel, "--repo", relrepo, events={"1": [{"event": "MERGED", "ts": NOW - H}]}, git=git)
+        self.go({"1": merged()}, "--cut", rel, "--repo", relrepo, events={"1": [{"event": "MERGED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}]}, git=git)
         self.assertEqual(git.calls[0][0][2], os.path.abspath(self.sd))
         self.assertIn("sweep 1 stage 5 hour 1 rung cut pass", self.lines)
 
@@ -246,7 +246,7 @@ class Hostile(Base):
             self.assertTrue(any(ln.startswith("NOT CHECKED: --cut") for ln in self.lines), p)
 
     def test_bad_cut_files_and_git_failures_are_not_read_and_interrupts_propagate(self):
-        ev = {"1": [{"event": "MERGED", "ts": NOW - H}]}
+        ev = {"1": [{"event": "MERGED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}]}
         rows = {"1": merged()}
         fifo = os.path.join(self.sd, "fifo")
         os.mkfifo(fifo)
@@ -293,7 +293,7 @@ class Hostile(Base):
 
 class Lines(Base):
     def test_verbose_lines_dry_and_cron(self):
-        ev = {"1": [{"event": "QA_PASSED", "ts": NOW - 2 * H}], "2": [{"event": "QA_PASSED", "ts": NOW - 2 * H}], "3": [{"event": "MERGED", "ts": NOW - H}], "4": [{"event": "MERGED", "ts": NOW - H}]}
+        ev = {"1": [{"event": "QA_PASSED", "ts": NOW - 2 * H, "entered": NOW - 2 * H, "written": NOW - 2 * H}], "2": [{"event": "QA_PASSED", "ts": NOW - 2 * H, "entered": NOW - 2 * H, "written": NOW - 2 * H}], "3": [{"event": "MERGED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}], "4": [{"event": "MERGED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}]}
         rows = {"1": row(4, gh_state={"pr": 12}), "2": row(4), "3": merged(), "4": merged()}
         p = self.cut_file(GOOD_CUT)
         self.go(rows, "--verbose", "--cut", p, "--repo", self.sd, events=ev, git=FakeGit(0))
@@ -308,7 +308,7 @@ class Lines(Base):
         # dry: nothing but the lock in the state dir except the cut file; the Guard raises on any write
         self.assertEqual(sorted(os.listdir(self.sd)), ["cut.json", "sweep-tick.lock"])
         self.assertIn("shadow=True", self.lines[-1])
-        self.go({"1": row(4)}, events={"1": [{"event": "QA_PASSED", "ts": NOW}]})
+        self.go({"1": row(4)}, events={"1": [{"event": "QA_PASSED", "ts": NOW, "entered": NOW, "written": NOW}]})
         self.assertIn("would_write=0 shadow=True", self.lines[-1])
         self.assertEqual(sweep_tick.ALLOWED, frozenset())
         # the cron line: unchanged without the flags, with them added

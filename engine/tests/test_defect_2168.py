@@ -211,23 +211,26 @@ class Defect2168(Base):
         self.assertTrue([l for l in lines if l.startswith("sweep 10 stage")], lines)      # the marked, current entry is still read
 
     def test_an_unmarked_file_with_a_row_with_no_stage_entry_is_the_documented_limit(self):
-        # LIMIT (ruling WO-M51020 B, WO-M51194 a): an UNMARKED file (the old producers) and a row with no entered; named by this pin, printed, never a verdict
-        rows = {"10": N.row(3, sub_state="qa")}
+        # row 2233 (was the LIMIT of ruling WO-M51020 B): an UNMARKED file and a row with no entered are NOT CHECKED, never a verdict
+        rows = {"10": N.row(3, sub_state="qa", entered=None)}
         self.put_file([{"ticket": "10", "event": "BUILD_EXIT_CHECKED", "ts": NOW - 300}])
         rc, lines, err = self.sweep_err(rows)
-        self.assertTrue(any("entered missing: LIMIT, not a fresh/stale verdict" in l and "10" in l for l in err), err)
-        self.assertFalse([l for l in lines if l.startswith("NOT CHECKED: ticket 10:")], lines)
+        self.assertEqual(rc, 2, lines)
+        self.assertEqual(err, [])
+        self.assertTrue(any(l.startswith("NOT CHECKED: --events") and "unmarked file" in l for l in lines), lines)
+        self.assertFalse([l for l in lines if l.startswith("sweep 10 stage")], lines)
         kept, why, limit = sweep_tick.fresh_events("10", [{"event": "BUILD_EXIT_CHECKED", "ts": 5}], None, NOW)
-        self.assertEqual((len(kept), why, limit), (1, None, True))
+        self.assertEqual((len(kept), limit), (0, False))
+        self.assertTrue(why and "no entered" in why, why)
 
     def test_a_marked_entry_for_a_row_with_no_stage_entry_is_the_documented_limit(self):
-        # LIMIT (ruling WO-M51020 B): the main Chain test runs the real producer file against a row with no entered and stays green (R4); printed, never a verdict
-        rows = {"10": N.row(3, sub_state="qa")}
+        # row 2233 (was the LIMIT of ruling WO-M51020 B): a marked entry for a row with no entered is NOT CHECKED, never a verdict
+        rows = {"10": N.row(3, sub_state="qa", entered=None)}
         self.put_file([{"ticket": "10", "event": "BUILD_EXIT_CHECKED", "ts": NOW - 300, "entered": NOW - 300, "written": NOW - 200}])
         rc, lines, err = self.sweep_err(rows)
-        self.assertTrue(any("entered missing: LIMIT, not a fresh/stale verdict" in l for l in err), err)
-        self.assertFalse([l for l in lines if l.startswith("NOT CHECKED: ticket 10:")], lines)
-        self.assertTrue([l for l in lines if l.startswith("sweep 10 stage")], lines)
+        self.assertEqual(err, [])
+        self.assertTrue(any(l.startswith("NOT CHECKED: ticket 10:") and "no entered" in l for l in lines), lines)
+        self.assertFalse([l for l in lines if l.startswith("sweep 10 stage")], lines)
 
     def test_a_present_but_unusable_row_entered_is_not_a_limit(self):
         # ruling WO-M51194 (a): the LIMIT is only for a row with no entered (a null counts as none, main pins it); a hostile value fails closed, marked or not
@@ -238,9 +241,9 @@ class Defect2168(Base):
                 self.assertEqual((kept, limit), ([], False))
                 self.assertTrue(why and "no clock" in why, why)
                 info = []
-                out, notes = sweep_tick.tickets_from_rows({"7": N.row(3, sub_state="qa", entered=bad)}, {"7": list(ev)}, now=2000, info=info)
+                out, notes = sweep_tick.tickets_from_rows({"7": N.row(3, sub_state="qa", entered=bad)}, {"7": list(ev)}, now=2000, info=info, require_entered=True)
                 self.assertEqual(info, [])
-                self.assertEqual(out["7"]["events"], [])
+                self.assertNotIn("7", out)      # row 2233: the row is no ticket for the sweep
                 self.assertTrue(any("ticket 7:" in n and "no clock" in n for n in notes), notes)
 
     def test_build_results_tells_a_stale_file_at_stage_2(self):

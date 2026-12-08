@@ -95,7 +95,7 @@ class Wiring(unittest.TestCase):
         brd = board("10", "1 Ready for Build")
         gather = lambda name, t: intake_check.gather(con, t, bodies, brd) if name == "intake_check" else None
         verify = lambda name, t, data: intake_check.clean(data) if name == "intake_clean" else None
-        rep = sweep_runner.run({"10": {"stage": 1, "events": [{"event": "READY_CHECK_PASSED", "ts": 0}]}}, 100, gather, verify)
+        rep = sweep_runner.run({"10": {"stage": 1, "events": [{"event": "READY_CHECK_PASSED", "ts": 0}], "entered": 0}}, 100, gather, verify)
         self.assertEqual(len(rep["items"]), 1)
         self.assertEqual(rep["items"][0]["result"], "fail")
         self.assertEqual(rep["items"][0]["would"][0]["fail"]["job"], "make_it_compliant")

@@ -14,7 +14,7 @@ import sweep_tick  # noqa: E402
 
 
 def branch_row():
-    return {"stage": 2, "stage_numbering": 2, "pr": None, "gh_state": {}}
+    return {"stage": 2, "stage_numbering": 2, "entered": 1, "pr": None, "gh_state": {}}
 
 
 class Defect2128(n3a.Base):
@@ -40,7 +40,7 @@ class Defect2128(n3a.Base):
         self.assertIsNotNone(gather("build_progress", "10"))
 
     def test_a_pr_row_entry_has_no_branch_key(self):
-        row = {"stage": 2, "stage_numbering": 2, "pr": n3a.PR, "gh_state": {"head_sha": HEAD}}
+        row = {"stage": 2, "stage_numbering": 2, "entered": 1, "pr": n3a.PR, "gh_state": {"head_sha": HEAD}}
         self.junit(n3a.junit_text(GOOD))
         rc, lines = self.go(self.write_args(), rows={"10": row})
         self.assertEqual(rc, 0, lines)
@@ -58,7 +58,7 @@ class Defect2128(n3a.Base):
 
     def test_build_progress_reads_the_file(self):
         tickets = ["2082", "2115", "2120", "2124"]
-        self.events([{"ticket": t, "event": "BUILD_ENTRY_CHECKED", "ts": SINCE} for t in tickets])
+        self.events([{"ticket": t, "event": "BUILD_ENTRY_CHECKED", "ts": SINCE, "entered": SINCE, "written": SINCE} for t in tickets])
         self.bodies({t: n3a.BODY for t in tickets})
         rows = {t: branch_row() for t in tickets}
         rc, lines = self.go(self.write_args(), rows=rows)

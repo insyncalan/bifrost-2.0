@@ -53,7 +53,7 @@ class Stub:
 
 
 def row(stage, **kw):
-    return {"stage": stage, "stage_numbering": 2, "title": "t", **kw}
+    return {"stage": stage, "stage_numbering": 2, "entered": 1, "title": "t", **kw}
 
 
 def entry(passing, hour=2, history=(1,), since=None):
@@ -105,8 +105,8 @@ class Base(unittest.TestCase):
         return sweep_tick.default_gather(rows, facts, results), facts
 
 
-BUILD_EV = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 5 * H}]}
-QA_EV = {"1": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW - 2 * H}]}
+BUILD_EV = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 5 * H, "entered": NOW - 5 * H, "written": NOW - 5 * H}]}
+QA_EV = {"1": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW - 2 * H, "entered": NOW - 2 * H, "written": NOW - 2 * H}]}
 
 
 class Build(Base):
@@ -131,7 +131,7 @@ class Build(Base):
 
     def test_sweep_tick_rungs_use_the_reader(self):
         path = self.results({"1": fresh(1, 5, [1]), "2": fresh(2, 5, [1])})
-        ev = {t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 5 * H}] for t in ("1", "2", "3")}
+        ev = {t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 5 * H, "entered": NOW - 5 * H, "written": NOW - 5 * H}] for t in ("1", "2", "3")}
         rc = self.go({"1": rowh(2), "2": rowh(2), "3": rowh(2)}, "--build-results", path, events=ev)
         self.assertEqual(rc, 2)
         self.assertIn("sweep 1 stage 2 hour 5 rung build_progress fail", self.lines)
@@ -142,7 +142,7 @@ class Build(Base):
         self.assertEqual(os.listdir(self.sd).count("sweep-tick.lock"), 1)
         # an `always` rung (hour 4) passes with data, is not checked without it
         path = self.results({"1": fresh(1, 4, [1]), "2": fresh(2, 4, [1])})
-        ev = {t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 4 * H}] for t in ("1", "3")}
+        ev = {t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 4 * H, "entered": NOW - 4 * H, "written": NOW - 4 * H}] for t in ("1", "3")}
         self.go({"1": rowh(2), "3": rowh(2)}, "--build-results", path, events=ev)
         self.assertIn("sweep 1 stage 2 hour 4 rung build_progress pass", self.lines)
         self.assertIn("sweep 3 stage 2 hour 4 rung build_progress not checked", self.lines)
@@ -156,7 +156,7 @@ class Fixes(Base):
         self.assertEqual((data["moved"], data["action"]), (False, "keep"))
         self.assertIsNone(sweep_tick.default_verify("movement", "1", data))
         path = self.results({"1": stale})
-        ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 5 * H}]}
+        ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 5 * H, "entered": NOW - 5 * H, "written": NOW - 5 * H}]}
         self.go({"1": row(2)}, "--build-results", path, events=ev)
         self.assertNotIn("sweep 1 stage 2 hour 5 rung build_progress fail", self.lines)
         self.assertIn("NOT CHECKED: ticket 1: gather build_progress was not read", self.lines)      # row 2153: a stale entry is not read at all
@@ -212,7 +212,7 @@ class Checks(Base):
         self.assertIsNone(v("blocking_checks_have_result", "1", None))
         # a line of another head never counts, through the whole sweep
         lines = [line("test_honesty", "pass"), line("scope", "pass"), line("ci", "pass", head=OTHER)]
-        ev = {"1": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW - 2 * H}]}
+        ev = {"1": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW - 2 * H, "entered": NOW - 2 * H, "written": NOW - 2 * H}]}
         self.go({"1": qa_row(lines)}, events=ev)
         self.assertIn("sweep 1 stage 3 hour 2 rung checks fail", self.lines)
         lines.append(line("ci", "pass"))
@@ -291,10 +291,10 @@ class Hostile(Base):
 
 class Regress(Base):
     def test_default_run_and_cron_line_are_unchanged(self):
-        ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H}], "2": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW}]}
+        ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}], "2": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW, "entered": NOW, "written": NOW}]}
         rc = self.go({"1": row(2), "2": row(3)}, events=ev)
         self.assertEqual(rc, 2)
-        self.go({"1": row(2), "2": row(3)}, events={"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW}], "2": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW}]})
+        self.go({"1": row(2), "2": row(3)}, events={"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW, "entered": NOW, "written": NOW}], "2": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW, "entered": NOW, "written": NOW}]})
         self.assertIn("NOT CHECKED: ticket 1: gather build_progress was not read", self.lines)
         self.assertIn("NOT CHECKED: ticket 2: gather checks was not read", self.lines)
         self.assertIn("would_write=0 shadow=True", self.lines[-1])
@@ -311,8 +311,8 @@ class Regress(Base):
 
     def test_build_progress_tick_lines_are_unchanged(self):
         cases = {"10": entry(2, hour=2, history=[1]), "20": entry(1, hour=5, history=[1]), "30": entry(1, hour=0, history=[]), "40": entry(3, hour=0, history=[]), "50": {"named": NAMED, "results": 5, "hour": 1, "history": []}, "60": dict(entry(1), history=[True])}
-        rows = {t: {"stage": 2, "stage_numbering": 2} for t in cases}
-        rows["70"] = {"stage": 2, "stage_numbering": 2}
+        rows = {t: {"stage": 2, "stage_numbering": 2, "entered": 1} for t in cases}
+        rows["70"] = {"stage": 2, "stage_numbering": 2, "entered": 1}
         p = os.path.join(self.sd, "res.json")
         with open(p, "w") as f:
             json.dump(cases, f)
@@ -328,12 +328,12 @@ class Regress(Base):
 class Lines(Base):
     def test_verbose_gather_lines(self):
         path = self.results({"1": fresh(2, 2, [1]), "2": fresh(1, 2, [])})
-        self.go({"1": rowh(2), "2": rowh(2)}, "--verbose", "--build-results", path, events={t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 2 * H}] for t in ("1", "2")})
+        self.go({"1": rowh(2), "2": rowh(2)}, "--verbose", "--build-results", path, events={t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 2 * H, "entered": NOW - 2 * H, "written": NOW - 2 * H}] for t in ("1", "2")})
         self.assertIn("sweep gather 1 build_progress count=2 last=1", self.lines)
         self.assertIn("sweep gather 2 build_progress count=1 last=-", self.lines)
         self.go({"1": qa_row([line("ci", "pass"), line("scope", "pass")])}, "--verbose", events=QA_EV)
         self.assertIn("sweep gather 1 checks head=%s results=2" % HEAD[:8], self.lines)
-        self.go({"1": row(2), "2": row(2)}, events={t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 2 * H}] for t in ("1", "2")})
+        self.go({"1": row(2), "2": row(2)}, events={t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 2 * H, "entered": NOW - 2 * H, "written": NOW - 2 * H}] for t in ("1", "2")})
         self.assertEqual([ln for ln in self.lines if ln.startswith("sweep gather")], [])      # verbose only
 
     def test_every_printed_line_is_escaped(self):

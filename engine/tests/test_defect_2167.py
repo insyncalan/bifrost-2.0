@@ -18,7 +18,7 @@ from tests.test_g11_sweep_tick import Stub, row, read, good, NOW, H  # noqa: E40
 from tests.test_g11_v1_sweep_flag_sender import Fake, ROWS5, EV5  # noqa: E402
 
 ALLOWED = frozenset({"act:measure", "log:BUILD_PROGRESS_MEASURED"})
-EV2 = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 2 * H}]}
+EV2 = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 2 * H, "entered": NOW - 2 * H, "written": NOW - 2 * H}]}
 SWEEP = sweep_runner.load()
 
 

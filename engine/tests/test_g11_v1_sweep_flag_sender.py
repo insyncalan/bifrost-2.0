@@ -68,7 +68,7 @@ class Fake:
 
 
 def row(stage, **kw):
-    return {"stage": stage, "stage_numbering": 2, "title": "t", **kw}
+    return {"stage": stage, "stage_numbering": 2, "entered": 1, "title": "t", **kw}
 
 
 def read(name, ticket):
@@ -85,7 +85,7 @@ def green(name, ticket, data):
 
 # ticket 7 is at Build hour 5: the BUILD_STOPPED rung fails and goes to Jarvis and Wanda
 ROWS5 = {"7": row(2, owner="Hawkeye")}
-EV5 = {"7": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 5 * H}]}
+EV5 = {"7": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 5 * H, "entered": NOW - 5 * H, "written": NOW - 5 * H}]}
 
 
 class Base(unittest.TestCase):
@@ -244,7 +244,7 @@ class Dedupe(Base):
         self.assertEqual(self.flag_lines(), ["sweep flags messages=2 sent=0 duplicate=2 failed=0 no_lead=0 invalid=0 shadow=False"])
         # once: Merged hour 3 gives a message with once true, sent once ever
         rows = {"9": row(5, owner="Hawkeye")}
-        ev = {"9": [{"event": "MERGED", "ts": NOW - 3 * H}]}
+        ev = {"9": [{"event": "MERGED", "ts": NOW - 3 * H, "entered": NOW - 3 * H, "written": NOW - 3 * H}]}
         self.fake.calls.clear()
         os.remove(self.box)
         self.live(rows, events=ev)
@@ -293,7 +293,7 @@ class Failed(Base):
         self.assertEqual((self.fake.calls, rc), ([], 0))
         self.assertNotIn("NOT CHECKED: 1 sweep notes of an earlier day are still pending", self.lines)      # the compliant note is not a sweep note
         self.fake.fail = True
-        self.live(now=NOW + DAY, events={"7": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW + DAY - 5 * H}]})
+        self.live(now=NOW + DAY, events={"7": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW + DAY - 5 * H, "entered": NOW + DAY - 5 * H, "written": NOW + DAY - 5 * H}]})
         self.fake.fail = False
         self.fake.calls.clear()
         self.live(verify=green, now=NOW + 2 * DAY)
@@ -303,7 +303,7 @@ class Failed(Base):
 
     def test_no_recipient_and_invalid_are_listed_not_dropped(self):
         rows = {"8": row(2)}      # Build hour 1, no owner
-        ev = {"8": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H}]}
+        ev = {"8": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}]}
         rc = self.live(rows, events=ev)
         self.assertEqual(rc, 2)
         self.assertIn("sweep flags messages=1 sent=0 duplicate=0 failed=0 no_lead=1 invalid=0 shadow=False", self.lines)
