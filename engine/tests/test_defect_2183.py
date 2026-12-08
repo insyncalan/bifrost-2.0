@@ -129,6 +129,15 @@ class Defect2183(Base):
         self.put(name, DEEP)
         return os.path.join(self.sd, name)
 
+    def test_duplicate_cards_is_one_function_and_skips_unreadable_items(self):      # Hawkeye read 1118: a second def dropped the dict guard (float item -> AttributeError)
+        import re
+        src = open(os.path.join(os.path.dirname(shadow_daily.__file__), "shadow_daily.py")).read()
+        self.assertEqual(len(re.findall(r"^def duplicate_cards\(", src, re.M)), 1)
+        card = lambda n: {"type": "Issue", "content": {"repository": shadow_daily.PLAN_REPO, "number": n}}      # noqa: E731
+        self.assertEqual(shadow_daily.duplicate_cards([card(7), float("nan"), None, "x", card(7), card(True), card(8)]), {"7"})
+        self.assertFalse(shadow_daily.duplicate_cards([card(1), card(2), 3]))
+        self.assertEqual(shadow_daily.duplicate_cards("not a list"), set())
+
     def test_duplicate_cards_and_bad_evidence_are_refused(self):
         # a: two cards for ticket 7: no order, NOT CHECKED for that ticket
         self.put("items.json", [item(7, "4 Ready to Merge"), item(8, "4 Ready to Merge"), dict(item(7, "4 Ready to Merge"), id="PVTI_77")])
