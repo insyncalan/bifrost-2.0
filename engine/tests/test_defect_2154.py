@@ -21,6 +21,8 @@ NC = "NOT CHECKED"
 
 def run(rows, tickets, apply, client=None):
     d = data(list(tickets), {t: ["a%s.py" % t] for t in tickets}, open_prs={})
+    d["repos"] = {t: "insyncalan/bifrost-2.0" for t in tickets}      # main (row 2171) has no default repo: the target repo is an input
+    d["heads"] = {"insyncalan/bifrost-2.0": "c" * 40}
     tmp = tempfile.mkdtemp()
     inputs = {}
     for k, v in d.items():
@@ -30,7 +32,7 @@ def run(rows, tickets, apply, client=None):
                 json.dump(v, f)
     orders = []
 
-    def default_client(cmd, params, key):
+    def default_client(cmd, params, key, repo=None):
         orders.append(params["ref"])
         return {"status": "done"}
 
@@ -66,7 +68,7 @@ class Defect2154(unittest.TestCase):
                     self.assertEqual(orders, ["refs/heads/row-8"] if apply else [])
 
     def test_the_apply_text_on_a_resume_is_true(self):
-        def boom(cmd, params, key):
+        def boom(cmd, params, key, repo=None):
             raise RuntimeError("dum-e down")
         out, _ = run({"7": row(2, entry_head=GOOD)}, ["7"], True, client=boom)
         text = only(out, "7")["skipped"]
