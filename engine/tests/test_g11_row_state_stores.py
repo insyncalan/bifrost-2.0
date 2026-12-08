@@ -72,6 +72,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "tools/pickup_inputs.py": "the eight pickup input files (claims, deps, files, bodies, stamps, adds, on-main, open-prs) made from KV and Dum-E reads (a producer output for pickup_tick_run, not row state; no gh call)",
     "tools/pickup_tick_run.py": "the pending builder-order file (orders not yet sent, atomic tmp + replace, row 2165; a producer file for the next tick, not row state; unreadable or special files are set aside)",
     "tools/reconcile_daily.py": "the one daily reconcile report file (a read-only comparison of the KV with GitHub and the board, written only with --write --report; a producer output for Jarvis, not row state)",
+    "tools/macos_shard_filer.py": "the Tech Debt draft files and keys.json for failed or not-run macOS shards (dry by default, --apply only, staged then os.replace; a producer output for Dum-E, not row state; row 2227)",
     "tools/keeper_off.py": "the observe record file keeper-off-record-observed-<ts>.jsonl (one new file per --observe run, O_EXCL; a read-only record of the nine observe steps, not row state)",
     "tools/headless_watch.py": "the report file (--report-file, regular file only)",
     "tools/heartbeat_tick.py": "the heartbeat tick live gate counter: a JSON file {clean_dry: n} in --state, written tmp + os.replace; it holds no row state",
