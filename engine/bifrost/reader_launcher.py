@@ -38,10 +38,9 @@ def _line(e):
 def _quoted(row):
     """the free text of the row as quoted data: only str values, whole text kept (the size check is on the spec)"""
     q = {}
-    for src, name in (("title", "ticket_title"), ("pr_title", "pr_title")):
-        v = row.get(src)
-        if isinstance(v, str):
-            q[name] = v
+    v = row.get("title")
+    if isinstance(v, str):
+        q["ticket_title"] = v
     return q
 
 

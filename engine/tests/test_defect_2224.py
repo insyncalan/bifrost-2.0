@@ -144,7 +144,7 @@ class Launcher(unittest.TestCase):
         rep = f.run({"7": row(title=evil, pr_title=evil)})
         self.assertEqual(rep["starts"], 1)
         s = f.spawned[0]
-        self.assertEqual(s["quoted"], {"ticket_title": evil, "pr_title": evil})      # data in a field, never in the task
+        self.assertEqual(s["quoted"], {"ticket_title": evil})      # data in a field, never in the task
         self.assertEqual(s["task"], "read")
         self.assertNotIn(evil, s["task"] + s["ticket"])
         self.assertEqual(json.loads(json.dumps(s)), s)      # plain data
