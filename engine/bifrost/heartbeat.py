@@ -259,16 +259,34 @@ def last(path, now=None):
         return {}
 
 
+WRITE_FLAGS = {"build_results": "--write", "board_read": "--write", "merge_failed_tick": "--apply"}      # row 2174 AP2: the jobs whose argparse (tools/<job>.py) was read: the flag is a store_true write switch and the run without it is a dry run. Every other job is NOT verified (LIMIT): its beat is unchanged and says so.
+
+
+def _mode(job, path):
+    """row 2174: "dry" or "live" for a job in WRITE_FLAGS (read from the command line), else None: the old beat, no mode."""
+    flag = WRITE_FLAGS.get(job)
+    if flag is None:      # LIMIT (named in the PR): a job whose write flag is not verified keeps its old beat; test_g11_heartbeat_tick_jobs :43 pins an empty stderr for a wrapped main, so no line here without a stamped R4
+        return None
+    return "live" if flag in sys.argv[1:] else "dry"
+
+
 def _beat(path, job, result, clock):
     """Best effort: a beat that cannot be written (no dir, a directory, read-only, disk full) never changes what the job returned or raised; it prints ONE NOT CHECKED line to stderr (never a traceback)."""
-    if path:
+    if not path:      # row 2174: an unset or empty BIFROST_HEARTBEATS was silent: the cron line that lost the variable looked like a job that never ran
+        print("NOT CHECKED: BIFROST_HEARTBEATS is not set, no beat written for %s" % job, file=sys.stderr)
+    else:
         try:
             if os.path.exists(path) and not stat.S_ISREG(os.stat(path).st_mode):
                 print("NOT CHECKED: heartbeat of %s not written (%s is not a regular file)" % (job, path), file=sys.stderr)
                 return                      # a fifo or a device is never opened for a beat: open() would block the tick
-            write(path, job, int(clock()), result)
+            write(path, job, int(clock()), result, _mode(job, path))
         except OSError as e:
             print("NOT CHECKED: heartbeat of %s not written (%s)" % (job, e.strerror or type(e).__name__), file=sys.stderr)
+
+
+def _asked_for_help():
+    """row 2174: True when the command line asks for --help (argparse prints the usage and exits 0 before the tool did anything): that run is no sign of life, so it writes no beat."""
+    return any(a in ("-h", "--help") for a in sys.argv[1:])
 
 
 def run(job, fn, path, clock=time.time):
@@ -276,7 +294,8 @@ def run(job, fn, path, clock=time.time):
     try:
         code = fn()
     except SystemExit as e:
-        _beat(path, job, "ok" if e.code in (None, 0) else "fail", clock)
+        if not (e.code in (None, 0) and _asked_for_help()):
+            _beat(path, job, "ok" if e.code in (None, 0) else "fail", clock)
         raise
     except BaseException:
         _beat(path, job, "fail", clock)
@@ -290,7 +309,8 @@ def run_exit1_ok(job, fn, path, clock=time.time):
     try:
         code = fn()
     except SystemExit as e:
-        _beat(path, job, "ok" if e.code in (None, 0, 1) else "fail", clock)
+        if not (e.code in (None, 0, 1) and _asked_for_help()):
+            _beat(path, job, "ok" if e.code in (None, 0, 1) else "fail", clock)
         raise
     except BaseException:
         _beat(path, job, "fail", clock)

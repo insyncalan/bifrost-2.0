@@ -82,7 +82,7 @@ class Base(unittest.TestCase):
     def run_py(self, args, name):
         t0 = time.monotonic()
         try:
-            r = subprocess.run([sys.executable] + args, cwd=ROOT, capture_output=True, text=True, timeout=HANG)
+            r = subprocess.run([sys.executable] + args, cwd=ROOT, capture_output=True, text=True, timeout=HANG, env=dict(os.environ, BIFROST_HEARTBEATS=os.path.join(tempfile.gettempdir(), "beats-2174.jsonl")))
         except subprocess.TimeoutExpired:
             self.fail("%s hung on a FIFO (no answer in %d s)" % (name, HANG))
         return r, time.monotonic() - t0
@@ -170,7 +170,7 @@ class Fifo(Base):
     def _cut(self, state):
         t0 = time.monotonic()
         try:
-            r = subprocess.run([sys.executable, "-c", CUT_HARNESS, state], cwd=ROOT, capture_output=True, text=True, timeout=HANG)
+            r = subprocess.run([sys.executable, "-c", CUT_HARNESS, state], cwd=ROOT, capture_output=True, text=True, timeout=HANG, env=dict(os.environ, BIFROST_HEARTBEATS=os.path.join(tempfile.gettempdir(), "beats-2174.jsonl")))
         except subprocess.TimeoutExpired:
             self.fail("cut_run hung on a FIFO (no answer in %d s)" % HANG)
         self.assertLess(time.monotonic() - t0, LIMIT)
