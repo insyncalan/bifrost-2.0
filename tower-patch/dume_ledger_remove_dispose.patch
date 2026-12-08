@@ -1,0 +1,114 @@
+diff -ruN a/dume_cli.py b/dume_cli.py
+--- a/dume_cli.py
++++ b/dume_cli.py
+@@ -33,7 +33,7 @@
+   dume release-delete-draft --tag rehearsal-X --by jarvis|wanda [--repo code]   (WRITE op release.delete_draft: deletes the DRAFT release of a rehearsal- tag only; a published release is refused; none = noop)
+   dume run-artifact RUN_ID --name NAME --by jarvis|wanda|parker [--repo code]   (READ op run.artifact.download: saves the artifact zip in the directory fixed by the consumer config, never a caller path; prints file, size, sha256)
+   dume comment-edit COMMENT_ID --body TEXT|--body-file F [--repo plan|code]   (WRITE op, jarvis and wanda only: replaces the whole comment text; the previous text is stored)
+-  dume ledger.remove ROW --reason T --by NAME [--apply]   (remove a CLOSED row: archive, CAS delete, offboard, log; dry run by default)
++  dume ledger.remove ROW --reason T --by NAME   (queued; remove a closed row or a row with a disposition: archive, CAS delete, offboard, log)   dume ledger dispose ROW KIND --ref R --reason T   (KIND superseded|not-planned|duplicate|shipped)
+   dume get <row>   dume list [stage]   (ledger reads)     dume result KEY   dume queue   dume ops
+   common: --by NAME (default $DUME_BY, else hostname)  --key K  --reason TEXT  --wait SECONDS (default 60; 0 = do not wait)  --json
+ Exit: 0 done/noop/dry_run, 1 failed/conflict/invalid, 3 queued but no final result in time (it is NOT lost: dume result KEY)."""
+@@ -62,8 +62,8 @@
+         r = subprocess.run([sys.executable, os.path.dirname(os.path.abspath(__file__)) + "/ledger.py", cmd] + a, capture_output=True, text=True); print(r.stdout.strip() or r.stderr.strip()); return r.returncode
+     if cmd == "body":
+         r = subprocess.run([sys.executable, os.path.dirname(os.path.abspath(__file__)) + "/dume_store.py", "get", a[0]], capture_output=True, text=True); print(r.stdout.strip() or r.stderr.strip()); return r.returncode
+-    if cmd == "ledger.remove":   # 23-11 Wanda (Alan ~18:35): local op, dry run unless --apply; same code as ledger.py remove
+-        import ledger_remove; return await ledger_remove.run("remove", a + ["--by", by, "--reason", reason])
++    if cmd == "ledger.remove":   # row 2263: no local write any more; it is the queued `ledger remove ROW` (the consumer runs ledger_remove.run; a dry run or live is the consumer's mode, --apply is accepted and ignored)
++        flag(a, "--apply"); cmd = "ledger"; a.insert(0, "remove")
+     nc, js = await Q.connect()
+     try:
+         if cmd in ("read", "read-all-stage"):
+@@ -167,7 +167,8 @@
+             elif sub == "epic_split":   # EPIC_SPLIT event (row 1726): title form and parts are checked by the validator
+                 try: pl = dict(title=opt(a, "--title", ""), parts=[int(x) for x in opt(a, "--parts", "").split(",") if x != ""])
+                 except ValueError: print("--parts must be sub-ticket numbers separated by commas"); return 1
+-            elif sub not in ("sizereason", "mirrorpr"): print(__doc__); return 1
++            elif sub == "dispose": pl = dict(kind=a[0] if a else "", ref=opt(a, "--ref", ""))   # row 2263: ledger dispose ROW KIND --ref R --reason T
++            elif sub not in ("sizereason", "mirrorpr", "remove"): print(__doc__); return 1
+             req = Q.request("ledger." + sub, "plan", row, pl, by, reason, key, nonce=str(time.time()))   # a new act each time unless --key is given
+         elif cmd == "run":
+             sub = a.pop(0); fo = flag(a, "--failed-only")
+diff -ruN a/dume_consumer.py b/dume_consumer.py
+--- a/dume_consumer.py
++++ b/dume_consumer.py
+@@ -1315,18 +1315,19 @@
+ async def execute_ledger(req, dry, opener=None, log_path=None, now=None, attempts=0):
+     """D2 (22-11): ledger.release / own / correct / sizereason / mirrorpr. Runs the SAME code as the CLI (ledger_cmds.run: validation, exact-version rule of correct at stage 8, compare-and-set, fix_log line, ledger_guard fixes log), writer = the requester id.
+     No GitHub call. Idempotent: 'already ...' (the wanted value is in the row) = noop. A refusal is final (failed); an unreadable ledger or a CAS conflict raises Transient (retried with the same key)."""
+-    import ledger_cmds
++    import ledger_cmds, ledger_remove
+     cmd = req["op"].split(".", 1)[1]; p = req.get("payload") or {}; by = req["requester"]; a = [str(req["target"])]
+     why = str(p.get("reason") or req.get("reason") or "").strip(); tag = " [dume %s]" % req["key"][:12]
+     if cmd == "release": a.append(str(p["release"]))
+     elif cmd == "own": a.append(str(p["owner"]).lower())
+     elif cmd == "correct": a.append(str(int(p["stage"])))
+     elif cmd == "epic_split": a += ["--title", p["title"], "--parts", ",".join(str(x) for x in p["parts"])]   # row 1726
++    elif cmd == "dispose": a += [str(p["kind"]), "--ref", str(p["ref"])]   # row 2263: ledger_cmds dispose ROW KIND --ref R
+     clear = cmd == "sizereason" and p.get("clear") is True   # 22-11: --clear sets size_reason to null, no reason text
+     reason = "" if clear else why if cmd == "sizereason" else (why + tag).strip()
+     a += ["--by", by] + (["--reason", reason] if reason else []) + (["--pin"] if cmd == "correct" and p.get("pin") else []) + (["--clear"] if clear else []) + ([] if dry else ["--apply"])
+     lines = []; t0 = time.time()
+-    rc = await ledger_cmds.run(cmd, a, opener=opener, out=lines.append, log_path=log_path, now=now)
++    rc = await (ledger_remove.run if cmd == "remove" else ledger_cmds.run)(cmd, a, opener=opener, out=lines.append, log_path=log_path, now=now)   # row 2263: remove has its own module (a test forbids a delete in ledger_cmds)
+     out = " | ".join(lines)[:500]
+     res = dict(key=req["key"], op=req["op"], repo=req["repo"], target=req.get("target"), requester=by, reason=req.get("reason", ""), mode="dry" if dry else "live", attempts=attempts + 1, ts=int(time.time()), ms=int((time.time() - t0) * 1000), gh_calls=0)
+     if rc in (2, 3): raise Transient("ledger: " + out)
+diff -ruN a/dume_queue.py b/dume_queue.py
+--- a/dume_queue.py
++++ b/dume_queue.py
+@@ -19,7 +19,7 @@
+        "run.list", "run.jobs", "pr.list", "pr.reviews.get",
+        "git.fetch", "pr.diff", "ruleset.get", "ruleset.raw", "ruleset.update_required_checks",   # D1 (22-11, Alan): READ ops. git.fetch = read-only fetch of a branch/ref into a local mirror dir; pr.diff = PR files + patches through the shared transport
+        "ledger.release", "ledger.own", "ledger.correct", "ledger.sizereason", "ledger.mirrorpr", "ledger.epic_split",
+-       "ledger.remove",   # 23-11 Wanda (Alan ~18:35): local CLI op `dume ledger.remove ROW --reason T --by NAME [--apply]` (not queued; runs ledger_cmds.remove_row)
++       "ledger.remove", "ledger.dispose",   # row 2263 (8-12, Alan: every ledger move goes through the queue): remove and dispose are queued ops; the consumer runs ledger_remove.run and ledger_cmds.run
+        "project.items.list", "events.list", "refs.list",
+        "run.get", "pr.get", "commit.checks", "issue.comments.list", "issue.comment.edit",
+        "issue.list", "release.list", "commit.list", "pr.search",
+@@ -33,7 +33,8 @@
+ #   github_done_ledger_pending (an irreversible GitHub change is made, the ledger step failed: retried with the SAME id until it succeeds; GitHub is never repeated), dry_run (not final).
+ STATUSES = ("queued", "running", "done", "noop", "failed", "conflict", "dry_run", "github_done_ledger_pending")
+ PENDING = "github_done_ledger_pending"
+-LEDGER_OPS = ("ledger.release", "ledger.own", "ledger.correct", "ledger.sizereason", "ledger.mirrorpr", "ledger.epic_split")
++LEDGER_OPS = ("ledger.release", "ledger.own", "ledger.correct", "ledger.sizereason", "ledger.mirrorpr", "ledger.epic_split", "ledger.remove", "ledger.dispose")
++DISPOSE_KINDS = ("superseded", "not-planned", "duplicate", "shipped")   # same list as ledger_cmds.KINDS
+ TEAM = ("cap", "banner", "stark", "lang", "wanda", "romanoff", "friday", "jarvis", "hill", "parker", "tower")
+ OWNERS = TEAM[:-1] + ("hawkeye",)   # names ledger.own accepts as a row owner; hawkeye is not in TEAM, so no default requester list changes
+ ALLOW_DEFAULT = {op: TEAM for op in ("git.fetch", "pr.diff") + LEDGER_OPS}   # per-requester allow list for the new ops; state/dume-allow.json {"op": ["requester", ...]} replaces an entry
+@@ -209,6 +210,14 @@
+             if p.get("clear"):
+                 if str(p.get("reason") or "").strip(): raise Invalid("ledger.sizereason: clear and reason cannot be used together")
+             elif not str(p.get("reason") or r.get("reason") or "").strip(): raise Invalid("ledger.sizereason needs a reason")
++        if r["op"] == "ledger.remove":   # row 2263: target = the row; no payload; the reason is required (the archive file and the log line carry it)
++            if p: raise Invalid("ledger.remove takes no payload")
++            if not str(r.get("reason") or "").strip(): raise Invalid("ledger.remove needs a reason")
++        if r["op"] == "ledger.dispose":   # row 2263: payload exactly {kind, ref}; same checks as ledger_cmds dispose
++            if set(p) != {"kind", "ref"}: raise Invalid("ledger.dispose payload is exactly kind and ref")
++            if p["kind"] not in DISPOSE_KINDS: raise Invalid("ledger.dispose payload.kind: " + "|".join(DISPOSE_KINDS))
++            if not isinstance(p["ref"], str) or not p["ref"].strip() or len(p["ref"]) > 200 or "\n" in p["ref"]: raise Invalid("ledger.dispose payload.ref: one line of text, 1 to 200 characters")
++            if not str(r.get("reason") or "").strip(): raise Invalid("ledger.dispose needs a reason")
+         if r["op"] == "ledger.epic_split":   # row 1726: payload exactly {title, parts}; target = the epic row
+             import ledger_epic_split as ES
+             try: ES.check_payload(r.get("target"), p)
+Binary files a/__pycache__/dume_queue.cpython-312.pyc and b/__pycache__/dume_queue.cpython-312.pyc differ
+diff -ruN a/state/dume-allow.json b/state/dume-allow.json
+--- a/state/dume-allow.json
++++ b/state/dume-allow.json
+@@ -527,5 +527,13 @@
+   ],
+   "ledger.mirrorpr": [
+     "creaite-guard"
++  ],
++  "ledger.remove": [
++    "jarvis",
++    "wanda"
++  ],
++  "ledger.dispose": [
++    "jarvis",
++    "wanda"
+   ]
+ }
+\ No newline at end of file
