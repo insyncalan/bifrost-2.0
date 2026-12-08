@@ -142,7 +142,7 @@ class Tests(Live):
         rc, out, err = self.run_live([opened(2, 12)])
         self.assertEqual(len(self.feed_lines(out)), 1, out)
         self.assertEqual(LINE.search(out).groups(), ("1", "1", "0"))
-        watch = {"id": "9", "type": "WatchEvent", "actor": {"login": "x"}, "repo": {"name": PLAN}, "payload": {"action": "started"}}
+        watch = {"id": "9", "type": "MemberEvent", "actor": {"login": "x"}, "repo": {"name": PLAN}, "payload": {"action": "started"}}
         rc, out, err = self.run_live([watch, dict(watch, id="8")])
         self.assertEqual(rc, 2, out)
         self.assertEqual(len(self.feed_lines(out)), 1, out)

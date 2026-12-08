@@ -60,7 +60,9 @@ class MergeGateFiles(unittest.TestCase):
         self.assertEqual(len(queue), 1)
         self.assertEqual(len(rules), 1)
         for conds in queue + rules:
-            self.assertEqual(sum(1 for c in conds if REVIEW.match(c)), 1, conds)
+            self.assertEqual(sum(1 for c in conds if REVIEW.match(c)), 0, conds)   # the approved-reviews count is replaced by the read-gate check (Alan 08-12)
+            for want in ("check-success = read-gate", "check-success = Scan", "check-success = engine", "label = queue", "-draft", "base = main"):
+                self.assertEqual(conds.count(want), 1, (want, conds))
 
     def test_codeowners_covers_the_gate_files(self):
         path = ROOT / ".github" / "CODEOWNERS"

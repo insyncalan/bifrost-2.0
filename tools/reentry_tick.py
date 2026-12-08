@@ -34,9 +34,12 @@ def _stops_and_bad(rows):
     stops, bad = kv_ledger.stopped_rows(rows)
     out = []
     for t, s in stops.items():
+        at = s["at"]
         try:
-            out.append((t, int(s["at"])))
-        except (TypeError, ValueError):
+            if isinstance(at, bool) or not isinstance(at, (int, float)):      # row 2191 AP3: a stop time is a number, not a string or a flag
+                raise TypeError("not a number")
+            out.append((t, int(at)))
+        except (TypeError, ValueError, ArithmeticError):      # OverflowError (1e400 parses to inf) is an ArithmeticError
             bad.append(t)
     return out, sorted(set(bad), key=str)
 
