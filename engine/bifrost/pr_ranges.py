@@ -1,10 +1,12 @@
 """Row 2243: the stored-diff reader. Turns ONE stored Dum-E PR diff doc (ISSUEBODY prdiff.N: body, comments, head_sha, fetched_at, truncated, pr_updated_at) into the changed NEW-side line ranges per file,
 so that file_clash (entry_check) can compare ranges of an open PR instead of whole files. Pure: no network, no subprocess, no file, no ledger, no board; it never queues a request.
 
-    parse_prdiff(doc, pr_head=None) -> {"why": None | str, "ranges": {file: [(a, b), ...]}, "whole": {file: why}}
-    with_ranges(entry, read, pr_head=None) -> (entry, why)    entry = {"pr": n, "files": [...]}; read() returns the stored doc
+    parse_prdiff(doc, pr_head) -> {"why": None | str, "ranges": {file: [(a, b), ...]}, "whole": {file: why}}
+    with_ranges(entry, read, pr_head) -> (entry, why)    entry = {"pr": n, "files": [...]}; read() returns the stored doc
 
 "why" is a NOT CHECKED reason for the whole PR (no ranges at all; the whole-file compare stays). A file in "whole" could not be read as ranges (binary, a rename, no hunks, a bad hunk header or count): it stays a whole-file entry (fail closed, never a pass)."""
+from datetime import datetime
+
 NC = "not checked: "
 MAX_BODY = 400000      # the Dum-E max_chars: a longer body is NOT CHECKED, never parsed
 MAX_RANGES = 5000      # more ranges than this in one file: that file stays whole
@@ -93,7 +95,7 @@ def _flush(ranges, run):
     return None
 
 
-def parse_prdiff(doc, pr_head=None):
+def parse_prdiff(doc, pr_head):
     """See the module text. Never raises on any input."""
     try:
         return _parse(doc, pr_head)
@@ -105,6 +107,16 @@ def _no(why):
     return {"why": why, "ranges": {}, "whole": {}}
 
 
+def _when(t):
+    """'2026-12-07T10:00:00Z' -> a datetime, or None for anything else (missing, None, not a str, another form)."""
+    if not isinstance(t, str):
+        return None
+    try:
+        return datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return None
+
+
 def _parse(doc, pr_head):
     if doc is None:
         return _no(NC + "no stored diff for this pull request")
@@ -112,11 +124,18 @@ def _parse(doc, pr_head):
         return _no(NC + "the stored diff is not a record")
     if doc.get("truncated") is not False:
         return _no(NC + ("the stored diff is truncated" if doc.get("truncated") else "the stored diff does not say whether it is truncated"))
-    if pr_head is not None and doc.get("head_sha") != pr_head:
+    if not (isinstance(pr_head, str) and pr_head):
+        return _no(NC + "the head of the pull request was not given, so the stored diff cannot be matched to it")
+    hs = doc.get("head_sha")
+    if not (isinstance(hs, str) and hs):
+        return _no(NC + "the stored diff has no readable head_sha")
+    if hs != pr_head:
         return _no(NC + "the stored diff is stale: its head_sha is not the head of the pull request")
-    fa, pu = doc.get("fetched_at"), doc.get("pr_updated_at")
-    if pu is not None and not (isinstance(fa, str) and isinstance(pu, str) and fa >= pu):
-        return _no(NC + "the stored diff is stale or its times were not read (fetched_at before pr_updated_at)")
+    fa, pu = _when(doc.get("fetched_at")), _when(doc.get("pr_updated_at"))
+    if fa is None or pu is None:
+        return _no(NC + "the times of the stored diff were not read (fetched_at or pr_updated_at is missing or not a time)")
+    if fa < pu:
+        return _no(NC + "the stored diff is stale (fetched_at before pr_updated_at)")
     body, com = doc.get("body"), doc.get("comments")
     if not isinstance(body, str):
         return _no(NC + "the stored diff has no text body")
@@ -168,7 +187,7 @@ def _parse(doc, pr_head):
     return out
 
 
-def with_ranges(entry, read, pr_head=None):
+def with_ranges(entry, read, pr_head):
     """entry {"pr", "files"}; read() returns the stored doc. -> (new entry, why). On any failure (read raises, None, not a record, a bad doc) the entry comes back EQUAL to the old one with why set: no range invented, nothing written, nothing queued.
     On success the entry is a copy with "ranges" {file: [[a, b], ...]} beside "files" (files stays: the whole-file compare is the fallback for every file not in ranges)."""
     if not isinstance(entry, dict):

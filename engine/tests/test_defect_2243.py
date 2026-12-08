@@ -131,6 +131,28 @@ class Defect2243(unittest.TestCase):
             self.assertTrue(why.startswith("not checked: "))
         self.assertEqual(old, {"pr": 5, "files": [A, B]})
 
+    def test_an_unreadable_head_or_time_is_not_checked(self):
+        """AP2: an unreadable time or head is NOT CHECKED, never a pass (the staleness test does not fail open)."""
+        nopu = doc()
+        del nopu["pr_updated_at"]
+        nofa = doc()
+        del nofa["fetched_at"]
+        nohs = doc()
+        del nohs["head_sha"]
+        cases = [("pr_head None", doc(), None), ("pr_head not a str", doc(), 5), ("pr_updated_at missing", nopu, HEAD), ("pr_updated_at None", doc(pr_updated_at=None), HEAD),
+                 ("pr_updated_at not a time", doc(pr_updated_at="soon"), HEAD), ("short date", doc(pr_updated_at="2026-12-8", fetched_at="2026-12-08T10:00:00Z"), HEAD),
+                 ("fetched_at missing", nofa, HEAD), ("fetched_at None", doc(fetched_at=None), HEAD), ("fetched_at not a time", doc(fetched_at="2026-12-08"), HEAD),
+                 ("head_sha missing", nohs, HEAD), ("head_sha None", doc(head_sha=None), HEAD)]
+        for name, d, ph in cases:
+            got = pr_ranges.parse_prdiff(d, ph)
+            self.assertEqual((name, got["ranges"], got["whole"]), (name, {}, {}))
+            self.assertTrue((got["why"] or "").startswith("not checked: "), name)
+            e, why = pr_ranges.with_ranges({"pr": 5, "files": [A, B]}, lambda d=d: d, ph)
+            self.assertTrue(why.startswith("not checked: "), name)
+            self.assertNotIn("ranges", e)
+            self.assertEqual(len(clash(facts([A + ":20-30"], e))), 1, name)      # whole-file compare stays
+        self.assertIsNone(pr_ranges.parse_prdiff(doc(fetched_at="2026-12-07T09:00:00Z"), HEAD)["why"])      # equal times still read
+
     def test_the_reader_reads_the_stored_doc_only(self):
         with mock.patch.object(socket, "socket", side_effect=AssertionError("network")), mock.patch.object(subprocess, "Popen", side_effect=AssertionError("subprocess")), mock.patch.object(subprocess, "run", side_effect=AssertionError("subprocess")), \
                 mock.patch("builtins.open", side_effect=AssertionError("file")):
