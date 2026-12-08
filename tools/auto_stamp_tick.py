@@ -223,7 +223,7 @@ def main(argv=None, out=print, opener=None):
         st = load_state(a.state)
         write = send = None
         if a.live:
-            if not (a.requester and a.state and a.write_cmd and a.send_cmd):
+            if not (a.requester and a.requester.strip() and a.state and a.write_cmd and a.send_cmd):      # row 2178: a blank requester is none
                 raise Refused("--live needs --requester, --state, --write-cmd and --send-cmd")
             if st["clean_dry"] < CLEAN_NEEDED:
                 raise Refused("--live needs %d clean dry runs in the state file (have %d)" % (CLEAN_NEEDED, st["clean_dry"]))
@@ -262,11 +262,13 @@ def main(argv=None, out=print, opener=None):
         out("NOT CHECKED: %s, nothing written" % str(e)[:120])
         return 2
     out("auto stamp tick: the lint verdicts come from the facts file; this tick does not run ticket_lint")
+    # row 2178: in live mode a stamp or job whose call failed (or whose key could not be saved first) is printed as failed, never as done
+    failed = {(n["ticket"], n["why"].split(" ", 1)[0]) for n in rep["not_checked"]} if a.live else set()
     for it in rep["items"]:
         for s in it["stamps"]:
-            out("stamp %s: hash %s%s" % (it["ticket"], s["hash"][:12], "" if a.live else " (shadow, not written)"))
+            out("stamp %s: hash %s%s" % (it["ticket"], s["hash"][:12], (" (shadow, not written)" if not a.live else " failed, not written" if (it["ticket"], "stamp") in failed else "")))
         for j in it["jobs"]:
-            out("job %s: %s to %s (%s)%s" % (it["ticket"], j["job"], j["lead"], ",".join(j["codes"]), "" if a.live else " (shadow, not sent)"))
+            out("job %s: %s to %s (%s)%s" % (it["ticket"], j["job"], j["lead"], ",".join(j["codes"]), (" (shadow, not sent)" if not a.live else " failed, not sent" if (it["ticket"], "job") in failed else "")))
     for m in rep.get("lead_mismatch", ()):
         out("lead differs %s: facts file lead %s, KV owner %s: the KV owner is used" % (m["ticket"], m["facts_lead"], m["kv_owner"]))
     for n in rep["not_checked"]:
