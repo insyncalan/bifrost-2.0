@@ -25,7 +25,7 @@ Box time is UTC. The job beats under `ledger_recompute_daily` (`heartbeat.JOBS`:
 
     57 23 * * * python3 CHECKOUT/tools/ledger_recompute_daily.py --db LEDGER
 
-The tool has no `--print-cron` on main yet (row 2033 adds it). Until then the line above is built from the code (the `at` of the job, the tool path, the one required argument `--db`); when 2033 lands the tool's printed line is the one that counts and the test compares the two.
+The tool prints its own line: `python3 tools/ledger_recompute_daily.py --print-cron [--python P] [--checkout C]` (row 2033). It prints the time and the tool path only; it takes no tool argument, so the one required argument `--db` is added to the line above by hand. The test runs the real `--print-cron` and compares: the printed line plus the arguments is the line above.
 
 ## NOT CHECKED
 
