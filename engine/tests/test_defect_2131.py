@@ -108,7 +108,7 @@ class Claims(unittest.TestCase):
         self.assertEqual(files["claims"], {"10": []})
 
     def test_the_map_owner_is_taken_as_is_not_matched_to_the_kv_owner(self):
-        """pin: the map wins verbatim; a case difference with the KV owner is not reconciled"""
+        """pin (row 2188, PM ruling 2(1)): the map wins and is read as one lower-case name ('Banner' -> 'banner'), not verbatim; the KV owner ('wanda') is not matched to it and does not change it"""
         files, _n = pi.build(["10"], {"10": "Banner"}, Src(rows=rows_with(r10="wanda")), self.co)
         self.assertEqual(files["claims"], {"10": ["banner"]})
 
