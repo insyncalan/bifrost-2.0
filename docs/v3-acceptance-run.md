@@ -33,3 +33,7 @@ The ticket stays at Backlog until the cron lines and switches for pickup, queue,
 - Not checked: the live KV event trail for #2027 (no run has started).
 - Not checked: the live board and the crontab now; the cron facts above are as the go-live doc states them.
 - Not checked: that the go-live doc line numbers stay the same after later edits.
+
+## Export files of tools/v3_acceptance_run.py (row 2232)
+
+`--board-orders`, `--notifier` and `--messages` each take an export object `{"written_at": int epoch seconds, "rows": [...]}` (a bare list is the old form and is no longer read). The written_at is the exporter's own clock, inside the json, never the file mtime. A file whose written_at is missing, not an int (a string, a float, a bool, null, a negative), more than 5 minutes ahead of now or older than 2 hours is NOT CHECKED (exit 2), never a PASS, so a stale empty export cannot pass AP2. `--items` keeps its own rule (6 hours by the fetched_at inside). No exporter is edited by this row: a file that does not carry written_at is NOT CHECKED until the exporter writes it.
