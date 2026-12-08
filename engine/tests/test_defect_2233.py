@@ -237,7 +237,7 @@ class Migration(unittest.TestCase):
         for m, n in self.ENTERED.items():
             self.assertGreaterEqual((HERE / (m + ".py")).read_text().count('"entered"'), n, m)      # the migration is there
         files = self.changed()
-        if not files or not any(f.endswith("test_defect_2233.py") for f in files):      # no origin/main ref (None), or the diff is empty (a push to main: HEAD is origin/main), or the diff is another change that does not carry this row: the diff of the row 2233 migration cannot be read here, the field counts above still hold
+        if not files or not any(os.path.basename(f) in self.REWRITTEN for f in files):      # no origin/main ref (None), an empty diff (a push to main: HEAD is origin/main) or a diff that does not carry the row 2233 migration (a later change): the migration diff cannot be read here, the field counts above still hold
             return
         checked = 0
         for f, (old, new) in files.items():
