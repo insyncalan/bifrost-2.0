@@ -12,7 +12,7 @@ URL = "https://github.com/insyncalan/plan/issues/42"
 
 
 def _ev(url):
-    return {"ticket": "42", "evidence": url, "actor": "a", "time": "2026-12-03T10:00:00"}
+    return {"ticket": "42", "evidence": url, "actor": "a", "time": "2026-12-03T10:00:00Z"}
 
 
 class Sites(unittest.TestCase):

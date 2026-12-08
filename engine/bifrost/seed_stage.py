@@ -195,13 +195,17 @@ def exit_kv(out):
 def run_kv(kvl, items, prs=None, bodies=None, skip=(), lint=None, apply=False, old_merged=()):
     """--kv, thin I/O: read the rows, decide with decide_kv, write each planned move through KVLedger.move only when apply. -> (exit code, report dict).
     A guard refusal is listed in refused and never bypassed."""
-    code, out, todo = decide_kv(kvl.rows(), items, prs, bodies, skip, lint, old_merged, apply)
+    kv_rows = kvl.rows()
+    code, out, todo = decide_kv(kv_rows, items, prs, bodies, skip, lint, old_merged, apply)
     if not apply:
         return code, out
     by_t = {m["ticket"]: m for m in out["moves"]}
     for t, stage, reason in todo:
         try:
-            m = kvl.move(t, stage, "seed_stage", reason, apply=True)
+            got = kvl.get(t)      # row 2191 AP4: the write is made on the revision of a read that still shows the row the plan was made on
+            if got is None or got[0] != kv_rows.get(t):
+                raise kv_ledger.NotChecked("NOT CHECKED: ticket %s changed since the read (revision), nothing written" % t)
+            m = kvl.move(t, stage, "seed_stage", reason, apply=True, if_rev=got[1])
         except kv_ledger.NotChecked as e:
             out["moves"].remove(by_t[t])
             out["not_checked"].append((t, str(e)))

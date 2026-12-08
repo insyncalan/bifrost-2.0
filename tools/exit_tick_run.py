@@ -34,6 +34,10 @@ SUMMARY = re.compile(r"^exit_tick tickets=([0-9]+|-) checked=([0-9]+|-) jobs=([0
 SUMMARY_MAX = 500
 LOG_TAIL_BYTES = 1 << 20      # the clean-run check reads at most this many bytes from the END of the log
 CLEAN_NEEDED = 3
+MAX_AGE_MINUTES = 30          # row 2178: a clean dry line, the facts file and the tickets file must be younger than this to unlock --apply
+CLOCK_SKEW_SECONDS = 120      # a ts or file time this far ahead of the clock is a clock error, not fresh
+NOT_CHECKED_COUNT = re.compile(r"\bnot_checked=([0-9]+)\b")
+TS_FORMAT = "%Y-%m-%d %H:%M"
 DEFAULT_TIMEOUT = 540         # inside the cron line's `timeout -k 10 600`
 CRON_TIMEOUT = "timeout -k 10 600"
 NO_COUNTS = ("-",) * 5
@@ -47,8 +51,23 @@ def open_regular(path, flags):
         return None
 
 
-def clean_dry_runs(log_path, skip_applied=False):
-    """-> True when the last CLEAN_NEEDED lines of the log are all mode dry with rc 0. With skip_applied, trailing apply lines with rc 0 are first set aside (an apply that worked keeps the gate open; a failed apply, or a log of apply lines only, does not). Only the last LOG_TAIL_BYTES are read. Anything unreadable or odd (a FIFO, a symlink, bad bytes, nested json) is not clean."""
+def _fresh_line(e, now, max_age):
+    """row 2178: a dry rc 0 line counts only with a ts (Dubai, minute) not older than max_age minutes and not ahead of the clock, and a summary that shows no not_checked above 0 and no NOT CHECKED text"""
+    try:
+        ts = datetime.datetime.strptime(e.get("ts"), TS_FORMAT).replace(tzinfo=DUBAI)
+        age = (now - ts).total_seconds()
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if age > max_age * 60 or age < -CLOCK_SKEW_SECONDS:
+        return False
+    s = e.get("summary", "")
+    if not isinstance(s, str) or "NOT CHECKED" in s:
+        return False
+    return all(int(n) == 0 for n in NOT_CHECKED_COUNT.findall(s))
+
+
+def clean_dry_runs(log_path, skip_applied=False, now=None, max_age=MAX_AGE_MINUTES):
+    """-> True when the last CLEAN_NEEDED lines of the log are all mode dry with rc 0. With skip_applied, trailing apply lines with rc 0 are first set aside (an apply that worked keeps the gate open; a failed apply, or a log of apply lines only, does not). Only the last LOG_TAIL_BYTES are read. Anything unreadable or odd (a FIFO, a symlink, bad bytes, nested json) is not clean. Row 2178: with `now` (a clock reading) each of the last lines must also be fresh (_fresh_line); without `now` the old rule only, which the other wrapper that imports this function still uses."""
     fd = open_regular(log_path, os.O_RDONLY)
     if fd is None:
         return False
@@ -89,7 +108,30 @@ def clean_dry_runs(log_path, skip_applied=False):
             return False
         if not (isinstance(e, dict) and e.get("mode") == "dry" and type(e.get("rc")) is int and e["rc"] == 0):
             return False
+        if now is not None and not _fresh_line(e, now, max_age):
+            return False
     return True
+
+
+def stale_input(path, now, max_age):
+    """row 2178 -> None when the file is a regular file younger than max_age minutes (not ahead of the clock) holding non-empty json, else the reason (never a traceback)"""
+    fd = open_regular(path, os.O_RDONLY)
+    if fd is None:
+        return "%s is missing or not a regular file" % os.path.basename(path)
+    try:
+        age = now.timestamp() - os.fstat(fd).st_mtime
+        data = os.read(fd, exit_tick.MAX_INPUT + 1)
+    except OSError:
+        return "%s cannot be read" % os.path.basename(path)
+    finally:
+        os.close(fd)
+    if age > max_age * 60 or age < -CLOCK_SKEW_SECONDS:
+        return "%s is older than %d minutes" % (os.path.basename(path), max_age)
+    try:
+        empty = not json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return "%s is not json" % os.path.basename(path)
+    return "%s is empty" % os.path.basename(path) if empty else None
 
 
 def append_log(log_path, entry):
@@ -192,6 +234,7 @@ def _main(argv, runner, now, out, ctx):
     ap.add_argument("--logs-dir")
     ap.add_argument("--checkout")
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
+    ap.add_argument("--max-age-minutes", type=int, default=MAX_AGE_MINUTES, help="--apply needs fresh dry lines and fresh non-empty input files (default 30)")
     try:
         a = ap.parse_args(argv)
     except SystemExit:
@@ -221,7 +264,8 @@ def _main(argv, runner, now, out, ctx):
         return 2
     stop, log_p = os.path.join(sd, "exit-tick.stop"), os.path.join(sd, "exit-tick-runs.jsonl")
     mode = "apply" if a.apply else "dry"
-    ts = (now or (lambda: datetime.datetime.now(DUBAI)))().strftime("%Y-%m-%d %H:%M")
+    clock = (now or (lambda: datetime.datetime.now(DUBAI)))()
+    ts = clock.strftime(TS_FORMAT)
     ctx.update(ts=ts, log_p=log_p, mode=mode)
 
     def log(m, rc, summary):
@@ -233,9 +277,15 @@ def _main(argv, runner, now, out, ctx):
         line = "exit-tick-run stopped: %s is present, nothing run" % stop
         out(line)
         return 0 if log("stopped", 0, line) else 2
-    if a.apply and not clean_dry_runs(log_p):
+    if a.apply and not clean_dry_runs(log_p, now=clock, max_age=a.max_age_minutes):
         out("REFUSED: --apply needs 3 clean dry runs in a row")
         return 2
+    if a.apply:      # row 2178: the inputs the apply would read must be fresh and not empty (with --runlog the tickets come from the run log: only the facts file)
+        files = [a.facts or os.path.join(sd, "exit-facts.json")] + ([] if a.runlog else [a.tickets or os.path.join(sd, "exit-tickets.json")])
+        why = next(filter(None, (stale_input(f, clock, a.max_age_minutes) for f in files)), None)
+        if why:
+            out("NOT CHECKED: --apply is locked, %s" % why)
+            return 2
     lock_fd = open_regular(os.path.join(sd, "exit-tick.lock"), os.O_RDWR | os.O_CREAT)
     if lock_fd is None:
         out("NOT CHECKED: exit_tick did not run (lock file cannot be opened)")
@@ -277,6 +327,8 @@ def _main(argv, runner, now, out, ctx):
                 if ln.startswith(("REFUSED:", "NOT CHECKED:")):
                     out(ln)
             rc = crc
+            if rc == 0 and (counts[4] == "-" or int(counts[4]) > 0 or any(x.startswith("NOT CHECKED:") for x in lines)):
+                rc = 2      # row 2178: a run that says NOT CHECKED is never rc 0 (so never a clean dry run)
         line = "exit-tick-run %s tickets=%s checked=%s jobs=%s written=%s not_checked=%s exit=%d" % ((ts,) + tuple(counts) + (rc,))
         out(line)
         if not log(mode, rc, line):
