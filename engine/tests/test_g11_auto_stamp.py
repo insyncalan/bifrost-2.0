@@ -153,8 +153,11 @@ class Drive(unittest.TestCase):
 
     def test_same_hash_twice_is_one_stamp(self):
         w = []
-        r1 = auto_stamp.drive(self.tick(), live=True, write=w.append, send=print)
-        r2 = auto_stamp.drive(self.tick(), live=True, write=w.append, send=print, done=r1["done"])
+        def ok(x):
+            w.append(x)
+            return True
+        r1 = auto_stamp.drive(self.tick(), live=True, write=ok, send=print)
+        r2 = auto_stamp.drive(self.tick(), live=True, write=ok, send=print, done=r1["done"])
         self.assertEqual(len(w), 1)
         self.assertEqual((r1["written"], r2["written"], r2["skipped"]), (["9"], [], ["9"]))
 
@@ -182,9 +185,12 @@ class Drive(unittest.TestCase):
 
     def test_fail_sends_one_job_once(self):
         sent = []
+        def ok(x):
+            sent.append(x)
+            return True
         t = self.tick(lint=results(L2=False))
-        r1 = auto_stamp.drive(t, live=True, write=sent.append, send=sent.append)
-        auto_stamp.drive(t, live=True, write=sent.append, send=sent.append, done=r1["done"])
+        r1 = auto_stamp.drive(t, live=True, write=ok, send=ok)
+        auto_stamp.drive(t, live=True, write=ok, send=ok, done=r1["done"])
         self.assertEqual(len(sent), 1)
         self.assertEqual(sent[0]["job"], "make it compliant")
 

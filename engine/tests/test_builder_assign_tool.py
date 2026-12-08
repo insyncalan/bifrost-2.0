@@ -38,7 +38,7 @@ def run(argv, kvl=None, write=None, notify=None, picked=None):
     return code, out.getvalue(), err.getvalue()
 
 
-def bfile(tmp, names=("B1", "B2")):
+def bfile(tmp, names=("cap", "banner")):
     p = Path(tmp) / "builders.json"
     p.write_text(json.dumps(list(names)))
     return str(p)
@@ -119,22 +119,22 @@ class GuardedWriter(unittest.TestCase):
         k = fk.kvl({"7": dict(row), "8": dict(row), "9": dict(row, builder="B9")})
         write = tool.guarded_writer(k)
         _, rev7 = k.get("7")
-        write({"ticket": "7", "builder": "B1", "rev": rev7})                       # matching rev: one update, builder added, nothing else changed
+        write({"ticket": "7", "builder": "cap", "rev": rev7})                       # matching rev: one update, builder added, nothing else changed
         self.assertEqual(k.bucket.updates, ["7"])
-        self.assertEqual(k.bucket.row("7"), dict(row, builder="B1"))
+        self.assertEqual(k.bucket.row("7"), dict(row, builder="cap"))
         n = len(k.bucket.updates)
         with self.assertRaises(kv_ledger.NotChecked) as ctx:                       # the same rev again: the row moved on
-            write({"ticket": "7", "builder": "B2", "rev": rev7})
+            write({"ticket": "7", "builder": "banner", "rev": rev7})
         self.assertIn("changed since the read", str(ctx.exception))
         _, rev8 = k.get("8")
         k.bucket.d["8"] = (k.bucket.d["8"][0], rev8 + 5)                           # another writer moved the revision after the read
         with self.assertRaises(kv_ledger.NotChecked):
-            write({"ticket": "8", "builder": "B1", "rev": rev8})
+            write({"ticket": "8", "builder": "cap", "rev": rev8})
         _, rev9 = k.get("9")
         with self.assertRaises(kv_ledger.NotChecked):                              # a builder is already set: never overwritten
-            write({"ticket": "9", "builder": "B1", "rev": rev9})
+            write({"ticket": "9", "builder": "cap", "rev": rev9})
         with self.assertRaises(kv_ledger.NotChecked):                              # no such row
-            write({"ticket": "404", "builder": "B1", "rev": 1})
+            write({"ticket": "404", "builder": "cap", "rev": 1})
         self.assertEqual(len(k.bucket.updates), n)                                  # the three refusals wrote nothing
         self.assertEqual(k.bucket.row("9")["builder"], "B9")
         self.assertNotIn("builder", k.bucket.row("8"))

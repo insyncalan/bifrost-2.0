@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qa_facts_make (row 1991, G11, N7b): the producer of the facts file that tools/qa_tick.py --facts reads (until now a hand file). It decides nothing; the checks stay qa_results' and qa_glue's.
 
-    python3 tools/qa_facts_make.py --bodies FILE --repo DIR [--runs DIR] [--out FILE] [--write] [--base-file FILE]
+    python3 tools/qa_facts_make.py --bodies FILE --repo DIR [--runs DIR] [--out FILE] [--write] [--base-file FILE] [--now EPOCH]
                                    [--run --live-file FILE [--max-runs N] [--timeout SECONDS]]
 
 For every ticket at KV engine stage 3 (QA) that has a PR number and a full head, it reads the QA Server run folder RUNS/<pr>-<head8>/ that tools/qa_server/qa_run.sh wrote and makes the entry
@@ -20,6 +20,7 @@ import json
 import os
 import re
 import stat
+import time
 import subprocess
 import sys
 import tempfile
@@ -96,7 +97,11 @@ def _server_line(word, names, ticket, head, run_id, finished_at):
     return line
 
 
-def lines_of(run_dir, ticket, pr, head):
+MAX_AGE = 24 * 3600      # verdict.txt older than 24 h before `now`, or dated after `now` (60 s of clock skew allowed), is not a fresh run of this head
+SKEW = 60
+
+
+def lines_of(run_dir, ticket, pr, head, now=None):
     """-> ([test_honesty, ci (if ci_runs.json exists), server lines], True) of the run folder of PR `pr` and head; raises NotChecked when the folder or its verdict.txt is missing, unreadable, or for another ref or head8.
     The verdict is checked with the PR number (the ref of qa_run.sh), the lines carry the row number `ticket`."""
     try:
@@ -113,6 +118,15 @@ def lines_of(run_dir, ticket, pr, head):
     if word is None or stamp is None:
         raise NotChecked("verdict.txt is not a QA verdict for PR %s and head %s" % (pr, head[:8]))
     run_id, finished_at = stamp
+    raw = _read(os.path.join(run_dir, "verdict.txt"), MAX_RUN_FILE).decode("utf-8", "replace")
+    last = (raw[:-1] if raw.endswith("\n") else raw).split("\n")[-1]      # exact: one final newline is the writer's, a blank line or a space after PASS is not
+    if word == "PASS" and last.split(" ") != ["QA", str(pr), head[:8], "PASS"]:       # exactly `QA <pr> <head8> PASS`, one space each, nothing after (a first-word match is not a pass)
+        raise NotChecked("verdict.txt PASS line is not exactly 'QA %s %s PASS' (words after it, or other spacing)" % (pr, head[:8]))
+    if now is not None:
+        if isinstance(now, bool) or not isinstance(now, (int, float)) or now != now or now in (float("inf"), float("-inf")):
+            raise NotChecked("the clock value is not a finite number: verdict age NOT CHECKED")
+    if now is not None and (run_id < int(now) - MAX_AGE or run_id > int(now) + SKEW):      # now=None (the facts writer CLI, its old tests with fixed stamps): no freshness here; qa_submit, the only writer of a verdict, always passes it
+        raise NotChecked("verdict.txt is not from a run of the last %d hours (mtime %s, now %s): stale or in the future" % (MAX_AGE // 3600, run_id, int(now)))
     named = "test_honesty" in names
     code = 1 if (word == "QA_FAILED" and named) else 2 if word == "NOT_CHECKED" else 0      # a NOT_CHECKED run never lets test_honesty pass (qa_glue ignores a server "not checked" line, so this is what blocks QA_PASSED)
     try:
@@ -147,11 +161,11 @@ def _pr_head(row):
     return str(int(pr)), head
 
 
-def build_entry(ticket, row, body, runs, repo, merge_base, changed, base=None):
+def build_entry(ticket, row, body, runs, repo, merge_base, changed, base=None, now=None):      # now=None: the verdict age is NOT CHECKED (the CLI says so per ticket)
     pr, head = _pr_head(row)
     if not isinstance(body, str) or not body.strip():
         raise NotChecked("no ticket body")
-    lines, valid = lines_of(_folder(runs, pr, head), str(ticket), pr, head)
+    lines, valid = lines_of(_folder(runs, pr, head), str(ticket), pr, head, now)
     if base is None:
         try:
             base = merge_base(repo, head)
@@ -233,6 +247,7 @@ def main(argv=None, out=print, kv_open=None, runner=None, merge_base=None, chang
     ap.add_argument("--base-file")
     ap.add_argument("--run", action="store_true")
     ap.add_argument("--live-file")
+    ap.add_argument("--now", type=int, help="epoch seconds: with it the verdict.txt age rule (24 h, 60 s future) is applied; without it every ticket prints 'verdict age NOT CHECKED (no now given)'")
     ap.add_argument("--max-runs", type=int, default=1)
     ap.add_argument("--timeout", type=int, default=1800)
     try:
@@ -268,7 +283,7 @@ def main(argv=None, out=print, kv_open=None, runner=None, merge_base=None, chang
     if kvl is None:
         return 2
     lock = None
-    nc, res, started = {}, {}, 0
+    nc, res, started, age_nc = {}, {}, 0, []
     try:
         try:
             rows = kvl.rows()
@@ -306,7 +321,9 @@ def main(argv=None, out=print, kv_open=None, runner=None, merge_base=None, chang
                             raise NotChecked("qa_run.sh did not finish (%s)" % type(e).__name__) from None
                         if rc not in (0, 1, 2):
                             raise NotChecked("qa_run.sh did not finish (exit %s)" % rc)
-                res[t] = build_entry(t, r, bodies.get(t), a.runs, a.repo, merge_base, changed, bases.get(t))
+                res[t] = build_entry(t, r, bodies.get(t), a.runs, a.repo, merge_base, changed, bases.get(t), a.now)
+                if a.now is None:
+                    age_nc.append(str(t))
             except NotChecked as e:
                 nc[str(t)] = str(e)
             except (ValueError, TypeError, RecursionError, AttributeError, KeyError) as e:
@@ -314,6 +331,8 @@ def main(argv=None, out=print, kv_open=None, runner=None, merge_base=None, chang
         for t in sorted(nc, key=str):
             if t != "<row>":
                 out("NOT CHECKED: ticket %s: %s" % (_line(t), _line(nc[t])))
+        for t in age_nc:
+            out("NOT CHECKED: ticket %s: verdict age NOT CHECKED (no now given)" % _line(t))      # never an age PASS; the entry is made, the age is not claimed
         if not a.write:
             for ln in json.dumps(res, indent=1, sort_keys=True, allow_nan=False).splitlines():
                 out(ln)

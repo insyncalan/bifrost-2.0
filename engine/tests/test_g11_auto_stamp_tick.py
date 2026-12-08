@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -12,6 +13,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 from bifrost import auto_stamp, ready  # noqa: E402
 import auto_stamp_tick as tick  # noqa: E402
 from test_g11_auto_stamp import BODY, CODES, H  # noqa: E402
+from test_defect_2214 import StubKV  # noqa: E402
 
 PY = sys.executable
 LOGGER = "import sys;open(sys.argv[1],'a').write(sys.stdin.read()+'\\n')"
@@ -35,6 +37,9 @@ class Tick(unittest.TestCase):
         self.d = tempfile.mkdtemp()
         self.p = lambda n: os.path.join(self.d, n)
         self.lines = []
+        self._kv = mock.patch.object(tick, "open_kv", lambda: StubKV({str(i): {"owner": "cap"} for i in range(20)}))
+        self._kv.start()
+        self.addCleanup(self._kv.stop)
 
     def facts(self, items, name="facts.json"):
         with open(self.p(name), "w") as f:
@@ -42,7 +47,7 @@ class Tick(unittest.TestCase):
         return self.p(name)
 
     def cmds(self, write_fail=False, send_fail=False):
-        w = [PY, "-c", FAILER if write_fail else LOGGER] + ([] if write_fail else [self.p("w.log")])
+        w = [PY, "-c", FAILER if write_fail else LOGGER + ";print('{\"ok\": true}')"] + ([] if write_fail else [self.p("w.log")])
         s = [PY, "-c", FAILER if send_fail else LOGGER] + ([] if send_fail else [self.p("s.log")])
         return ["--write-cmd", json.dumps(w), "--send-cmd", json.dumps(s)]
 
@@ -142,9 +147,9 @@ class Tick(unittest.TestCase):
         self.dry_runs(f, 2)
         self.assertEqual(self.run_tick("--facts", self.facts([fact(expected=[])], "x.json"), "--state", self.p("st.json")), 2)
         self.dry_runs(f, 1)
-        self.assertEqual(self.live(f), 2)
+        self.assertEqual(self.live(f, "--kv"), 2)
         self.dry_runs(f, 2)
-        self.assertEqual(self.live(f), 0)
+        self.assertEqual(self.live(f, "--kv"), 0)
         self.assertEqual(len(self.log("w.log")), 1)
 
     def test_commands_must_be_a_json_argv_list_not_a_shell_string(self):
@@ -157,8 +162,8 @@ class Tick(unittest.TestCase):
     def test_live_writes_the_stamp_once_per_ticket_and_hash(self):
         f = self.facts([fact()])
         self.dry_runs(f)
-        self.assertEqual(self.live(f), 0)
-        self.assertEqual(self.live(f), 0)
+        self.assertEqual(self.live(f, "--kv"), 0)
+        self.assertEqual(self.live(f, "--kv"), 0)
         w = self.log("w.log")
         self.assertEqual(len(w), 1)
         self.assertEqual(json.loads(w[0]), {"ticket": "9", "hash": H, "actor": "engine"})
@@ -166,26 +171,26 @@ class Tick(unittest.TestCase):
     def test_a_failing_write_is_listed_and_not_marked_done(self):
         f = self.facts([fact()])
         self.dry_runs(f)
-        self.assertEqual(self.live(f, fail=True), 2)
+        self.assertEqual(self.live(f, "--kv", fail=True), 2)
         self.assertTrue(any("not checked 9" in l and "write failed" in l for l in self.lines))
         st = json.load(open(self.p("st.json")))
         self.assertEqual(st["done"], [])
-        self.assertEqual(self.live(f), 0)          # next sweep tries again and succeeds
+        self.assertEqual(self.live(f, "--kv"), 0)          # next sweep tries again and succeeds
         self.assertEqual(len(self.log("w.log")), 1)
 
     def test_a_missing_command_binary_is_not_checked(self):
         f = self.facts([fact()])
         self.dry_runs(f)
         bad = json.dumps(["/nonexistent/cmd-xyz"])
-        r = self.run_tick("--facts", f, "--state", self.p("st.json"), "--live", "--requester", "me", "--write-cmd", bad, "--send-cmd", bad)
+        r = self.run_tick("--facts", f, "--state", self.p("st.json"), "--live", "--kv", "--requester", "me", "--write-cmd", bad, "--send-cmd", bad)
         self.assertEqual(r, 2)
         self.assertEqual(json.load(open(self.p("st.json")))["done"], [])
 
     def test_a_fail_sends_one_job_once(self):
         f = self.facts([fact(lint=lint(L2=False))])
         self.dry_runs(f)
-        self.assertEqual(self.live(f), 1)
-        self.assertEqual(self.live(f), 1)
+        self.assertEqual(self.live(f, "--kv"), 1)
+        self.assertEqual(self.live(f, "--kv"), 1)
         j = self.log("s.log")
         self.assertEqual(len(j), 1)
         self.assertEqual(json.loads(j[0])["job"], "make it compliant")
@@ -194,11 +199,11 @@ class Tick(unittest.TestCase):
     def test_an_old_stamp_is_not_reused_after_the_body_changes(self):
         f = self.facts([fact()])
         self.dry_runs(f)
-        self.live(f)
+        self.live(f, "--kv")
         new = BODY.replace("Size: M", "Size: S")
         self.assertNotEqual(ready.five_items_hash(new), H)
         f2 = self.facts([fact(body=new)], "f2.json")
-        self.assertEqual(self.live(f2), 0)
+        self.assertEqual(self.live(f2, "--kv"), 0)
         w = [json.loads(x) for x in self.log("w.log")]
         self.assertEqual([x["hash"] for x in w], [H, ready.five_items_hash(new)])
         self.assertFalse(auto_stamp.stamp_valid(w[0], ready.five_items_hash(new)))

@@ -87,10 +87,10 @@ class Shadow(unittest.TestCase):
         self.assertEqual(len(rep["events"]), 1)
         with self.assertRaises(exit_driver.DriverError):
             exit_driver.drive_exit({T: tk()}, lambda t: facts(), live=True)
-        live = exit_driver.drive_exit({T: tk(), "2": tk()}, lambda t: facts(), live=True, write=w.write)
+        live = exit_driver.drive_exit({T: tk(), "2": tk()}, lambda t: facts(ticket=t), live=True, write=w.write)
         self.assertEqual((live["shadow"], live["writes"], len(w.items)), (False, 2, 2))
         bad = Recorder(fail_on=("2",))
-        rep = exit_driver.drive_exit({T: tk(), "2": tk()}, lambda t: facts(), live=True, write=bad.write)
+        rep = exit_driver.drive_exit({T: tk(), "2": tk()}, lambda t: facts(ticket=t), live=True, write=bad.write)
         self.assertEqual([i["ticket"] for i in bad.items], [T])
         self.assertEqual([n["ticket"] for n in rep["not_checked"]], ["2"])
         self.assertEqual([e["ticket"] for e in rep["events"]], [T])

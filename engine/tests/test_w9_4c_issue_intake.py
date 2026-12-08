@@ -20,7 +20,7 @@ def body(cases="1. it works | test: tests/a.py::test_a", extra=""):
 
 def issue_event(i, action, text, at="2026-11-28T09:00:00Z", **more):
     return {"id": str(i), "type": "IssuesEvent", "created_at": at, "actor": {"login": "lead"}, "repo": {"name": PLAN},
-            "payload": {"action": action, "issue": dict({"number": 7, "html_url": "https://x/7", "created_at": "2026-11-28T08:00:00Z", "updated_at": at, "body": text}, **more)}}
+            "payload": {"action": action, "label": {"name": "bug"}, "issue": dict({"number": 7, "html_url": "https://x/7", "created_at": "2026-11-28T08:00:00Z", "updated_at": at, "body": text}, **more)}}
 
 
 class Fake:

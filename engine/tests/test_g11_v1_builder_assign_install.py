@@ -153,7 +153,7 @@ class Hostile(unittest.TestCase):
     def test_unsafe_builders_files_are_not_checked(self):
         d = Path(self.d.name)
         good = d / "good.json"
-        good.write_text('["B1"]')
+        good.write_text('["cap"]')
         cases = {}
         os.mkfifo(d / "fifo")
         cases["fifo"] = d / "fifo"
@@ -170,7 +170,7 @@ class Hostile(unittest.TestCase):
         cases["nan"] = d / "nan"
         (d / "deep").write_text("[" * 100000 + "]" * 100000)
         cases["deep"] = d / "deep"
-        (d / "obj").write_text('{"B1": 1}')
+        (d / "obj").write_text('{"cap": 1}')
         cases["nonlist"] = d / "obj"
         for name, p in cases.items():
             code, out, err = self.read(str(p))
@@ -184,11 +184,11 @@ class Hostile(unittest.TestCase):
 
     def test_good_builders_file_reads_as_before(self):
         p = Path(self.d.name) / "b.json"
-        p.write_text('["B1", "B2"]')
-        self.assertEqual(tool._builders(str(p)), ["B1", "B2"])
+        p.write_text('["cap", "banner"]')
+        self.assertEqual(tool._builders(str(p)), ["cap", "banner"])
         row = {"stage": 1, "stage_numbering": 2}
         code, out, _ = self.read(str(p))
-        want = builder_assign.assign({"1901": row}, ["1901"], ["B1", "B2"], live=False, write=None, notify=None, revs={"1901": 5}, team=None)
+        want = builder_assign.assign({"1901": row}, ["1901"], ["cap", "banner"], live=False, write=None, notify=None, revs={"1901": 5}, team=None)
         want["not_checked"] = []
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out), json.loads(json.dumps(want, indent=1, sort_keys=True)))

@@ -141,7 +141,7 @@ class Queue(Base):
         rc = self.run_main(["--write", self.target], reader=reader_of({"20": {"stage": 2, "stage_numbering": 2}, "5": {"stage": 5, "stage_numbering": 2}}))
         self.assert_not_checked(rc)
         self.assertIn("no ready row", self.text())
-        self.assertEqual(slurp(self.target), old)
+        self.assertEqual(slurp(self.target), b"[]\n")      # row 2173: after a successful read with no Ready row the old list is replaced by []
         self.assertEqual(self.files(), ["queue.json"])
 
     def test_the_write_is_atomic_and_a_bad_target_is_refused(self):

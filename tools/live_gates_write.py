@@ -11,6 +11,7 @@ from bifrost import gate_results, kv_ledger, live_gates, read_record  # noqa: E4
 import exit_tick  # noqa: E402
 
 NAME = "live-gates-write"
+WRITE_FAILED = "the write was refused, nothing written"      # the note gate_results.write_gate_results gives a write that raised
 
 
 def one(kvl, t, facts, apply):
@@ -30,18 +31,26 @@ def one(kvl, t, facts, apply):
     return "%s: no change" % t, 0
 
 
-def gate_line(kvl, t, facts, apply):
-    """#2121: the tick also leaves the stage 2 and 3 gate results (and read/merge) on the row, through the guarded writer. -> a suffix for the ticket's line ('' when nothing to say); a failure is a suffix, never a stop."""
+def gate_result(kvl, t, facts, apply):
+    """#2121: the tick also leaves the stage 2 and 3 gate results (and read/merge) on the row, through the guarded writer. -> (a suffix for the ticket's line ('' when nothing to say), rc 0 or 2).
+    Row 2179: a gate write that raised or failed is the suffix '; gate_results NOT CHECKED: ...' with rc 2 (the cron must not look healthy); it is still never a stop for the other tickets."""
     try:
         res = gate_results.tick_results(kvl.get(t)[0] if kvl.get(t) else None, facts)
         if not res:
-            return ""
+            return "", 0
         r = gate_results.write_gate_results(kvl, t, res, by=NAME, cmd=NAME, reason="gate results from the open PR facts", apply=apply)
     except Exception as ex:
-        return "; gate_results NOT CHECKED: %s: %s" % (type(ex).__name__, str(ex)[:150])
+        return "; gate_results NOT CHECKED: %s: %s" % (type(ex).__name__, str(ex)[:150]), 2
     if r["refused"]:
-        return "; gate_results " + "; ".join(r["notes"])
-    return "; gate_results written (rev %s)" % r["rev"] if r["applied"] else ("; gate_results would write %d" % len(res) if r["changed"] else "")
+        if any(WRITE_FAILED in n for n in r["notes"]):
+            return "; gate_results NOT CHECKED: " + "; ".join(r["notes"]), 2
+        return "; gate_results " + "; ".join(r["notes"]), 0
+    return ("; gate_results written (rev %s)" % r["rev"] if r["applied"] else ("; gate_results would write %d" % len(res) if r["changed"] else "")), 0
+
+
+def gate_line(kvl, t, facts, apply):
+    """Backward compatible: only the suffix string of gate_result."""
+    return gate_result(kvl, t, facts, apply)[0]
 
 
 def lines(kvl, facts, apply=False):
@@ -50,7 +59,8 @@ def lines(kvl, facts, apply=False):
     for t in sorted(facts, key=lambda x: (len(x), x)):
         ln, c = one(kvl, t, facts[t], apply)
         if c == 0:      # a refused or not checked live_gates write leaves no gate results either
-            ln += gate_line(kvl, t, facts[t], apply)
+            suffix, c = gate_result(kvl, t, facts[t], apply)
+            ln += suffix
         out.append(ln)
         rc = 2 if 2 in (rc, c) else max(rc, c)
     return out, rc

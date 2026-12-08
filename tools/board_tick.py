@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""board_tick: the board Status follows the ledger, forward only (row board tick). Reads the KV rows (read only) and the board items file; one Dum-E project.field.set order per card whose Status is BEHIND the ledger; a card ahead, unknown, missing or board-only is NOT CHECKED and never moved or created.
+"""board_tick: the board Status follows the ledger (row board tick, row 2255: forward, back, clear). Reads the KV rows (read only) and the board items file; one Dum-E project.field.set order per card whose Status is BEHIND the ledger (forward), one per card AHEAD of it (back, to the ledger Status), and one per board card with a Status but no KV row (clear: payload clear=true; only with a good KV read and one card); an unknown text or a missing card is NOT CHECKED and no card is created. A clear the verb does not take is NOT CHECKED per card and no further clear is called.
 Dry by default (0 Dum-E calls). --team-outbox FILE --team-field ID (with --send) also sends the Team orders queued in the outbox file of builder_assign_tick; the option ids come from the options file "team" map. --send --status-field ID [--options FILE] [--board-json FILE] sends through board_apply.live_client; --max-orders N (default 20) caps one run, the rest are deferred. --print-cron prints the cron line (never with --send) and installs nothing.
 Exit 0 = ran clean (or the lock was held), 1 = REFUSED before anything ran, 2 = anything NOT CHECKED. Never writes the KV, never opens sqlite. LIMIT: live option names, field id, Dum-E allow rule and the tower board_sync are NOT CHECKED."""
 import argparse
@@ -18,6 +18,8 @@ import shadow_daily  # noqa: E402
 
 NAME = "board-tick"
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
+FUTURE_SLACK_S = 300      # row 2183: a file more than this ahead of now is from the future, not fresh
+SQLITE_MAGIC = b"SQLite format 3\x00"
 CRON_MINUTE = 11      # not 7 (merge tick) and not a feed minute (3,8,13,...)
 
 
@@ -40,6 +42,7 @@ def main(argv=None, opener=None, client=None, out=print, now=None):
     ap.add_argument("--options", help="default STATE/board-options.json: {\"status\": {text: option id}}")
     ap.add_argument("--status-field", type=int)
     ap.add_argument("--send", action="store_true")
+    ap.add_argument("--clear", action="store_true", help="with --send: also send the clear orders (default OFF, never in the cron line: the live clear verb is NOT CHECKED); without it a clear is listed as 'would clear' and never sent")
     ap.add_argument("--team-outbox", help="the outbox FILE of builder_assign_tick --outbox: its queued Team orders are sent with --send (dry: counted only)")
     ap.add_argument("--team-field", type=int, help="the board Team field id; the option ids come from the options file {\"team\": {builder: option id}}")
     ap.add_argument("--max-orders", type=int, default=20)
@@ -82,12 +85,7 @@ def main(argv=None, opener=None, client=None, out=print, now=None):
 
 def duplicate_cards(items):
     """{ticket} with more than one Issue card of the plan repo on the items list (the board dict keeps one: such a ticket gets no order)."""
-    seen, dup = set(), set()
-    for it in items if isinstance(items, list) else []:
-        c = it.get("content") if isinstance(it, dict) and isinstance(it.get("content"), dict) else {}
-        if it.get("type") == "Issue" and c.get("repository") == shadow_daily.PLAN_REPO and isinstance(c.get("number"), int):
-            (dup if str(c["number"]) in seen else seen).add(str(c["number"]))
-    return dup
+    return shadow_daily.duplicate_cards(items)
 
 
 def _end(out, now, send, rep, sent, deferred, nc, rc):
@@ -96,14 +94,36 @@ def _end(out, now, send, rep, sent, deferred, nc, rc):
     return rc
 
 
+def outbox_problem(path, send):
+    """Row 2183: -> None when the team outbox file may be opened, else why not, checked BEFORE any order and without touching the file. A file that is there must be a sqlite file (a 0-byte file only with --send, where the outbox is made in it); a missing file is the caller's line."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(len(SQLITE_MAGIC))
+    except OSError as e:
+        return "team outbox file %s is not readable (%s)" % (path, type(e).__name__)
+    if head == b"" and send:
+        return None
+    if head != SQLITE_MAGIC:
+        return "team outbox file %s is not a sqlite file" % path
+    return None
+
+
 def _team(a, items, options, client, out, now):
-    """The queued Team orders: sent with --send, counted otherwise. -> NOT CHECKED lines."""
+    """The queued Team orders: sent with --send, counted otherwise. A dry run opens the file read only and changes nothing. -> NOT CHECKED lines."""
     if not os.path.isfile(a.team_outbox):
         return ["NOT CHECKED: team outbox file %s is missing (no team order planned or sent)" % a.team_outbox]
-    con = notifier.open_outbox(a.team_outbox)
+    bad = outbox_problem(a.team_outbox, a.send)
+    if bad:
+        return ["NOT CHECKED: %s (no team order planned or sent)" % bad]
+    try:
+        con = notifier.open_outbox(a.team_outbox) if a.send else notifier.open_outbox_readonly(a.team_outbox)
+    except notifier.outbox_errors() as e:      # sqlite3.Error and kin, OSError: a file that cannot be opened is NOT CHECKED (any other error is a bug and is raised)
+        return ["NOT CHECKED: team outbox file %s cannot be opened (%s)" % (a.team_outbox, type(e).__name__)]
     try:
         ts = int((now or datetime.datetime.now(DUBAI)).timestamp())
         res = board_tick.send_team_orders(con, ts, client or board_apply.live_client, board_apply.item_ids(items), a.team_field, options, dry=not a.send)
+    except notifier.outbox_errors() as e:      # a missing outbox table or a damaged file (sqlite3.Error); any other error is raised, not hidden
+        return ["NOT CHECKED: team outbox file %s cannot be read (%s: no outbox table?)" % (a.team_outbox, type(e).__name__)]
     finally:
         con.close()
     out("team orders %s sent=%d pending=%d" % ("send" if a.send else "dry-run", res["sent"], res["pending"]))
@@ -126,7 +146,11 @@ def _run(a, opener, client, out, now):
         out("NOT CHECKED: board items file %s is missing or not readable (nothing planned, nothing sent)" % board_p)
         return _end(out, now, a.send, None, 0, 0, 1, 2)
     if a.send:
-        age = max(0, int(((now or datetime.datetime.now(DUBAI)).timestamp() - os.path.getmtime(board_p)) // 60))
+        raw = (now or datetime.datetime.now(DUBAI)).timestamp() - os.path.getmtime(board_p)
+        age = max(0, int(raw // 60))
+        if raw < -FUTURE_SLACK_S:      # row 2183: a file from the future is not fresh
+            out("NOT CHECKED: board items file is in the future (%d min ahead of now): nothing sent" % (-raw // 60))
+            return _end(out, now, True, None, 0, 0, 1, 2)
         if age > a.max_board_age_min:
             out("NOT CHECKED: board items file is %d min old (max %d): nothing sent" % (age, a.max_board_age_min))
             return _end(out, now, True, None, 0, 0, 1, 2)
@@ -149,21 +173,32 @@ def _run(a, opener, client, out, now):
         kvl.close()
     nc = kv_ledger.failed_lines(failed) + rep["not_checked"]
     res = {"sent": 0, "deferred": 0, "failed": [], "states": {}}
+    if a.send and a.team_outbox and os.path.isfile(a.team_outbox) and outbox_problem(a.team_outbox, True):      # row 2183: a bad outbox is caught BEFORE any order
+        out("NOT CHECKED: %s (no order sent)" % outbox_problem(a.team_outbox, True))
+        return _end(out, now, True, rep, 0, 0, 1, 2)
     if a.send:
-        res = board_tick.send_orders(rep["orders"], a.status_field, options, client or board_apply.live_client, a.max_orders)
+        held = [o for o in rep["orders"] if o["kind"] == "clear" and not a.clear]      # flag OFF: listed, never sent, never counted against the cap
+        res = board_tick.send_orders([o for o in rep["orders"] if o not in held], a.status_field, options, client or board_apply.live_client, a.max_orders)
+        for o in held:
+            res["states"][o["ticket"]] = "held"
         nc += res["failed"]
+        if res["deferred"]:      # row 2183: deferred orders are counted, they are not sent this run
+            nc.append("NOT CHECKED: %d orders deferred (--max-orders %d): sent at the next run" % (res["deferred"], a.max_orders))
     else:
         res["deferred"] = max(0, len(rep["orders"]) - a.max_orders)
     if a.team_outbox:
         nc += _team(a, items, options if a.send else None, client, out, now)
-    out("board tick %s orders=%d sent=%d same=%d ahead=%d not_checked=%d" % ("send" if a.send else "dry-run", len(rep["orders"]), res["sent"], rep["same"], rep["ahead"], len(nc)))
+    out("board tick %s orders=%d sent=%d same=%d ahead=%d not_checked=%d back=%d clear=%d" % ("send" if a.send else "dry-run", len(rep["orders"]), res["sent"], rep["same"], rep["ahead"], len(nc), rep["back"], rep["clear"]))
     for i, o in enumerate(rep["orders"]):
         st = res["states"].get(o["ticket"])
         if not a.send:
             verb = "would send" if i < a.max_orders else "deferred"
         else:
-            verb = {"sent": "sent", "failed": "FAILED", "deferred": "deferred"}[st]
-        out("  %s ticket %s status '%s' -> '%s' key %s" % (verb, o["ticket"], o["frm"], o["to"], o["key"]))
+            verb = {"sent": "sent", "failed": "FAILED", "deferred": "deferred", "held": "would send", "held_probe": "would send"}[st]
+        if o["kind"] == "clear":
+            out("  %s ticket %s status '%s' key %s%s" % ("would clear" if verb == "would send" else verb + " clear", o["ticket"], o["frm"], o["key"], " (--clear is off: not sent)" if st == "held" else " (probe already sent)" if st == "held_probe" else ""))
+        else:
+            out("  %s ticket %s status '%s' -> '%s' key %s" % (verb, o["ticket"], o["frm"], o["to"], o["key"]))
     for ln in nc:
         out(ln)
     if not a.send:

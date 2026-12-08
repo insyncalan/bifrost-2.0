@@ -6,7 +6,7 @@ ENVELOPE: {ticket, source 'github', source_id, event {type = the collector name,
 github-actions[bot] CI, any other GitHub. `github_fact` makes the engine RECORD a fact that has no row (flagged outside the pipeline) instead of refusing it. Only names the engine list knows are sent (LIST, read from
 rules/transitions.json, so a name the list gains is picked up with no code change); CI_RESULT and TAG_CREATED are collector FACTS and are COUNTED as "fact"; READY_FOR_QA and PICKUP_REQUESTED are TRIGGERS (PM ruling A2: no row): COUNTED as "trigger" by name and kept in the run log (trigger_log: name, ticket, head, actor, time, evidence, event_id), never submitted or rejected; any other name the list lacks is COUNTED by name (not_in_list), and a collector event with no ticket is COUNTED by name (ticket_less): neither goes to the ledger or the rejected table.
 BODY EDITS (W9-4c): an edited plan issue with a five-item section gives BODY_CHANGED (evidence and body_hash = the section hash); it goes into the inbox as it is and drain() calls body_route() when its turn comes (so the creation and ready check of the same poll are already in the ledger): it compares it with the ledger's last hash for the ticket (same = body_same, nothing sent), then names it by stage: 1 BODY_CHANGED, 2-4 BODY_CHANGED_IN_FLIGHT, any other stage counted in body_ignored. Each new hash of a plan issue (opened or edited) calls `refresh(ticket, hash)` once: Dum-E issue.get, requester poller, key per hash, reason "refresh ISSUEBODY" (NOT CHECKED: that it rewrites ISSUEBODY). ISSUE_CLOSED and ISSUE_REOPENED are SUBMITTED as github_fact events (no row: recorded outside_pipeline, state unchanged) and is also LISTED: c["closed_by_hand"] lists ticket, actor, time, event_id, and feed_events.py appends each new one to closed-by-hand.jsonl (ruling B, 28-11: no new state; drift and the sweep read the list). Labels, assignments, review decisions and mergeable_state are dropped by ruling and counted in `dropped`.
-COUNTERS (one dict per run, the shadow day job reads them from the run log): poll (ok|unchanged|primed|gap|not_checked; a first run only PRIMES: no history is replayed), new, mapped, skipped (event types the poller does not map), other_repo (events of another repo, not handed on), collector_skipped, events, inbox (new envelopes), accepted, duplicate,
+COUNTERS (one dict per run, the shadow day job reads them from the run log): poll (ok|unchanged|primed|gap|reset|refused|not_checked; a first run only PRIMES: no history is replayed), new, mapped, skipped (event types the poller does not map), other_repo (events of another repo, not handed on), collector_skipped, events, inbox (new envelopes), accepted, duplicate,
 rejected, fact {name: n}, trigger {name: n}, not_in_list {name: n}, ticket_less {name: n}, engine_error (an engine failure stopped the drain; the rest stay pending).
 LIMIT: a trigger stays a trigger even if the list gains its name (the ruling is no row)."""
 import datetime
@@ -97,7 +97,7 @@ def body_route(con, e, c):      # called by drain() for each BODY_CHANGED envelo
     return None
 
 
-def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None, refresh=None):
+def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None, refresh=None, reset=False):
     """One feed run. `state` {etag, last_id, pr_row} is changed in place and handed to `save` after the inbox holds every new envelope and before the ledger append. -> the counters."""
     c = dict(poll="not_checked", new=0, mapped=0, skipped=0, other_repo=0, collector_skipped=0, events=0, inbox=0, accepted=0, duplicate=0, rejected=0, fact={}, trigger={}, trigger_log=[], unplaced=0, unplaced_log=[], closed_by_hand=[], body_same=0, body_ignored={}, refresh={}, dropped={}, not_in_list={}, ticket_less={}, engine_error=0)
     drain(con, now, c)
@@ -137,11 +137,14 @@ def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None, 
                 env, before = envelope(e), con.total_changes
                 ledger.inbox_put(con, env["source"] + ":" + env["source_id"], env, now)
                 puts["n"] += con.total_changes - before
-    r = poller.poll_once(fetch, repo, state, ingest)
+    r = poller.poll_once(fetch, repo, state, ingest, reset=reset)
     for k in col.dropped:
         _bump(c["dropped"], "%s:%s" % k)
     c.update(poll=r["status"], new=r["new"], mapped=r["mapped"], skipped=len(r["skipped"]), other_repo=r["other_repo"], collector_skipped=len(col.skipped), inbox=puts["n"])
-    if r["status"] in ("ok", "unchanged", "primed", "gap") or pend:
+    c["gap_ids"] = {k: r[k] for k in ("old_id", "newest_id", "oldest_id")}      # row 2237: for the named gap line of the caller
+    if r["status"] in ("gap", "reset", "refused"):      # row 2237: a gap is a named stop, the state is NOT saved (the caller writes a reset itself)
+        pass
+    elif r["status"] in ("ok", "unchanged", "primed") or pend:
         state["pr_row"] = {str(k): v for k, v in col.pr_row.items()}
         save(state)
     drain(con, now, c)

@@ -7,7 +7,7 @@
 | row | the live KV, read only | NOT CHECKED |
 | body | `--bodies` JSON `{"<ticket>": "<body>"}` | NOT CHECKED |
 | stamp | `--stamps` JSON `{"<ticket>": "<five-items hash>"}` | NOT CHECKED |
-| log | `<controls>/controls-log.jsonl` (`--controls`, else env `BIFROST_CONTROLS_DIR`, else `~/wo/state/bifrost-controls`) | NOT CHECKED, exit 2 |
+| log | `<controls>/recheck-log.jsonl` (`--controls`, else env `BIFROST_CONTROLS_DIR`, else `~/wo/state/bifrost-controls`) | NOT CHECKED, exit 2 |
 
 Output: one line per check (stage, lint, hash, stamp), then the last line `PASS` (exit 0), `FAIL` (exit 1) or `NOT CHECKED` (exit 2). FAIL wins over NOT CHECKED. A row at engine stage 2 or later never passes. Nothing is written to the KV; one log line holds the verdict.
 

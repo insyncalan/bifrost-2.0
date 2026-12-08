@@ -106,7 +106,7 @@ class Base(unittest.TestCase):
 
     def written(self):
         with open(self.out_path) as f:
-            return json.load(f)
+            return [{k: v for k, v in e.items() if k not in ("entered", "written")} for e in json.load(f)]
 
 
 class Entries(Base):
@@ -357,7 +357,7 @@ class Cron(Base):
         mod = tool()
         beats = os.path.join(self.dir, "beats.jsonl")
         calls = []
-        with mock.patch.object(heartbeat, "run_exit1_ok", lambda job, fn, path, **k: calls.append((job, fn, path)) or 0), mock.patch.object(sys, "exit", lambda c: calls.append(("exit", c))), mock.patch.dict(os.environ, {"BIFROST_HEARTBEATS": beats}):
+        with mock.patch.object(heartbeat, "run_exit1_ok", lambda job, fn, path, **k: calls.append((job, fn, path)) or 0), mock.patch.object(sys, "exit", lambda c: calls.append(("exit", c))), mock.patch.dict(os.environ, {"BIFROST_HEARTBEATS": beats}), mock.patch.object(sys, "argv", ["sweep_events.py", "--out", os.path.join(self.dir, "o.json"), "--write"]):
             import runpy
             runpy.run_path(os.path.join(ROOT, "tools", "sweep_events.py"), run_name="__main__")
         self.assertEqual(calls[0][0], "sweep_events")

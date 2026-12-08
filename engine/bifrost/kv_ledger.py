@@ -14,6 +14,8 @@ import asyncio
 import json
 import os
 import sys
+import time
+import weakref
 
 ENGINE_TO_KV = {0: 0, 1: 1, 2: 2, 5: 7, 6: 8}
 MERGE_NAMES = {"merged": 7, "released": 8}
@@ -276,9 +278,31 @@ def p_rank_cli(kvl, ticket, p=UNSET, rank=UNSET, apply=False, cmd="p_rank", reas
 
 
 class KVLedger:
-    def __init__(self, bucket, guard, by, log_path=None, loop=None):
+    def __init__(self, bucket, guard, by, log_path=None, loop=None, clock=None, horizon=None):
+        """clock / horizon (row 2207): callables returning whole epoch seconds, injectable so a test never reads the wall clock. clock = the move's time written as `entered`; horizon = the latest time a clock value may have (a later one is a future time, NOT CHECKED). Defaults: the wall clock, and the wall clock plus 60 s."""
         self.b, self.guard, self.by, self.log_path = bucket, guard, by, log_path
+        self.clock = clock or (lambda: int(time.time()))
+        self.horizon = horizon or (lambda: int(time.time()) + 60)
+        self._own_loop = loop is None      # row 2262: only a loop this ledger made itself is closed when it is dropped
         self.loop = loop or asyncio.new_event_loop()
+        self._lender = None
+        if self._own_loop:
+            try:
+                self.loop._kv_owner_ref = weakref.ref(self)      # a weak mark, so no cycle is made
+            except Exception:
+                pass
+        else:
+            ref = getattr(self.loop, "_kv_owner_ref", None)      # a ledger that borrows this loop (check_reads, check_moves) keeps its maker alive
+            self._lender = ref() if ref else None
+
+    def __del__(self):
+        """row 2262: a dropped ledger gives back the 3 descriptors of the loop it made itself (close() exists, nothing called it for a dropped ledger). A loop passed in (the factories below close their own) is never touched; no nats drain here; a loop already closed or running, or any error, is left alone and prints nothing."""
+        try:
+            loop = self.loop
+            if self._own_loop and not loop.is_closed() and not loop.is_running():
+                loop.close()
+        except Exception:
+            pass
 
     def _run(self, coro):
         return self.loop.run_until_complete(coro)
@@ -396,8 +420,21 @@ class KVLedger:
         """KV stage for an engine step (see plan); 4R needs `cur`."""
         return cls.plan(step, cur)[0]
 
+    def _entry_time(self):
+        """Row 2207: the move's time, whole epoch seconds from self.clock (the form of `ts`). None, empty, a bool, a non-integer, 0 or less, or a time after self.horizon() is NotChecked: the move is not made."""
+        try:
+            t, h = self.clock(), self.horizon()
+        except Exception as e:
+            raise NotChecked("NOT CHECKED: the clock could not be read (%s), nothing written" % type(e).__name__)
+        if isinstance(t, bool) or not isinstance(t, int) or t <= 0:
+            raise NotChecked("NOT CHECKED: the clock gave %r, not a whole number of seconds above 0, nothing written" % (t,))
+        if isinstance(h, bool) or not isinstance(h, int) or t > h:
+            raise NotChecked("NOT CHECKED: the clock gave %r, a time in the future, nothing written" % (t,))
+        return t
+
     def move(self, ticket, step, cmd, reason, apply=False, sub_state=None, fields=None, if_rev=None):
         """I/O: read the row, decide with the pure plan_move, write through guard.write when apply. -> dict(ticket, frm, to, sub, applied, rev).
+        A move that changes the KV stage also sets the row field `entered` to the move's time (self.clock, whole seconds) in the same write (row 2207); a bad clock is NotChecked, nothing written.
         fields: optional {name: value} set on the row in the SAME write as the move (one compare-and-set); it never makes a write by itself (an unchanged stage and sub_state stays 0 writes).
         if_rev: when given, the revision the read must still be at; another revision raises NotChecked and nothing is written (the guard's `last` then holds the same revision for the write)."""
         got = self.get(ticket)
@@ -406,6 +443,9 @@ class KVLedger:
         p = plan_move(got[0] if got else None, ticket, step, sub_state)
         if p["changed"] and fields:
             p["new"] = dict(p["new"], **fields)
+        if p["changed"] and apply and p["frm"] != p["to"]:
+            # row 2207: every applied move that CHANGES the KV stage also writes `entered` (the move's time) in the same write; a same-stage write (sub_state only) leaves it alone; a dry run never reads the clock (same plan as main)
+            p["new"] = dict(p["new"], entered=self._entry_time())
         res = dict(ticket=p["ticket"], frm=p["frm"], to=p["to"], sub=p["sub"], applied=False, rev=None)
         if p["changed"] and apply:
             res["rev"] = self._run(self.guard.write(self.b, str(ticket), p["new"], by=self.by, cmd=cmd, mode="update", last=got[1], old=got[0], reason=reason, log_path=self.log_path))

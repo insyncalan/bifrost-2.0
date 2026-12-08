@@ -162,7 +162,7 @@ class Tool(Base):
         self.assertEqual(self.run_main(["--write", queue, "--plan-write", self.plan], rows), 2)
         self.assertEqual(json.loads(slurp(self.plan))["shortfall"][1], [L2, 3, 7, "the queue is empty"])
         self.assertIn("NOT CHECKED: pickup_queue did not run (no ready row in the KV)", self.lines)
-        self.assertEqual(slurp(queue), b'["999"]')
+        self.assertEqual(slurp(queue), b"[]\n")      # row 2173: no Ready row after a successful read replaces the old list by []
         self.assertEqual(self.files(), ["plan.json", "queue.json"])
         self.assertFalse([ln for ln in self.lines if ln.startswith("pickup-queue ")])
 

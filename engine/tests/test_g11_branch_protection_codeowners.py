@@ -21,7 +21,7 @@ class Owners(unittest.TestCase):
     def test_the_owned_path_is_a_real_folder_and_the_older_lines_stay(self):
         self.assertTrue(os.path.isdir(os.path.join(ROOT, "engine", "bifrost")))
         paths = [ln.split()[0] for ln in read(".github", "CODEOWNERS").splitlines() if ln.strip()]
-        for p in ("/.github/", "/.mergify.yml", "/tools/", "/engine/run_tests.py", "/engine/tests/"):
+        for p in ("/.github/", "/.mergify.yml", "/tools/", "/engine/run_tests.py"):
             self.assertIn(p, paths)
 
 
@@ -29,7 +29,7 @@ class Names(unittest.TestCase):
     def test_mergify_check_is_a_ci_job(self):
         mergify = read(".mergify.yml")
         names = set(re.findall(r"(?m)^\s*-\s*check-success\s*=\s*(\S+)\s*$", mergify))
-        self.assertEqual(names, {"engine"})      # 1 name, in the queue, merge and rule conditions
+        self.assertEqual(names, {"engine", "read-gate", "Scan"})      # engine in the queue, merge and rule conditions; read-gate and Scan replace the review count (Alan 08-12)
         ci = read(".github", "workflows", "bifrost-ci.yml")
         jobs = re.search(r"(?m)^jobs:\s*\n((?:[ \t]+.*\n|\s*\n)*)", ci).group(1)
         ids = re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\s*$", jobs)

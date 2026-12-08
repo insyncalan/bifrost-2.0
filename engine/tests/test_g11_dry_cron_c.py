@@ -33,7 +33,7 @@ class CronC(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as state:
             args = make_args(state)
             r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", tool), "--print-cron"] + args, capture_output=True, text=True,
-                               cwd=home, env={"PATH": os.environ.get("PATH", ""), "HOME": home}, timeout=60)
+                               cwd=home, env={"PATH": os.environ.get("PATH", ""), "HOME": home, "BIFROST_HEARTBEATS": os.path.join(tempfile.gettempdir(), "beats-2174.jsonl")}, timeout=60)
             left = sorted(os.listdir(state))
             made = sorted(os.listdir(home))
         self.assertEqual((r.returncode, r.stderr), (0, ""), r)

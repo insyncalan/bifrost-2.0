@@ -34,6 +34,7 @@ class Sender:
         if to in self.fail_for:
             raise RuntimeError("send returned 1")
         self.sent.append((to, text, key))
+        return True      # row 2165 fifth read: only an exact True is a send
 
 
 class Base(unittest.TestCase):
@@ -62,7 +63,7 @@ class Base(unittest.TestCase):
 
     def run_tool(self, rows, apply=False, notify=None, claims=True):
         doc = json.dumps({"head": HEAD, "rows": rows})
-        a = ["--state-dir", self.state, "--checkout", "/x/co", "--queue", self.queue, "--quote", "pickup, as relayed", "--repos", self.repos, "--heads", self.heads, "--titles", self.titles]
+        a = ["--state-dir", self.state, "--checkout", "/x/co", "--queue", self.queue, "--quote", "pickup, as relayed", "--repos", self.repos, "--heads", self.heads, "--titles", self.titles, "--builders", self.write("builders-2162.json", ["Parker", "Wanda", "Cap"])]      # row 2162: an order goes only to a name in the tower registry
         if claims:
             a += ["--claims", self.claims]
         if apply:
@@ -94,7 +95,7 @@ class Signal(Base):
         self.run_tool([moved_row(), moved_row("2124")], apply=True, notify=s)
         self.assertEqual([x[0] for x in s.sent], ["Parker", "Wanda"])
         self.assertIn("row 2124 'Other row'", s.sent[1][1])
-        self.assertIn("in code exists at " + HEAD[:8], s.sent[1][1])
+        self.assertIn("in insyncalan/clark exists at " + HEAD[:8], s.sent[1][1])
 
     def test_a_dry_tick_sends_nothing(self):
         s = Sender()
@@ -115,7 +116,7 @@ class Signal(Base):
         rc = self.run_tool([moved_row(), moved_row("2124")], apply=True, notify=s)
         self.assertEqual(self.orders(), ["NOT CHECKED: builder order not sent for row 2123 (RuntimeError)", "SENT builder order for row 2124 to Wanda"])
         self.assertEqual([x[0] for x in s.sent], ["Wanda"])      # the next row is still processed
-        self.assertEqual(rc, 0)      # the exit and the run line are the pickup run's
+        self.assertEqual(rc, 2)      # row 2165 (fourth read): a failed live send ends the tick exit 2
         self.assertTrue(any(x.startswith("pickup-tick-run 2026-12-06 20:50 mode=live") for x in self.out))
 
     def test_a_row_with_no_claim_owner_is_reported_not_sent(self):

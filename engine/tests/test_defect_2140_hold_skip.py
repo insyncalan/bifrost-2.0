@@ -65,7 +65,7 @@ class HoldSkip(unittest.TestCase):
     def test_gather_leaves_a_held_row_out_and_names_it(self):
         row = {"stage": 0, "stage_numbering": 2, "owner": "a", "hold": True}
         skipped = []
-        tickets, nc = tick.gather({"7": row, "8": dict(row, hold=None)}, lambda t: {"body": "b"}, None, skipped)
+        tickets, nc = tick.gather({"7": row, "8": dict(row, hold=None)}, lambda t: {"body": "b", "state": "open"}, None, skipped)
         self.assertEqual(sorted(tickets), ["8"])
         self.assertEqual(nc, [])
         self.assertEqual(skipped, ["7"])
@@ -73,7 +73,7 @@ class HoldSkip(unittest.TestCase):
     def test_a_held_stage_1_row_is_still_gathered_the_skip_is_stage_0_only(self):
         row = {"stage": 1, "stage_numbering": 2, "owner": "a", "hold": True}
         skipped = []
-        tickets, nc = tick.gather({"7": row}, lambda t: {"body": "b"}, None, skipped)
+        tickets, nc = tick.gather({"7": row}, lambda t: {"body": "b", "state": "open"}, None, skipped)
         self.assertEqual((sorted(tickets), nc, skipped), (["7"], [], []))
 
 

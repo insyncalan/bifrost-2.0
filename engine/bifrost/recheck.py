@@ -54,6 +54,9 @@ def verdict(ticket, row, body, stamps):
     return ["%s %s" % r for r in res], v
 
 
+LOG_FILE = "recheck-log.jsonl"      # not controls-log.jsonl: that file holds real flips only
+
+
 def log_line(ts, ticket, by, before, v):
     """The one log line of a recheck (same keys as the other controls); `before` is the one-line summary of the row."""
     return json.dumps({"ts": ts, "cmd": "recheck", "target": str(ticket), "by": by, "reason": "recheck", "before": before, "after": v}, sort_keys=True)

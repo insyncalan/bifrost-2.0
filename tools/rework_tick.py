@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 import sqlite3
+import stat
 import sys
 import time
 from datetime import datetime, timezone
@@ -38,19 +39,30 @@ FLAG_REFUSED = "not checked: the key open_job in the --prs file is refused (a jo
 KEYS = ("failed_head", "fixed_head", "pr_files", "fix_files", "proofs", "read_head")
 
 
-def _tickets(path):
-    """{ticket: {stage, work, lead}} of every ticket at 4R, read from the ledger file read-only."""
+def _tickets_checked(path):
+    """({ticket: {stage, work, lead}} of every ticket at 4R, [NOT CHECKED lines]) read from the ledger file read-only. Row 2192: a state that is not an object (or not json) is NOT CHECKED for THAT row, the others go on."""
     con = sqlite3.connect("file:%s?mode=ro" % Path(path).resolve(), uri=True)
     try:
         rows = con.execute("SELECT ticket, state FROM ticket_state").fetchall()
     finally:
         con.close()
-    out = {}
+    out, bad = {}, []
     for t, s in rows:
-        st = json.loads(s)
+        try:
+            st = json.loads(s)
+        except (ValueError, TypeError, RecursionError):
+            st = None
+        if not isinstance(st, dict):
+            bad.append({"ticket": t, "why": "NOT CHECKED: the ledger row of ticket %s is not an object" % t})
+            continue
         if st.get("state") == rework_driver.STAGE:
             out[t] = {"stage": rework_driver.STAGE, "work": st.get("work")}
-    return out
+    return out, bad
+
+
+def _tickets(path):
+    """{ticket: {stage, work, lead}} of every ticket at 4R, read from the ledger file read-only."""
+    return _tickets_checked(path)[0]
 
 
 def refuse_flag(prs):
@@ -112,8 +124,45 @@ def open_jobs_kv(rows):
     return opened, bad
 
 
-def _drive(tickets, rework_of, opened, bad, **kw):
+class _OpenForHead:
+    """Row 2192 AP2: open_jobs for drive_rework that holds a ticket only when its open job is for the head of the fail it is judging (a new head makes a new job). `heads` {ticket: {head8}} (empty = the head is unknown: the ticket holds as before)."""
+    def __init__(self, opened, heads, events):
+        self.opened, self.heads, self.events = set(opened), heads, events
+
+    def __contains__(self, t):
+        if t not in self.opened:
+            return False
+        hs, ev = self.heads.get(t), self.events.get(t)
+        return not (hs and isinstance(ev, dict) and isinstance(ev.get("head_sha"), str) and ev["head_sha"][:8] not in hs)
+
+
+def job_heads_kv(rows):
+    """PURE. {ticket: {head8}} of the OPEN rework_job of each KV row (the job's head field)."""
+    out = {}
+    for t, r in rows.items():
+        j = r.get("rework_job") if isinstance(r, dict) else None
+        if isinstance(j, dict) and isinstance(j.get("head"), str) and j["head"].strip() and job_state(j, t)[0] == "open":
+            out.setdefault(str(t), set()).add(j["head"][:8])
+    return out
+
+
+def job_heads_db(con):
+    """{ticket: {head8}} of the open REWORK_JOB outbox rows (the head is the end of the idem key REWORK_JOB:<ticket>:<head8>)."""
+    out = {}
+    for t, key, payload in con.execute("SELECT ticket, idem_key, payload FROM outbox WHERE kind = ?", (JOB_KIND,)).fetchall():
+        try:
+            p = json.loads(payload)
+            if isinstance(p, dict) and job_state(p, t)[0] == "open":
+                out.setdefault(t, set()).add(key.rsplit(":", 1)[1][:8])
+        except (ValueError, IndexError, RecursionError):
+            continue
+    return out
+
+
+def _drive(tickets, rework_of, opened, bad, heads=None, events=None, **kw):
     """drive_rework over the tickets whose job record could be read; a ticket whose record could not be read is NOT CHECKED (no job, no queue, nothing decided)."""
+    if heads is not None:
+        opened = _OpenForHead(opened, heads, events if events is not None else {})
     rep = rework_driver.drive_rework({t: v for t, v in tickets.items() if t not in bad}, rework_of, open_jobs=opened, **kw)
     unread = [{"ticket": t, "why": "NOT CHECKED: %s" % bad[t]} for t in sorted(tickets, key=str) if t in bad]
     rep["not_checked"] = unread + rep["not_checked"]
@@ -147,12 +196,27 @@ def outbox_writer(con, now):
     return write
 
 
+def closed_at(now):
+    return datetime.fromtimestamp(now, timezone.utc).isoformat()
+
+
+def close_jobs(con, ticket, now):
+    """Row 2192 AP2: set closed_at on every OPEN REWORK_JOB outbox row of the ticket (a pass closes the job; nothing else set closed_at). A row that cannot be read is left as it is."""
+    for rid, payload in con.execute("SELECT id, payload FROM outbox WHERE kind = ? AND ticket = ?", (JOB_KIND, ticket)).fetchall():
+        try:
+            p = json.loads(payload)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(p, dict) and job_state(p, ticket)[0] == "open":
+            con.execute("UPDATE outbox SET payload = ?, updated_ts = ? WHERE id = ?", (db.canon(dict(p, closed_at=closed_at(now))), now, rid))
+
+
 def run(path, prs, apply=False, now=None, submit=None):
     now = int(time.time()) if now is None else now
     submit = ledger.submit if submit is None else submit
     apply = apply is True                                         # live only when exactly True
     refuse_flag(prs)
-    tickets = _tickets(path)
+    tickets, unread = _tickets_checked(path)
     for t in tickets:
         tickets[t]["lead"] = prs.get(t, {}).get("lead")
     events = {}
@@ -175,6 +239,8 @@ def run(path, prs, apply=False, now=None, submit=None):
         got = submit(con, _event(ev, now), now=now)             # a pass: the submit only; no outbox row (queue_tick labels from the stage-4 row)
         if got["status"] == "rejected":
             refused.append({"ticket": item["ticket"], "reason": got.get("reason")})
+        else:
+            close_jobs(con, item["ticket"], now)                # row 2192: a pass closes the open job rows of the ticket
 
     if apply:
         con = db.migrate(db.connect(path))
@@ -183,14 +249,16 @@ def run(path, prs, apply=False, now=None, submit=None):
             ro = sqlite3.connect("file:%s?mode=ro" % Path(path).resolve(), uri=True)
             try:
                 opened, bad = open_jobs_db(ro)
+                heads = job_heads_db(ro)
             finally:
                 ro.close()
         except sqlite3.Error as e:                              # the job record cannot be read: nothing is decided, every ticket is NOT CHECKED
-            opened, bad = set(), {t: "the outbox cannot be read (%s)" % type(e).__name__ for t in tickets}
-        rep = _drive(tickets, rework_of, opened, bad, live=apply, write=write if apply else None)
+            opened, bad, heads = set(), {t: "the outbox cannot be read (%s)" % type(e).__name__ for t in tickets}, {}
+        rep = _drive(tickets, rework_of, opened, bad, heads=heads, events=events, live=apply, write=write if apply else None)
     finally:
         if con is not None:
             con.close()
+    rep["not_checked"] = unread + rep["not_checked"]
     rep["refused"] = refused
     rep["applied"] = bool(apply)
     rep["open_jobs_source"] = OPEN_JOBS_SOURCE
@@ -217,8 +285,22 @@ def kv_tickets(rows, prs, hold=()):
     return out, nc
 
 
+def outbox_refusal(path):
+    """None when `path` is missing (apply makes it) or a regular file; else the reason (a FIFO, device, folder or LINK is never opened: sqlite3.connect on a FIFO blocks forever). lstat, so a symlink is refused too."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        return type(e).__name__
+    return None if stat.S_ISREG(st.st_mode) else "not a regular file"
+
+
 def outbox_jobs(path, apply, tickets):
     """(open tickets, {ticket: why unreadable}, connection or None) from the REWORK_JOB rows of the outbox-only file. Dry reads an existing file read-only and never makes one; apply opens (makes) it. A file that cannot be read makes every ticket NOT CHECKED."""
+    why = outbox_refusal(path)
+    if why:
+        return set(), {t: "the outbox cannot be read (%s)" % why for t in tickets}, None
     try:
         if apply:
             con = notifier.open_outbox(path)
@@ -263,12 +345,38 @@ def run_kv(kvl, prs, now=None, apply=False, outbox=None, controls=None):
         if not item["queue"]:
             put(dict(item, head=head))                                  # a fail: the job row only, the ticket stays in 4R
             return
-        got = kvl.move(t, "4", cmd=MOVE_CMD, reason="rework facts pass, head %s" % head[:8], apply=True, sub_state="ready_to_merge")
+        fresh = kvl.get(t)                                              # row 2192 AP1: the row as it is NOW, with its revision; the snapshot is not trusted
+        if fresh is None:
+            raise kv_ledger.NotChecked("NOT CHECKED: ticket %s has no row any more, nothing written" % t)
+        row, rev = fresh
+        if rev is None:
+            raise kv_ledger.NotChecked("NOT CHECKED: ticket %s has no revision to compare, nothing written" % t)      # a move without if_rev would overwrite whatever another writer wrote
+        now_t, _ = kv_tickets({t: row}, prs, hold)
+        if t not in now_t or now_t[t]["work"] != "active":
+            raise kv_ledger.NotChecked("NOT CHECKED: ticket %s is no longer at 4R and active (changed, merged, stopped or held since the read), nothing moved" % t)
+        fields = None
+        j = row.get("rework_job") if isinstance(row, dict) else None
+        if isinstance(j, dict) and job_state(j, t)[0] == "open":
+            fields = {"rework_job": dict(j, closed_at=closed_at(now))}  # AP2: a pass closes the job in the same write as the move
+        got = kvl.move(t, "4", cmd=MOVE_CMD, reason="rework facts pass, head %s" % head[:8], apply=True, sub_state="ready_to_merge", fields=fields, if_rev=rev)
         if not got["applied"]:
             raise kv_ledger.NotChecked("the move 4R -> 4 wrote nothing")   # the ticket is still 4R; a pass writes no outbox row (queue_tick labels from the stage-4 row)
+        if con is not None:
+            close_jobs(con, t, now)                                     # the open REWORK_JOB outbox row of the ticket too
 
+    heads = job_heads_kv(rows)
+    if outbox and os.path.lexists(outbox) and outbox_refusal(outbox) is None:      # a regular file only (lstat): a FIFO, a device or a link is never opened
+        try:
+            ro = sqlite3.connect("file:%s?mode=ro" % Path(outbox).resolve(), uri=True)
+            try:
+                for t2, hs in job_heads_db(ro).items():
+                    heads.setdefault(t2, set()).update(hs)
+            finally:
+                ro.close()
+        except (sqlite3.Error, OSError):
+            pass                                                        # unreadable: the same ticket is already NOT CHECKED through outbox_jobs
     try:
-        rep = _drive(tickets, rework_of, opened, bad, live=apply, write=write if apply else None)
+        rep = _drive(tickets, rework_of, opened, bad, heads=heads, events=events, live=apply, write=write if apply else None)
     finally:
         if con is not None:
             con.close()

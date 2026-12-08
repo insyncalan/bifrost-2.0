@@ -34,7 +34,9 @@ class KvBackMove(unittest.TestCase):
         self.assertIn("NOT CHECKED", p["lines"][0])
         self.assertIsNone(p["move"])
         p = bm.plan_kv("2", row(3), "5", done_check="c1")
-        self.assertEqual((p["code"], p["move"]["to"]), (0, 5))
+        self.assertEqual((p["code"], p["move"]), (2, None))
+        p = bm.plan_kv("2", row(3), "4", done_check="c1")
+        self.assertEqual((p["code"], p["move"]["to"]), (0, 4))
         self.assertIn("c1", p["move"]["reason"])
         self.assertEqual(bm.plan_kv("2", row(3), "5", done_check="  ")["code"], 2)
 

@@ -8,6 +8,7 @@ Dry (default): prints the orders as one json document {"orders": [...], "not_che
 --run needs --runner-cmd PATH (one argv entry, never a shell) and --live-file FILE (a regular file a person made), else `REFUSED: --run needs ...`, exit 2, nothing started. Each order goes as ONE json line on the STDIN of the runner; its stdout (at most 64 KiB, first line only)
 is the answer {"reader", "ok", "note"}; a timeout, an exit other than 0 or an unreadable answer is `NOT CHECKED: ticket <t>: ...`. At most --max-runs orders per pass. An ok line is appended once per (ticket, head8) to the outbox as {ticket, pr, head8, body}.
 A reader the byeye rules refuse is `REFUSED: ticket <t>: reader <name>: <reason>` (no line); ok false is `no by-eye ok: <note>` (no line).
+AGE RULE (defect 2235): a --gh-facts file whose read_at is older than facts_age.FACTS_MAX_AGE_HOURS (or missing, in the future, not text of the collector's form, or any hostile shape) is `NOT CHECKED: ticket <t>: facts file <name>: <why>` with the age named; no order is made from it and the file is never deleted. Only the default loader is gated (an injected load is the caller's).
 Exit: 0 all done or nothing to do, 1 a REFUSED reader (nothing NOT CHECKED), 2 anything NOT CHECKED or a REFUSED --run/--outbox.
 LIMIT: not run against the live KV, a real reader, GitHub or the tower (NOT CHECKED); the tool has a JOBS key (3600 s) and beats once per run; no cron line is installed here."""
 import argparse
@@ -25,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "engine"))
 sys.path.insert(0, HERE)
 import exit_tick  # noqa: E402  (the one copy of open_regular and safe_line)
+import facts_age  # noqa: E402  (FACTS_MAX_AGE_HOURS and facts_age_why: the one age rule)
 from bifrost import byeye_run, kv_ledger  # noqa: E402
 
 ANSWER_MAX = 64 * 1024
@@ -65,6 +67,18 @@ def read_file(path, limit=FILE_MAX):
 
 def json_load(path):
     return json_loads(read_file(path))
+
+
+def _fresh_loader(stale):
+    """json_load plus the age rule; a file that is too old (or has no readable read_at) is recorded in `stale` as (name, why) and raises ValueError, so qa_feed says it has no readable facts file."""
+    def load(path):
+        d = json_load(path)
+        why = facts_age.facts_age_why(d)
+        if why:
+            stale.append((os.path.basename(path), why))
+            raise ValueError(why)
+        return d
+    return load
 
 
 def outbox_keys(path):
@@ -218,7 +232,12 @@ def _pass(a, out, raw, runner, kv_open, numstat, load, merge_base, now):
     finally:
         kvl.close()
     gh_dir = os.path.expanduser(a.gh_facts)
-    orders, nc2, notes = byeye_run.orders(rows, facts, gh_dir, numstat or _numstat, load or json_load, merge_base or _merge_base)
+    stale = []
+    orders, nc2, notes = byeye_run.orders(rows, facts, gh_dir, numstat or _numstat, load or _fresh_loader(stale), merge_base or _merge_base)
+    for name, why in stale:      # the generic "no readable facts file" of that ticket becomes the line that names the age
+        t = name.split("-")[0]
+        gen = "NOT CHECKED: ticket %s: no readable facts file" % t
+        nc2 = [("NOT CHECKED: ticket %s: facts file %s: %s" % (t, exit_tick.safe_line(name)[:80], why)) if x.startswith(gen) else x for x in nc2]
     nc += nc2
     orders = [o for o in orders if (o["ticket"], o["head8"]) not in done]
     ran = lines = 0

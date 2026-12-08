@@ -98,20 +98,119 @@ def dubai_hhmm(box_at):
         return NC
 
 
-def pipeline_rows(path, jobs=None):
-    """P0 (AP5, AP6): one row per job of the table, in table order: {job, last_ran (Dubai "YYYY-MM-DD HH:MM"), last_result, scheduled_dubai}. A job with no heartbeat shows "not checked" for last ran and last result;
-    scheduled_dubai is the Dubai time of a UTC job's daily box time, "not checked" when the table has none. Reads the heartbeat file only."""
-    jobs = heartbeat.JOBS if jobs is None else jobs
+NCW = "NOT CHECKED"      # the word of the new keys next_check and mode (ticket 2230); the old keys keep NC
+MAX_NOW = 4102444800      # 2100-01-01 UTC: a clock beyond this is not a clock
+MAX_AT = 64      # no real schedule is longer
+MAX_RESULT = 64      # a beat result longer than this cannot be trusted for the new keys
+_FIELD = re.compile(r"(?:\*|([0-9]{1,2})(?:-([0-9]{1,2}))?)(?:/([0-9]{1,2}))?")
+
+
+def _field(text, lo, hi):
+    """The values of one cron field (comma list of *, N, a-b, a-b/s, */s) inside lo..hi, or None when any part is odd."""
+    out = set()
+    for part in text.split(","):
+        m = _FIELD.fullmatch(part)
+        if not m:
+            return None
+        a, b, step = m.groups()
+        if part.startswith("*"):
+            first, last = lo, hi
+        else:
+            first = int(a)
+            last = int(b) if b is not None else (hi if step is not None else first)
+        step = int(step) if step is not None else 1
+        if step < 1 or first < lo or last > hi or first > last:
+            return None
+        out.update(range(first, last + 1, step))
+    return out
+
+
+def _fires(at):
+    """(minutes, hours) of a UTC schedule "MINUTE HOUR" (one space, the heartbeat.JOBS form) or "HH:MM"; None when it does not parse."""
+    if not isinstance(at, str) or not at or len(at) > MAX_AT:
+        return None
+    if ":" in at:
+        h, _, m = at.partition(":")
+        if not (re.fullmatch(r"[0-9]{1,2}", h) and re.fullmatch(r"[0-9]{1,2}", m)) or int(m) > 59 or int(h) > 23:
+            return None
+        return {int(m)}, {int(h)}
+    parts = at.split(" ")
+    if len(parts) != 2:
+        return None
+    mi, hr = _field(parts[0], 0, 59), _field(parts[1], 0, 23)
+    return (mi, hr) if mi and hr else None
+
+
+def _fire_after(fires, t):
+    """The first fire epoch strictly after t (UTC, whole minutes), or None. A schedule fires at least once a day, so two days of minutes is enough."""
+    mi, hr = fires
+    t = (int(t) // 60 + 1) * 60
+    for _ in range(2 * 1440):
+        d = (t // 60) % 1440
+        if d % 60 in mi and d // 60 in hr:
+            return t
+        t += 60
+    return None
+
+
+def _dubai(epoch):
+    return (datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=epoch) + DUBAI).strftime("%Y-%m-%d %H:%M")
+
+
+def _usable_now(now):
+    return type(now) in (int, float) and 0 <= now <= MAX_NOW      # a bool, str, NaN (fails both), inf or negative is not a clock
+
+
+def _new_keys(job, cfg, b, now):
+    """(next_check, mode, overdue) of one row. Anything odd is (NCW, NCW, None) or NCW for the one key; never a guess and never raises."""
+    if not b or not _usable_now(now) or not isinstance(job, str) or not job.isprintable() or not isinstance(cfg, dict):
+        return NCW, NCW, None
+    res = b.get("result")
+    if res is not None and (not isinstance(res, str) or len(res) > MAX_RESULT):
+        return NCW, NCW, None
+    m = b.get("mode")
+    mode = m if type(m) is str and m in heartbeat.MODES else NCW
+    iv, at, ts = cfg.get("interval"), cfg.get("at"), b.get("ts")
+    if type(iv) is not int or not 0 < iv <= 10 ** 9 or not _usable_now(ts):
+        return NCW, mode, None
     try:
-        beats = heartbeat.last(path, time.time())
+        if at is None:
+            due = ts + iv
+            nxt = due
+        else:
+            f = _fires(at) if cfg.get("tz") == "UTC" else None
+            if f is None:
+                return NCW, mode, None
+            due = _fire_after(f, ts)
+            nxt = _fire_after(f, now)
+            if due is None or nxt is None:
+                return NCW, mode, None
+        if now - ts > heartbeat.LATE_AFTER * iv:      # overdue: show when it was due, never a future time
+            return _dubai(due), mode, "overdue"
+        return _dubai(nxt if at is not None else due), mode, None
+    except (OverflowError, ValueError, OSError):
+        return NCW, mode, None
+
+
+def pipeline_rows(path, jobs=None, now=None):
+    """P0 (AP5, AP6) and row 2230: one row per job of the table, in table order: {job, last_ran (Dubai "YYYY-MM-DD HH:MM"), last_result, scheduled_dubai, next_check, mode, overdue}.
+    A job with no heartbeat shows "not checked" for last ran and last result; scheduled_dubai is the Dubai time of a UTC job's daily box time, "not checked" when the table has none.
+    next_check (Dubai): the first fire after `now` of the job's UTC `at`, else last_ran + the job's interval; "NOT CHECKED" with no beat, a bad interval, an at that does not parse or an odd beat.
+    When the job is overdue (more than heartbeat.LATE_AFTER intervals since its last beat) next_check is the time it was due and overdue is "overdue" (else None).
+    mode is "dry" or "live" only when the job's own newest beat records it, else "NOT CHECKED". `now` is the clock (default time.time()). Reads the heartbeat file only."""
+    jobs = heartbeat.JOBS if jobs is None else jobs
+    clock = time.time() if now is None else now
+    try:
+        beats = heartbeat.last(path, clock if _usable_now(clock) else time.time())
     except heartbeat.BeatsUnreadable:
-        return [dict(job=job, last_ran=NC, last_result=NC, scheduled_dubai=NC) for job in jobs]      # a file that cannot be read: every row "not checked", never an exception
+        return [dict(job=job, last_ran=NC, last_result=NC, scheduled_dubai=NC, next_check=NCW, mode=NCW, overdue=None) for job in jobs]      # a file that cannot be read: every row "not checked", never an exception
     rows = []
     for job, cfg in jobs.items():
         b = beats.get(job)
         ran = (datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=b["ts"]) + DUBAI).strftime("%Y-%m-%d %H:%M") if b else NC
         at = cfg.get("at") if isinstance(cfg, dict) and cfg.get("tz") == "UTC" else None
-        rows.append(dict(job=job, last_ran=ran, last_result=b.get("result", NC) if b else NC, scheduled_dubai=dubai_hhmm(at) if at else NC))
+        nxt, mode, over = _new_keys(job, cfg, b, clock)
+        rows.append(dict(job=job, last_ran=ran, last_result=b.get("result", NC) if b else NC, scheduled_dubai=dubai_hhmm(at) if at else NC, next_check=nxt, mode=mode, overdue=over))
     return rows
 
 RED_CHIP = "Red"      # the word is decided (ticket 1796)
@@ -128,6 +227,6 @@ def chip(source, ticket):
     return chips(source).get(str(ticket))
 
 
-def pipeline_page(path, con, jobs=None):
-    """R8: the Pipeline page: {jobs: pipeline_rows, red: [{ticket, chip}] for every red ticket, sorted}. Reads only."""
-    return dict(jobs=pipeline_rows(path, jobs), red=[dict(ticket=t, chip=c) for t, c in sorted(chips(con).items())])
+def pipeline_page(path, con, jobs=None, now=None):
+    """R8: the Pipeline page: {jobs: pipeline_rows, red: [{ticket, chip}] for every red ticket, sorted}. Reads only; `now` is the optional clock of pipeline_rows."""
+    return dict(jobs=pipeline_rows(path, jobs, now), red=[dict(ticket=t, chip=c) for t, c in sorted(chips(con).items())])

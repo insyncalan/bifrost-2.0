@@ -465,8 +465,8 @@ class Tick(Base):
     def test_a_ticket_with_no_kv_row_is_not_checked_and_the_rest_goes_on(self):
         k = self.kvl({"7": row()})
         out, rc = cli.run(k, [self.file({"5": facts("5")}, "5-aaaaaaaa.json"), self.file({"7": facts()})], apply=True)
-        self.assertEqual((rc, k.bucket.updates), (2, ["7"]), out)
-        self.assertIn("5: NOT CHECKED: no KV row", out)
+        self.assertEqual((rc, k.bucket.updates), (0, ["7"]), out)
+        self.assertIn("no KV row: skipped 1", out)
 
     def test_a_kv_read_that_raises_is_that_ticket_only(self):
         k = self.kvl({"7": row(), "8": row()})

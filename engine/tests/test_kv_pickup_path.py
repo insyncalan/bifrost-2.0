@@ -1,5 +1,7 @@
 """pickup_path --kv: the decision is the pure kv_decide over rows = {ticket: row dict} and the input data dicts: stage and the stage 2-4 tickets by name, the event facts (ready hash, entry-check head) NOT CHECKED. No store here."""
 import io
+import json
+import tempfile
 import os
 import sys
 import unittest
@@ -11,6 +13,15 @@ from bifrost import kv_ledger  # noqa: E402
 import pickup_path  # noqa: E402
 
 HEAD_SHA = "a" * 40
+
+
+def repo_inputs(tickets, head):      # row 2171 AP3: no default repo, so a --kv apply run names the repo of every ticket (--repos) and its main sha (--heads)
+    d, inputs = tempfile.mkdtemp(), {}
+    for k, v in (("repos", {str(t): "insyncalan/bifrost-2.0" for t in tickets}), ("heads", {"insyncalan/bifrost-2.0": head})):
+        inputs[k] = os.path.join(d, k + ".json")
+        with open(inputs[k], "w") as f:
+            json.dump(v, f)
+    return inputs
 QUOTE = "pick up 1 (30-11-2026 10:00)"
 PICKUP = pickup_path.kv_pickup(QUOTE, now=0)
 
@@ -31,7 +42,7 @@ class KvPickup(unittest.TestCase):
         bad = pickup_path.kv_decide(r, ["2"], HEAD_SHA, PICKUP, q, failed=["1"])[0]
         self.assertIsNone(bad["facts"]["queue_top"])
         self.assertIn("NOT CHECKED: queue top: read of ticket 1 failed", bad["not_checked"])
-        self.assertTrue(any(x["check"] == "queue_order" and x["why"].lower().startswith("not checked") for x in bad["check"]["failing"]))
+        self.assertTrue(any(x["check"] == "file_clash" and "skipped row 1" in x["why"] for x in bad["check"]["failing"]))      # row 2200: 1 is skipped, its files are unreadable = a clash
         ok = pickup_path.kv_decide(r, ["2"], HEAD_SHA, PICKUP, q)[0]      # no failed: as before, 2 follows the missing 1
         self.assertEqual(ok["facts"]["queue_top"], "1")
         late = pickup_path.kv_decide(rows({"1": 1, "2": 1}), ["1"], HEAD_SHA, PICKUP, q, failed=["2"])[0]
@@ -210,7 +221,7 @@ class Apply(unittest.TestCase):
             return out
         pickup_path.kv_decide = decide
         try:
-            return pickup_path.kv_run(self.r, [], ["1", "2", "3"], HEAD_SHA, QUOTE, {}, apply=apply, mover=mover, client=self.client)
+            return pickup_path.kv_run(self.r, [], ["1", "2", "3"], HEAD_SHA, QUOTE, repo_inputs("123", HEAD_SHA), apply=apply, mover=mover, client=self.client)
         finally:
             pickup_path.kv_decide = real
 
@@ -244,7 +255,7 @@ class Apply(unittest.TestCase):
                     else {"ticket": t, "stage": 1, "action": "pick", "check": {"result": "pass"}} for t in tk]
         pickup_path.kv_decide = decide
         try:
-            out = pickup_path.kv_run(self.r, [], tickets, HEAD_SHA, QUOTE, {}, apply=True, mover=self.mover(), client=self.client)
+            out = pickup_path.kv_run(self.r, [], tickets, HEAD_SHA, QUOTE, repo_inputs(tickets, HEAD_SHA), apply=True, mover=self.mover(), client=self.client)
         finally:
             pickup_path.kv_decide = real
         self.assertEqual([c[0] for c in self.calls], [t for t in tickets if t != "5"])      # 8 moves, none for 5
@@ -258,7 +269,7 @@ class Apply(unittest.TestCase):
     def test_row_2132_a_stage_0_or_blocked_row_never_moves(self):
         r = {"0": {"stage": 0, "stage_numbering": 2}, "3": {"stage": 3, "stage_numbering": 2}, "1": {"stage": 1, "stage_numbering": 2, "ready_hash": "h"},
              "2": {"stage": 1, "stage_numbering": 2, "ready_hash": "h", "stopped": {"at": 1, "reason": "x", "by": "y"}}}
-        out = pickup_path.kv_run(r, [], ["0", "3", "1", "2"], HEAD_SHA, QUOTE, {}, apply=True, mover=self.mover(), client=self.client)
+        out = pickup_path.kv_run(r, [], ["0", "3", "1", "2"], HEAD_SHA, QUOTE, repo_inputs("0312", HEAD_SHA), apply=True, mover=self.mover(), client=self.client)
         by = {x["ticket"]: x for x in out["rows"]}
         for t in ("0", "3", "2"):
             self.assertNotIn("moved", by[t], t)
