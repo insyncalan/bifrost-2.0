@@ -57,7 +57,7 @@ def run_apply(inputs_data, deep=(), stages=None, tickets=("1", "2")):
 
 
 def good():
-    return data(["1", "2"], {"1": ["a.py"], "2": ["b.py"]}, open_prs={})
+    return dict(data(["1", "2"], {"1": ["a.py"], "2": ["b.py"]}, open_prs={}), repos={"1": "insyncalan/bifrost-2.0", "2": "insyncalan/bifrost-2.0"}, heads={"insyncalan/bifrost-2.0": HEAD})      # row 2171 AP3: no default repo
 
 
 def text(row):
