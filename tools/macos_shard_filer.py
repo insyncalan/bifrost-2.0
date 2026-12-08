@@ -3,12 +3,14 @@
 
     python3 tools/macos_shard_filer.py --tag vX.Y.Z --run-id DIGITS --out-dir DIR [--log FILE] [--wait 5400] [--poll 60] [--apply]
 
-Dry by default: without --apply the drafts are only printed and nothing is written. The filer makes no gh call, installs no workflow and no cron, and never touches cut_run's gates. A draft is keyed by tag and shard (DIR/keys.json): a second run writes nothing new. Exit 0 always for a read that went through (never blocks), 2 for a bad argument or a failed write."""
+Dry by default: without --apply the drafts are only printed and nothing is written. The filer makes no gh call, installs no workflow and no cron, and never touches cut_run's gates. A draft is keyed by tag and shard (DIR/keys.json): a second run writes nothing new. Exit 0 always for a read that went through (never blocks), 2 for a bad argument only; a failed write prints NOT DONE and still exits 0 (never blocks). No macOS job read, an empty or unreadable or hung read, or an unreadable macOS job name is FILED as not run."""
 import argparse
+import hashlib
 import json
 import os
 import re
 import sys
+import threading
 import time
 
 BOARD_RELEASE = "Tech Debt - Priority"
@@ -18,6 +20,8 @@ POLL = 60
 MAX_LOG = 1 << 20            # bytes of a log read; more is cut off (and said)
 MAX_TESTS = 50
 MAX_SHARDS = 64
+READ_TIMEOUT = 120           # seconds one jobs read may take; longer = unreadable = not run
+MAC_RE = re.compile(r"macos", re.I)
 JOB_RE = re.compile(r"macos[^\n\r]*?(\d{1,3})\s*/\s*(\d{1,3})", re.I)
 TEST_RE = re.compile(r"^(?:FAIL|ERROR): (test\w*) \(([\w.]+)\)\s*$", re.M)
 PENDING = "pending"
@@ -42,26 +46,39 @@ def shard_of(name):
     if not isinstance(name, str) or "\n" in name or "\r" in name:
         return None
     m = JOB_RE.search(name)
-    if not m or JOB_RE.fullmatch(name) is None and not name.lower().startswith("macos"):
+    if not m:
         return None
     i, n = int(m.group(1)), int(m.group(2))
     return (i, n) if 1 <= i <= n <= MAX_SHARDS else None
 
 
 def shard_states(jobs):
-    """jobs (a list as run.jobs gives it, or None = not read) -> [{i, n, state, name}] sorted by shard; state pass | fail | not run | pending. None, [] or no readable macOS job: []"""
+    """jobs (a list as run.jobs gives it, or None = not read) -> [{i, n, state, name}] sorted by shard; state pass | fail | not run | pending.
+    Fail closed: None, [], an unreadable list or no macOS job (no Mac) gives ONE entry i=n=0 state "not run" (filed); a job named macOS whose shard cannot be read gives one i=n=0 "not run"; a shard i/N of a read N that is absent is "not run" (never inferred pass)"""
     out = {}
+    bad = False
     for j in jobs if isinstance(jobs, list) else ():
         if not isinstance(j, dict):
             continue
         s = shard_of(j.get("name"))
         if s is None:
+            if isinstance(j.get("name"), str) and MAC_RE.search(j["name"]):
+                bad = True
             continue
         st = _final(j)
         old = out.get(s)
         if old is None or (old["state"] == "pass" and st != "pass"):   # a duplicate never turns a failure into a pass
             out[s] = {"i": s[0], "n": s[1], "state": st, "name": j["name"]}
-    return [out[k] for k in sorted(out)]
+    for n in {k[1] for k in out}:
+        for i in range(1, n + 1):
+            if (i, n) not in out:
+                out[(i, n)] = {"i": i, "n": n, "state": "not run", "name": "(missing)", "note": "shard %d/%d absent from the read" % (i, n)}
+    res = [out[k] for k in sorted(out)]
+    if not out:
+        res.append({"i": 0, "n": 0, "state": "not run", "name": "(none)", "note": "no macOS job read: no Mac, an empty or an unreadable read"})
+    elif bad:
+        res.append({"i": 0, "n": 0, "state": "not run", "name": "(unreadable)", "note": "a macOS job whose shard i/N could not be read"})
+    return res
 
 
 def settle(shards, waited=None):
@@ -76,14 +93,33 @@ def settle(shards, waited=None):
     return res
 
 
-def wait_shards(read, poll=POLL, wait=WAIT, sleep=time.sleep, clock=time.monotonic):
+def _bounded(read, timeout):
+    """read() with a time bound; a hang or a raise = an exception (the caller turns it into not run)"""
+    box = []
+
+    def run():
+        try:
+            box.append((True, read()))
+        except Exception as e:  # noqa: BLE001
+            box.append((False, e))
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(timeout)
+    if not box:
+        raise TimeoutError("jobs read took over %s s" % timeout)
+    if not box[0][0]:
+        raise box[0][1]
+    return box[0][1]
+
+
+def wait_shards(read, poll=POLL, wait=WAIT, sleep=time.sleep, clock=time.monotonic, read_timeout=READ_TIMEOUT):
     """read() -> jobs list or None; reads until no shard is pending or `wait` seconds are used up (one bound, no retry beyond it) -> (shards, waited seconds). Pending at the end = not run"""
     start = clock()
     while True:
         try:
-            shards = shard_states(read())
-        except Exception:  # noqa: BLE001  (an unreadable read is never a pass)
-            shards = []
+            shards = shard_states(_bounded(read, read_timeout))
+        except Exception:  # noqa: BLE001  (an unreadable or hung read is never a pass: it is filed as not run)
+            shards = shard_states(None)
         waited = int(clock() - start)
         if not any(s["state"] == PENDING for s in shards) or waited + poll > wait:
             return settle(shards, waited), waited
@@ -111,16 +147,17 @@ def failing_tests(log):
 
 def build_draft(shard, tag, run_id, log=None):
     """one draft dict for a failed or not-run shard"""
-    rid = run_id if isinstance(run_id, str) and run_id.isdigit() and len(run_id) <= 20 else None
+    rid = run_id if isinstance(run_id, str) and re.fullmatch(r"[0-9]{1,20}", run_id) else None
     names, note = failing_tests(log) if shard["state"] == "fail" else ([], "NOT CHECKED: the shard did not run to a result, no log to read")
     nc = []
     if rid is None:
         nc.append("run id")
     if shard["state"] == "fail" and not names:
         nc.append("failing test names")
-    title = "Tech Debt: macOS shard %d/%d failed or not run in cut %s" % (shard["i"], shard["n"], tag)
+    nshard = "%d/%d" % (shard["i"], shard["n"]) if shard["n"] else "none"
+    title = ("Tech Debt: macOS shard %s failed or not run in cut %s" % (nshard, tag)) if shard["n"] else ("Tech Debt: macOS shards not run (no job read) in cut %s" % tag)
     lines = [title, "", "BOARD: Release = %s; ledger release = %s" % (BOARD_RELEASE, LEDGER_RELEASE), "",
-             "Shard %d of %d: %s%s." % (shard["i"], shard["n"], shard["state"], " (%s)" % shard["note"] if shard.get("note") else ""),
+             "Shard %s: %s%s." % (("%d of %d" % (shard["i"], shard["n"])) if shard["n"] else "none read", shard["state"], " (%s)" % shard["note"] if shard.get("note") else ""),
              "Run id: %s" % (rid or "NOT CHECKED"),
              "Failing tests: %s" % (", ".join(names) if names else "NOT CHECKED")]
     if note:
@@ -128,7 +165,8 @@ def build_draft(shard, tag, run_id, log=None):
     if nc:
         lines.append("NOT CHECKED: " + ", ".join(nc))
     lines += ["", "A macOS failure or not-run shard never blocks the cut or the release (Alan 23-11, 26-11)."]
-    return {"key": "%s|%d/%d" % (tag, shard["i"], shard["n"]), "tag": tag, "shard": "%d/%d" % (shard["i"], shard["n"]),
+    ntag = tag[1:] if tag.startswith("v") else tag      # v1.0.0 and 1.0.0 are one key
+    return {"key": "%s|%s" % (ntag, nshard if shard["n"] else "none-%s" % ("unreadable" if shard["name"] == "(unreadable)" else "read")), "tag": tag, "shard": nshard,
             "state": shard["state"], "title": title, "run_id": rid, "board_release": BOARD_RELEASE,
             "ledger_release": LEDGER_RELEASE, "body": "\n".join(lines)}
 
@@ -146,7 +184,7 @@ def drafts_for(shards, tag, run_id, log=None):
 
 
 def _fname(key):
-    return "techdebt-macos-" + re.sub(r"[^A-Za-z0-9.]+", "-", key).strip("-") + ".json"
+    return "techdebt-macos-" + re.sub(r"[^A-Za-z0-9.]+", "-", key).strip("-") + "-" + hashlib.sha256(key.encode()).hexdigest()[:8] + ".json"
 
 
 def write_drafts(drafts, out_dir):
@@ -224,7 +262,7 @@ def main(argv=None, reader=None, out=print, sleep=time.sleep, clock=time.monoton
             return reader.read("run.jobs", str(a.run_id), {}).get("jobs")
     shards, waited = wait_shards(read, max(1, a.poll), max(0, a.wait), sleep, clock)
     drafts = drafts_for(shards, a.tag, a.run_id, _read_log(a.log))
-    out("MACOS SHARDS: %s (waited %s s)" % (", ".join("%d/%d %s" % (s["i"], s["n"], s["state"]) for s in shards) or "none read: NOT CHECKED", waited))
+    out("MACOS SHARDS: %s (waited %s s)" % (", ".join("%d/%d %s" % (s["i"], s["n"], s["state"]) for s in shards) or "none", waited))
     for d in drafts:
         out(d["body"])
     if not a.apply:
@@ -233,8 +271,8 @@ def main(argv=None, reader=None, out=print, sleep=time.sleep, clock=time.monoton
     try:
         keys = write_drafts(drafts, a.out_dir)
     except Exception as e:  # noqa: BLE001
-        out("NOT DONE: write failed (%s): earlier drafts kept" % type(e).__name__)
-        return 2
+        out("NOT DONE: write failed (%s): earlier drafts kept; the cut is not blocked" % type(e).__name__)
+        return 0                 # a macOS result never blocks the cut (Alan 23-11, 26-11), even when the write fails
     out("FILED: %d new drafts in %s" % (len(keys), a.out_dir))
     return 0
 

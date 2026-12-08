@@ -57,7 +57,7 @@ class T(unittest.TestCase):
                 job("macos 4/5", status="completed", conclusion="skipped"), job("macos 5/5", status="mystery", conclusion=7)]
         got = {s["i"]: s["state"] for s in f.shard_states(jobs)}
         self.assertEqual(got, {1: "pass", 2: "fail", 3: "not run", 4: "not run", 5: "not run"})
-        self.assertEqual(f.shard_states(None), [])           # an unreadable read: no shard, never a pass
+        self.assertEqual([(x["i"], x["n"], x["state"]) for x in f.shard_states(None)], [(0, 0, "not run")])   # an unreadable read: filed as not run, never a pass
         self.assertEqual(f.shard_states(jobs[:1] + [job("macos 1/5", status="queued", conclusion=None)])[0]["state"], f.PENDING)
 
     def test_one_tech_debt_draft_per_failed_or_not_run_shard_and_no_gh_call(self):
@@ -128,8 +128,8 @@ class T(unittest.TestCase):
 
     def test_hostile_job_and_log_input_makes_no_draft_and_no_crash(self):
         jobs = [job("macos 1/2\nx", conclusion="failure"), job("macos 3/2", conclusion="failure"), job("macos 0/2", conclusion="failure"), "junk", None, {"name": 5}]
-        self.assertEqual(f.shard_states(jobs), [])
-        self.assertEqual(f.shard_states([]), [])
+        self.assertEqual([(x["i"], x["n"], x["state"]) for x in f.shard_states(jobs)], [(0, 0, "not run")])   # unreadable macOS names: filed as not run
+        self.assertEqual([(x["i"], x["n"], x["state"]) for x in f.shard_states([])], [(0, 0, "not run")])
         self.assertEqual(f.drafts_for([], "v1.3.5", "1"), [])
         sh = f.settle(f.shard_states([job("macos 1/2", conclusion="failure")]), 1)
         d = f.drafts_for(sh, "v1.3.5", "12ab", "x" * (10 * 1024 * 1024))[0]
@@ -165,6 +165,62 @@ class T(unittest.TestCase):
         self.assertTrue(any("Tech Debt: macOS shard 2/3" in l for l in out))
         with open(FILER) as fh:
             self.assertNotIn("crontab", fh.read())
+
+    def test_no_mac_empty_none_raising_or_hung_read_is_filed_not_run(self):
+        for jobs in ([], None, [job("ubuntu 1/1")]):
+            out = []
+            with tempfile.TemporaryDirectory() as d:
+                rc = f.main(["--tag", "v1.3.5", "--run-id", "1", "--out-dir", d, "--apply", "--wait", "0"], Reader(jobs), out.append, lambda n: None, Clock())
+                self.assertEqual(rc, 0)
+                files = [n for n in os.listdir(d) if n != "keys.json"]
+                self.assertEqual(len(files), 1)
+                with open(os.path.join(d, files[0])) as fh:
+                    dr = json.load(fh)
+            self.assertEqual((dr["state"], dr["board_release"], dr["ledger_release"]), ("not run", "Tech Debt - Priority", "none"))
+        def boom():
+            raise RuntimeError("x")
+        shards, _ = f.wait_shards(boom, 1, 0, lambda n: None, Clock())
+        self.assertEqual([s["state"] for s in shards], ["not run"])
+        import threading
+        ev = threading.Event()
+        shards, _ = f.wait_shards(lambda: ev.wait(5), 1, 0, lambda n: None, Clock(), read_timeout=0.05)
+        ev.set()
+        self.assertEqual([s["state"] for s in shards], ["not run"])
+
+    def test_github_style_names_and_missing_shards_are_filed(self):
+        got = {(s["i"], s["n"]): s["state"] for s in f.shard_states([job("engine (macos-latest, 1/4)", conclusion="failure"), job("MacOS 5/4", conclusion="failure"), job("macos 2/4")])}
+        self.assertEqual(got[(1, 4)], "fail")
+        self.assertEqual(got[(2, 4)], "pass")
+        self.assertEqual(got[(3, 4)], "not run")      # never inferred pass
+        self.assertEqual(got[(4, 4)], "not run")
+        self.assertEqual(got[(0, 0)], "not run")      # "MacOS 5/4" cannot be read: filed
+
+    def test_run_id_must_be_ascii_digits(self):
+        sh = f.settle(f.shard_states([job("macos 1/1", conclusion="failure")]), 1)
+        d = f.drafts_for(sh, "v1.3.5", "2\u00b3")[0]
+        self.assertIsNone(d["run_id"])
+
+    def test_tags_that_differ_never_share_a_file_or_key_and_v_prefix_is_one(self):
+        sh = f.settle(f.shard_states([job("macos 1/1", conclusion="failure")]), 1)
+        a = f.drafts_for(sh, "v1.0.0-a_b", "1")[0]
+        b = f.drafts_for(sh, "v1.0.0-a-b", "1")[0]
+        self.assertNotEqual(f._fname(a["key"]), f._fname(b["key"]))
+        self.assertEqual(f.drafts_for(sh, "1.0.0", "1")[0]["key"], f.drafts_for(sh, "v1.0.0", "1")[0]["key"])
+
+    def test_a_failed_write_never_blocks_rc_zero(self):
+        with tempfile.TemporaryDirectory() as d:
+            fp = os.path.join(d, "afile")
+            open(fp, "w").close()
+            out = []
+            rc = f.main(["--tag", "v1.3.5", "--run-id", "1", "--out-dir", fp, "--apply", "--wait", "0"], Reader(JOBS3), out.append, lambda n: None, Clock())
+            self.assertEqual(rc, 0)
+            self.assertTrue(any("NOT DONE" in l for l in out))
+            od = os.path.join(d, "o")
+            os.makedirs(od)
+            with open(os.path.join(od, "keys.json"), "w") as fh:
+                fh.write("[" * 100000)
+            rc = f.main(["--tag", "v1.3.5", "--run-id", "1", "--out-dir", od, "--apply", "--wait", "0"], Reader(JOBS3), out.append, lambda n: None, Clock())
+            self.assertEqual(rc, 0)
 
 
 if __name__ == "__main__":
