@@ -17,6 +17,8 @@ import ready_tick_run  # noqa: E402
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 NOW = datetime.datetime(2026, 12, 1, 9, 7, tzinfo=DUBAI)
 SUMMARY = "ready_fix_tick dry-run fix=on jobs=1 moves=0 fixes=0 writes=0 held=0 not_checked=0 kv_not_checked=0"
+FRESH = NOW.strftime("%Y-%m-%d %H:%M")     # row 2184: a clean dry line needs a ts under 30 minutes old and the summary with not_checked=0
+APPLY_FLAGS = ["--status-field", "7"]      # row 2184: --apply needs the status field and the two board files
 
 
 class FakeRunner:
@@ -36,12 +38,16 @@ class Base(unittest.TestCase):
         self.addCleanup(d.cleanup)
         self.sd = d.name
         self.out = []
+        Path(self.sd, "items.json").write_text("[]")
+        Path(self.sd, "board-options.json").write_text("{}")
 
     def p(self, name):
         return os.path.join(self.sd, name)
 
     def run_it(self, args, runner=None, extra_state=True):
         runner = runner or FakeRunner()
+        if "--apply" in args and "--status-field" not in args:
+            args = args + APPLY_FLAGS
         argv = (["--state-dir", self.sd] if extra_state else []) + args
         rc = ready_tick_run.main(argv, runner=runner, now=lambda: NOW, out=self.out.append)
         return rc, runner
@@ -55,7 +61,7 @@ class Base(unittest.TestCase):
         Path(self.p("ready-tick-runs.jsonl")).write_text("".join(json.dumps(e) + "\n" for e in entries))
 
     def clean(self, n=3):
-        return [{"ts": "x", "mode": "dry", "rc": 0, "summary": SUMMARY}] * n
+        return [{"ts": FRESH, "mode": "dry", "rc": 0, "summary": SUMMARY}] * n
 
 
 class Build(Base):
@@ -74,8 +80,9 @@ class Build(Base):
         rc, r = self.run_it(["--apply", "--requester", "jarvis"])
         self.assertEqual(rc, 0)
         c = r.calls[0]
-        self.assertEqual(len(c), 8)
-        self.assertEqual(c[1:], ["tools/ready_fix_tick.py", "--kv", "--apply", "--state", self.p("ready-fix-state.json"), "--requester", "jarvis"])
+        self.assertEqual(len(c), 14)
+        self.assertEqual(c[1:], ["tools/ready_fix_tick.py", "--kv", "--apply", "--state", self.p("ready-fix-state.json"), "--requester", "jarvis",
+                                 "--status-field", "7", "--board-json", self.p("items.json"), "--options", self.p("board-options.json")])
         self.assertEqual(self.log_lines()[-1]["mode"], "apply")
 
 
@@ -91,7 +98,7 @@ class Guard(Base):
             self.assertFalse(os.path.exists(self.p("ready-tick.lock")))
 
     def test_apply_needs_three_clean_dry_runs(self):
-        d = {"ts": "x", "mode": "dry", "rc": 0, "summary": "s"}
+        d = {"ts": FRESH, "mode": "dry", "rc": 0, "summary": SUMMARY}
         cases = [[], [d, d], [d, dict(d, rc=1), d], [d, d, dict(d, mode="apply")]]
         for entries in cases:
             self.out.clear()
@@ -263,7 +270,7 @@ class Hostile(Base):
         assert rc == 0 and r.calls == []
 
     def _t_big_log(self):
-        line = json.dumps({"ts": "x", "mode": "dry", "rc": 0, "summary": "s"}) + "\n"
+        line = json.dumps({"ts": FRESH, "mode": "dry", "rc": 0, "summary": SUMMARY}) + "\n"
         Path(self.p("ready-tick-runs.jsonl")).write_text(line * 2000000)
         rc, r = self.run_it(["--apply", "--requester", "jarvis"])
         assert rc == 0 and len(r.calls) == 1, (rc, self.out)
@@ -275,7 +282,7 @@ class Hostile(Base):
             assert rc == 2 and r.calls == []
 
     def log_bytes(self):
-        return (json.dumps({"ts": "x", "mode": "dry", "rc": 0, "summary": "s"}) + "\n").encode() * 3
+        return (json.dumps({"ts": FRESH, "mode": "dry", "rc": 0, "summary": SUMMARY}) + "\n").encode() * 3
 
     test_log_with_invalid_utf8 = _bounded(_t_bad_utf8)
     test_log_with_lists_and_deep_nesting = _bounded(_t_nesting)

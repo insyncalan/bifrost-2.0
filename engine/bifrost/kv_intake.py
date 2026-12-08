@@ -1,4 +1,4 @@
-"""kv_intake (row 1918): the KV row of a NEW plan-repo ticket, from the Collector's TICKET_CREATED event (GitHub evidence), stage 0 Backlog, created ONLY through guard.write(mode="create").
+"""kv_intake (row 1918): the KV row of a NEW plan-repo ticket, from the Collector's TICKET_CREATED event (GitHub evidence), stage 0 Backlog, created ONLY by the Dum-E op ledger.create (row 2261: no in-process guard.write create here; the guard write is the Dum-E consumer's).
 Pure plan + one guarded create; the readers (events.list, issue.get) and the bucket are injected. No sqlite, no second store, no GitHub write.
 The row: {row, stage: 0, stage_numbering: 2, title, release '', owner '', pr None, hold '', src, by, ts (int), entered (int, the same value as ts: the stage 0 clock start the sweep reads; whole seconds, not ISO text, because sweep_tick and sweep_runner read only int seconds)} (clark-plan #2115) (row 1878 step 6b: the new row is written with the NEW numbering, the old numbers are refused). Set empty by this tool, never to a value: owner (NOT CHECKED, the lead sets it), release, pr, hold. Never set: ready_hash.
 The key is the plan issue number as text. A key that is already there (any stage, any value) is never written: it is counted as exists. A read or a write that fails is NOT CHECKED for that ticket, never a traceback, never 'nothing new'.
@@ -16,6 +16,7 @@ MAX_TITLE = 1000      # the longest issue.get title that is read at all (longer 
 STORED_TITLE = 256      # the longest title that is stored (a longer one is cut, with a note)
 DEFAULT_MAX_CREATES = 20
 _BAD_CHARS = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]+")
+ROW_KEYS = ("row", "stage", "stage_numbering", "title", "release", "owner", "pr", "hold", "src", "by", "ts", "entered")      # what new_row sets
 FIRST_N = 10      # how many ticket numbers the shadow line names
 
 def ticket_of(ev):
@@ -46,11 +47,26 @@ def check_event(ev, plan_repo=PLAN_REPO):
     when = ev.get("time")
     if not isinstance(when, str) or not when.strip():
         return None, "the event has no time"
-    try:
-        datetime.fromisoformat(when)
-    except ValueError:
-        return None, "the event time is not readable"
+    why = time_problem(when)
+    if why:
+        return None, why
     return t, None
+
+TIME_FORM = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})\Z")
+TIME_MIN = datetime(2000, 1, 1, tzinfo=timezone.utc)
+TIME_MAX = datetime(2100, 1, 1, tzinfo=timezone.utc)
+
+def time_problem(when):
+    """PURE. Row 2182: None when the time is a full ISO form with an explicit zone (Z or +hh:mm) between 2000-01-01 and 2100-01-01, else the reason text."""
+    if not TIME_FORM.match(when):
+        return "the event time is not a full ISO time with an explicit zone"
+    try:
+        d = datetime.fromisoformat(when)
+    except ValueError:
+        return "the event time is not readable"
+    if not TIME_MIN <= d < TIME_MAX:
+        return "the event time is outside 2000-01-01 to 2100-01-01"
+    return None
 
 def title_of(res, ticket):
     """PURE. The title text inside an issue.get reply (_data[N].title or rows[].title, at the top or under detail), or None. A document that names another issue number is not read."""
@@ -114,22 +130,54 @@ def intake_event(work, unread, ev, out, plan_repo=PLAN_REPO):
     out["creates"].append((t, ev))
 
 def create_row(kvl, ticket, row, reason):
-    """I/O. The one write: kvl.guard.write(..., mode="create"). -> ("created", rev) or ("exists", None) (the key is there when the write is made: never overwritten) or ("not_checked", text). Never raises."""
+    """I/O. Row 2261 (AP2): the in-process guarded create is REFUSED. Intake creates a row only through create_via_dume (the Dum-E op ledger.create). -> ("not_checked", text). Never raises, never writes."""
+    return "not_checked", "in-process create refused: intake creates only through Dum-E ledger.create"
+
+def create_via_dume(send, ticket, row, requester, reason):
+    """I/O (row 2261, AP1/AP2/AP6). Sends ONE Dum-E op ledger.create (repo plan, target ticket, payload title/src/by/ts (ts = int seconds of the event time, row 2261 R4), requester feed-intake, stable key ledger-create-<ticket>). Only done and noop are success (as dume_client says): done -> ("created", None), noop -> ("exists", None), anything else (queued, error, refused, a raise) -> ("not_checked", text). Never raises. The read-back of the new row (AP6) is the caller's: see read_back."""
+    payload = {"title": row.get("title"), "src": row.get("src"), "by": row.get("by", BY)}
+    if type(row.get("ts")) is int:
+        payload["ts"] = row["ts"]
     try:
-        rev = kvl._run(kvl.guard.write(kvl.b, str(ticket), row, by=BY, cmd=CMD, mode="create", reason=reason, log_path=kvl.log_path))
-        return "created", rev
-    except Exception as e:      # noqa: BLE001  (a lost race, a refusal, a failed write: decided below, never a traceback)
-        err = type(e).__name__
+        res = send(op="ledger.create", repo="plan", target=str(ticket), payload=payload, requester=requester, key="ledger-create-%s" % ticket, reason=reason)
+    except Exception as e:      # noqa: BLE001
+        return "not_checked", "ledger.create raised %s, nothing known" % type(e).__name__
+    st = res.get("status") if isinstance(res, dict) else None
+    if st == "done":
+        return "created", None
+    if st == "noop":
+        return "exists", None
+    return "not_checked", "ledger.create gave status %s, not a success" % (st if isinstance(st, str) and len(st) < 40 else "?")
+
+def existing_info(kvl, ticket):
+    """I/O (row 2182 kept under row 2261). The key is there (Dum-E said noop): -> ("exists", {"stage": the stored row's stage or None, "incomplete": bool}) (incomplete = the stored value is not a row with every key new_row sets) or ("not_checked", text) when the key cannot be read. Never raises, never writes."""
     try:
         got = kvl.get(ticket)
     except Exception:      # noqa: BLE001
-        return "not_checked", "the create raised %s and the key could not be read again" % err
-    if got is not None:
-        return "exists", None
-    return "not_checked", "the create raised %s, nothing written" % err
+        return "not_checked", "the stored row could not be read"
+    if got is None:
+        return "not_checked", "ledger.create said the row exists but the key reads empty"
+    if isinstance(got, tuple) and len(got) == 2:      # the real KVLedger.get answers (row dict, revision)
+        got = got[0]
+    return "exists", {"stage": got.get("stage") if isinstance(got, dict) else None, "incomplete": not isinstance(got, dict) or any(k not in got for k in ROW_KEYS)}
 
-def apply_creates(kvl, creates, get_title, plan_repo=PLAN_REPO, max_creates=DEFAULT_MAX_CREATES, stored_title=None):
+def read_back(kvl, ticket, row):
+    """I/O (AP6). -> (None, revision) when the stored row of ticket equals the planned `row` on the planned fields, else (text, None): a NOT CHECKED text (unreadable) or a differing-fields text. Never raises."""
+    try:
+        got = kvl.get(ticket)
+    except Exception:      # noqa: BLE001
+        return "the new row could not be read back", None
+    rev = None
+    if isinstance(got, tuple) and len(got) == 2:      # kv_ledger.get gives (row, revision)
+        got, rev = got
+    if not isinstance(got, dict):
+        return "the new row could not be read back", None
+    bad = [k for k in ("row", "stage", "stage_numbering", "title", "release", "owner", "pr", "hold", "src", "by") if got.get(k) != row.get(k)]
+    return (("the new row read back differs in: %s" % ",".join(bad)), None) if bad else (None, rev)
+
+def apply_creates(kvl, creates, get_title, plan_repo=PLAN_REPO, max_creates=DEFAULT_MAX_CREATES, stored_title=None, create=None):
     """I/O. For each planned (ticket, event): one issue.get for the title (get_title(ticket) -> reply, may raise), then the guarded create. One bad ticket is listed, the next is still done.
+    create(ticket, row, reason) -> (state, info): the Dum-E create (row 2261); None = the refused in-process create_row, so nothing is written.
     At most max_creates rows are created; the rest are `deferred` (no issue.get, no write) and the caller keeps its poll state so the next run reads them again.
     -> {created: [(ticket, rev)], exists: [ticket], not_checked: [text], deferred: [ticket], transient: bool} (transient = a read or write failed: the caller keeps its poll state so the event is read again)."""
     res = {"created": [], "exists": [], "not_checked": [], "deferred": [], "transient": False}
@@ -159,13 +207,26 @@ def apply_creates(kvl, creates, get_title, plan_repo=PLAN_REPO, max_creates=DEFA
         if not clean:
             res["not_checked"].append("NOT CHECKED: ticket %s: issue.get gave no title" % t)      # same line as a missing title, but NOT transient: a title of only control characters never gets better, so the poll state must not be stuck on it
             continue
-        state, info = create_row(kvl, t, new_row(ev, clean), "new plan ticket %s (GitHub issue opened)" % t)
+        row = new_row(ev, clean)
+        reason = "new plan ticket %s (GitHub issue opened)" % t
+        state, info = create(t, row, reason) if create is not None else create_row(kvl, t, row, reason)
         if state == "created":
+            rb, info = read_back(kvl, t, row)
+            if rb:      # AP6: a row that cannot be read back is NOT CHECKED, never counted as created
+                res["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, rb))
+                continue
             res["created"].append((t, info))
             if clean != title:      # the row IS created; the note makes the exit 2, the poll state still advances (not transient)
                 res["not_checked"].append("NOT CHECKED: ticket %s: title changed (control characters removed / cut to 256)" % t)
         elif state == "exists":
             res["exists"].append(t)
+            if info is None and create is not None:      # Dum-E noop: read the stored row for the row 2182 incomplete flag
+                _s, info = existing_info(kvl, t)
+                if _s == "not_checked":
+                    res["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, info))
+                    info = None
+            if isinstance(info, dict) and info.get("incomplete"):      # row 2182 (read 11:55): a stored row that lacks keys is told, never taken as a clean existing row
+                res["not_checked"].append("NOT CHECKED: ticket %s: the stored row exists but is incomplete (missing keys); it was not changed" % t)
         else:
             res["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, info))
             res["transient"] = True

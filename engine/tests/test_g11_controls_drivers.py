@@ -62,10 +62,11 @@ def pick(test, ctl, rows, tickets, data):
         calls["move"].append(t)
         return {"frm": 1, "to": 2, "applied": True, "rev": 1}
 
-    def client(op, args, key):
+    def client(op, args, key, repo=None):
         calls["client"].append(args["ref"])
         return {"status": "done"}
     files = {}
+    data = dict(data, repos={t: "insyncalan/bifrost-2.0" for t in tickets}, heads={"insyncalan/bifrost-2.0": HEAD})      # row 2171 AP3: no default repo
     for k, v in data.items():
         files[k] = os.path.join(folder(test), k + ".json")
         open(files[k], "w").write(json.dumps(v))
@@ -79,7 +80,7 @@ def gather_rows():
     return {"1": dict(ok, hold="lead-a"), "2": dict(ok), "3": {"stage": 2, "stage_numbering": 2, "entry_head": HEAD, "hold": "lead-b"}}
 
 
-DATA = dict(queue=["1", "2"], claims={"2": ["x"]}, deps={"2": []}, files={"2": ["a.py"]}, open_prs={})
+DATA = dict(queue=["1", "2"], claims={"2": ["cap"]}, deps={"2": []}, files={"2": ["a.py"]}, open_prs={})
 
 
 class Shadow(unittest.TestCase):
@@ -99,7 +100,7 @@ class Shadow(unittest.TestCase):
         self.assertEqual({k: v for k, v in r1.items() if k != "control_lines"}, {k: v for k, v in r2.items() if k != "control_lines"})
         self.assertEqual(r1["control_lines"], ["WOULD HOLD 1: held by lead-a"])
         got = []
-        rep = sweep_runner.run({"1": {"stage": 2, "events": [{"event": "E", "ts": 0}]}}, 0, lambda n, t: got.append(t) or {}, sweep=SWEEP)
+        rep = sweep_runner.run({"1": {"stage": 2, "events": [{"event": "E", "ts": 0}], "entered": 0}}, 0, lambda n, t: got.append(t) or {}, sweep=SWEEP)
         self.assertEqual((got, rep["held"]), (["1"], []))
 
 
@@ -145,7 +146,7 @@ class Rework(unittest.TestCase):
 
 class Sweep(unittest.TestCase):
     def test_a_held_ticket_gets_no_rung_and_a_paused_sweep_does_nothing(self):
-        tk = {t: {"stage": 2, "events": [{"event": "E", "ts": 0}]} for t in ("1", "2")}
+        tk = {t: {"stage": 2, "events": [{"event": "E", "ts": 0}], "entered": 0} for t in ("1", "2")}
         got = []
         rep = sweep_runner.run(tk, 0, lambda n, t: got.append(t) or {}, sweep=SWEEP, held={"1"})
         self.assertEqual((got, rep["held"], rep["visits"], rep["writes"]), (["2"], ["1"], ["2"], [{"ticket": "2", "log": "x"}]))

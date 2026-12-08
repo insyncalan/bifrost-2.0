@@ -76,8 +76,10 @@ class Run(Base):
     def test_one_run_collects_both_repos(self):
         rc, fake = self.run_tool()
         col = fake.collectors()
-        self.assertEqual([c[0] for c in col], [[sys.executable, os.path.join(ROOT, "tools", "gh_facts_collect.py"), "--open", "--write", "--repo", r, "--out-dir", self.d] for r in ("code", BIFROST)])
+        self.assertEqual([c[0] for c in col], [[sys.executable, os.path.join(ROOT, "tools", "gh_facts_collect.py"), "--open", "--repo", r, "--out-dir", self.d] for r in ("code", BIFROST)])      # row 2179: a dry run gives the collector no --write
         self.assertEqual(rc, 0)
+        _, fake_apply = self.run_tool(["--apply"])
+        self.assertEqual([c[0] for c in fake_apply.collectors()], [[sys.executable, os.path.join(ROOT, "tools", "gh_facts_collect.py"), "--open", "--write", "--repo", r, "--out-dir", self.d] for r in ("code", BIFROST)])
         for first in ((2, ""), RuntimeError("boom"), subprocess.TimeoutExpired("x", 600)):
             fake = Fake({"collect:code": first})
             self.run_tool(fake=fake)

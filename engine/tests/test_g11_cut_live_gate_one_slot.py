@@ -26,7 +26,7 @@ class OneSlot(t.Base):
         self.put(NEW, t.rec(NEW))
         code, run, _ = self.go()
         self.assertEqual(code, 0)
-        self.assertEqual(run.calls[0][1:], [t.cut_run.DAILY_CUT, "--apply", "--min", "1"])
+        self.assertEqual(run.calls[0][1:], [t.cut_run.DAILY_CUT, "--state", self.state, "--apply", "--min", "1"])
         self.assertTrue(os.path.isfile(os.path.join(self.state, "cut.json")))
 
     def test_no_record_refuses(self):

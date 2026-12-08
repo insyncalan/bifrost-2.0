@@ -48,7 +48,7 @@ class Base(unittest.TestCase):
         self.addCleanup(t.cleanup)
         self.d = Path(t.name)
         (self.d / "home").mkdir()
-        self.env = dict(os.environ, HOME=str(self.d / "home"))
+        self.env = dict(os.environ, HOME=str(self.d / "home"), BIFROST_HEARTBEATS=str(self.d / "beats.jsonl"))
         os.mkfifo(self.d / "ff")
         os.symlink(self.d / "ff", self.d / "ln")
         (self.d / "okfile").write_text("[]")

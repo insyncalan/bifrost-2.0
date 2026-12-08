@@ -53,7 +53,7 @@ def main(argv=None, fetch=None, out=print):
                 state = json.load(f)
         if not isinstance(state, dict):
             raise ValueError("state")
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError, MemoryError):      # row 2183
         out("poll not_checked new=0 mapped=0 skipped=0 (the state file is not readable)")
         return 2
     got = []

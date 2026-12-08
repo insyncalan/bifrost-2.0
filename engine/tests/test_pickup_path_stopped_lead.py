@@ -38,6 +38,7 @@ def go(rows, tickets, claims, caller, apply=True, limit=None, **more):
     """kv_run with the inputs as files, a recording mover and a recording Dum-E client -> (out, mover calls, client calls). claims None: no --claims file."""
     d = data(list(tickets), {t: ["a%s.py" % t] for t in tickets}, open_prs={}, **more)
     d["claims"] = claims
+    d["repos"], d["heads"] = {str(t): "insyncalan/bifrost-2.0" for t in tickets}, {"insyncalan/bifrost-2.0": HEAD}      # row 2171 AP3: no default repo
     tmp = tempfile.mkdtemp()
     inputs = {}
     for k, v in d.items():
@@ -51,7 +52,7 @@ def go(rows, tickets, claims, caller, apply=True, limit=None, **more):
         moves.append((t, step))
         return {"frm": 1, "to": 2, "applied": True, "rev": 1}
 
-    def client(cmd, params, key):
+    def client(cmd, params, key, repo=None):
         orders.append(params["ref"])
         return {"status": "done"}
     out = pickup_path.kv_run(rows, [], list(tickets), HEAD, "go", inputs, actor=caller, apply=apply, mover=mover, client=client, limit=limit)
@@ -71,7 +72,11 @@ class Lead(unittest.TestCase):
     def test_the_claim_lead_re_enters_the_ticket(self):
         for claim in (["Banner"], ["Banner", "Banner"]):
             with self.subTest(claim=claim):
-                out, moves, orders = go({"7": row(1, stopped=STOP, owner="Stark")}, ["7"], {"7": claim}, "Banner")
+                out, moves, orders = go({"7": row(1, stopped=STOP, owner="Banner")}, ["7"], {"7": claim}, "Banner")
+                if len(claim) == 2:      # row 2188: the same lead twice is not one lead: skip, NOT CHECKED, no write
+                    self.assertEqual((out["rows"][0]["action"], moves, orders), ("skip", [], []))
+                    self.assertIn("NOT CHECKED", out["rows"][0]["skipped"])
+                    continue
                 self.assertEqual((out["rows"][0]["action"], moves, orders), ("pick", [("7", 2)], ["refs/heads/row-7"]))
                 self.assertEqual(out["rows"][0]["moved"]["to"], 2)
 
@@ -82,7 +87,7 @@ class Lead(unittest.TestCase):
         self.assertIn("entry check failed", today)
         for caller, line in (("Cap", w1("Banner", "Cap")), ("Banner", w4("Banner"))):
             with self.subTest(caller=caller):
-                out, moves, _ = go({"7": row(1, stopped=STOP)}, ["7"], {"7": ["Banner"]}, caller, deps=bad)
+                out, moves, _ = go({"7": row(1, stopped=STOP, owner="Banner")}, ["7"], {"7": ["Banner"]}, caller, deps=bad)
                 self.assertEqual((out["rows"][0]["skipped"], moves), (today + "; " + line, []))
 
 

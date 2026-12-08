@@ -75,15 +75,16 @@ def _check_outbox(path):
     return None
 
 
-def _call(fn, argv, sender, con):
-    """-> (rc, stdout text, stderr text) of one in-process call of the tool."""
+def _call(fn, argv, sender, con, tickets=None):
+    """-> (rc, stdout text, stderr text) of one in-process call of the tool. tickets (row 2192) is passed only when given."""
     o, e = io.StringIO(), io.StringIO()
+    kw = {} if tickets is None else {"tickets": tickets}
     with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):
-        rc = fn(argv, sender=sender, con=con)
+        rc = fn(argv, sender=sender, con=con, **kw)
     return rc, o.getvalue(), e.getvalue()
 
 
-def _run(a, fn, sender, now, out):
+def _run(a, fn, sender, now, out, tickets=None):
     sd, p = a.state_dir, paths(a.state_dir)
     if os.path.lexists(p["stop"]):
         out("rework-notify-run stopped: %s is present, nothing run" % p["stop"])
@@ -114,7 +115,7 @@ def _run(a, fn, sender, now, out):
         if mode == "send":
             con = notifier.open_outbox(p["outbox"])
             argv.append("--apply")
-        rc, so, se = _call(fn, argv, sender if mode == "send" else None, con)
+        rc, so, se = _call(fn, argv, sender if mode == "send" else None, con, tickets() if callable(tickets) else tickets)
     except Exception as e:  # noqa: BLE001  (a tool that raises is NOT CHECKED, never "no change")
         reason = str(e) if isinstance(e, OSError) and e.args and isinstance(e.args[0], str) and not e.errno else type(e).__name__
         return finish(sd, now, 2, lines + ["%s: rework notify did not complete (%s)" % (NC, reason)], mode, out, nc=pre + 1)
@@ -131,7 +132,7 @@ def _run(a, fn, sender, now, out):
     return finish(sd, now, rc if rc in (0, 2) and not pre else 2, lines + would + ncs, mode, out, would=len(would), nc=pre + len(ncs))
 
 
-def main(argv=None, run=None, now=None, out=print, sender=None):
+def main(argv=None, run=None, now=None, out=print, sender=None, tickets=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--checkout", default=CHECKOUT)
@@ -162,7 +163,7 @@ def main(argv=None, run=None, now=None, out=print, sender=None):
         except OSError:
             out("rework-notify-run busy: another run holds the lock, nothing done")
             return 0
-        return _run(a, run or rework_notify.main, sender, now, out)
+        return _run(a, run or rework_notify.main, sender, now, out, tickets)
     finally:
         os.close(lock)
 
@@ -180,7 +181,23 @@ def say_sender(say_sh, run=subprocess.run, timeout=SAY_TIMEOUT):
     return send
 
 
-def entry(argv=None, env=None, main_fn=None):
+def live_tickets(opener=None):
+    """Row 2192: {ticket: engine stage} read from the live KV ledger; any failure gives rework_notify.UNREAD (NOT CHECKED: --apply then sends nothing). Called once per run, only when the run is going to look at the tool."""
+    try:
+        from bifrost import kv_ledger  # noqa: E402
+        kvl = (opener or (lambda: kv_ledger.cli_open("rework-notify")))()
+        if kvl is None:
+            return rework_notify.UNREAD
+        try:
+            rows = kvl.rows()
+        finally:
+            kvl.close()
+        return {str(t): r["stage"] for t, r in rows.items() if isinstance(r, dict) and isinstance(r.get("stage"), int)}
+    except Exception:  # noqa: BLE001
+        return rework_notify.UNREAD
+
+
+def entry(argv=None, env=None, main_fn=None, tickets=live_tickets):
     """The shell entry: injects say_sender when REWORK_NOTIFY_SAY_SH names an executable file, else stays dry with a NOT CHECKED line."""
     env = os.environ if env is None else env
     path = env.get(SAY_ENV) or ""
@@ -189,7 +206,7 @@ def entry(argv=None, env=None, main_fn=None):
         sender = say_sender(path)
     else:
         print("%s: %s is unset or not an executable file, dry" % (NC, SAY_ENV), file=sys.stderr)
-    return (main_fn or _main)(argv, sender=sender)
+    return (main_fn or _main)(argv, sender=sender, tickets=tickets)
 
 
 if __name__ == "__main__":

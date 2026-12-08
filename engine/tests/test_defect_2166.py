@@ -18,7 +18,7 @@ CLOCK = {"BUILD_ENTRY_CHECKED": NOW - 2 * H}
 
 
 def events_for(*tickets):
-    return {t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 2 * H}] for t in tickets}
+    return {t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 2 * H, "entered": NOW - 2 * H, "written": NOW - 2 * H}] for t in tickets}
 
 
 class Closed(unittest.TestCase):

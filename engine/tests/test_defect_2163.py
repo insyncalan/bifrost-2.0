@@ -86,7 +86,7 @@ class Untellable(unittest.TestCase):
         key = list(out)[0]
         self.assertFalse(key.isdigit(), key)
         self.assertEqual(out[key], {"pr": 71, "files": ["engine/x.py"]})
-        self.assertEqual(len(notes), 1, notes)
+        self.assertEqual(len(notes), 2, notes)
         self.assertTrue(notes[0].startswith("NOT CHECKED:") and "#71" in notes[0] and BIFROST in notes[0], notes)
         for ticket in ("12", "99"):
             f = {"ticket": ticket, "files": ["engine/x.py"], "busy": [], "open_pr_files": {k: v for k, v in out.items() if str(k) != ticket}}
@@ -97,7 +97,7 @@ class Untellable(unittest.TestCase):
     def test_two_untellable_prs_both_count_and_the_same_number_in_two_repos_does_not_collide(self):
         out, notes = read(pr(5, "x", "a/b", files=("a.py",)), clark=[pr(5, "y", "c/d", files=("b.py",))])
         self.assertEqual(len(out), 2, out)
-        self.assertEqual(len(notes), 2, notes)
+        self.assertEqual(len(notes), 3, notes)
 
     def test_a_tellable_pr_makes_no_note(self):
         out, notes = read(pr(6, "x", "row-3"))

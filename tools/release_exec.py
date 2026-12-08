@@ -20,6 +20,8 @@ CRON_MINUTE = 25      # after the release tick at minute 20
 MAX_SEND_BYTES = 64 * 1024 * 1024
 MAX_CUT_BYTES = 1024 * 1024
 ASSETS_TIMEOUT = 300
+MAX_TAGS = 10         # row 2185: the newest publish tags of the append-only send file planned per run; older ones are left out and said so (NOT CHECKED)
+OVERALL_S = 900       # row 2185: one run's wall-clock budget for the reads and the assets check; after it every step still to run is NOT CHECKED
 DRY_DIR = "release-exec-dry"      # <STATE>/release-exec-dry/<ts>.json: one record per clean-ending dry run; the apply file goes live only with 3 clean ones (engine/bifrost/live_gate.py)
 
 
@@ -258,6 +260,11 @@ def _run(a, reader, assets, out, ts, writer=None, live=False):
         out("NOT CHECKED: release-send.jsonl %s" % e)
         return 2
     items = parsed["items"]
+    ordered = list(dict.fromkeys(i["tag"] for i in items if i["kind"] == "publish"))
+    capped = ordered[:-MAX_TAGS] if len(ordered) > MAX_TAGS else []
+    if capped:
+        out("NOT CHECKED: %d older tags not planned (the cap is %d tags per run, the newest are planned)" % (len(capped), MAX_TAGS))
+        items = [i for i in items if i["kind"] == "alert" or i["tag"] not in capped]
     tags = {i["tag"] for i in items if i["kind"] == "publish"}
     cut = None
     if tags:
@@ -289,12 +296,18 @@ def _run(a, reader, assets, out, ts, writer=None, live=False):
         if why:
             out("REFUSED: --state %s is not a json object file" % spath)
             return 1
-    counts = {"ok": 0, "fail": 0, "not checked": 0, "held": 0}
+    counts = {"ok": 0, "fail": 0, "not checked": 1 if capped else 0, "held": 0}
+    t_end = time.monotonic() + OVERALL_S
+
+    def in_budget():
+        return time.monotonic() <= t_end
     steps = [0]
     rdr = reader
 
     def release(tag):
         nonlocal rdr
+        if not in_budget():
+            return "not checked", "overall time limit of %d s reached" % OVERALL_S, None
         if rdr is None:
             rdr = real_reader()
         return rx.step_release(rdr, tag)
@@ -317,7 +330,7 @@ def _run(a, reader, assets, out, ts, writer=None, live=False):
         seen.setdefault(rec["tag"], {})[rec["step"]] = rec
         out(rx.step_line(rec))
     try:
-        rx.plan(items, cut, release=release, assets=lambda t: rx.step_assets(ast, t), on_step=on_step)
+        rx.plan(items, cut, release=release, assets=lambda t: rx.step_assets(ast, t) if in_budget() else ("not checked", "overall time limit of %d s reached" % OVERALL_S), on_step=on_step)
         if live:
             io = SimpleNamespace(writer=writer or real_writer(a.requester), assets=ast, log=log_line, now=ts, events=log_events(log),
                                  save=lambda s: save_state(spath, s))

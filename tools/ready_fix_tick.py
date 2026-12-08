@@ -104,6 +104,7 @@ class Reader:
     def __init__(self, send, hist, requester, wait=90, clock=time.time):
         self.send, self.hist, self.requester, self.wait, self.clock = send, hist, requester, wait, clock
         self.run, self.n = int(clock() * 1000), 0
+        self.states = {}      # 2260: ticket -> the state of the summary row of the last issue.get reply (raw value, not judged here)
 
     def doc(self, ticket):
         try:
@@ -114,9 +115,12 @@ class Reader:
             if not isinstance(res, dict) or res.get("status") not in OK:
                 return None
             d = _doc_in(res, ticket)
+            row = _row_in(res, ticket)
+            self.states.pop(str(ticket), None)
+            if row is not None and "state" in row:
+                self.states[str(ticket)] = row["state"]
             if d is not None:
                 return d
-            row = _row_in(res, ticket)
             got = self.hist.get(str(ticket)) if row else None
             d = got[0] if got else None
             at = d.get("fetched_at") if isinstance(d, dict) else None
@@ -128,6 +132,12 @@ class Reader:
             return None
         except Exception:
             return None
+
+    def state_of(self, ticket, doc=None):
+        """2260: the issue state of the last issue.get reply for the ticket (its summary row); a reply with no state in its row gives the doc's own state key (an older shape that carries _data), else None."""
+        if str(ticket) in self.states:
+            return self.states[str(ticket)]
+        return doc.get("state") if isinstance(doc, dict) else None
 
     def fresh_body(self, ticket):
         d = self.doc(ticket)
@@ -155,7 +165,12 @@ def tower_board_of(wo=None):
     return board_of
 
 
-def gather(rows, getdoc, board_of, skipped=None):
+def _short(v):
+    r = repr(v)
+    return r if len(r) <= 40 else r[:37] + "..."
+
+
+def gather(rows, getdoc, board_of, skipped=None, state_of=None):
     """PURE over its inputs. rows = {ticket: KV row}; getdoc(ticket) -> doc dict | None. -> ({ticket: drive ticket dict}, [NOT CHECKED line]). Only engine stage 0-1 rows; a row outside the stage rules, a body not read or a board lint that cannot run is NOT CHECKED, never a pass. A stage-0 row whose KV `hold` is set is left out and its ticket appended to `skipped` (row 2140); a row that is not a dict has no readable hold: NOT CHECKED, not moved."""
     tickets, nc = {}, []
     for t in sorted(rows, key=lambda x: (len(str(x)), str(x))):
@@ -182,6 +197,10 @@ def gather(rows, getdoc, board_of, skipped=None):
         if not (isinstance(doc, dict) and isinstance(doc.get("body"), str)):
             nc.append("NOT CHECKED: ticket %s: the body was not read" % t)
             continue
+        istate = state_of(t, doc) if state_of else doc.get("state")      # 2260: the state of the issue; no new read (live: the issue.get summary row; dry: the stored copy)
+        if istate not in ("open", "closed"):
+            nc.append("NOT CHECKED: ticket %s: the issue state was not read (state=%s), not skipped, not judged" % (t, _short(istate)))
+            continue
         verdict = None
         if board_of is not None:
             try:
@@ -189,7 +208,7 @@ def gather(rows, getdoc, board_of, skipped=None):
             except Exception as e:
                 nc.append("NOT CHECKED: ticket %s: the board lint failed (%s)" % (t, type(e).__name__))
         owner = rows[t].get("owner")
-        tickets[str(t)] = {"stage": st, "body": doc["body"], "lead": owner if isinstance(owner, str) else None, "lint": verdict, "stored_hash": rows[t].get("ready_hash") or None, "created": None}
+        tickets[str(t)] = {"stage": st, "body": doc["body"], "lead": owner if isinstance(owner, str) else None, "lint": verdict, "stored_hash": rows[t].get("ready_hash") or None, "created": None, "issue_state": istate}
     return tickets, nc
 
 
@@ -274,7 +293,7 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
         return rep, nc + more, None
     reader = Reader(dume, hist, a.requester, a.wait, clock)
     skipped = []
-    tickets, more = gather(rows, reader.doc, board_of, skipped)
+    tickets, more = gather(rows, reader.doc, board_of, skipped, reader.state_of)
     notify = make_notify(a.outbox, sender, now)
     live = ready_fix_live.Live(dume, hist, items, BY, now, state=state, requester=a.requester, wait=a.wait, fresh_body=reader.fresh_body, notify=notify)
     live.ad = review_stamp.StampAdapters(dume, hist, items, BY, now, a.requester, a.wait, reader.fresh_body, notify=notify, doc_of=reader.doc, board_of=board_of)      # the restamp also writes the board REVIEW stamp (PM ruling 01-12)
@@ -295,6 +314,8 @@ def lines_of(rep, applied):
         ls.append("held %s: a job is already open" % t)
     for t in rep.get("skipped", ()):
         ls.append("held: skipped %s (the row hold is set)" % t)
+    for t in rep.get("skipped_closed", ()):
+        ls.append("skipped: ticket %s, issue closed on GitHub" % t)
     for t in rep["later"]:
         ls.append("later %s: made after this sweep started" % t)
     for n in rep["not_checked"]:
@@ -383,8 +404,8 @@ def main(argv=None, out=print, opener=None, dume_loader=None, sender=None, now=N
     for x in lines_of(rep, a.apply):
         out(x)
     on = ready_fix_live.live_enabled()
-    out("ready_fix_tick %s fix=%s jobs=%d moves=%d fixes=%d writes=%d held=%d not_checked=%d kv_not_checked=%d" % (
-        "applied" if a.apply else "dry-run", "on" if on else "off", len(rep["jobs"]), len(rep["moves"]), len(rep["fixes"]), rep["writes"], len(rep["held"]), len(rep["not_checked"]), len(nc)))
+    out("ready_fix_tick %s fix=%s jobs=%d moves=%d fixes=%d writes=%d held=%d skipped_closed=%d not_checked=%d kv_not_checked=%d" % (
+        "applied" if a.apply else "dry-run", "on" if on else "off", len(rep["jobs"]), len(rep["moves"]), len(rep["fixes"]), rep["writes"], len(rep["held"]), len(rep.get("skipped_closed", ())), len(rep["not_checked"]), len(nc)))
     return 1 if (nc or rep["not_checked"] or bad_fixes(rep)) else 0
 
 

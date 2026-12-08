@@ -59,6 +59,7 @@ def _leftover(text):
     rest = re.sub(r"\([^()]*\)", " ", rest)      # a parenthetical such as (new) is a remark
     rest = PATHREF.sub(" ", rest)
     rest = ROOTREF.sub(" ", rest)
+    rest = KEYTAIL.sub(" ", rest)      # row 2205: `path::key` names a key or section, not a bare word
     for item in re.split(r"[,;&+]|\band\b|\bor\b", rest):
         w = item.strip(" \t*_:()\"'.`")
         if w and w.lower() not in LEFT_SKIP and re.fullmatch(r"[\w.\-]+", w):
@@ -100,6 +101,50 @@ def files_status(body):
         if bad is not None:
             why = NC + "a Files line is there but no path can be read from it (%r)" % bad.strip()[:60]
     return sorted(out - drop), why
+
+
+SCOPE_LINES = re.compile(r"(?<![0-9])([0-9]+)(?:-([0-9]+))?(?![0-9])")
+KEYTAIL = re.compile(r"::([\w.\-]+)")
+
+
+def files_scoped(body):
+    """-> (specs, why). Same paths as files_status, but a path that a Files line gives with a line range (`path:A-B`, `path:A`) or a key or section (`path::key`) is returned as that spec text, one per range or key; a path with no scope on a Files line (or one the body only
+    names elsewhere) stays the bare path = the whole file (row 2205: file_clash compares the scopes, a bare path clashes with every row on the file). Read-only, pure."""
+    paths, why = files_status(body)
+    known = set(paths)      # membership on a set: a list made this quadratic on a huge Files line (round 5)
+    lines = body.split("\n")
+    scoped = {}
+    for i, ln in enumerate(lines):
+        m = FILES_HEAD.match(ln)
+        if not m:
+            continue
+        block = [ln]
+        if not m.group(2).strip(" *:_"):
+            for nxt in lines[i + 1:i + 41]:
+                if not nxt.strip():
+                    break
+                block.append(nxt)
+        for text in block:
+            ex = TICKS.sub(lambda t: " " + t.group(1) + " ", text)
+            for pm in PATHREF.finditer(ex):
+                path = _norm_path(pm.group(2))
+                if "*" in pm.group(2) or "?" in pm.group(2) or path not in known:
+                    continue
+                k = KEYTAIL.match(ex, pm.end())      # no slice of the rest of the line per match (quadratic on a huge Files line, round 5 read)
+                if k:
+                    scoped.setdefault(path, set()).add(path + "::" + k.group(1))
+                    continue
+                if ex.startswith("::", pm.end()):
+                    scoped.setdefault(path, set()).add(path + "::")
+                    continue
+                whole = pm.group(0)
+                r = whole[whole.index(pm.group(2)) + len(pm.group(2)):]
+                if r.startswith(":"):
+                    scoped.setdefault(path, set()).add(path + r)
+    out = []
+    for p_ in paths:
+        out += sorted(scoped[p_]) if p_ in scoped else [p_]
+    return out, why
 
 
 def touched_files(body):
@@ -148,7 +193,7 @@ def busy_facts(pairs, bodies, t):
         if o == t:
             continue
         if isinstance(bodies.get(o), str):
-            paths, why = files_status(bodies[o])
+            paths, why = files_scoped(bodies[o])
             if why:
                 unread.append("%s (%s)" % (o, why.replace(NC, "", 1)))
             else:
@@ -279,7 +324,8 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamp
         f["files"] = f["files_on_main"] = f["depends_on"] = nb
     else:
         files, fwhy = files_status(body)
-        f["files"] = fwhy or files
+        f["files"] = fwhy or files_scoped(body)[0]
+        f["files_unreadable"] = {} if fwhy else unreadable_scopes(repo, f["files"])
         f["files_on_main"] = fwhy or {p: (hashlib.sha256(o).hexdigest() if ok_ else NC + o) for p in files for ok_, o in [_show(repo, p)]}
         deps, dwhy = depends_status(body)
         f["depends_on"] = dwhy or [{"ticket": d, "merged": kv_merged(kv, d) if kv is not None else _merged(con, d, why_db)} for d in deps]
@@ -356,6 +402,55 @@ def queue_rows(t, own, ts, repo, con, why_db, bodies, why_bodies, board, stamps,
         r["pickup"], r["head"] = own["pickup"], own["head"]
         return r
     return entry_check.collect_queue_rows(q, t, dict(own), build, passed_stage_1)
+
+
+SHOW_CAP = 4 * 1024 * 1024      # a file bigger than this at the base is unreadable for a scope check, never read whole into the check
+CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def unreadable_scopes(repo, specs):
+    """-> {path: short reason} for the entries of `specs` (files_scoped output) whose scope is a line range or a key and whose file cannot be used at the base: missing, not read (a failed git read fails closed),
+    over SHOW_CAP, a path with a control character, a range that starts past the last line, a ::key on a *.json file that is not parseable JSON with a top-level object. A whole-file entry is never read.
+    One git read per distinct path, read-only. Reasons are escaped and capped; nothing raises on hostile content."""
+    want = {}
+    for e in specs if isinstance(specs, list) else []:
+        raw, scope, _why = entry_check._spec0(e)
+        if isinstance(raw, str) and scope not in (None, "bad"):
+            path, nwhy = entry_check.norm_path(raw)
+            if path:
+                want.setdefault(path, []).append(scope)
+            elif CTRL.search(raw):      # scope_clash treats it as a bad entry (a clash); the escaped key stays for the readers of this fact
+                want.setdefault(raw, []).append(scope)
+    out = {}
+    for path, scopes in want.items():
+        if CTRL.search(path):
+            out[entry_check._esc(path, 60)] = "the path has a control character"
+            continue
+        ok, data = _show(repo, path)
+        if not ok:
+            out[path] = entry_check._esc(data, 100) if isinstance(data, str) else "the file could not be read at the base"
+            continue
+        if len(data) > SHOW_CAP:
+            out[path] = "the file is over %d bytes" % SHOW_CAP
+            continue
+        text = data.decode("utf-8", "replace")
+        why = None
+        for sc in scopes:
+            if sc[0] == "lines" and text.count("\n") + (0 if text.endswith("\n") or not text else 1) < sc[1]:
+                why = "the file has fewer lines than the range start %d" % sc[1]
+            elif sc[0] == "key" and path.endswith(".json"):
+                try:
+                    doc = json.loads(text)
+                except (ValueError, RecursionError):
+                    why = "the JSON could not be parsed"
+                else:
+                    if not isinstance(doc, dict):
+                        why = "the JSON has no top-level keys"
+            if why:
+                break
+        if why:
+            out[path] = why
+    return out
 
 
 def _show(repo, path):

@@ -89,15 +89,15 @@ class AP1(Base):
             self.assertEqual(rc, 2, name)
             self.assertIn("NOT CHECKED", e, name)
             self.kept(old)
-        # 1 full read: merged PRs of the last 14 days are written, an older merge and an unmerged close are not
+        # 1 full read: merged PRs of the last 3 days are written, an older merge and an unmerged close are not
         t0 = int(time.time())
-        res = good(pr(9), pr(5, age_days=13.5), pr(4, age_days=20), pr(6, merged_at=None))
+        res = good(pr(9), pr(5, age_days=2.5), pr(4, age_days=20), pr(6, merged_at=None))
         rc, o, e = self.run_feed(lambda repo: res)
         self.assertEqual(rc, 0, e)
         d = self.data()
         self.assertEqual([p["number"] for p in d["prs"]], [5, 9])
         self.assertIsInstance(d["window_from"], int)
-        self.assertTrue(t0 - 14 * DAY - 5 <= d["window_from"] <= int(time.time()) - 14 * DAY + 5)
+        self.assertTrue(t0 - 3 * DAY - 5 <= d["window_from"] <= int(time.time()) - 3 * DAY + 5)
         self.assertEqual(d["prs"][0], {"number": 5, "title": "Row 5: t", "head_sha": sha(6), "base_ref": "main",
                                        "merged_at": res["prs"][1]["merged_at"], "merge_commit_sha": sha(5)})
         self.assertEqual(sorted(os.listdir(self.d)), ["merged.json"])      # no temp left behind
@@ -249,12 +249,15 @@ class Wrapper(Base):
         self.st = os.path.join(self.d, "st")
         os.makedirs(os.path.join(self.st, "pr-merged"))
         self.list = os.path.join(self.st, "pr-merged", "merged.json")
-        self.flag = os.path.join(self.st, "pr-merged", "apply")
+        self.flag = os.path.join(self.st, "pr-merged", "apply-link")
         self.log = os.path.join(self.st, "pr-merged", "cron.log")
         self.calls = os.path.join(self.d, "calls.txt")
         self.tool = os.path.join(self.d, "tool_stub.py")
         with open(self.tool, "w") as fh:
             fh.write("import sys\nopen(%r, 'a').write('link ' + ' '.join(sys.argv[1:]) + '\\n')\n" % self.calls)
+        self.mover_stub = os.path.join(self.d, "mover_stub.py")
+        with open(self.mover_stub, "w") as fh:       # the 2-to-5 mover step (row 2249): it records "move ..." so link_calls() still counts the linker only
+            fh.write("import sys\nopen(%r, 'a').write('move ' + ' '.join(sys.argv[1:]) + '\\n')\n" % self.calls)
         self.feed_stub = os.path.join(self.d, "feed_stub.py")
         with open(self.feed_stub, "w") as fh:        # a feeder that writes nothing (rc 2), as a failed read does
             fh.write("import sys\nsys.exit(2)\n")
@@ -264,7 +267,7 @@ class Wrapper(Base):
 
     def run_wrapper(self):
         env = dict(os.environ, PR_MERGED_STATE=self.st, PR_MERGED_PYTHON=sys.executable, PR_MERGED_TOOL=self.tool,
-                   PR_MERGED_FEEDER=self.feed_stub, PR_MERGED_FRESH=FEEDER)
+                   PR_MERGED_FEEDER=self.feed_stub, PR_MERGED_FRESH=FEEDER, PR_MERGED_MOVER=self.mover_stub, PR_MERGED_GSTATE=self.mover_stub)
         r = subprocess.run(["bash", WRAPPER], env=env, capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout, r.stderr
 
@@ -281,7 +284,7 @@ class Wrapper(Base):
 
 class AP5(Wrapper):
     def test_the_wrapper_is_dry_by_default_and_logs_one_line(self):
-        want = "link --merged %s" % self.list
+        want = "link --prs %s" % self.list
         rc, o, e = self.run_wrapper()                      # no flag
         self.assertEqual(rc, 0, o + e)
         self.assertEqual(self.link_calls(), [want])
@@ -679,11 +682,11 @@ class Fix2210ClosedForm(Base):
         self.assertIn("closed PR list", e)
 
     def test_pages_other_than_exactly_one_is_not_checked(self):
-        for v in (5, 0, True, 1.0, "1", None):
+        for v in (11, 0, True, 1.0, "1", None):      # 2258: pages 2 to 10 is a complete read now, 11 is the first value over the cap (R4 YES Romanoff 23:05)
             old = self.seed()
             rc, o, e = self.run_feed(lambda repo, v=v: self.two(complete=True, pages=v))
             self.assertEqual(rc, 2, repr(v))
-            self.assertIn("not one page", e, repr(v))
+            self.assertIn("pages is not a whole number from 1 to 10", e, repr(v))
             self.assertNotIn("Traceback", e)
             self.kept(old)
 

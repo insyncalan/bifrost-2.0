@@ -127,7 +127,8 @@ def kv_cut_tickets(rows):
     return tickets, nc
 
 
-CUT_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?")
+CUT_TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc[0-9]+)?")      # no leading zeros (row 2185)
+WHEN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2})")      # a full ISO time with a zone (the same shape as tools/release_tick_run.py)
 
 
 def is_rc(tag):
@@ -540,7 +541,7 @@ def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=(), rsent=(), rtag
     if why:
         out(why)
         return 2
-    if a.apply and c.get("skipped") is not True and not (isinstance(c.get("when"), str) and c["when"]):
+    if a.apply and c.get("skipped") is not True and not (isinstance(c.get("when"), str) and WHEN.fullmatch(c["when"])):
         out("NOT CHECKED: the --cut file has no read time (when): nothing written")
         return 2
     kvl = kv_ledger.cli_open("release-tick")

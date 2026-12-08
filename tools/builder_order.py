@@ -17,6 +17,7 @@ def tower_sender(to, text, key):
     r = subprocess.run(["python3", WO, "send", "--from", "jarvis", "--lead", str(to).lower(), "--no-gh", text[:900]], cwd=os.path.dirname(WO), capture_output=True, timeout=60)
     if r.returncode != 0:
         raise RuntimeError("send returned %s" % r.returncode)
+    return True      # row 2165: the tick counts only an exact True (or {"ok": True}) as sent
 
 
 def order_text(ticket, owner, title, branch, repo, sha8, limit=900):

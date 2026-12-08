@@ -56,7 +56,7 @@ class Src:
 
 
 def entry(body, comments, states, title="Row 1456 thing", prs=(), complete=True):
-    src = Src({"1456": {"title": title, "body": body, "comments": [{"body": c} for c in comments]}}, states, prs, complete)
+    src = Src({"1456": {"title": title, "body": "Repo: clark\n" + body, "comments": [{"body": c} for c in comments]}}, states, prs, complete)
     out, notes = pi.build(["1456"], {}, src, {"bifrost": "/x", "clark": "/x"})
     return out["merged-prs"]["1456"], notes, src
 
