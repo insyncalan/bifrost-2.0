@@ -74,7 +74,7 @@ class Defect2284(unittest.TestCase):
             return "Row body %s" % t
         self.go(one)
         with open(self.path) as f:
-            self.assertEqual(json.load(f), {"2284": "Row body 2284"})
+            self.assertEqual(json.load(f)["bodies"], {"2284": "Row body 2284"})
 
     def test_no_old_file_and_none_readable_writes_nothing(self):      # AP4
         self.go(bad_reader)

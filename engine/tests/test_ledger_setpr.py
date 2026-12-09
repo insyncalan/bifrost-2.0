@@ -129,7 +129,7 @@ class Setpr(unittest.TestCase):
 
 
 class Reader2281(Setpr):
-    """row 2281: the four faults Hawkeye found in the setpr reader. The tree is the 2263 and 2264 patches plus tower-patch/dume_ledger_setpr_reader.patch (the 6 tests above run again on it)."""
+    """row 2281: the four faults Hawkeye found in the setpr reader. The tree is the 2263, 2264 and 2286 (replace_merged) patches plus tower-patch/dume_ledger_setpr_reader.patch (the 6 tests above run again on it)."""
     @classmethod
     def setUpClass(c):
         c.tmp = tempfile.mkdtemp(); c.saved = {m: sys.modules.get(m) for m in MODS}; c.path = list(sys.path)
@@ -137,12 +137,20 @@ class Reader2281(Setpr):
         for name, (src, sha) in BASE.items():
             assert hashlib.sha256(rd_b(src)).hexdigest().startswith(sha), "%s is not the pinned file" % src
             shutil.copy(src, os.path.join(c.tmp, name))
-        for p in PATCHES + [os.path.join(TP, "dume_ledger_setpr_reader.patch")]:
+        for p in PATCHES + [os.path.join(TP, "dume_ledger_setpr_replace_merged.patch"), os.path.join(TP, "dume_ledger_setpr_reader.patch")]:
             r = subprocess.run(["patch", "-p1", "-i", p], cwd=c.tmp, capture_output=True, text=True)
             assert r.returncode == 0 and "fuzz" not in r.stdout and "offset" not in r.stdout, r.stdout + r.stderr
         for m in MODS: sys.modules.pop(m, None)
         sys.path.insert(0, c.tmp); sys.modules["gh_shared"] = types.ModuleType("gh_shared")
         c.Q = importlib.import_module("dume_queue"); c.C = importlib.import_module("dume_consumer"); c.L = importlib.import_module("ledger_cmds"); c.P = importlib.import_module("ledger_pr_read"); c.G = importlib.import_module("ledger")
+
+    def test_the_payload_takes_only_pr_and_repo_and_the_allow_list_names_jarvis_and_wanda(self):   # same test as in Setpr, minus replace_merged=True: the 2286 patch (applied here) accepts it
+        Q = self.Q
+        for bad in (dict(pr=1105, repo="plan"), dict(pr=True, repo=BIF), dict(pr=0, repo=BIF), dict(pr=1105, repo=BIF, body_verified_by="x"), dict(pr=1105)):
+            with self.assertRaises(Q.Invalid, msg=str(bad)): Q.validate(Q.request("ledger.setpr", "plan", 2244, bad, "jarvis", "r"))
+        with self.assertRaises(Q.Invalid): Q.validate(Q.request("ledger.setpr", "plan", 2244, dict(pr=1105, repo=BIF), "jarvis", ""))
+        path = os.path.join(self.tmp, "state", "dume-allow.json")
+        self.assertEqual([Q.allowed("ledger.setpr", who, path) for who in ("jarvis", "wanda", "parker", "cap", "romanoff")], [True, True, False, False, False])
 
     def test_a_title_number_longer_than_four_digits_names_no_row(self):
         for title, want in (("Row 22441: x", set()), ("Row 2244: x", {2244}), ("rows 1353, 1285, 1347", {1353, 1285, 1347}), ("#2244", {2244}), ("2244 x", {2244}), ("Row 224: x", {224})):

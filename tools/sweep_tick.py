@@ -16,10 +16,10 @@ FIELD NOT RULED: the row field `sweep` that an allowed write sets is an invented
 Even a dry run creates STATE/sweep-tick.lock (a local file). A state dir the run cannot write is NOT CHECKED, exit 2.
 LOCK: a non-blocking flock on STATE/sweep-tick.lock; a held lock = one line, exit 0, the KV is not opened.
 Exit 0 = swept (or lock held, or nothing in scope), 1 = REFUSED before anything ran (bad arguments, --state-dir not a folder, --state not a json object file: also too big, too deeply nested or not a regular file), 2 = anything NOT CHECKED (KV not reachable, an unread gather, a missing clock, a failed write). No fallback store: an unreachable KV is exit 2.
-RED MARKER (row NEW-N11c): --board-outbox FILE (never in the cron line). Without it a failed Build rung with the fail event BUILD_STOPPED prints `sweep marker would queue red <ticket>` and no file is opened. With it (and no kill switch, read first) the orders are queued into that outbox FILE only (key BOARD_SET:<ticket>:marker:<value>:<seq>, a rerun is the same row), one `clear` per ticket whose newest marker order in the file is red and that left Build; last line `sweep markers orders=N queued=N shadow=<bool>`; the LAST line of the run then ends `kv_shadow=True outbox_queued=N` (and `outbox_sent=N` for --send-outbox), what was really written, in place of `shadow=True` (row 2167). The KV is not written, nothing is sent (tools/board_apply.py --marker-field sends). A file that cannot be used: one `NOT CHECKED: --board-outbox <reason>`, exit 2; a failed queue: `NOT CHECKED: ticket T: marker order not queued (<reason>)`.
+RED MARKER (row NEW-N11c): --board-outbox FILE (never in the cron line). Without it, or without --apply (row 2190: a dry run makes no file but the lock), a failed Build rung with the fail event BUILD_STOPPED prints `sweep marker would queue red <ticket>` and no file is opened. With it, with --apply and with no kill switch (read first) the orders are queued into that outbox FILE only (key BOARD_SET:<ticket>:marker:<value>:<seq>, a rerun is the same row), one `clear` per ticket whose newest marker order in the file is red and that left Build; last line `sweep markers orders=N queued=N shadow=<bool>`; the LAST line of the run then ends `kv_shadow=True outbox_queued=N` (and `outbox_sent=N` for --send-outbox), what was really written, in place of `shadow=True` (row 2167). The KV is not written, nothing is sent (tools/board_apply.py --marker-field sends). A file that cannot be used: one `NOT CHECKED: --board-outbox <reason>`, exit 2; a failed queue: `NOT CHECKED: ticket T: marker order not queued (<reason>)`.
 --print-cron prints two lines and writes nothing; the line carries --events (default STATE/sweep-events.json) and never --apply, --state, --send-outbox or --requester.
 FLAG MESSAGES (row NEW-N11b): the failed rungs become messages (engine/bifrost/sweep_flags.py). The tool records the gather data of each ticket for the intake flags. When the report has a fail, BEFORE the summary line it prints one line per message "sweep flag would send to <to>: <text>" (the text cut at 300) and "sweep flags messages=N sent=0 shadow=True", and sends nothing. It sends only when a person types the live line `--send-outbox FILE --requester ID` (never printed by --print-cron; one without the other is NOT CHECKED, exit 2; a bad --requester is REFUSED, exit 1): each message is one notifier.notify with the sender ready_fix_tick.wo_sender(ID), and the line is "sweep flags messages=N sent=N duplicate=N failed=N no_lead=N invalid=N shadow=False". FILE is any outbox file; a folder, a FIFO, a symlink, a file that is not sqlite, a folder that is not there or cannot be written, or a locked file is "NOT CHECKED: --send-outbox <reason>", exit 2, nothing sent. The kill switch (STATE/sweep-tick.off or BIFROST_SWEEP_OFF, the rule above) covers the send even without --apply: "sweep tick: kill switch set, flags not sent", no file opened, no sender called, the would-send lines still print. A failed send, a message with no recipient and a blank reason or deadline are each listed NOT CHECKED, exit 2; a pending sweep note of the same Dubai day is sent again, one of an earlier day is only counted. --apply and --send-outbox are independent; the send writes nothing to the KV and ALLOWED stays empty.
-SWEEP.JSON is checked on load (row 2167): rungs a non-empty list of objects, stage a whole number or "4R", hour a whole number or {every: a whole number above 0, from: a whole number of 0 or more}, skip a non-empty list of known names (closed_by_hand); a file that is not so is one `NOT CHECKED: sweep.json: <why>`, exit 2, nothing swept. A verify that returns anything but True, False or None is NOT CHECKED for that ticket; a pause file that raises RecursionError is NOT CHECKED, counted as paused. A KeyboardInterrupt or SystemExit is not caught: it stops the run.
+SWEEP.JSON is checked on load (rows 2167, 2190): rungs a non-empty list of objects with text gather, verify and act and no two with the same stage and hour, clocks an object of lists of names, stage a whole number or "4R", hour a whole number or {every: a whole number above 0, from: a whole number of 0 or more}, skip a non-empty list of known names (closed_by_hand); a file that is not so is one `NOT CHECKED: sweep.json: <why>`, exit 2, nothing swept. A verify that returns anything but True, False or None is NOT CHECKED for that ticket; a pause file that raises RecursionError is NOT CHECKED, counted as paused. A KeyboardInterrupt or SystemExit is not caught: it stops the run.
 LIMIT: not run against the live KV; the tower python, crontab and timezone are NOT CHECKED."""
 import argparse
 import fcntl
@@ -37,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
 import exit_tick  # noqa: E402  (the one copy of _load and safe_line)
-from bifrost import controls, intake_check, kv_ledger, notifier, red_marker, sweep_flags, sweep_readers, sweep_runner  # noqa: E402
+from bifrost import controls, file_age, intake_check, kv_ledger, notifier, red_marker, sweep_flags, sweep_readers, sweep_runner  # noqa: E402
 from release import in_tag  # noqa: E402
 
 CRON_MINUTE = 17     # off the feed's 3,8,13 and the merge tick's 7
@@ -52,6 +52,7 @@ MAX_STAMP = 10 ** 11      # the bound of stage_events._stamp: a larger number is
 MAX_STATE_BYTES = 1024 * 1024
 MAX_BOX_BYTES = 64 * 1024 * 1024      # --board-outbox: a larger file is not opened
 MAX_REQUESTER = 64
+COMMENTS_MAX_AGE = 180 * 60      # row 2208: issue-comments.json older than this is NOT CHECKED: 3 times the hourly writer (tools/sweep_comments.py, minute 41)
 _CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
@@ -60,6 +61,9 @@ def tickets_from_rows(rows, events=None, closed=(), now=None, info=None, require
     out, notes = {}, []
     for t in sorted(rows, key=lambda x: (len(x), x)):
         r = rows[t]
+        if require_entered and (not isinstance(t, str) or not re.fullmatch(r"[1-9][0-9]*", t, re.A)):      # row 2190 (the sweep only; the other callers read every key as before): a ticket is a whole number without a leading zero ("12.5", "row-12", "012", " 12" are no ticket)
+            notes.append("NOT CHECKED: row key %s is not a ticket number, the row is not swept" % ascii(t)[:40])
+            continue
         if not isinstance(r, dict):
             notes.append("NOT CHECKED: ticket %s: row is not an object (%s)" % (t, type(r).__name__))
             continue
@@ -147,6 +151,18 @@ def sweep_why(sw):
         h = r.get("hour")
         if not (_whole(h, -10**9) or isinstance(h, dict) and _whole(h.get("every"), 1) and _whole(h.get("from"))):
             return "rung %d: hour is not a whole number or {every: a whole number above 0, from: 0 or more}" % i
+    seen = set()
+    for i, r in enumerate(rungs):
+        for k in ("gather", "verify", "act"):
+            if not isinstance(r.get(k), str) or not r.get(k):
+                return "rung %d: %s is not text" % (i, k)
+        key = json.dumps([r["stage"], r["hour"]], sort_keys=True)
+        if key in seen:
+            return "rung %d: the same stage and hour as an earlier rung (it would run twice)" % i
+        seen.add(key)
+    cl = sw.get("clocks")
+    if not isinstance(cl, dict) or not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in cl.values()):
+        return "clocks is not an object of lists of event names"
     sk = sw.get("skip")
     if not isinstance(sk, list) or not sk or any(x not in KNOWN_SKIPS for x in sk):
         return "skip is not a non-empty list of known names"
@@ -288,7 +304,7 @@ def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None
                     facts.append("sweep gather %s cut tag=%s in_tag=%s" % (t, seen[t]["tag"], "yes" if seen[t]["in_tag"] else "no"))
             return seen[t]
         if name == "donecheck":
-            data = sweep_readers.donecheck_data(t, comments)
+            data = sweep_readers.donecheck_data(t, comments, (rows.get(t) or {}).get("entered") if isinstance(rows.get(t), dict) else None)
             if data is not None:
                 facts.append("sweep gather %s donecheck verdict=%s" % (t, data["verdict"] or "none"))
             return data
@@ -861,6 +877,11 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
             cmts = exit_tick._load(cpath)
             if not isinstance(cmts, dict):
                 raise ValueError("not a json object")
+            why = file_age.stale_line("issue-comments.json", cmts, t_now, COMMENTS_MAX_AGE)      # row 2208: a stale or unmarked copy is never read as current
+            if why is not None:
+                cmts = None
+                out(exit_tick.safe_line("%s (%s)" % (why, cpath)))
+                rc = 2
         except FileNotFoundError:
             cmts = None      # not there: its own line, and the donecheck rung is NOT CHECKED per ticket
             out(exit_tick.safe_line("NOT CHECKED: --comments %s: missing" % cpath))
@@ -956,9 +977,10 @@ def _open_box(path):
 
 
 def _markers(a, rep, tickets, sw, now, out, kill):
-    """The red marker orders (row NEW-N11c). Dry without --board-outbox (or with the kill switch): one `would queue` line per order, no file opened. With it: queued into that file only, never the KV, never the board. -> 0 or 2."""
+    """The red marker orders (row NEW-N11c). Dry without --board-outbox, without --apply or with the kill switch (row 2190): one `would queue` line per order, no file made or opened. With --board-outbox and --apply: queued into that file only, never the KV, never the board. -> 0 or 2."""
     con, rows, rc = None, [], 0
-    if a.board_outbox and not kill:
+    dry = kill or not a.apply      # row 2190 (ruled): no --apply = no file made or opened, the plan is printed only
+    if a.board_outbox and not dry:
         con, rows, why = _open_box(a.board_outbox)
         if why:
             out("NOT CHECKED: --board-outbox %s" % why)
@@ -968,7 +990,7 @@ def _markers(a, rep, tickets, sw, now, out, kill):
         out(ln)
     queued = 0
     try:
-        if con is None and not rc and not a.board_outbox or kill:
+        if dry or (con is None and not rc and not a.board_outbox):
             for o in orders:
                 out("sweep marker would queue %s %s" % (o["value"], o["ticket"]))
         elif con is not None:

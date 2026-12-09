@@ -167,7 +167,8 @@ class Bodies(unittest.TestCase):
 
     def load(self, name):
         with open(os.path.join(self.d, name)) as fh:
-            return json.load(fh)
+            d = json.load(fh)
+        return d["bodies"] if name == "exit-bodies.json" else d      # row 2208: the bodies file is {"version", "written", "bodies"}
 
     def reader(self, bodies):
         def read_body(t):

@@ -3,7 +3,7 @@
 
     python3 tools/exit_facts_run.py --state-dir DIR --runlog FILE (--db FILE | --kv) [--bodies FILE] [--gh-facts-dir DIR] [--mirror DIR] [--wo-dir DIR] [--apply]
 
-One run: (1) kill switch DIR/exit-facts.stop present (any content): one line, exit 0, nothing run; (2) lock DIR/exit-facts-run.lock (held: one line, exit 0); (3) tools/gh_facts_collect.py --open --repo insyncalan/bifrost-2.0 --out-dir G [--write]; (3b) unless --bodies FILE is given: DIR/exit-bodies.json = {ticket: body} from read_body(ticket) for each ticket named by a G file <ticket>-<head8>.json (a body that cannot be read: NOT CHECKED line with the reason, ticket left out; written only with --apply); with --bodies FILE that file is used, nothing is read or written; (4) tools/exit_facts.py --gh-facts G --bodies F --runlog R --db B --out DIR/exit-facts.json [--mirror M] [--write]. G defaults to DIR/gh-facts (made when it is missing and --apply is given).
+One run: (1) kill switch DIR/exit-facts.stop present (any content): one line, exit 0, nothing run; (2) lock DIR/exit-facts-run.lock (held: one line, exit 0); (3) tools/gh_facts_collect.py --open --repo insyncalan/bifrost-2.0 --out-dir G [--write]; (3b) unless --bodies FILE is given: DIR/exit-bodies.json = {"version": 2, "written": epoch seconds, "bodies": {ticket: body}} (row 2208; exit_facts is told --state-bodies and refuses a file with no marker or older than 180 minutes) from read_body(ticket) for each ticket named by a G file <ticket>-<head8>.json (a body that cannot be read: NOT CHECKED line with the reason, ticket left out; written only with --apply); with --bodies FILE that file is used, nothing is read or written; (4) tools/exit_facts.py --gh-facts G --bodies F --runlog R --db B --out DIR/exit-facts.json [--mirror M] [--write]. G defaults to DIR/gh-facts (made when it is missing and --apply is given).
 Dry unless --apply is typed: --apply becomes --write on both calls and nothing else. exit_facts writes ONE file (exit-facts.json); a ticket whose facts, signal or body are missing is left OUT of it with a NOT CHECKED line (exit_facts' own), so the exit tick cannot move it.
 A collector call that raises, times out (600 s) or exits other than 0 or 1 is NOT CHECKED, exit 2, and exit_facts is NOT run (the old file stays). Collector exit 1 (some open PR not checked) is kept going: exit_facts still runs on the files already in G (possibly stale, a ticket's file is its newest read) and ONE 'NOT CHECKED: ... collector exit 1' line says so. exit_facts has a 300 s timeout, same NOT CHECKED, exit 2.
 Dry: the first dry run exits 2 when G does not exist yet (exit_facts: NOT CHECKED, nothing to read). The lock file DIR/exit-facts-run.lock is created even in dry mode. Every call runs with stdin closed (DEVNULL). Exit: exit_facts' own code (0 clean, 2 anything NOT CHECKED), else 2 for a failed call. Every line a call prints is printed unchanged.
@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = "insyncalan/bifrost-2.0"
 COLLECT_TIMEOUT, FACTS_TIMEOUT = 600, 300
 GH_FILE = re.compile(r"([^/]+)-[0-9a-f]{8}\.json\Z")      # the name tools/gh_facts_collect.py gives a facts file (same as exit_facts.GH_FILE)
+BODIES_VERSION = 2      # exit-bodies.json is {"version": 2, "written": epoch seconds, "bodies": {ticket: body}} since row 2208 (it was {ticket: body})
 STALE_TMP_SECONDS = 600      # a leftover exit-bodies.json.tmp (regular file) older than this is the tool's own dead temp and is removed before the write
 TICKET = re.compile(r"[0-9]+\Z")      # a ticket is all ASCII digits; anything else is never passed to dume_store
 
@@ -56,7 +57,7 @@ def real_run(argv, timeout, env):
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
-def main(argv=None, run=None, out=print, home=None, read_body=None):
+def main(argv=None, run=None, out=print, home=None, read_body=None, now=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--runlog", required=True)
@@ -105,7 +106,7 @@ def main(argv=None, run=None, out=print, home=None, read_body=None):
         except OSError:
             out("exit facts run: another run holds the lock, nothing done")
             return 0
-        return _run(a, run or real_run, out, home or os.path.expanduser("~"), read_body)
+        return _run(a, run or real_run, out, home or os.path.expanduser("~"), read_body, now)
     finally:
         lock.close()
 
@@ -123,7 +124,7 @@ def _call(run, argv, timeout, env, out):
     return rc, "exit %s" % rc
 
 
-def _bodies(a, gh_dir, read_body, out):
+def _bodies(a, gh_dir, read_body, out, now=None):
     """-> the --bodies path for exit_facts; builds DIR/exit-bodies.json (with --apply) when --bodies was not given"""
     path = os.path.join(a.state_dir, "exit-bodies.json")
     tickets = set()
@@ -166,7 +167,7 @@ def _bodies(a, gh_dir, read_body, out):
             return None
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(bodies, f)
+                json.dump({"version": BODIES_VERSION, "written": int(time.time()) if now is None else now, "bodies": bodies}, f)      # row 2208: the written-at marker; a run that fails before this leaves the old file and its old time
             os.replace(tmp, path)
         except OSError as e:
             try:
@@ -178,7 +179,7 @@ def _bodies(a, gh_dir, read_body, out):
     return path
 
 
-def _run(a, run, out, home, read_body=None):
+def _run(a, run, out, home, read_body=None, now=None):
     wo = a.wo_dir or os.path.join(home, "wo")
     if a.bodies is None:
         bp = os.path.join(a.state_dir, "exit-bodies.json")
@@ -210,11 +211,11 @@ def _run(a, run, out, home, read_body=None):
         return 2
     if c == 1:
         out("NOT CHECKED: exit facts run: collector exit 1 (some open PR not checked); exit_facts runs on the files already in %s, which may be stale" % gh_dir)
-    bodies = a.bodies if a.bodies is not None else _bodies(a, gh_dir, read_body, out)
+    bodies = a.bodies if a.bodies is not None else _bodies(a, gh_dir, read_body, out, now)
     if bodies is None:
         out("NOT CHECKED: exit facts run: no bodies file, exit_facts not run, the old file stays")
         return 2
-    cmd = [sys.executable, os.path.join(HERE, "exit_facts.py"), "--gh-facts", gh_dir, "--bodies", bodies, "--runlog", a.runlog] + (["--kv"] if a.kv else ["--db", a.db]) + [
+    cmd = [sys.executable, os.path.join(HERE, "exit_facts.py"), "--gh-facts", gh_dir, "--bodies", bodies] + ([] if a.bodies is not None else ["--state-bodies"]) + ["--runlog", a.runlog] + (["--kv"] if a.kv else ["--db", a.db]) + [
            "--out", os.path.join(a.state_dir, "exit-facts.json")] + (["--mirror", a.mirror] if a.mirror else []) + w
     c, why = _call(run, cmd, FACTS_TIMEOUT, env, out)
     if c is None:
