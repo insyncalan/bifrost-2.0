@@ -58,7 +58,8 @@ def _one(x):
     if isinstance(x, int):
         if x < 0 or x.bit_length() > 62:
             return None
-        return str(x)
+        t = str(x)
+        return t if len(t) <= _MAX_DIGITS else None      # the same digit limit as a string: a 19-digit int (up to 62 bits) is not decidable either
     if isinstance(x, float):
         if not math.isfinite(x) or not x.is_integer() or abs(x) >= 2 ** 53 or x < 0:
             return None

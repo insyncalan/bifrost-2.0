@@ -85,6 +85,9 @@ def store_doc(items):
     return {"fetched_at": int(time.time()) - 10, "body": json.dumps(items)}
 
 
+EXPORT_FLAGS = ("--board-orders", "--notifier", "--messages")
+
+
 def good_row():
     return {"stage": 6, "stage_numbering": 2, "sub_state": None, "pr": 77, "release": "v1.2.3", "gate0": {"by": "intake", "ts": 1}, "gate7": {"merge_sha": SHA, "pr": 77, "by": "merge_tick_run", "ts": 2}}
 
@@ -129,6 +132,8 @@ class Run2231(unittest.TestCase):
                     args += [flag, str(v)]
                     continue
                 content = v
+            if flag in EXPORT_FLAGS and isinstance(content, list):      # row 2232: an export is {"written_at": int, "rows": [...]}, the exporter's own clock inside the json
+                content = {"written_at": int(time.time()) - 600, "rows": content}
             args += [flag, self.put(name, content)]
         ctl = os.path.join(self.d, "ctl")
         if "controls-dir" not in over:
@@ -224,6 +229,12 @@ class Run2231(unittest.TestCase):
             self.assertEqual(self.field(out, "headless_watch_log")[1], "NOT CHECKED", (last, out))
         rc, out = self.run_it(**{"job-log": "ERROR failed ticket 2231 crashed\nmerge 2231 ok\n"})      # an earlier failure with a good last line shows the last line
         self.assertEqual(self.field(out, "job_logs")[1], "lines=2 last=merge 2231 ok", out)
+
+    def test_the_notifier_export_object_is_read_by_its_rows(self):
+        """row 2232 (main red 67f04661): the same notifier file feeds the six-move check, which needs {"written_at", "rows"}; the notifier field counts the rows inside."""
+        rows = [{"ticket": T, "status": "sent"}, {"ticket": T, "status": "pending"}, {"ticket": "99", "status": "sent"}]
+        rc, out = self.run_it(notifier={"written_at": int(time.time()) - 600, "rows": rows})
+        self.assertEqual(self.field(out, "notifier_outbox")[1], "rows=2 sent=1", out)
 
     # AP3
     def test_a_person_write_in_the_fix_log_is_listed_and_fails_rc_1(self):

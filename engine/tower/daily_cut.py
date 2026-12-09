@@ -121,8 +121,10 @@ def green(runs, sha):
 
 
 def main(argv=None, reader=None):
+    global STATE
     reader = reader or DumeReader()
     ap = argparse.ArgumentParser()
+    ap.add_argument("--state", help="the state folder (last_cut.json, train.json, daily_cut.log, notifier.db); default ~/wo/state (row 2195: cut_run forwards its own --state)")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--version", help="X.Y.Z: cut exactly this version (Alan 30-11: 1.5.0); default newest published patch + 1")
     ap.add_argument("--cutoff", help="ISO UTC time; default now")
@@ -130,6 +132,8 @@ def main(argv=None, reader=None):
     ap.add_argument("--no-send", action="store_true", help="print only: no message to Jarvis, no line in state/daily_cut.log")
     ap.add_argument("--min", type=int, default=1, help="least user-visible items to cut (scheduled 00:00/12:00 runs: 1; the hourly between-run: 5)")
     a = ap.parse_args(argv)
+    if a.state:
+        STATE = os.path.abspath(a.state)
     cutoff = a.cutoff or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = []
     import re

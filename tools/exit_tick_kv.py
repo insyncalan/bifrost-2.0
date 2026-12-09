@@ -64,6 +64,14 @@ def kv_tickets(kvl, events):
             continue
         b = kv_ledger.field_of(got[0], "builder")
         sig, why = et._signal_of(events.get(t), t)
+        gs = kv_ledger.field_of(got[0], "gh_state")
+        row_head = gs.get("head_sha") if isinstance(gs, dict) else None
+        if sig and not (isinstance(row_head, str) and et.SHA40.match(row_head)):      # row 2180: no usable CURRENT head on the row (missing, empty, short, int, non-dict gh_state, uppercase): cannot tell, so nothing moves
+            lines.append("NOT CHECKED: ticket %s: the row has no readable head (gh_state.head_sha), nothing moved" % t)
+            sig, why = None, None
+        elif sig and row_head != sig["head"]:      # row 2180: the row's CURRENT head is not the READY_FOR_QA event's head
+            lines.append("NOT CHECKED: ticket %s: the row's head %s is not the READY_FOR_QA head %s, nothing moved" % (t, row_head[:8], sig["head"][:8]))
+            sig, why = None, None
         tickets[t] = {"stage": exit_driver.STAGE, "ready_for_qa": sig, "builder": b if isinstance(b, str) and b.strip() else None}
         revs[t] = got[1]
         if why:

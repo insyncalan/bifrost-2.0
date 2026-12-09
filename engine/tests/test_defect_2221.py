@@ -17,6 +17,7 @@ sys.path.insert(0, HERE)
 from bifrost import kv_ledger  # noqa: E402
 import release_backfill  # noqa: E402
 from kvfake_merge import Bucket  # noqa: E402
+from fake_stage_sender import with_fake_sender  # noqa: E402
 
 ENVS = []
 KNOWN = ("1.1", "1.2", "1.3")
@@ -46,6 +47,7 @@ class Env:
         self.bucket, self.guard = Bucket(rows), Guard(fail_on)
         self.log = kv_ledger.WriteLog(self.path, now=lambda: 1796000000)
         self.kv = kv_ledger.KVLedger(self.bucket, self.guard, by=by, events=self.log)
+        with_fake_sender(self.kv)      # row 2276: a stage move is a request to the queue (the fake applies it to the fake guard)
         weakref.finalize(self.kv, self.kv.loop.close)
 
     def lines(self):
@@ -69,6 +71,7 @@ class T(unittest.TestCase):
         e.kv.set_release("2", "1.2", KNOWN, cmd="release", reason="r", apply=True)
         ev = e.lines()
         self.assertEqual(len(ev), 3)
+        self.assertEqual([x["kind"] for x in ev], ["requested", "write", "write"])      # the move is logged at request time (its own kind), the other 2 are written here
         self.assertEqual([x["field"] for x in ev], ["entered+stage", "p", "release"])
         self.assertEqual((ev[0]["before"]["stage"], ev[0]["after"]["stage"]), (1, 2))      # row 2207: a stage move also writes entered, so the line names both fields
         self.assertEqual((ev[1]["before"], ev[1]["after"]), ("P1", "P0"))

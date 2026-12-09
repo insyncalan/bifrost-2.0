@@ -31,7 +31,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
-from bifrost import merge_event  # noqa: E402
+from bifrost import back_move, kv_ledger, merge_event  # noqa: E402
 import merge_tick  # noqa: E402
 import poll_events  # noqa: E402
 import shadow_daily  # noqa: E402
@@ -133,20 +133,85 @@ def _marked(done, e):
     return merge_event.marker_recorded(done, str(e.get("ticket")).strip(), x["pr"] if merge_event._int(x["pr"]) else None, x["merged_at"], x["sha"] if merge_event._text(x["sha"]) else None)
 
 
+def revert_live(sd):
+    """Row 2220: the PR_REVERTED step writes only when DIR/revert-live is a regular file (no link, no folder), checked at each run; anything else is dry."""
+    try:
+        return stat.S_ISREG(os.lstat(os.path.join(sd, "revert-live")).st_mode)
+    except OSError:
+        return False
+
+
+def live_requester(a):
+    """Row 2220: the requester a T34 request goes through: Dum-E ticket.request on the plan repo, named by --requester (the name the poll step uses). LIMIT: the live op name and the allow rule for this requester are NOT CHECKED."""
+    def send(op, payload, key):
+        sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
+        import dume_client
+        return dume_client.send(op, a.plan_repo or "plan", "0", payload, a.requester, key)
+    return send
+
+
+def revert_step(sd, pending, opener, out, requester=None):
+    """Row 2220: the PR_REVERTED events of the pending file -> back_move.run_reverts on the KV (opened as 'back-move'), dry unless revert_live(sd). Request keys already made are kept in DIR/revert-requests.json.
+    -> (events still to keep, rc). No PR_REVERTED event = nothing opened."""
+    evs = [e for e in pending if isinstance(e, dict) and e.get("name") == "PR_REVERTED"]
+    if not evs:
+        return [], 0
+    live = revert_live(sd)
+    rp = os.path.join(sd, "revert-requests.json")
+    try:
+        try:
+            if not stat.S_ISREG(os.lstat(rp).st_mode):
+                raise ValueError("not a regular file")      # a folder, link or pipe there: the keys could never be saved after a request
+        except FileNotFoundError:
+            pass
+        keys = load_pending(rp)
+        if not all(isinstance(k, str) for k in keys):
+            raise ValueError("a key is not text")
+        keys = set(keys)
+    except BaseException as e:      # noqa: BLE001  (OSError, ValueError, TypeError, RecursionError, any other: NOT CHECKED, every event stays, nothing requested or written)
+        if isinstance(e, (KeyboardInterrupt, SystemExit)):
+            raise
+        out("NOT CHECKED: revert events kept: request file %s not read (%s), nothing requested, nothing written" % (rp, type(e).__name__))
+        return evs, 2
+    try:
+        kvl = (opener or kv_ledger.cli_open)(back_move.REVERT_BY)
+    except Exception as e:      # noqa: BLE001
+        kvl = None
+        out("NOT CHECKED: revert events kept: the KV was not opened (%s)" % type(e).__name__)
+    if kvl is None:
+        return evs, 2
+    try:
+        rep = back_move.run_reverts(kvl, evs, apply=live, requester=requester, done=keys)
+    except Exception as e:      # noqa: BLE001  (a crash is NOT CHECKED, every event stays)
+        out("NOT CHECKED: revert events kept: %s" % type(e).__name__)
+        return evs, 2
+    finally:
+        try:
+            kvl.close()
+        except Exception:      # noqa: BLE001
+            pass
+    for ln in rep["lines"] + rep["not_checked"]:
+        out(ln)
+    if rep["requested"]:
+        atomic_write(rp, sorted(keys | set(rep["requested"])))
+    out("revert step %s: moved=%d requested=%d kept=%d" % ("live" if live else "dry", len(rep["moved"]), len(rep["requested"]), len(evs) - len(rep["handled"])))
+    return [e for e in evs if not any(e is h for h in rep["handled"])], 2 if rep["not_checked"] else 0
+
+
 def _bad_evidence(e):
     """Row 2183: a MERGED event whose evidence is not a 40-hex str: merge_tick refuses it (told once) and it can never be written, so it is dropped, not kept for ever."""
     return _is_merged(e) and not merge_tick.good_evidence(e.get("evidence"))
 
 
-def prune(pending, done, merged_rows=()):
-    """-> the events still pending, or None when `done` is None (KV not read after the tick: drop nothing). Dropped: a MERGED event whose (ticket, evidence sha) is in done (the KV shows it merged: recorded now or earlier), or whose identity (ticket, pr, merged_at, sha) equals the merge_event marker of its row at any stage (a row sent back for rework keeps the marker), or whose ticket row is merged now with no merge sha (`merged_rows`); a CI_RESULT whose head sha belongs to such a dropped merge and to no kept one; every other event name (nothing reads it). Kept: a MERGED event the KV did not take, and every other CI_RESULT (it may arrive before its MERGED)."""
+def prune(pending, done, merged_rows=(), keep_events=()):
+    """-> the events still pending, or None when `done` is None (KV not read after the tick: drop nothing). Dropped: a MERGED event whose (ticket, evidence sha) is in done (the KV shows it merged: recorded now or earlier), or whose identity (ticket, pr, merged_at, sha) equals the merge_event marker of its row at any stage (a row sent back for rework keeps the marker), or whose ticket row is merged now with no merge sha (`merged_rows`); a CI_RESULT whose head sha belongs to such a dropped merge and to no kept one; every other event name (nothing reads it). Kept: a MERGED event the KV did not take, and every other CI_RESULT (it may arrive before its MERGED). Row 2220: a PR_REVERTED event in keep_events (the revert step did not finish it) is also kept."""
     if done is None:
         return None
     merged = [e for e in pending if _is_merged(e)]
     kept = [e for e in merged if not _bad_evidence(e) and (str(e.get("ticket")).strip(), e.get("evidence")) not in done and not _marked(done, e) and str(e.get("ticket")).strip() not in merged_rows]
     gone = {_hs(e) for e in merged if e not in kept} - {_hs(e) for e in kept} - {None}
     ci = [e for e in pending if isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github" and (_hs(e) is None or _hs(e) not in gone)]
-    keep = set(map(id, kept + ci))
+    keep = set(map(id, kept + ci + [e for e in keep_events if any(e is p for p in pending)]))
     return [e for e in pending if id(e) in keep]
 
 
@@ -242,8 +307,8 @@ def load_state(path):
     return v
 
 
-def prune_resolved(pending, probe):
-    """Row 2197: prune() on the events with the ticket the tick used (the KV row whose pr field equals the event's pr, merge_tick.resolve_tickets), so a merge found by its pr field is dropped once the KV shows it, not kept for ever with no ticket. The pending file keeps the ORIGINAL events (same order); None when the KV was not read after the tick.
+def prune_resolved(pending, probe, keep_events=()):
+    """Row 2197: prune() on the events with the ticket the tick used (the KV row whose pr field equals the event's pr, merge_tick.resolve_tickets), so a merge found by its pr field is dropped once the KV shows it, not kept for ever with no ticket. The pending file keeps the ORIGINAL events (same order); keep_events (row 2220) = PR_REVERTED events the revert step did not finish, kept as in prune(); None when the KV was not read after the tick.
     A blocked event (disagreement, two rows, no row) was never offered to the writer: it is NOT given to prune() (its own ticket being merged proves nothing) and its CI_RESULT is kept. It stays NOT CHECKED, but is dropped once every row its clash names is merged (probe["merged"]): the PR's merge is then on the KV and the event cannot wedge every tick for ever. A clash that names no row (no row holds the pr) stays."""
     if probe["done"] is None:
         return None
@@ -252,7 +317,8 @@ def prune_resolved(pending, probe):
     except merge_tick.kv_ledger.NotChecked:      # rows that are not a mapping: nothing is dropped
         return None
     live = [r for i, r in enumerate(resolved) if i not in blocked]
-    keep = set(map(id, prune(live, probe["done"], probe["merged"])))
+    rk = [r for e, r in zip(pending, resolved) if any(e is k for k in keep_events)]      # row 2220: the same events, as prune() sees them (resolved)
+    keep = set(map(id, prune(live, probe["done"], probe["merged"], rk)))
     stale = {i for i, v in blocked.items() if v.get("rows") and all(t in probe["merged"] for t in v["rows"])}
     held = {_hs(pending[i]) for i in blocked if i not in stale and isinstance(pending[i], dict)} - {None}
     freed = {_hs(pending[i]) for i in stale if isinstance(pending[i], dict)} - held - {_hs(r) for r in live if id(r) in keep and _is_merged(r)} - {None}
@@ -448,7 +514,8 @@ def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now, sende
     with contextlib.redirect_stdout(buf):
         trc = merge_tick.main(targv, opener=lambda name: _Probe((opener or merge_tick.kv_ledger.cli_open)(name), probe), client=client)
     text = buf.getvalue()
-    kept = prune_resolved(pending, probe)
+    rkeep, rrc = revert_step(sd, pending, opener, out, client or live_requester(a))      # a revert event the step did not finish stays for the next run
+    kept = prune_resolved(pending, probe, rkeep)
     written = False      # row 2219: the pending file is written AFTER the done-check (below), never before it
     if text:
         out(text.rstrip("\n"))
@@ -470,6 +537,7 @@ def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now, sende
             rc = 2
     if kept is not None and not written and (a.no_done_check or not any(_is_merged(e) for e in pending)) and len(kept) != len(pending):
         atomic_write(pend_p, kept)      # no done-check to wait for (it is off, or no merge event is pending)
+    rc = max(rc, rrc)
     if trc == 1:
         rc = max(rc, 1)
     elif trc != 0:
