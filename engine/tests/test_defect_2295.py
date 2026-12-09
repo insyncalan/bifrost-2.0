@@ -86,6 +86,27 @@ class Defect2295(unittest.TestCase):
         self.assertNotIn("NOT CHECKED", out)
         self.assertNotIn("pr.list", {c[0] for c in r.calls})
 
+    def test_a_list_longer_than_300_rows_reaches_back_to_since(self):
+        top = [cm(C3, "Row 350: t (#350)"), cm(C2, "Row 349: t (#349)"), cm(C1, "Row 348: t (#348)")]
+        rest = [cm(("%x" % (0x10000 + n)).ljust(40, "0"), "Row %d: t (#%d)" % (n, n)) for n in range(347, 0, -1)]
+        r = Fake(top + rest)
+        self.assertEqual(len(r.t[("commit.list", "")]["commits"]), 351)   # 350 commits after the base plus the base itself
+        out = self.run_cut(r)
+        self.assertIn("350 merged PRs since v1.5.4; 350 user-visible", out)
+        self.assertIn("would cut v1.5.5", out)
+        self.assertNotIn("NOT CHECKED", out)
+        self.assertNotIn("pr.list", {c[0] for c in r.calls})
+
+    def test_commits_that_name_no_pr_are_counted_and_printed(self):
+        r = Fake([cm(C3, "Row 31: t (#31)"), cm(C2, "Release notes"), cm(C1, "Row 29: t (#29)"), cm("e5".ljust(40, "0"), "Bump the lock")])
+        out = self.run_cut(r)
+        self.assertIn("2 merged PRs since v1.5.4; 2 user-visible: #29, #31", out)   # the cut is not silently smaller: the 2 commits are said
+        self.assertIn("2 commits name no PR", out)
+
+    def test_one_commit_that_names_no_pr_is_printed_as_1_commits(self):
+        r = Fake([cm(C3, "Row 31: t (#31)"), cm(C2, "Release notes")])
+        self.assertIn("1 commits name no PR", self.run_cut(r))
+
 
 if __name__ == "__main__":
     unittest.main()
