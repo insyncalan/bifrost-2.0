@@ -1,7 +1,8 @@
 """Defect 2190: the sweep tick against stale and loose inputs. Stubs and tmp dirs only; no live file.
 Already fixed on main before this row (re-checked, each has its own test file): defect 1 closed_by_hand (row 2166), defect 2 stale events file (rows 2168, 2233), defect 4 the loose done-check line (rows 2134, 2157), defect 5 the kill switch (row 2167), defect 8 closed_by_hand strings (row 2166).
 Fixed here: defect 3 (a comment older than the stage entry), 6 (a cut older than the merge or with no time), 7 (NOT CHECKED in any case), 9 (sweep.json duplicates, texts, clocks and a skip that is a string), 12 (ticket keys).
-NOT done here: defect 11 (the dry run with --board-outbox still opens and fills the sqlite file): the existing asserts of test_g11_v1_red_marker_sender and test_defect_2167 pin it, and they are not edited without an R4 approval. Defect 10 stays and is documented in docs/sweep-tick-install.md."""
+Defect 11 (a dry run makes no outbox file, ruled): fixed here; the pinned asserts that expected the old behaviour are edited under the R4 request in the PR body.
+"""
 import copy
 import json
 import os
@@ -85,9 +86,25 @@ class Defect2190(Base):
         self.assertIsNone(sweep_readers.cut_data(dict(cut, when="2026-12-01T10:00:00"), "12", r5, "/r", ok))      # no offset
         self.assertEqual(sweep_readers.cut_data(dict(cut, when=ENTERED + 1), "12", r5, "/r", ok), {"tag": TAG, "in_tag": True})
         self.assertEqual(sweep_readers.cut_data(dict(cut, when=stamp(ENTERED + 1).replace("Z", "+00:00")), "12", r5, "/r", ok), {"tag": TAG, "in_tag": True})
-        # closed by hand (row field exactly true) is skipped, no visit (already row 2166; kept as the third stub of AP1)
-        self.go({"1": row(2, closed_by_hand=True)})
+        # closed by hand (row field exactly true) at stage 5 with a fresh passing comment: no visit, and no gather is called for it (row 2166 skips it; here the reads must not even run)
+        calls = []
+        self.go({"1": row(5, entered=ENTERED, closed_by_hand=True)}, gather=lambda n, t: calls.append((n, t)) or {"x": 1}, events={"1": [{"event": "MERGED", "ts": ENTERED, "entered": ENTERED, "written": ENTERED}]})
         self.assertEqual(self.lines[-1].split()[:3], ["sweep", "tick", "visits=0"])
+        self.assertEqual(calls, [])
+
+    def test_comment_seconds_reads_the_real_comment_time_output(self):
+        # the real producer (tools/sweep_comments.py) -> _comment_time -> _comment_seconds: the format is the one strptime reads, the seconds are the producer's
+        import sweep_comments
+        for ts in (0, 1, 1796119200, 1796119199, 4102444799):
+            ents = sweep_comments.entries_of({"comments": [{"user": {"login": AUTHOR}, "created_at": ts, "body": "x"}]})
+            at = sweep_readers._comment_time(ents[0]["created_at"])
+            self.assertIsNotNone(at, ts)
+            self.assertEqual(sweep_readers._comment_seconds(at), ts)
+        # a producer text with an offset is written back as Z, and a text _comment_time refuses never reaches _comment_seconds
+        ents = sweep_comments.entries_of({"comments": [{"user": AUTHOR, "created_at": "2026-12-01T12:00:00+02:00", "body": "x"}]})
+        self.assertEqual(sweep_readers._comment_seconds(sweep_readers._comment_time(ents[0]["created_at"])), 1796119200)
+        for bad in ("2026-12-01T10:00:00", "2026-12-01 10:00:00Z", "2026-13-01T10:00:00Z", "2026-12-01T10:00:00+00:00", 5, None):
+            self.assertIsNone(sweep_readers._comment_time(bad), repr(bad))
 
     def test_the_done_check_line_is_anchored_and_the_flags_are_strict(self):
         base = "APPROVE-DONECHECK 12 by %s" % BY
@@ -166,7 +183,24 @@ class Defect2190(Base):
         self.assertEqual(out["old"], nc, out)
         self.assertEqual(out["none"], nc, out)
         self.assertNotIn("NOT CHECKED: ticket 7: gather cut was not read", out["new"])
-        # NOT DONE here (needs an R4 approval to edit the pinned asserts): a dry run with --board-outbox and no --apply still makes the sqlite file
+
+    def test_a_dry_run_creates_no_file_not_even_the_outbox(self):
+        # defect 11 (ruled, #2190 comment 04:08): no --apply = only the lock is new; --board-outbox with no --apply prints the plan and makes no sqlite file
+        clock = NOW - 5 * H - 10
+        ev = {"101": [{"event": SWEEP["clocks"]["2"][0], "ts": clock, "entered": clock, "written": clock}]}
+        box_path = os.path.join(self.sd, "orders.sqlite")
+        movement = lambda n, t, d: False if n == "movement" else True      # noqa: E731
+        before = sorted(os.listdir(self.sd))
+        rc = self.go({"101": row(2)}, "--board-outbox", box_path, events=ev, verify=movement)
+        self.assertEqual(rc, 0, self.lines)
+        self.assertIn("sweep marker would queue red 101", self.lines)
+        self.assertFalse(os.path.lexists(box_path), "the dry run made the outbox file")
+        self.assertEqual(sorted(os.listdir(self.sd)), sorted(before + ["sweep-tick.lock"]))
+        # a path that could not be opened is not even looked at in a dry run
+        rc = self.go({"101": row(2)}, "--board-outbox", os.path.join(self.sd, "no-such-dir", "o.sqlite"), events=ev, verify=movement)
+        self.assertEqual(rc, 0, self.lines)
+        self.assertFalse(any(l.startswith("NOT CHECKED: --board-outbox") for l in self.lines), self.lines)
+        self.assertFalse(os.path.lexists(os.path.join(self.sd, "no-such-dir")))
 
     def test_fresh_inputs_and_the_exact_one_still_work_2190(self):
         line = "APPROVE-DONECHECK 12 by %s" % BY
