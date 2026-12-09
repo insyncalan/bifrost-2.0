@@ -37,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
 import exit_tick  # noqa: E402  (the one copy of _load and safe_line)
-from bifrost import controls, intake_check, kv_ledger, notifier, red_marker, sweep_flags, sweep_readers, sweep_runner  # noqa: E402
+from bifrost import controls, file_age, intake_check, kv_ledger, notifier, red_marker, sweep_flags, sweep_readers, sweep_runner  # noqa: E402
 from release import in_tag  # noqa: E402
 
 CRON_MINUTE = 17     # off the feed's 3,8,13 and the merge tick's 7
@@ -52,6 +52,7 @@ MAX_STAMP = 10 ** 11      # the bound of stage_events._stamp: a larger number is
 MAX_STATE_BYTES = 1024 * 1024
 MAX_BOX_BYTES = 64 * 1024 * 1024      # --board-outbox: a larger file is not opened
 MAX_REQUESTER = 64
+COMMENTS_MAX_AGE = 180 * 60      # row 2208: issue-comments.json older than this is NOT CHECKED: 3 times the hourly writer (tools/sweep_comments.py, minute 41)
 _CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
@@ -876,6 +877,11 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
             cmts = exit_tick._load(cpath)
             if not isinstance(cmts, dict):
                 raise ValueError("not a json object")
+            why = file_age.stale_line("issue-comments.json", cmts, t_now, COMMENTS_MAX_AGE)      # row 2208: a stale or unmarked copy is never read as current
+            if why is not None:
+                cmts = None
+                out(exit_tick.safe_line("%s (%s)" % (why, cpath)))
+                rc = 2
         except FileNotFoundError:
             cmts = None      # not there: its own line, and the donecheck rung is NOT CHECKED per ticket
             out(exit_tick.safe_line("NOT CHECKED: --comments %s: missing" % cpath))

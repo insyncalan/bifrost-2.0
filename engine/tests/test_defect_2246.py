@@ -25,7 +25,7 @@ def passthrough(got):
 def size_of(entries):
     """the bytes of the file the tool writes for {ticket: [bodies]} (its own json.dumps call)"""
     full = {t: [{"author": "insyncalan", "created_at": "2026-12-06T10:00:00Z", "body": b} for b in bs] for t, bs in entries.items()}      # row 2157: format 2
-    return len(json.dumps({"version": 2, "comments": full}, indent=1, sort_keys=True, allow_nan=False).encode() + b"\n")
+    return len(json.dumps({"version": 2, "comments": full, "written": 1796700000}, indent=1, sort_keys=True, allow_nan=False).encode() + b"\n")
 
 
 class Defect2246(unittest.TestCase):

@@ -8,6 +8,7 @@
 
 - `--gh-facts DIR`: the files `<ticket>-<head8>.json` written by `tools/gh_facts_collect.py` (row 1881, `--repo insyncalan/bifrost-2.0`). The newest `read_at` of a ticket wins.
 - `--runlog` and `--db`: the READY_FOR_QA signal of each ticket at stage 2, read the way `exit_tick.py --runlog --db` reads it.
+- `--state-bodies` (row 2208): `--bodies` is the writer's `exit-bodies.json` from `tools/exit_facts_run.py`, `{"version": 2, "written": epoch seconds, "bodies": {ticket: body}}`; a file with no marker, an old unwrapped file, a hostile marker or older than 180 minutes (`BODIES_MAX_AGE`) is NOT CHECKED, rc 2, nothing is made from it. `exit_facts_run` passes it when it builds or reads its own file; a hand-made `--bodies` file without the flag is read as before.
 - `--bodies FILE`: `{ticket: ticket body text}`. The `DoD-` lines of the body name the tests (`tests/<file>.py::<name>`).
 - `--mirror DIR`: the tower mirror folder (default `$DUME_MIRROR` or `~/wo/mirror`). The tests the PR adds or changes are read from git in it (`exit_check.tests_changed`, against `refs/mirror/heads/main`); the tool fetches nothing.
 
