@@ -162,11 +162,13 @@ class Defect2128(n3a.Base):
         self.assertIn("entries=0", lines[-1])
         self.assertFalse(os.path.exists(self.out_path))
 
-    def test_folder_absent_is_not_checked_no_entry(self):      # row 2288, PM ruling 10:40: was test_folder_absent_counts_zero_entry
+    def test_a_run_with_no_named_testcase_counts_zero_entry(self):      # row 2288: was test_folder_absent_counts_zero_entry; an absent folder is NOT CHECKED now (test_defect_build_results_live_head)
+        self.seed()
         rc, lines = self.go(self.write_args())
-        self.assertEqual(rc, 2, lines)
-        self.assertIn("no run started on that head", self.not_checked(lines)[0])
-        self.assertFalse(os.path.exists(self.out_path))
+        self.assertEqual(rc, 0, lines)
+        e = self.made()["10"]
+        self.assertEqual(set(e["results"].values()), {"missing"})
+        self.assertEqual(e["branch"], "row-10")
 
     def test_a_present_but_unusable_run_folder_is_cannot_not_no_run_folder(self):
         """Only an ABSENT folder is NoRunFolder (NOT CHECKED, no entry, row 2288). A folder that is a plain file, unreadable (0o000), holds a junit.xml that is a directory, or sits under an unreadable runs dir is Cannot and NOT CHECKED."""
