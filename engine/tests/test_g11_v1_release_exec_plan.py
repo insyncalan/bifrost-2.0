@@ -284,7 +284,7 @@ class Cron(unittest.TestCase):
             self.assertEqual(os.listdir(d), before)
         self.assertEqual(len(out), 2)
         self.assertTrue(out[0].startswith("#") and "mkdir -p %s/logs" % d in out[0])
-        self.assertEqual(out[1], "25 * * * * flock -n %s/release-exec.cron.lock /py /ck/tools/release_exec.py --state-dir %s --repo-dir /ck >> %s/logs/release-exec.out 2>&1" % (d, d, d))
+        self.assertEqual(out[1], "25 * * * * flock -n %s/release-exec.cron.lock timeout -k 10 900 /py /ck/tools/release_exec.py --state-dir %s --repo-dir /ck >> %s/logs/release-exec.out 2>&1 || echo \"NOT CHECKED: release-exec did not run or did not finish (lock held, timeout or error)\" >> %s/logs/release-exec.out" % (d, d, d, d))
         self.assertNotIn("apply", out[1])
 
 
