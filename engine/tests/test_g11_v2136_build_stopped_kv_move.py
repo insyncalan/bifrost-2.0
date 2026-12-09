@@ -146,6 +146,44 @@ class BuildStoppedKvMove(Base):
         self.assertTrue(k.get("apply") is True or (len(a) > 3 and a[3] is True), rk.call_args)
         self.assertIn("applied 10: KV stage 2 -> 1", self.text())
 
+    def test_bundle_is_made_before_the_move_order_pinned(self):
+        # row 2136 AP2: ORDER. One shared log: the bundle command must come first, the file must exist when run_kv runs, and the real KV move comes after both.
+        log = []
+
+        def runner(argv):
+            log.append("bundle")
+            with open(argv[4], "w") as f:
+                f.write("bundle")
+            return 0
+
+        def run_kv(kvl, t, to, **k):
+            log.append("run_kv")
+            log.append("bundle file exists" if os.path.exists(os.path.join(self.dir, "state", "build-stop-10-%d.bundle" % SINCE)) else "bundle file missing")
+            return 0, ["applied 10: KV stage 2 -> 1"]
+
+        with mock.patch.object(back_move, "run_kv", create=True, side_effect=run_kv):
+            self.runner = runner
+            rc = self.run_main(entry())
+        self.assertEqual(rc, 0, self.lines)
+        self.assertEqual(log, ["bundle", "run_kv", "bundle file exists"])
+
+    def test_failed_bundle_never_reaches_the_move_in_the_order_log(self):
+        log = []
+
+        def runner(argv):
+            log.append("bundle")
+            return 1
+
+        def run_kv(*a, **k):
+            log.append("run_kv")
+            return 0, []
+
+        with mock.patch.object(back_move, "run_kv", create=True, side_effect=run_kv):
+            self.runner = runner
+            rc = self.run_main(entry())
+        self.assertEqual(rc, 2, self.lines)
+        self.assertEqual((log, self.kv.moves), (["bundle"], []))
+
     def test_bundle_fails_then_no_move_not_checked_rc2(self):
         self.bundle_rc = 1
         with self.spy() as rk:

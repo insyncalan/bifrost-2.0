@@ -34,9 +34,8 @@ class Fake:
         self.t = {
             ("release.list", ""): rel(("v1.5.3", False), ("v1.5.4", False), ("v1.5.5", True)),
             ("commit.get", tag): {"ref": tag, "sha": tag_sha, "date": SINCE, "committer_date": SINCE},
-            ("commit.list", ""): {"commits": [{"sha": C3}, {"sha": C2}, {"sha": C1}, {"sha": L}], "count": 4, "rows_shown": 4, "complete": True, "truncated": False, "ref": "main"},
+            ("commit.list", ""): {"commits": [{"sha": C3, "message": "Row 31: t (#31)"}, {"sha": C2, "message": "Row 30: t (#30)"}, {"sha": C1, "message": "Row 29: t (#29)"}, {"sha": L}], "count": 4, "rows_shown": 4, "complete": True, "truncated": False, "ref": "main"},
             ("run.list", ""): {"runs": runs, "status": "done", "total": 6},
-            ("pr.list", ""): {"complete": True, "count": 3, "rows_shown": 3, "prs": [pr(31, C3), pr(30, C2), pr(29, C1)]},
         }
         for n in (29, 30, 31):
             self.t[("pr.diff", str(n))] = {"pr": n, "truncated": False, "file_list": [{"filename": "src/clark/f%d.py" % n}]}
@@ -44,7 +43,7 @@ class Fake:
 
     def read(self, op, target, payload):
         self.calls.append((op, target, payload))
-        key = (op, "") if op in ("commit.list", "pr.list", "release.list", "run.list") else (op, target)
+        key = (op, "") if op in ("commit.list", "release.list", "run.list") else (op, target)
         v = self.t.get(key)
         if isinstance(v, Exception):
             raise v
@@ -100,8 +99,7 @@ class Defect2218(unittest.TestCase):
         self.assertIn("3 merged PRs since v1.5.4; 3 user-visible: #29, #30, #31", out)
         self.assertIn("dry run: nothing created.", out)
         self.assertNotIn("no cut", out.replace("(cut possible)", ""))
-        r = Fake({("commit.list", ""): {"commits": [{"sha": L}], "count": 1, "rows_shown": 1, "complete": True, "truncated": False, "ref": "main"},
-                  ("pr.list", ""): {"complete": True, "count": 0, "rows_shown": 0, "prs": []}})
+        r = Fake({("commit.list", ""): {"commits": [{"sha": L}], "count": 1, "rows_shown": 1, "complete": True, "truncated": False, "ref": "main"}})
         out = self.run_cut(r)
         self.assertIn("(no cut)", out)
         self.assertIn("0 merged PRs since v1.5.4; 0 user-visible", out)

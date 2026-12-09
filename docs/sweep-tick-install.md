@@ -6,7 +6,7 @@
 
 1. Takes a non-blocking lock (`sweep-tick.lock`). A held lock: one line, exit 0, the KV is not opened.
 2. Opens the KV ledger with `kv_ledger.cli_open("sweep-tick")`. Not reachable: its one NOT CHECKED line, exit 2, no other store.
-3. Reads the rows and makes the tickets: the engine stage, `"4R"` for a row whose `sub_state` is `rework`, `entered` from the row field of that name when it is a whole number, `closed_by_hand` from the row. A row outside the stage rules is listed NOT CHECKED and the others still run.
+3. Reads the rows and makes the tickets: the engine stage, `"4R"` for a row whose `sub_state` is `rework`, `entered` from the row field of that name when it is a whole number, `closed_by_hand` when the row field is exactly `true` or the ticket is listed in `STATE/closed-by-hand.jsonl` (row 2166; any other non-empty value is a NOT CHECKED line). A row key that is not a whole number without a leading zero (`12.5`, `row-12`, `012`, ` 12`) is listed `NOT CHECKED: row key ... is not a ticket number` and is not swept (row 2190). A row outside the stage rules is listed NOT CHECKED and the others still run.
 4. Calls `sweep_runner.run` once, dry (`live=False`, no writer). Prints one line per ticket and a last line:
    `sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True`
 5. A gather or verify that raises is listed `NOT CHECKED: ticket T: ... raised ...`; that ticket is skipped, the next is still swept.
@@ -98,6 +98,19 @@ Kill switch, read first, forces dry even with `--apply` and the step-2 list:
 
 The env `BIFROST_SWEEP_OFF=1` is the same switch. The pin is `python3 -m unittest engine.tests.test_tick23_sweep_step2_pin -v`.
 
+## Exit 0 with a NOT CHECKED line (a LIMIT, row 2190)
+
+Exit 0 can come with a `NOT CHECKED:` line, and it stays so by ruling (Romanoff PM 07-12): when no stage 5 ticket needs the comments file, a missing default `STATE/issue-comments.json` prints `NOT CHECKED: --comments ...: missing` and the exit is 0 (a file named with `--comments` and missing is exit 2). A rung that fails is also exit 0: the tick ran; the failure is in the `sweep ... fail` line, the flags and the markers. The heartbeat counts exit 0 and 1 as ok. Read the lines, not only the exit code.
+
+## Stale inputs (row 2190)
+
+- The events file: an entry older than the ticket's stage entry, or with no `entered` and `written`, is NOT CHECKED for that ticket (rows 2168, 2233).
+- The comments file: a comment made before the row's `entered` (the ticket moved into Merged after it) does not count; with no other counted line the done-check verdict is none, NOT CHECKED. A comment with no readable `created_at` or by an author outside `engine/rules/donecheck.json` never counted.
+- The cut file: a cut with no readable `when` (ISO text with an offset, or whole seconds), or made before the row's `entered`, is NOT CHECKED for that ticket, never a pass.
+- A QA result written as `NOT CHECKED` or `Not checked` is the same as `not checked`: the blocking checks rung fails on it.
+- `engine/rules/sweep.json` is checked on load: rungs a non-empty list; each rung with text `gather`, `verify` and `act`, a whole-number or `4R` stage and a whole-number or `{every, from}` hour; no two rungs with the same stage and hour; `clocks` an object of lists of event names; `skip` a non-empty list of known names. Anything else is `NOT CHECKED: sweep.json: <why>`, exit 2, nothing swept.
+- The kill switch (`BIFROST_SWEEP_OFF`) fails closed: unset, empty or `0` is off, any other value (`1`, `true`, `yes`, ` 1`) is on.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -139,8 +152,8 @@ FILE is any outbox file (its own file by default; whether it is shared with the 
 
 A person gives the flag by hand; `--print-cron` never carries it. The Build hour 5 rung (`verify` movement, fail event `BUILD_STOPPED`) is the only rung that makes a ticket red; any other failed rung, a pass, a not checked and a log-only rung give no order.
 
-- Without the flag (dry): one line `sweep marker would queue red <ticket>` per order, before the summary line; no file is opened or made. A `clear` needs the file, so a dry run lists red orders only.
-- With the flag, and no kill switch (`STATE/sweep-tick.off` or `BIFROST_SWEEP_OFF=1`, read first, with or without `--apply`): the orders are queued into FILE only (a sqlite file made by `notifier.open_outbox`), then `sweep markers orders=N queued=N shadow=True`. The KV is not written, nothing is sent and the board is not called. With the kill switch the lines say `would queue` and `queued=0`.
+- Without the flag, or with the flag and no `--apply` (row 2190, ruled: a dry run makes no file but the lock): one line `sweep marker would queue red <ticket>` per order, before the summary line; no file is opened or made (with the flag and no `--apply` the summary line says `queued=0`). A `clear` needs the file, so a dry run lists red orders only.
+- With the flag, `--apply` and no kill switch (`STATE/sweep-tick.off` or `BIFROST_SWEEP_OFF=1`, read first): the orders are queued into FILE only (a sqlite file made by `notifier.open_outbox`), then `sweep markers orders=N queued=N shadow=True`. The KV is not written, nothing is sent and the board is not called. With the kill switch the lines say `would queue` and `queued=0`.
 - Order keys: `BOARD_SET:<ticket>:marker:red:<ts of the stage clock>` and `BOARD_SET:<ticket>:marker:clear:<id of the red row>`. The key makes a rerun of the same hour the same row (`queued=0`).
 - The clear rule: a ticket whose newest marker order in FILE is `red` and whose engine stage is no longer 2 (it left Build) gets ONE `clear`. The KV has no event log, so this is read from the stage, not from a passing entry check.
 - A file that is a directory, a FIFO, a symlink, not sqlite, in a folder that does not exist, over 64 MB or locked: `NOT CHECKED: --board-outbox <reason>`, exit 2, nothing queued. A failed queue: `NOT CHECKED: ticket T: marker order not queued (<reason>)`, exit 2, the other orders still queued. A stage clock that is not read: `NOT CHECKED: ticket T: no stage clock for the marker order`.
