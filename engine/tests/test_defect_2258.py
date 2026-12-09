@@ -84,11 +84,11 @@ class Pages(Base):
         self.assertEqual([p["number"] for p in self.data()["prs"]], list(range(1, 131)))
         self.assertIn("wrote 130 merged PRs", o)
         self.assertEqual(os.listdir(self.dir), ["merged.json"])
-        rc, o, e, _ = self.run_feed(reply(5, pages=10))      # the cap itself is a whole read
+        rc, o, e, _ = self.run_feed(reply(5, pages=12))      # the cap itself is a whole read
         self.assertEqual(rc, 0, e)
 
     def test_a_bad_or_too_big_pages_value_keeps_the_old_file(self):      # AP2
-        for v in (11, 0, -1, "x", 2.5, True, 100000):
+        for v in (13, 0, -1, "x", 2.5, True, 100000):
             self.setUp()
             rc, o, e, _ = self.run_feed(reply(3, pages=v))
             self.assertEqual(rc, 2, repr(v))
