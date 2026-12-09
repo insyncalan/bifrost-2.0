@@ -1,0 +1,140 @@
+diff -ruN a/dume_cli.py b/dume_cli.py
+--- a/dume_cli.py	2026-12-09 09:33:56.417086294 +0400
++++ b/dume_cli.py	2026-12-09 09:37:48.751386158 +0400
+@@ -169,6 +169,7 @@
+                 except ValueError: print("--parts must be sub-ticket numbers separated by commas"); return 1
+             elif sub == "dispose": pl = dict(kind=a[0] if a else "", ref=opt(a, "--ref", ""))   # row 2263: ledger dispose ROW KIND --ref R --reason T
+             elif sub == "setpr": pl = dict(pr=int(a[0]) if a else 0, repo=Q.REPOS.get(repo, repo), **({"replace_merged": True} if "--replace-merged" in a else {}))   # row 2264: ledger setpr ROW PR --repo insyncalan/clark|insyncalan/bifrost-2.0 --reason T (the repo default is the plan repo: the validator refuses it)
++            elif sub == "create": pl = dict(title=opt(a, "--title", ""), src=opt(a, "--src", ""), by=by, **({"ts": int(opt(a, "--ts"))} if (opt(a, "--ts") or "").isdigit() else {}))   # row 2261: ledger create ROW --title T --src S [--ts N] --by feed-intake (only that requester is allowed)
+             elif sub == "report": pl = dict(branch=opt(a, "--branch", ""), head=opt(a, "--head", ""), tests=opt(a, "--tests", ""), waiting_on=opt(a, "--waiting-on", ""))   # row 2275: ledger report ROW --branch B --head SHA --tests pass|fail|not_checked [--waiting-on T] --by NAME
+             elif sub not in ("sizereason", "mirrorpr", "remove"): print(__doc__); return 1
+             req = Q.request("ledger." + sub, "plan", row, pl, by, reason, key, nonce=str(time.time()))   # a new act each time unless --key is given
+diff -ruN a/dume_consumer.py b/dume_consumer.py
+--- a/dume_consumer.py	2026-12-09 09:33:56.418086286 +0400
++++ b/dume_consumer.py	2026-12-09 09:37:48.754386136 +0400
+@@ -1346,6 +1346,7 @@
+     elif cmd == "epic_split": a += ["--title", p["title"], "--parts", ",".join(str(x) for x in p["parts"])]   # row 1726
+     elif cmd == "dispose": a += [str(p["kind"]), "--ref", str(p["ref"])]   # row 2263: ledger_cmds dispose ROW KIND --ref R
+     elif cmd == "setpr": a += [str(p["pr"]), "--repo", str(p["repo"])] + (["--replace-merged", "--merged-only"] if p.get("replace_merged") is True else ["--first-only"])   # row 2264: the first PR of a row only, no --replace-merged, no body override
++    elif cmd == "create": a += ["--title", str(p["title"]), "--src", str(p["src"])] + (["--ts", str(p["ts"])] if "ts" in p else [])   # row 2261
+     elif cmd == "report": a += ["--branch", str(p["branch"]), "--head", str(p["head"]), "--tests", str(p["tests"])] + (["--waiting-on", str(p["waiting_on"])] if p.get("waiting_on") else [])   # row 2275
+     clear = cmd == "sizereason" and p.get("clear") is True   # 22-11: --clear sets size_reason to null, no reason text
+     reason = "" if clear else why if cmd == "sizereason" else (why + tag).strip()
+diff -ruN a/dume_queue.py b/dume_queue.py
+--- a/dume_queue.py	2026-12-09 09:33:56.417086294 +0400
++++ b/dume_queue.py	2026-12-09 09:37:48.751386158 +0400
+@@ -19,7 +19,7 @@
+        "run.list", "run.jobs", "pr.list", "pr.reviews.get",
+        "git.fetch", "pr.diff", "ruleset.get", "ruleset.raw", "ruleset.update_required_checks",   # D1 (22-11, Alan): READ ops. git.fetch = read-only fetch of a branch/ref into a local mirror dir; pr.diff = PR files + patches through the shared transport
+        "ledger.release", "ledger.own", "ledger.correct", "ledger.sizereason", "ledger.mirrorpr", "ledger.epic_split",
+-       "ledger.setpr", "ledger.remove", "ledger.dispose", "ledger.report",   # row 2275 report; row 2264 setpr; row 2263 (8-12, Alan: every ledger move goes through the queue): remove and dispose are queued ops; the consumer runs ledger_remove.run and ledger_cmds.run
++       "ledger.setpr", "ledger.remove", "ledger.dispose", "ledger.report", "ledger.create",   # row 2261 create; row 2275 report; row 2264 setpr; row 2263 (8-12, Alan: every ledger move goes through the queue): remove and dispose are queued ops; the consumer runs ledger_remove.run and ledger_cmds.run
+        "project.items.list", "events.list", "refs.list",
+        "run.get", "pr.get", "commit.checks", "issue.comments.list", "issue.comment.edit",
+        "issue.list", "release.list", "commit.list", "pr.search",
+@@ -33,12 +33,13 @@
+ #   github_done_ledger_pending (an irreversible GitHub change is made, the ledger step failed: retried with the SAME id until it succeeds; GitHub is never repeated), dry_run (not final).
+ STATUSES = ("queued", "running", "done", "noop", "failed", "conflict", "dry_run", "github_done_ledger_pending")
+ PENDING = "github_done_ledger_pending"
+-LEDGER_OPS = ("ledger.release", "ledger.own", "ledger.correct", "ledger.sizereason", "ledger.mirrorpr", "ledger.epic_split", "ledger.remove", "ledger.dispose", "ledger.setpr", "ledger.report")
++LEDGER_OPS = ("ledger.release", "ledger.own", "ledger.correct", "ledger.sizereason", "ledger.mirrorpr", "ledger.epic_split", "ledger.remove", "ledger.dispose", "ledger.setpr", "ledger.report", "ledger.create")
+ SETPR_REPOS = ("insyncalan/clark", "insyncalan/bifrost-2.0")   # the PR numbers collide between the two repos: payload.repo says which one
+ DISPOSE_KINDS = ("superseded", "not-planned", "duplicate", "shipped")   # same list as ledger_cmds.KINDS
+ TEAM = ("cap", "banner", "stark", "lang", "wanda", "romanoff", "friday", "jarvis", "hill", "parker", "tower")
+ OWNERS = TEAM[:-1] + ("hawkeye",)   # names ledger.own accepts as a row owner; hawkeye is not in TEAM, so no default requester list changes
+ ALLOW_DEFAULT = {op: TEAM for op in ("git.fetch", "pr.diff") + LEDGER_OPS}   # per-requester allow list for the new ops; state/dume-allow.json {"op": ["requester", ...]} replaces an entry
++ALLOW_DEFAULT["ledger.create"] = ("feed-intake",)   # row 2261: only intake creates rows (Alan 08-12 ~11:30); no TEAM name is on it
+ ALLOW_DEFAULT["ruleset.get"] = TEAM
+ ALLOW_DEFAULT["git.commit.files"] = ("jarvis", "wanda")   # 24-11
+ ALLOW_DEFAULT["app.get"] = ("jarvis", "wanda")   # 24-11: read-only
+@@ -225,6 +226,14 @@
+             if not isinstance(p["pr"], int) or isinstance(p["pr"], bool) or p["pr"] < 1: raise Invalid("ledger.setpr payload.pr: a PR number")
+             if p["repo"] not in SETPR_REPOS: raise Invalid("ledger.setpr needs --repo: " + " | ".join(SETPR_REPOS))
+             if not str(r.get("reason") or "").strip(): raise Invalid("ledger.setpr needs a reason")
++        if r["op"] == "ledger.create":   # row 2261: payload {title, src} plus optional by (must be the requester) and ts (whole seconds, the event time); target = a whole row number 1..999999; no stage, owner or release field
++            if not {"title", "src"} <= set(p) <= {"title", "src", "by", "ts"}: raise Invalid("ledger.create payload is title and src, plus the optional by and ts")
++            if not re.fullmatch(r"[1-9][0-9]{0,5}", str(r.get("target") or "")): raise Invalid("ledger.create target must be a whole row number from 1 to 999999")
++            for k, n in (("title", 300), ("src", 200)):
++                v = p[k]
++                if not isinstance(v, str) or not v.strip() or len(v) > n or "\n" in v or v.startswith("--"): raise Invalid("ledger.create payload.%s: one line of text, 1 to %d characters, not starting with --" % (k, n))
++            if "by" in p and p["by"] != r["requester"]: raise Invalid("ledger.create payload.by must be the requester")
++            if "ts" in p and (not isinstance(p["ts"], int) or isinstance(p["ts"], bool) or not 1 <= p["ts"] <= 4102444800): raise Invalid("ledger.create payload.ts: whole seconds")
+         if r["op"] == "ledger.report":   # row 2275: a builder's report; payload {branch, head, tests} plus waiting_on (may be empty); target = the ledger row; no stage field (the stage rule lives in ledger_cmds)
+             if not {"branch", "head", "tests"} <= set(p) <= {"branch", "head", "tests", "waiting_on"}: raise Invalid("ledger.report payload is branch, head, tests and waiting_on")
+             if not str(r.get("target") or "").isdigit(): raise Invalid("ledger.report target must be the ledger row number")
+diff -ruN a/ledger_cmds.py b/ledger_cmds.py
+--- a/ledger_cmds.py	2026-12-09 09:33:56.420086272 +0400
++++ b/ledger_cmds.py	2026-12-09 09:37:48.756386122 +0400
+@@ -7,6 +7,7 @@
+   mirrorpr <row> --by NAME [--apply]    set pr = gh_state.pr (I10; refused if the row is pinned or gh_state.pr is empty)
+   sizereason <row> (--reason TEXT | --clear) --by NAME [--apply]   sets size_reason (--clear sets it to null) (rule 4: PR of 400 to 800 changed lines)
+   setpr   <row> <pr> --repo insyncalan/clark|insyncalan/bifrost-2.0 --by NAME --why TEXT [--body-verified-by NAME --evidence TEXT] [--replace-merged] [--apply]   set pr to a PR read live through Dum-E (ledger_pr_read.py: open or merged, title/body names the row; old PR closed unmerged); stage unchanged (Wanda 23-11); --replace-merged (24-11) lets a merged old PR be replaced by a different PR, default still refuses
++  create  <row> --title T --src S [--ts N] --by NAME [--apply]   a NEW stage 0 row, only through ledger_guard.write(mode="create") (row 2261); an existing row is never touched
+   report  <row> --branch B --head SHA40 --tests pass|fail|not_checked [--waiting-on T] --by NAME [--apply]   a builder's report (row 2275): sets entry_head and gate_results.builder_tests; moves stage 2 -> 3 and nothing else
+   (remove <row> lives in ledger_remove.py, no delete in this module)
+   own     <row> <lead> --by NAME [--apply]      (I15)          release <row> <rel|none> --by NAME [--apply]   (I13, I14)
+@@ -59,7 +60,7 @@
+     pos, o, i = [], dict(apply=False, pin=False, clear=False), 0
+     while i < len(a):
+         x = a[i]
+-        if x in ("--by", "--reason", "--ref", "--repo", "--why", "--body-verified-by", "--evidence", "--branch", "--head", "--tests", "--waiting-on"):
++        if x in ("--by", "--reason", "--ref", "--repo", "--why", "--body-verified-by", "--evidence", "--branch", "--head", "--tests", "--waiting-on", "--title", "--src", "--ts"):
+             if i + 1 >= len(a) or a[i + 1].startswith("--"): raise Refused("%s needs a value" % x)
+             o["reason" if x == "--why" else x[2:]] = a[i + 1]; i += 2; continue
+         if x in ("--apply", "--pin", "--clear", "--replace-merged", "--first-only", "--merged-only"): o[x[2:]] = True
+@@ -208,7 +209,42 @@
+     return d, old, new, o.get("reason") or "", o["by"]
+ def describe(old, new):
+     return "; ".join("%s %s -> %s" % (k, old.get(k), new[k]) for k in new)
++async def run_create(a, opener=None, out=print, log_path=None, now=None):
++    """row 2261: create ONE stage 0 row. Exit: 0 done or dry run, 1 refused (nothing written), 2 ledger unreadable or the written row could not be read back (NOT CHECKED), 3 the create failed. Never changes an existing row."""
++    now = now or int(time.time()); log_path = log_path or LOG
++    try:
++        pos, o = args(a, 1); need(o, "title", "src", "by")
++        if not re.fullmatch(r"[1-9][0-9]{0,5}", pos[0]): raise Refused("row must be a whole number from 1 to 999999")
++        title, src, by = o["title"].strip(), o["src"].strip(), o["by"].strip()
++        if len(title) > 300 or len(src) > 200 or "\n" in title + src: raise Refused("title is one line of at most 300 characters and src one line of at most 200")
++        ts = now
++        if o.get("ts") is not None:
++            if not o["ts"].isdigit() or not 1 <= int(o["ts"]) <= 4102444800: raise Refused("ts must be whole seconds")
++            ts = int(o["ts"])
++    except Refused as e: out("REFUSED: %s" % e); return 1
++    row = int(pos[0]); nd = dict(row=row, stage=0, stage_numbering=2, title=title, release="", owner="", pr=None, hold="", src=src, by=by, ts=ts, entered=ts)
++    try: nc, b = await (opener or live_opener)()
++    except BaseException as e: out("ledger could not be opened, NOT CHECKED (%s)" % str(e)[:120]); return 2
++    try:
++        try: await b.get(str(row)); out("REFUSED: row %d already exists: not created, not changed" % row); return 1
++        except Exception as ex:
++            if not ("not found" in str(ex).lower() or isinstance(ex, KeyError)): out("ledger could not be read, NOT CHECKED (%s)" % str(ex)[:120]); return 2
++        why = (o.get("reason") or "").strip() or "new ticket"
++        if not o["apply"]: out("DRY RUN row %d create: stage 0, title %r (by %s, reason: %s). Nothing written; add --apply to write." % (row, title[:60], by, why)); return 0
++        try: await ledger_guard.write(b, row, nd, by=by, cmd="create", mode="create", reason=why, desc="created at stage 0: " + title[:60], log_path=log_path, now=now)
++        except ledger_guard.DirectWriteRefused as ex: out("REFUSED: %s" % ex); return 1
++        except Exception as ex:
++            try: await b.get(str(row)); out("REFUSED: row %d already exists: not created, not changed" % row); return 1
++            except Exception: out("CONFLICT: row %d could not be created (%s); nothing known to be written, try again" % (row, str(ex)[:80])); return 3
++        try: back = json.loads((await b.get(str(row))).value)
++        except Exception as ex: out("NOT CHECKED: row %d was written but could not be read back (%s)" % (row, str(ex)[:80])); return 2
++        if back != nd: out("NOT CHECKED: row %d was written but the read-back differs from the planned row" % row); return 2
++        out("OK row %d create: stage 0, title %r" % (row, title[:60])); return 0
++    finally:
++        try: await nc.close()
++        except Exception: pass
+ async def run(cmd, a, opener=None, out=print, log_path=None, now=None):
++    if cmd == "create": return await run_create(a, opener, out, log_path, now)
+     now = now or int(time.time()); log_path = log_path or LOG
+     try:
+         pos = [x for x in a if not x.startswith("--")]
+diff -ruN a/state/dume-allow.json b/state/dume-allow.json
+--- a/state/dume-allow.json	2026-12-09 09:33:56.422086257 +0400
++++ b/state/dume-allow.json	2026-12-09 09:37:48.756386122 +0400
+@@ -547,5 +547,8 @@
+     "parker",
+     "hill",
+     "tower"
++  ],
++  "ledger.create": [
++    "feed-intake"
+   ]
+ }
+\ No newline at end of file
