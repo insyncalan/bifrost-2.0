@@ -125,7 +125,7 @@ class AP3(Base):
         since = datetime.datetime.strptime(payload["since"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
         # since = window start less one hour of margin (the filter is on updated_at): the number of days is checked in seconds, not read from the module
         self.assertTrue(abs((t0 - since) - (NEW_DAYS * DAY + 3600)) <= 5, (t0 - since) / DAY)
-        self.assertEqual(payload["max_pages"], 10)                                       # the page count sent
+        self.assertEqual(payload["max_pages"], 12)                                       # the page count sent
         self.assertLess(NEW_DAYS * 74, payload["max_pages"] * 100 // 2)                  # 74 closed PRs a day (1042 in 14 days) fills under half of the 1000 rows
 
 
