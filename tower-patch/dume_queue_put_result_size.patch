@@ -1,0 +1,18 @@
+diff -ruN a/dume_queue.py b/dume_queue.py
+--- a/dume_queue.py
++++ b/dume_queue.py
+@@ -382,8 +382,13 @@
+         if isinstance(r, dict) and r.get("key", key) != key: continue
+         return r
+     return None
++RESULT_MAX = 900000   # row 2296: below the NATS max_payload (1048576); a longer reply is replaced by a short failed one with the same key
+ async def put_result(js, res):
+-    await js.publish(result_subject(res["key"]), json.dumps(res).encode())
++    data = json.dumps(res).encode()
++    if len(data) > RESULT_MAX:
++        res = dict(key=res["key"], status="failed", op=res.get("op"), repo=res.get("repo"), target=res.get("target"), requester=res.get("requester"), detail=dict(error="reply too large (%d bytes, limit %d)" % (len(data), RESULT_MAX)), ts=res.get("ts"))
++        data = json.dumps(res).encode()
++    await js.publish(result_subject(res["key"]), data)
+ async def wait_result(js, key, wait=60, poll=0.3, final_only=True):
+     end = time.time() + wait
+     while True:
