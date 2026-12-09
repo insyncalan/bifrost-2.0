@@ -209,7 +209,7 @@ class AP5(Wrapper):
         self.assertIn("gstate --kv --prs %s" % self.list, got)      # bifrost step, as before
         self.assertIn("gstate --kv --repo %s --prs %s --state %s" % (CLARK, self.clark, os.path.join(self.pd, "gstate-failed-clark.json")), got)
         self.assertIn("move --kv --prs %s --prs %s" % (self.list, self.clark), got)
-        self.assertEqual([x for x in got if x.startswith("feed")], ["feed --out %s" % self.list, "feed --repo %s --out %s" % (CLARK, self.clark)])
+        self.assertEqual([x for x in got if x.startswith("feed")], ["feed --out %s" % self.list, "feed --repo %s --window-days 3 --out %s" % (CLARK, self.clark)])
         self.assertEqual([x for x in got if "--apply" in x], [])      # no apply file: every step stays dry
         self.assertEqual(len(self.log_lines()), 1)
         self.assertIn("clark=ran", self.log_lines()[0])

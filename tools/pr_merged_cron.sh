@@ -5,6 +5,8 @@
 case ":$PATH:" in *":$HOME/bin:"*) ;; *) PATH="$PATH:$HOME/bin"; export PATH;; esac
 # row 2297: a second pass reads the clark repo into merged-clark.json (same window, same freshness rule, same apply flags); a clark list that is missing or older than 2 h only skips the clark steps.
 CLARK_REPO=${PR_MERGED_CLARK_REPO:-insyncalan/clark}
+# row 2303: the clark pass reads a smaller window than the bifrost pass (the 7 day clark read was cut every run, clark_feed=2); the value is for the tower owner to change with this variable
+CLARK_WINDOW_DAYS=${PR_MERGED_CLARK_WINDOW_DAYS:-3}
 ST=${PR_MERGED_STATE:-$HOME/wo/state/bifrost-ticks-main}
 CK=${PR_MERGED_CHECKOUT:-$HOME/bifrost-ticks-main}
 PY=${PR_MERGED_PYTHON:-$HOME/wo/venv/bin/python}
@@ -24,7 +26,7 @@ mkdir -p "$D" || { echo "NOT CHECKED: cannot make $D"; exit 2; }
 # a failed feed keeps the old list; the check below (written_at inside the file) decides whether it may still be used
 "$PY" "$FEEDER" --out "$LIST"; F=$?
 "$PY" "$FRESH" --out "$LIST" --check-fresh --max-age 7200; A=$?
-"$PY" "$FEEDER" --repo "$CLARK_REPO" --out "$LISTC"; FC=$?
+"$PY" "$FEEDER" --repo "$CLARK_REPO" --window-days "$CLARK_WINDOW_DAYS" --out "$LISTC"; FC=$?
 "$PY" "$FRESH" --out "$LISTC" --check-fresh --max-age 7200 >/dev/null 2>&1; AC=$?
 SUMMARY=${PR_MERGED_SUMMARY:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pr_merged_summary.py}
 T=$(mktemp -d "$D/.run.XXXXXX") || { echo "NOT CHECKED: cannot make a temp folder in $D"; exit 2; }
