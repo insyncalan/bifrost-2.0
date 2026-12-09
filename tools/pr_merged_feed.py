@@ -31,7 +31,7 @@ from bifrost import gh_facts  # noqa: E402
 REPO = "insyncalan/bifrost-2.0"
 REQUESTER = "pr_merged_feed"
 WINDOW_DAYS = 3
-MAX_PAGES = 10                                           # 2258: the pages value of a complete read is a whole number from 1 to this (the read asks max_pages 10)
+MAX_PAGES = 12                                           # 2258: the pages value of a complete read is a whole number from 1 to this (the read asks max_pages 12)
 MAX_AGE = 7200
 PR_MAX = 99999999                                        # the same limit as engine/bifrost/merge_event.py PR_MAX (merged_to_5)
 BASE_REF = "main"
@@ -76,7 +76,7 @@ def live_reader(wo=None, dume=None):
                 return None
         since = datetime.datetime.fromtimestamp(time.time() - WINDOW_DAYS * 86400 - 3600, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")   # an hour of margin: since filters on updated_at, merged_at is checked here
         try:
-            res = mod.send("pr.list", repo, "", {"state": "closed", "since": since, "max_pages": 10}, REQUESTER, "%s:rd:pr.list:%d" % (REQUESTER, time.time_ns() // 1000), wait=90)
+            res = mod.send("pr.list", repo, "", {"state": "closed", "since": since, "max_pages": 12}, REQUESTER, "%s:rd:pr.list:%d" % (REQUESTER, time.time_ns() // 1000), wait=90)
         except Exception:
             return None
         d = (res or {}).get("detail")
