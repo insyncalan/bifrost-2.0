@@ -1,0 +1,61 @@
+--- a/ledger_guard.py
++++ b/ledger_guard.py
+@@ -173,7 +173,7 @@
+     if not (isinstance(rr, dict) and isinstance(rr.get("sha8"), str) and len(rr["sha8"]) == 8 and rr.get("verdict") in ("APPROVE", "CHANGES")): return False
+     by = rr_name(rr.get("by")); com = rr_name(rr.get("commenter")); at = rr.get("at"); okat = isinstance(at, (int, float)) and not isinstance(at, bool) and at == at and 0 < at <= (now if now is not None else time.time())
+     return bool((okat or rr.get("verdict") == "CHANGES") and ((by and by == com and (rr.get("verdict") == "CHANGES" or by not in ("dume", "insyncalan")) and (by != (rr_name(owner) or owner) if rr.get("verdict") == "CHANGES" else by not in rr_owner_names(owner))) or (rr.get("verdict") == "CHANGES" and (by is None or by in ("dume", "insyncalan")))))   # 1892: any CHANGES blocks, also by a `by` that is not a plain login (dume[bot]); a CHANGES with no readable (or a future, zero, negative) `at` is a BLOCKER (sorted last: a later WO APPROVE does not pass); an APPROVE needs a readable `at` and a plain, non-relay, non-owner `by` equal to the commenter
+-def stage7_check(old, nd, ks=None, by="?", now=None, wo=None, commits=None):
++def stage7_check(old, nd, ks=None, by="?", now=None, wo=None, commits=None, key=None):
+     """23-11 (Alan: "if they are not 100% ready they should never move from stage 6 to 7.. never."): a move from below 7 into 7 or 8 needs the evidence record.
+     Returns (None, None) when the gate does not apply, else (record or None, [missing items]). PR path: the row has a PR that is merged AND the PR's Tests (run 'Tests passed' in gh_state.checks, for the head sha) is success AND a read APPROVE exists on that head (Keeper reads; the latest verdict for that head is APPROVE) AND the merge commit sha is recorded (gh_state.merge_sha or Keeper closed_prs). No-PR path: an explicit disposition not-planned|duplicate|superseded with a reason, never 'merged'. Cancelled/null/pending Tests = 'not checked' = refused."""
+     gate = merge_gate(old, nd)   # 1-12: by ENGINE stage and the rows' stage_numbering, not by the raw number
+@@ -183,11 +183,12 @@
+     g = dict(old.get("gh_state") or {}); g.update(nd.get("gh_state") or {}); pr = nd.get("pr") or old.get("pr") or g.get("pr")
+     disp = nd.get("disposition") or old.get("disposition")
+     if not pr:
++        if stage_numbering_of(nd) == 2: return None, [MERGED_PR_FIRST % (key or nd.get("row") or old.get("row") or "?", nd.get("stage"))]   # 2298: Merged/Released under numbering 2 needs a merged PR, no disposition (shipped, not-planned, duplicate, superseded) replaces it
+         if isinstance(disp, dict) and disp.get("kind") in NOPLAN and (disp.get("reason") or "").strip(): return dict(disposition=disp.get("kind"), reason=disp.get("reason"), ts=int(now or time.time()), by=by), []
+         return None, ["no PR on the row and no disposition (not-planned|duplicate|superseded|shipped with a stated reason): a row with no PR cannot be 'merged'"]
+     miss = []
+     if g.get("pr") and str(g["pr"]) != str(pr): miss.append("row pr %s differs from gh_state.pr %s: PR not checked" % (pr, g["pr"]))
+-    elif (g.get("pr_state") or "").split(" ")[0] != "merged" or not g.get("merged_at"): miss.append("PR %s is not merged (gh_state.pr_state %r)" % (pr, g.get("pr_state")))
++    elif (g.get("pr_state") or "").split(" ")[0] != "merged" or not g.get("merged_at"): miss.append(("%s: " % (MERGED_PR_FIRST % (key or nd.get("row") or old.get("row") or "?", nd.get("stage"))) if stage_numbering_of(nd) == 2 else "") + "PR %s is not merged (gh_state.pr_state %r)" % (pr, g.get("pr_state")))
+     head = g.get("head_sha"); ck = g.get("checks")
+     if not head: miss.append("PR %s head sha not recorded" % pr)
+     bf = bf_repo(g, ck); runs = [r for r in ((ck or {}).get("runs") or []) if isinstance(r, (list, tuple)) and r and r[0] in (("Tests passed", "Bifrost CI") if bf else ("Tests passed",))]
+@@ -305,6 +306,25 @@
+             try: os.write(fd, ("%s\tFLAGGED stage event\trow %s\trevision %s\t%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), key, rev, why)).encode())
+             finally: os.close(fd)
+         except Exception: pass
++MERGED_PR_FIRST = "row %s: link a merged PR first (ledger.setpr), stage %s"   # 2298: the refusal text (Romanoff 17:50: row, target stage; the reason follows)
++def stage5_rows_without_pr(rows):
++    """2298 AP5: PURE (reads only its argument, writes nothing anywhere). rows = an iterable of ledger row dicts -> the sorted row numbers whose stage is 5 (Merged) under stage_numbering 2 with no PR (no `pr` on the row and none in gh_state). Rows that are not dicts, have another stage or numbering, or have a PR are not listed."""
++    out = []
++    for r in rows or []:
++        if not isinstance(r, dict) or stage_numbering_of(r) != 2 or r.get("stage") != 5 or isinstance(r.get("stage"), bool): continue
++        g = r.get("gh_state") if isinstance(r.get("gh_state"), dict) else {}
++        if not (r.get("pr") or g.get("pr")) and isinstance(r.get("row"), int) and not isinstance(r.get("row"), bool): out.append(r["row"])
++    return sorted(out)
++def log_stage_refusal(key, nd, miss, by, cmd, log_path=None, now=None):
++    """2298 AP4: ONE line in the guard's own log (state/ledger-fixes.log) per refused move to Merged/Released under stage_numbering 2: row, target stage, reason. Written with line() (status REFUSED, no 'rev N' ending, so logged() and audit() do not count it as a ledger revision). NEVER raises."""
++    try:
++        if stage_numbering_of(nd) != 2 or nd.get("stage") not in (5, 6): return
++        lp = log_path or LOG
++        os.makedirs(os.path.dirname(lp) or ".", exist_ok=True)
++        fd = os.open(lp, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
++        try: os.write(fd, (line(key, cmd, by, "move to stage %s refused" % nd.get("stage"), "; ".join(str(m) for m in miss), None, now).replace("\tAPPLIED\t", "\tREFUSED\t", 1).replace("\trev ?", "", 1) + "\n").encode())
++        finally: os.close(fd)
++    except Exception: pass
+ async def write(b, key, new, *, by, cmd, mode="update", last=None, old=None, reason="", desc=None, log_path=None, now=None):
+     """the single ledger write. new = dict (or bytes). mode update needs last (CAS); put overwrites; create only if absent. Returns the new revision (True when the store gives none).
+     Store exceptions (wrong last sequence ...) propagate unchanged so the callers' retry loops keep working; nothing is logged for a failed write."""
+@@ -320,7 +340,8 @@
+             ok, why = stage0_lint(key)
+             if not ok: raise StageGateRefused("row %s stays at stage 0. INVALID: ticket lint not READY-FOR-REVIEW or review stamp not CURRENT (no bypass): %s" % (key, why or "lint not checked"))
+             nd["gate0"] = gate0_record(key, by, now); data = json.dumps(nd).encode()   # keep the proof on the row (the ledger stored none before 23-11)
+-        rec7, miss7 = stage7_check(old, nd, by=by, now=now)   # 23-11 stage 7 gate (Alan: never from 6 to 7 unless 100% ready)
++        rec7, miss7 = stage7_check(old, nd, by=by, now=now, key=key)   # 23-11 stage 7 gate (Alan: never from 6 to 7 unless 100% ready)
++        if miss7: log_stage_refusal(key, nd, miss7, by, cmd, log_path, now)   # 2298 AP4
+         if miss7: raise Stage7GateRefused("row %s stays below stage 7: the stage 7 gate is not met, missing: %s" % (key, "; ".join(miss7)))
+         if rec7: nd["gate7"] = rec7; data = json.dumps(nd).encode()
+     se_old, se_known = old, old is not None or mode == "create"   # row 1879 AP4: the row as it was before this write (the event's from)
