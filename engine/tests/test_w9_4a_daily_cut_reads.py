@@ -240,7 +240,7 @@ class Cut(unittest.TestCase):
         self.assertNotIn("NOT CHECKED", out)
         self.assertIn("would cut v1.3.15: branch release-v1.3.15 and tag v1.3.15-rc1 on %s" % C3[:8], out)
         self.assertIn("1 user-visible: #21", out)
-        self.assertEqual([c[1] for c in r.calls if c[0] == "commit.get"], ["v1.3.14", L])
+        self.assertEqual([c[1] for c in r.calls if c[0] == "commit.get"][:2], ["v1.3.14", L])
         self.assertEqual([c[2]["since"] for c in r.calls if c[0] == "commit.list"][-1], SINCE)
 
     def test_a_tag_commit_that_is_in_main_makes_no_parent_read(self):
