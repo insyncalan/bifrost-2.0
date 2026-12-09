@@ -25,13 +25,22 @@ class Defect2128(n3a.Base):
         rc = build_results.main(argv, reader=lambda: (rows, []), clock=lambda: now, out=lines.append, head_reader=head_reader)
         return rc, lines
 
+    def zero_run(self, ticket="10", runs=None):
+        """row 2288: a run that started and passed no test (a junit with no testcase) = count 0; an absent folder is NOT CHECKED now"""
+        d = os.path.join(runs or self.runs, "row-%s-%s" % (ticket, HEAD[:8]))
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "junit.xml"), "w") as f:
+            f.write(n3a.junit_text([], ref="row-%s" % ticket))
+
     def test_a_branch_only_row_gets_an_entry(self):
+        self.zero_run()
         rc, lines = self.go(self.write_args())
         self.assertEqual(rc, 0, lines)
         self.assertTrue(lines[-1].startswith("build_results tickets=1 entries=1 not_checked=0 "), lines)
         self.assertEqual(list(self.made()), ["10"])
 
     def test_a_branch_only_entry_carries_the_branch_field(self):
+        self.zero_run()
         rc, lines = self.go(self.write_args())
         self.assertEqual(rc, 0, lines)
         self.assertEqual(self.made()["10"]["branch"], "row-10")
@@ -49,6 +58,7 @@ class Defect2128(n3a.Base):
     def test_build_results_file_is_written(self):
         facts = os.path.join(self.dir, "not-yet", "facts")
         argv = self.write_args() + ["--runs", facts]
+        self.zero_run(runs=facts)
         rc, lines = self.go(argv)
         self.assertEqual(rc, 0, lines)
         self.assertTrue(os.path.isfile(self.out_path))
@@ -61,6 +71,8 @@ class Defect2128(n3a.Base):
         self.events([{"ticket": t, "event": "BUILD_ENTRY_CHECKED", "ts": SINCE, "entered": SINCE, "written": SINCE} for t in tickets])
         self.bodies({t: n3a.BODY for t in tickets})
         rows = {t: branch_row() for t in tickets}
+        for t in tickets:
+            self.zero_run(t)
         rc, lines = self.go(self.write_args(), rows=rows)
         self.assertEqual(rc, 0, lines)
         facts = []
@@ -72,6 +84,7 @@ class Defect2128(n3a.Base):
     def test_five_hours_gives_build_stopped(self):
         """No run folder is made here, so every named test is missing (count 0) at every hour: no rise, so hour 5 stops. See test_a_rising_count_does_not_stop for the other side."""
         rows = {"10": branch_row()}
+        self.zero_run()
         self.go(self.write_args(), rows=rows, now=SINCE + 10)                  # hour 0 baseline
         for hours, stops in ((4, 0), (5, 1)):
             self.go(self.write_args(), rows=rows, now=SINCE + hours * HOUR + 10)
@@ -107,6 +120,7 @@ class Defect2128(n3a.Base):
             self.assertFalse(os.path.exists(self.out_path))
 
     def test_a_changing_branch_field_is_not_checked(self):
+        self.zero_run()
         for branch, ok in (("row-10", True), ("row-99", False), (None, False), ("main", False)):
             if os.path.exists(self.out_path):
                 os.unlink(self.out_path)
@@ -121,7 +135,8 @@ class Defect2128(n3a.Base):
     def test_a_rising_count_does_not_stop(self):
         # LIMIT: build_progress sees counts only (no head), so a head that changes cannot be expressed; a count that rises can.
         rows = {"10": branch_row()}
-        self.go(self.write_args(), rows=rows, now=SINCE + 10)                  # hour 0: no folder, count 0
+        self.zero_run()
+        self.go(self.write_args(), rows=rows, now=SINCE + 10)                  # hour 0: a run with no passing test, count 0
         for hours, cases in ((4, GOOD[:1]), (5, GOOD[:2])):
             self.junit(n3a.junit_text(cases, ref="row-10"), pr="row-10")
             self.go(self.write_args(), rows=rows, now=SINCE + hours * HOUR + 10)
@@ -147,7 +162,8 @@ class Defect2128(n3a.Base):
         self.assertIn("entries=0", lines[-1])
         self.assertFalse(os.path.exists(self.out_path))
 
-    def test_folder_absent_counts_zero_entry(self):
+    def test_folder_absent_counts_zero_entry(self):      # row 2288: an absent folder is NOT CHECKED (new tests of test_defect_build_results_live_head); a run folder with a junit and no passing test is the count 0
+        self.zero_run()
         rc, lines = self.go(self.write_args())
         self.assertEqual(rc, 0, lines)
         e = self.made()["10"]

@@ -73,7 +73,30 @@ def as_head_reader(runner, repo):
     """adapter for the injected head_reader(ticket, row) of build_results (row 2128, branch_head): runner = reader(repo, branch) (e.g. dume_reader(client)).
     -> head_reader returning the 40-hex head of row-<ticket>, or None = NOT CHECKED there (build_results turns None, a raise or a non-40-hex into Cannot). Row 2156: a row whose `branch` fact is not exactly row-<ticket> is NOT CHECKED (None) and the reader is NOT called."""
     def head_reader(ticket, row=None):
+        head_reader.last_note = None      # row 2288: the why of a None, read by build_results for its "branch head not read: <why>" line
         if isinstance(row, dict) and row.get("branch") is not None and row["branch"] != branch_of(ticket):
+            head_reader.last_note = NC + "the row's branch is not %s" % branch_of(ticket)
             return None
-        return read_head(str(ticket), runner, repo)["sha"]
+        r = read_head(str(ticket), runner, repo)
+        head_reader.last_note = r["note"]
+        return r["sha"]
+    head_reader.last_note = None
     return head_reader
+
+
+LIVE_REPO = "insyncalan/bifrost-2.0"
+
+
+def live_head_reader(repo=LIVE_REPO, client=None):
+    """Row 2288: the head_reader of the build_results cron entry: as_head_reader over the Dum-E READ commit.get (no gh, no write op). client defaults to tower.dume_client.send (imported here, so
+    an environment without it gets a reader whose every read is NOT CHECKED, never a raise at import). LIMIT: not run against the live Dum-E (NOT CHECKED)."""
+    if client is None:
+        try:
+            from tower import dume_client
+            client = dume_client.send
+        except Exception as e:      # noqa: BLE001
+            why = type(e).__name__
+
+            def client(*a, **k):
+                raise RuntimeError("dume_client not importable (%s)" % why)
+    return as_head_reader(dume_reader(client, "build_results"), repo)

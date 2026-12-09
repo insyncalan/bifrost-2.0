@@ -13,7 +13,8 @@ Dry is the default: nothing is written. --write (needs --out and --history) writ
 Output: one `NOT CHECKED: ticket <t>: <why>` line per ticket left out, then `build_results tickets=<n> entries=<n> not_checked=<n> written=<path or ->`.
 Exit 0 = every entry made (or no ticket at stage 2), 2 = anything NOT CHECKED, a bad argument, an unreadable input or REFUSED.
 A row with a row-N branch and no pr (pr null, no head on the row) takes its head from the injected head_reader(ticket, row) (main(head_reader=...)); the KV row is never the source. The default is None: such a row is NOT CHECKED
-("no pr or head on the row"); an unreadable head is NOT CHECKED "branch head not read: <why>". No live head source is wired here (NOT CHECKED); it is tracked in clark-plan #2143. Its results come from RUNS/row-<t>-<head8>/junit.xml (root ref row-<t>); no folder = every named test missing.
+("branch head not read: no head reader is wired"); an unreadable head is NOT CHECKED "branch head not read: <why>". Its results come from RUNS/row-<t>-<head8>/junit.xml (root ref row-<t>); no folder (also for a PR row) = NOT CHECKED "no run started on that head", no entry, never count 0 (row 2288).
+The cron entry (cron_main) wires head_source.live_head_reader(): Dum-E READ commit.get only; no head reader at all = NOT CHECKED "branch head not read: no head reader is wired".
 If the row carries a branch field it must be row-<t>, else NOT CHECKED; a row with no branch field is read through the head_reader alone.
 --write also makes the --runs folder when absent.
 LIMIT: not run against the live KV, GitHub, Dum-E or the tower crontab (NOT CHECKED)."""
@@ -72,7 +73,7 @@ def read_junit(runs, pr, head, name=None):
     except FileNotFoundError:
         if not os.path.isdir(runs):      # a wrong or absent --runs is NOT CHECKED, never "no test ran" (Hawkeye, #995)
             raise Cannot("the QA runs folder %s does not exist" % runs) from None
-        raise NoRunFolder("no junit.xml in the QA run folder %s" % name) from None
+        raise NoRunFolder("no run started on that head: no junit.xml in the QA run folder %s" % name) from None      # row 2288: told apart from a missing head ("branch head not read") and from a folder with no junit.xml
     except OSError as e:
         raise Cannot("junit file %s: the run folder cannot be read (%s)" % (JUNIT, type(e).__name__)) from None
     if not stat.S_ISDIR(st.st_mode):
@@ -140,13 +141,15 @@ def clock_of(sweep, events, now):
 def branch_head(head_reader, t, row):
     """the head of the row-N branch from the injected head_reader(ticket, row) -> 40-hex; None, a raise or anything else is Cannot (NOT CHECKED, never a pass). The KV row is not a source."""
     if head_reader is None:
-        raise Cannot("no pr or head on the row")
+        raise Cannot("branch head not read: no head reader is wired")      # row 2288: never the bare "no pr or head on the row" for a branch-only row
     try:
         head = head_reader(t, row)
     except Exception as e:      # noqa: BLE001
         raise Cannot("branch head not read: %s" % type(e).__name__) from None
     if not isinstance(head, str) or not SHA40.match(head):
-        raise Cannot("branch head not read: the reader gave no 40-hex head")
+        why = getattr(head_reader, "last_note", None)      # head_source.as_head_reader keeps the reader's own NOT CHECKED line here
+        why = why[len("NOT CHECKED: "):] if isinstance(why, str) and why.startswith("NOT CHECKED: ") else why
+        raise Cannot("branch head not read: %s" % (str(why)[:200] if why else "the reader gave no 40-hex head"))
     return head
 
 def one_ticket(t, row, sweep, events, bodies, runs, now, head_reader=None):
@@ -168,12 +171,9 @@ def one_ticket(t, row, sweep, events, bodies, runs, now, head_reader=None):
     except exit_facts.NotChecked:
         raise Cannot("the ticket body names no test") from None
     if branch_only:
-        # no pr, so no run folder is named by a pr: row-<t>-<head8> with ref row-<t>; no folder = no test has run on that head = every named test missing (count 0)
+        # no pr, so no run folder is named by a pr: row-<t>-<head8> with ref row-<t>; no folder = no run started on that head = NOT CHECKED (row 2288)
         ref = "row-%s" % t
-        try:
-            root = read_junit(runs, ref, head, name="%s-%s" % (ref, head[:8]))
-        except NoRunFolder:
-            return {"named": named, "results": {i: "missing" for i in named}, "hour": hour, "since": since, "head": head, "branch": ref}
+        root = read_junit(runs, ref, head, name="%s-%s" % (ref, head[:8]))      # row 2288: an absent folder is NoRunFolder = NOT CHECKED, never an entry with count 0
         return {"named": named, "results": results_of(root, named), "hour": hour, "since": since, "head": head, "branch": ref}
     return {"named": named, "results": results_of(read_junit(runs, pr, head), named), "hour": hour, "since": since, "head": head}
 
@@ -378,6 +378,17 @@ def _main(argv, reader, clock, out, head_reader=None):
     return 2 if nc or rc else 0
 
 
+_plain_main = main
+
+
+def cron_main(argv=None, **kw):
+    """the cron entry (row 2288): main() with the live head reader (Dum-E READ only), so a row-N branch row with no pr takes its head from the branch"""
+    from bifrost import head_source
+    kw.setdefault("head_reader", head_source.live_head_reader())
+    return _plain_main(argv, **kw)
+
+
 if __name__ == "__main__":
     from bifrost import heartbeat
+    main = cron_main      # the cron runs main with the live head reader (row 2288)
     sys.exit(heartbeat.run("build_results", main, os.environ.get("BIFROST_HEARTBEATS")))

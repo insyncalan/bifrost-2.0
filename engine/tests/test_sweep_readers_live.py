@@ -152,6 +152,7 @@ class AP5(Base):
         # a junit.xml that is missing: the producer leaves the ticket out with its reason and writes nothing
         self.write("sweep-events.json", json.dumps([{"ticket": "10", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE, "entered": SINCE, "written": SINCE}]))
         self.write("bodies.json", json.dumps({"10": BODY}))
+        os.makedirs(os.path.join(self.dir, "no-runs", "%s-%s" % (PR, H8)))      # row 2288: an absent run folder is "no run started"; this case is a run folder with no junit.xml
         out = []
         rc = build_results.main(["--events", os.path.join(self.sd, "sweep-events.json"), "--bodies", os.path.join(self.sd, "bodies.json"), "--runs", os.path.join(self.dir, "no-runs"),
                                  "--history", os.path.join(self.sd, "h.json"), "--out", os.path.join(self.sd, "r.json"), "--write"],
