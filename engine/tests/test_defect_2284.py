@@ -81,6 +81,25 @@ class Defect2284(unittest.TestCase):
         self.assertFalse(os.path.exists(self.path))
         self.assertFalse(os.path.exists(self.path + ".tmp"))
 
+    def test_no_temp_file_is_left_behind(self):      # AP5
+        # refused write: nothing read, no temp file
+        self.old_file()
+        self.go(bad_reader)
+        self.assertFalse(os.path.exists(self.path + ".tmp"))
+        # failed write: the final replace raises, our temp file is removed and the old file stays
+        real = exit_facts_run.os.replace
+
+        def boom(src, dst):
+            raise OSError("replace refused")
+        exit_facts_run.os.replace = boom
+        try:
+            self.go(good_reader)
+        finally:
+            exit_facts_run.os.replace = real
+        self.assertFalse(os.path.exists(self.path + ".tmp"))
+        with open(self.path) as f:
+            self.assertEqual(f.read(), OLD)
+
 
 if __name__ == "__main__":
     unittest.main()
