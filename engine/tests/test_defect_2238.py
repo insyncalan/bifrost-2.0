@@ -177,6 +177,39 @@ class T(unittest.TestCase):
                 self.assertEqual(before, after)
         self.assertLessEqual(len(self.g._cut("x" * 10000)), 43)
 
+    def test_numbering_1_accepts_0_to_8_and_refuses_9_minus_1_and_huge(self):
+        """AP3 numbering: under stage_numbering 1 the range is 0..8 (under 2 it is 0..6)."""
+        for v in range(9):
+            with self.subTest(v=v):
+                self.assertIsNone(self.g.stage_problem(row(v, stage_numbering=1), row(v, stage_numbering=1)))
+                self.assertNotEqual(self.g.merge_gate(row(v, stage_numbering=1), row(v, stage_numbering=1)), "invalid")
+        for v in (9, -1, 10 ** 30):
+            with self.subTest(bad=v):
+                for o, w in ((row(v, stage_numbering=1), row(5, stage_numbering=1)), (row(4, stage_numbering=1), row(v, stage_numbering=1))):
+                    self.assertEqual(self.g.merge_gate(o, w), "invalid")
+                    self.assertIn("0..8", self.g.stage_problem(o, w))
+        self.assertIn("0..6", self.g.stage_problem(row(7), row(7)))   # numbering 2 stops at 6
+
+    def test_write_gate_refuses_a_non_int_or_negative_new_stage_ap8(self):
+        """DoD-8: the hunk in write() sends a new stage that is no plain int (or is negative) through the stage gate; the old row is kept."""
+        for v in ("5", 2.0, None, [2], -1, True):
+            with self.subTest(new=v):
+                err, before, after = self.try_write(row(4), row(v))
+                self.assertIsInstance(err, self.g.Stage7GateRefused, repr(err))
+                self.assertIn("new stage", str(err))
+                self.assertEqual(before, after)
+        # the old row cannot be read: refused, nothing is written
+        kv = gp.ScratchKV()
+        with gp.scratch(self.g):
+            try:
+                asyncio.run(self.g.write(self.g.GuardedKV(kv), "9001", row("5"), by="t2238", cmd="t", mode="put", log_path=self.g.LOG))
+                err = None
+            except Exception as e:
+                err = e
+        self.assertIsInstance(err, self.g.StageGateRefused, repr(err))
+        self.assertIn("old row could not be read", str(err))
+        self.assertEqual(kv.store, {})
+
 
 if __name__ == "__main__":
     unittest.main()
