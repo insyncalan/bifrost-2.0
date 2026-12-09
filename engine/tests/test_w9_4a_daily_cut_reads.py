@@ -13,6 +13,7 @@ import daily_cut as dc  # noqa: E402
 
 L, C1, C2, C3 = (("%x" % n).ljust(40, "0") for n in (0xa1, 0xb2, 0xc3, 0xd4))
 SINCE = "2026-11-27T20:00:00Z"
+T = "e5" * 20   # a release tag commit on the cut branch, never in main; its first parent is L
 
 
 def ok(detail):
@@ -39,11 +40,9 @@ class Fake:
         self.t = {
             ("release.list", ""): {"complete": True, "count": 3, "releases": [{"tag_name": "v1.3.14", "draft": False}, {"tag_name": "v1.3.13", "draft": False}, {"tag_name": "v1.3.15", "draft": True}]},
             ("commit.get", "v1.3.14"): {"ref": "v1.3.14", "sha": L, "date": SINCE, "committer_date": SINCE},
-            ("commit.list", ""): {"commits": [{"sha": C3, "date": "2026-11-28T08:00:00Z"}, {"sha": C2, "date": "2026-11-28T07:00:00Z"}, {"sha": C1, "date": "2026-11-28T06:00:00Z"},
+            ("commit.list", ""): {"commits": [{"sha": C3, "date": "2026-11-28T08:00:00Z", "message": "Row 21: title (#21)"}, {"sha": C2, "date": "2026-11-28T07:00:00Z", "message": "Row 20: title (#20)"}, {"sha": C1, "date": "2026-11-28T06:00:00Z"},
                                               {"sha": L, "date": SINCE}], "count": 4, "rows_shown": 4, "complete": True, "truncated": False, "ref": "main"},
             ("run.list", ""): runs({C3: GREEN, C2: GREEN, C1: GREEN}),
-            ("pr.list", ""): {"complete": False, "count": 900, "rows_shown": 300, "prs": [pr(21, C3, "2026-11-28T08:30:00Z"), pr(20, C2, "2026-11-28T07:30:00Z"),
-                                                                                       pr(5, "f" * 40, "2026-11-20T00:00:00Z", merged="2026-11-20T00:00:00Z")]},
             ("pr.diff", "21"): {"pr": 21, "truncated": False, "file_list": [{"filename": "src/clark/app.py", "status": "modified"}]},
             ("pr.diff", "20"): {"pr": 20, "truncated": False, "file_list": [{"filename": "docs/a.md", "status": "added"}]},
         }
@@ -87,7 +86,7 @@ class Cut(unittest.TestCase):
         self.assertIn("would cut v1.3.15: branch release-v1.3.15 and tag v1.3.15-rc1 on %s" % C3[:8], out)
         self.assertIn("1 user-visible: #21", out)
         self.assertNotIn("keeper_snap", sys.modules)
-        self.assertEqual({op for op, _, _ in r.calls}, {"release.list", "commit.get", "commit.list", "run.list", "pr.list", "pr.diff"})
+        self.assertEqual({op for op, _, _ in r.calls}, {"release.list", "commit.get", "commit.list", "run.list", "pr.diff"})
 
     def test_a_stale_keeper_snapshot_file_is_neither_read_nor_needed(self):
         with tempfile.TemporaryDirectory() as home:
@@ -99,7 +98,7 @@ class Cut(unittest.TestCase):
             self.assertNotIn("keeper_snap", fh.read().split('"""')[2])      # no import or call of the snapshot reader in the code
 
     def test_a_failed_read_is_not_checked_and_nothing_is_cut(self):
-        for op_key in (("release.list", ""), ("commit.list", ""), ("pr.list", ""), ("pr.diff", "21"), ("run.list", "")):
+        for op_key in (("release.list", ""), ("commit.list", ""), ("pr.diff", "21"), ("run.list", "")):
             r = Fake({op_key: dc.ReadFailed(op_key[0], {"status": "error"})})
             out = self.run_cut(r)
             self.assertIn("NOT CHECKED", out, op_key)
@@ -111,10 +110,12 @@ class Cut(unittest.TestCase):
         self.assertIn("NOT CHECKED", self.run_cut(Fake({("release.list", ""): {"complete": False, "count": 40, "releases": []}})))
         self.assertIn("NOT CHECKED", self.run_cut(Fake({("pr.diff", "21"): {"pr": 21, "truncated": True, "file_list": []}})))
 
-    def test_the_merged_pr_list_must_reach_back_to_the_last_release_or_it_is_not_checked(self):
-        prs = [pr(21, C3, "2026-11-28T08:30:00Z"), pr(20, C2, "2026-11-28T07:30:00Z")]       # oldest entry is newer than the last release: older merges may be cut off
-        self.assertIn("NOT CHECKED", self.run_cut(Fake({("pr.list", ""): {"complete": False, "count": 900, "rows_shown": 300, "prs": prs}})))
-        self.assertIn("would cut", self.run_cut(Fake({("pr.list", ""): {"complete": True, "count": 2, "rows_shown": 2, "prs": prs}})))
+    def test_the_merged_prs_come_from_commit_messages_not_pr_list(self):    # 2295: replaces the old pr.list "must reach back" NOT CHECKED test
+        r = Fake()
+        out = self.run_cut(r)
+        self.assertIn("would cut", out)
+        self.assertNotIn("pr.list", {c[0] for c in r.calls})
+        self.assertNotIn("NOT CHECKED", out)
 
     def test_a_head_without_tests_and_scan_green_is_skipped_for_the_next_green_one(self):
         r = Fake({("run.list", ""): runs({C3: [("Tests", "success")], C2: GREEN, C1: GREEN}),
@@ -225,6 +226,56 @@ class Cut(unittest.TestCase):
         out = self.run_cut(t, last_cut={"sha": C1, "version": "1.3.15"})
         self.assertIn("would cut v1.3.16", out)
         self.assertIn("last release v1.3.15", out)
+
+    def off_main(self, parents, over=None):
+        """the tag v1.3.14 points at T (not in commit.list main); commit.get of L answers as the parent"""
+        t = {("commit.get", "v1.3.14"): {"ref": "v1.3.14", "sha": T, "date": "2026-11-27T21:00:00Z", "committer_date": "2026-11-27T21:00:00Z", "parents": parents},
+             ("commit.get", L): {"ref": L, "sha": L, "date": SINCE, "committer_date": SINCE, "parents": []}}
+        t.update(over or {})
+        return Fake(t)
+
+    def test_a_tag_commit_off_main_uses_its_first_parent_as_the_base(self):
+        r = self.off_main([L, C1])
+        out = self.run_cut(r)
+        self.assertNotIn("NOT CHECKED", out)
+        self.assertIn("would cut v1.3.15: branch release-v1.3.15 and tag v1.3.15-rc1 on %s" % C3[:8], out)
+        self.assertIn("1 user-visible: #21", out)
+        self.assertEqual([c[1] for c in r.calls if c[0] == "commit.get"][:2], ["v1.3.14", L])
+        self.assertEqual([c[2]["since"] for c in r.calls if c[0] == "commit.list"][-1], SINCE)
+
+    def test_a_tag_commit_that_is_in_main_makes_no_parent_read(self):
+        r = Fake({("commit.get", "v1.3.14"): {"ref": "v1.3.14", "sha": L, "date": SINCE, "committer_date": SINCE, "parents": [C1]}})
+        self.assertIn("would cut", self.run_cut(r))
+        self.assertNotIn(C1, [c[1] for c in r.calls])   # 0 reads of the tag commit's parent
+        self.assertEqual(len([c for c in r.calls if c[0] == "commit.list"]), 1)
+
+    def test_the_base_line_names_the_tag_the_tag_commit_and_the_parent(self):
+        out = self.run_cut(self.off_main([L]))
+        line = [x for x in out.splitlines() if "last release" in x][0]
+        self.assertIn("v1.3.14", line)
+        self.assertIn(T[:8], line)
+        self.assertIn("parent " + L[:8], line)
+
+    def test_an_unreadable_or_off_main_parent_is_not_checked_and_nothing_is_cut(self):
+        cases = {"unreadable parent": self.off_main([L], {("commit.get", L): dc.ReadFailed("commit.get", {"status": "error"})}),
+                 "no parents list": Fake({("commit.get", "v1.3.14"): {"ref": "v1.3.14", "sha": T, "date": SINCE, "committer_date": SINCE}}),
+                 "parent not in main": self.off_main(["9" * 40], {("commit.get", "9" * 40): {"ref": "9" * 40, "sha": "9" * 40, "date": SINCE}})}
+        for name, r in cases.items():
+            out = self.run_cut(r)
+            self.assertIn("NOT CHECKED", out, name)
+            self.assertIn("v1.3.14", out, name)
+            self.assertIn(T[:8], out, name)
+            self.assertIn("parent", out, name)   # its own named line, not the line for a base that is off main
+            self.assertNotIn("would cut", out, name)
+            self.assertEqual({c[0] for c in r.calls} - {"release.list", "commit.get", "commit.list"}, set(), name)
+
+    def test_a_hostile_parent_list_is_not_checked_without_a_crash(self):
+        for name, parents in {"string": L, "bool": True, "numbers": [1, 2], "long sha": ["a" * 100000]}.items():
+            out = self.run_cut(self.off_main(parents))
+            self.assertIn("NOT CHECKED", out, name)
+            self.assertIn("parent", out, name)
+            self.assertNotIn("would cut", out, name)
+            self.assertNotIn("Traceback", out, name)
 
     def test_apply_creates_the_branch_and_the_rc_through_dume_and_records_the_cut(self):
         sent = []

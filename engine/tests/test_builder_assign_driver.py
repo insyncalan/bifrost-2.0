@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bifrost import builder_assign as ba  # noqa: E402
 
-B = ["B1", "B2"]
+B = ["cap", "banner"]
 
 
 def rows(**kw):
@@ -31,7 +31,7 @@ class Shadow(unittest.TestCase):
         w, n = Rec(), Rec()
         r = ba.assign(rows(), ["1901"], B, write=w, notify=n)
         self.assertEqual((len(w.calls), len(n.calls)), (0, 0))
-        self.assertEqual(r["assigned"], [{"ticket": "1901", "builder": "B1"}])
+        self.assertEqual(r["assigned"], [{"ticket": "1901", "builder": "cap"}])
         self.assertIs(r["shadow"], True)
         self.assertEqual(r["writes"], 0)
 
@@ -53,13 +53,13 @@ class Live(unittest.TestCase):
         rs = rows()
         r = ba.assign(rs, ["1901"], B, live=True, write=w2, notify=n2, revs={"1901": 7})
         self.assertEqual(len(w.calls), 1)
-        self.assertEqual((w.calls[0]["ticket"], w.calls[0]["builder"], w.calls[0]["rev"]), ("1901", "B1", 7))
+        self.assertEqual((w.calls[0]["ticket"], w.calls[0]["builder"], w.calls[0]["rev"]), ("1901", "cap", 7))
         self.assertEqual(len(n.calls), 1)
         self.assertEqual(order, ["w", "n"])
         self.assertEqual((r["writes"], r["shadow"]), (1, False))
         self.assertEqual(rs["1901"], {"stage": 1, "stage_numbering": 2, "owner": "LeadA", "title": "t"})     # the module never touches the row or `owner`
         self.assertNotIn("owner", w.calls[0])
-        self.assertIn("ticket 1901 assigned to builder B1", n.calls[0]["text"])
+        self.assertIn("ticket 1901 assigned to builder cap", n.calls[0]["text"])
         self.assertIn("no session was started", n.calls[0]["text"])
 
     def test_a_second_run_on_the_same_head_changes_nothing(self):
@@ -67,7 +67,7 @@ class Live(unittest.TestCase):
         r1 = ba.assign(rows(), ["1901"], B, live=True, write=w, notify=n)
         self.assertEqual(r1["writes"], 1)
         written = rows()
-        written["1901"]["builder"] = "B1"
+        written["1901"]["builder"] = "cap"
         done = [a["ticket"] for a in r1["assigned"]]
         w2, n2 = Rec(), Rec()
         r2 = ba.assign(written, ["1901"], B, live=True, write=w2, notify=n2, done=done)
@@ -91,10 +91,10 @@ class Hostile(unittest.TestCase):
             self.assertEqual(r["assigned"], [])
 
     def test_two_ready_tickets_are_spread_by_load(self):
-        rs = rows(**{"1902": {"stage": 1, "stage_numbering": 2}, "1800": {"stage": 2, "stage_numbering": 2, "builder": "B1"}})
+        rs = rows(**{"1902": {"stage": 1, "stage_numbering": 2}, "1800": {"stage": 2, "stage_numbering": 2, "builder": "cap"}})
         w = Rec()
         r = ba.assign(rs, ["1901", "1902"], B, live=True, write=w, notify=Rec())
-        self.assertEqual([c["builder"] for c in w.calls], ["B2", "B1"])
+        self.assertEqual([c["builder"] for c in w.calls], ["banner", "cap"])
         self.assertEqual(r["writes"], 2)
 
     def test_the_same_ticket_twice_is_one_write(self):
@@ -148,7 +148,7 @@ class Hostile(unittest.TestCase):
         self.assertEqual(len(r2["assigned"]), 1)
         self.assertEqual(len([x for x in r2["not_checked"] if "notify failed" in x["why"]]), 1)
         written = rows()
-        written["1901"]["builder"] = "B1"
+        written["1901"]["builder"] = "cap"
         w3 = Rec()
         r3 = ba.assign(written, ["1901"], B, live=True, write=w3, notify=Rec(), done=["1901"])
         self.assertEqual(len(w3.calls), 0)
@@ -185,12 +185,12 @@ class HostileInputs(unittest.TestCase):
             self.assertEqual(len(r["not_checked"]), 1, row)
 
     def test_builders_with_non_strings(self):
-        r, w = self.go(rows(), ["1901"], [None, 5, ["B"], {"a": 1}, " B3 ", "B3"])
-        self.assertEqual([c["builder"] for c in w.calls], ["B3"])
+        r, w = self.go(rows(), ["1901"], [None, 5, ["B"], {"a": 1}, " stark ", "stark"])
+        self.assertEqual([c["builder"] for c in w.calls], ["stark"])
         r, w = self.go(rows(), ["1901"], [None, 5])
         self.assertEqual(w.calls, [])
         self.assertTrue(r["not_checked"][0]["why"].startswith("NOT CHECKED: no builder list"))
-        for bad in ("B1", 5, {"B1": 1}, object()):
+        for bad in ("cap", 5, {"cap": 1}, object()):
             r, w = self.go(rows(), ["1901"], bad)
             self.assertEqual(w.calls, [])
 
@@ -224,7 +224,7 @@ class HostileInputs(unittest.TestCase):
             nxt = []
             cur.append(nxt)
             cur = nxt
-        r, w = self.go({"1901": {"stage": 1, "stage_numbering": 2, "builder": deep}, "1902": {"stage": 1, "stage_numbering": 2, "x": deep}}, ["1901", "1902"], [deep, "B1"])
+        r, w = self.go({"1901": {"stage": 1, "stage_numbering": 2, "builder": deep}, "1902": {"stage": 1, "stage_numbering": 2, "x": deep}}, ["1901", "1902"], [deep, "cap"])
         self.assertEqual([c["ticket"] for c in w.calls], ["1902"])
 
     def test_blank_or_non_string_builder_on_the_row_counts_as_unset(self):
@@ -232,9 +232,9 @@ class HostileInputs(unittest.TestCase):
         self.assertEqual(len(w.calls), 1)
 
     def test_load_counts_only_stages_1_to_4_and_listed_names(self):
-        rs = {"1901": {"stage": 1, "stage_numbering": 2}, "a": {"stage": 1, "stage_numbering": 2, "builder": "B1"}, "7": {"stage": 5, "stage_numbering": 2, "builder": "B2"}, "8": {"stage": 1, "stage_numbering": 2, "builder": "Zed"}, "9": "junk"}
+        rs = {"1901": {"stage": 1, "stage_numbering": 2}, "a": {"stage": 1, "stage_numbering": 2, "builder": "cap"}, "7": {"stage": 5, "stage_numbering": 2, "builder": "banner"}, "8": {"stage": 1, "stage_numbering": 2, "builder": "Zed"}, "9": "junk"}
         r, w = self.go(rs, ["1901"])
-        self.assertEqual([c["builder"] for c in w.calls], ["B2"])      # B1 holds one row; the merged row of B2 does not count (stage 5 = engine 5, numbering 2)
+        self.assertEqual([c["builder"] for c in w.calls], ["banner"])      # cap holds one row; the merged row of banner does not count (stage 5 = engine 5, numbering 2)
 
     def test_done_not_iterable_is_ignored_safely(self):
         r, w = self.go(rows(), ["1901"], done=5)

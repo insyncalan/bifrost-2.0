@@ -50,6 +50,34 @@ JOBS = {
     "rework_notify_run": dict(interval=600, at="8-58/10 *", tz="UTC", schedule="every 10 minutes"),
     "byeye_tick": dict(interval=3600, at="40 *", tz="UTC", schedule="hourly at minute 40"),
 }
+def print_cron_if_asked(job, argv, checkout, out=print):
+    """Row 2033: the whole of `--print-cron [--python P] [--checkout C]` for a tool of JOBS, read from argv BEFORE the tool's own parser (the tool adds no flag). Returns None when argv has no --print-cron (the tool goes on), 0 after printing the one line, 2 (one REFUSED line, nothing printed) when argv holds anything else with it. Writes nothing, installs nothing."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--print-cron" not in argv:
+        return None
+    rest = [x for x in argv if x != "--print-cron"]
+    python, where = "python3", checkout
+    try:
+        while rest:
+            flag = rest.pop(0)
+            if flag == "--python":
+                python = rest.pop(0)
+            elif flag == "--checkout":
+                where = rest.pop(0)
+            else:
+                raise IndexError(flag)
+    except IndexError:
+        out("REFUSED: --print-cron takes only --python P and --checkout C")
+        return 2
+    out(cron_line(job, os.path.abspath(where), python))
+    return 0
+
+
+def cron_line(job, checkout, python="python3"):
+    """Row 2033: the one cron line of a job of JOBS: its `at` (minute hour) as the first two fields, then the tool. PURE: no clock, no file, no install. The tool's own arguments are in its install doc; the line holds no --apply and no live flag."""
+    return "%s * * * %s %s" % (JOBS[job]["at"], python, os.path.join(checkout, "tools", job + ".py"))
+
+
 # The state files each job touches, DERIVED from the job's own source (tools/<job>.py): every string literal that names a .json or .jsonl file. A literal may be a read as well as a write, so this over-counts (safe for a clash check); a job whose tool names no file has () and is NOT CHECKED beyond that, never "writes nothing". No hand list: it cannot drift from the code (row 2029, AP3).
 _FILE_LITERAL = re.compile(r"[\"']([A-Za-z0-9_./-]*[A-Za-z0-9_-]+\.jsonl?)[\"']")
 TOOLS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools")
@@ -259,16 +287,34 @@ def last(path, now=None):
         return {}
 
 
+WRITE_FLAGS = {"build_results": "--write", "board_read": "--write", "merge_failed_tick": "--apply"}      # row 2174 AP2: the jobs whose argparse (tools/<job>.py) was read: the flag is a store_true write switch and the run without it is a dry run. Every other job is NOT verified (LIMIT): its beat is unchanged and says so.
+
+
+def _mode(job, path):
+    """row 2174: "dry" or "live" for a job in WRITE_FLAGS (read from the command line), else None: the old beat, no mode."""
+    flag = WRITE_FLAGS.get(job)
+    if flag is None:      # LIMIT (named in the PR): a job whose write flag is not verified keeps its old beat; test_g11_heartbeat_tick_jobs :43 pins an empty stderr for a wrapped main, so no line here without a stamped R4
+        return None
+    return "live" if flag in sys.argv[1:] else "dry"
+
+
 def _beat(path, job, result, clock):
     """Best effort: a beat that cannot be written (no dir, a directory, read-only, disk full) never changes what the job returned or raised; it prints ONE NOT CHECKED line to stderr (never a traceback)."""
-    if path:
+    if not path:      # row 2174: an unset or empty BIFROST_HEARTBEATS was silent: the cron line that lost the variable looked like a job that never ran
+        print("NOT CHECKED: BIFROST_HEARTBEATS is not set, no beat written for %s" % job, file=sys.stderr)
+    else:
         try:
             if os.path.exists(path) and not stat.S_ISREG(os.stat(path).st_mode):
                 print("NOT CHECKED: heartbeat of %s not written (%s is not a regular file)" % (job, path), file=sys.stderr)
                 return                      # a fifo or a device is never opened for a beat: open() would block the tick
-            write(path, job, int(clock()), result)
+            write(path, job, int(clock()), result, _mode(job, path))
         except OSError as e:
             print("NOT CHECKED: heartbeat of %s not written (%s)" % (job, e.strerror or type(e).__name__), file=sys.stderr)
+
+
+def _asked_for_help():
+    """row 2174: True when the command line asks for --help (argparse prints the usage and exits 0 before the tool did anything): that run is no sign of life, so it writes no beat."""
+    return any(a in ("-h", "--help") for a in sys.argv[1:])
 
 
 def run(job, fn, path, clock=time.time):
@@ -276,7 +322,8 @@ def run(job, fn, path, clock=time.time):
     try:
         code = fn()
     except SystemExit as e:
-        _beat(path, job, "ok" if e.code in (None, 0) else "fail", clock)
+        if not (e.code in (None, 0) and _asked_for_help()):
+            _beat(path, job, "ok" if e.code in (None, 0) else "fail", clock)
         raise
     except BaseException:
         _beat(path, job, "fail", clock)
@@ -290,7 +337,8 @@ def run_exit1_ok(job, fn, path, clock=time.time):
     try:
         code = fn()
     except SystemExit as e:
-        _beat(path, job, "ok" if e.code in (None, 0, 1) else "fail", clock)
+        if not (e.code in (None, 0, 1) and _asked_for_help()):
+            _beat(path, job, "ok" if e.code in (None, 0, 1) else "fail", clock)
         raise
     except BaseException:
         _beat(path, job, "fail", clock)

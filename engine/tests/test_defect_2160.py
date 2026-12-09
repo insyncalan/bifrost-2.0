@@ -8,7 +8,11 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from test_defect_2144 import KV, Dume, doc, row, run, slurp, tool  # noqa: E402
+from test_defect_2144 import KV, Dume, doc, row, run, slurp, texts, tool  # noqa: E402
+
+
+def bodies(got):
+    return {t: [c["body"] for c in v] for t, v in got.items()}
 
 OLD = {"1": ["old comment"]}
 NINE_MIB = 9 * 1024 * 1024
@@ -39,7 +43,7 @@ class Defect2160(unittest.TestCase):
         rd = Dume({"1": doc("x" * NINE_MIB), "2": doc("small"), "3": doc("中" * 1500000)})      # 1.5M CJK characters are about 9 MB once escaped
         rc, lines = run({"1": row(5), "2": row(5), "3": row(5)}, rd, self.out, "--write")
         self.assertEqual(rc, 2, lines)
-        self.assertEqual(json.loads(slurp(self.out)), {"2": ["small"]})
+        self.assertEqual(texts(self.out), {"2": ["small"]})
         nc = [x for x in lines if x.startswith("NOT CHECKED: ticket")]
         self.assertEqual(len(nc), 2, lines)
         self.assertTrue(any("ticket 1:" in x for x in nc) and any("ticket 3:" in x for x in nc), nc)
@@ -49,12 +53,12 @@ class Defect2160(unittest.TestCase):
         """AP3: 12 and '12' are one ticket, 'a' is refused, [7,7] is read once; no traceback"""
         rd = Dume({"12": doc("twelve"), "7": doc("seven")})
         got, lines = tool().build([12, "12", "a", 7, 7, 1.5, None, True, [3]], rd)
-        self.assertEqual(got, {"12": ["twelve"], "7": ["seven"]})
+        self.assertEqual(bodies(got), {"12": ["twelve"], "7": ["seven"]})
         self.assertEqual(rd.calls, ["12", "7"])
         self.assertEqual(len([x for x in lines if x.startswith("NOT CHECKED: ticket")]), 5, lines)
         rd2 = Dume({"7": doc("seven")})
         got2, lines2 = tool().build([7, 7], rd2)
-        self.assertEqual((got2, rd2.calls, lines2), ({"7": ["seven"]}, ["7"], []))
+        self.assertEqual((bodies(got2), rd2.calls, lines2), ({"7": ["seven"]}, ["7"], []))
         boom = Dume({"7": doc("seven")}, boom=["7"])      # a duplicate whose read raises is NOT CHECKED once, never both written and NOT CHECKED
         got3, lines3 = tool().build([7, "7"], boom)
         self.assertEqual((got3, len(lines3)), ({}, 1))
@@ -68,7 +72,7 @@ class Defect2160(unittest.TestCase):
                 self.assertEqual(got, {})
                 self.assertEqual(len(lines), 1, lines)
         ok = {"comments": [{"body": "x", "created_at": "2026-12-06T10:00:00Z"}]}
-        self.assertEqual(tool().build(["5"], Dume({"5": ok}))[0], {"5": ["x"]})
+        self.assertEqual(bodies(tool().build(["5"], Dume({"5": ok}))[0]), {"5": ["x"]})
 
     def test_the_per_ticket_cap_edges(self):
         """LIMIT: the cap is 1 MiB as written; 1 MiB-1 and exactly 1 MiB are kept, 1 MiB+1 is omitted as NOT CHECKED"""

@@ -12,6 +12,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   read-gate:
+    # Bypass guard: a branch name alone is spoofable, so also require the Mergify bot as author.
+    if: ${{ !(startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.user.login == 'mergify[bot]') }}
     name: read-gate
     runs-on: ubuntu-latest
     timeout-minutes: 10

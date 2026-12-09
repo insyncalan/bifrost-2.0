@@ -18,6 +18,7 @@ Board read: one project Issue without a string Status makes the WHOLE board unre
 The streak and the drills seen are counted from the day files in the state dir, in date order. The Status texts of the board that are not a Status text of transitions.json are listed in the line (the first live run must be read by eye).
 --kv: the live KV (bucket ITEMS, kv_ledger.cli_open('shadow-daily'); tower python) instead of --db, READ ONLY, and NO day file is written (the sqlite run is the one that records a day). --kv with --db is REFUSED (exit 2). The engine side is the rows' stage by name (kv_ledger.row_engine_stage; KV 7 = Merged, 8 = Released, sub_state refines 3..6; a 3..6 row with no sub_state is a provisional read), the release is the row's `release` of a Released ticket, the would-be writes are the fixes against the board.
   The KV holds NO event log: the github event COUNT is NOT CHECKED (the Keeper's events are not compared), so a KV day is never "clean": the line says NOT_CHECKED (or UNEXPLAINED when a stage/release/write differs) and the exit is 2 whenever a NOT CHECKED line exists (always, for the events). A key whose read failed, a stage outside 0..8, a (stage, sub_state) pair outside the rules and a Released row with no readable release are NOT CHECKED and left out of BOTH sides. The Keeper side and the board are still caller-supplied (--keeper-json, --board-json or the live Dum-E board read); absent = NOT CHECKED with the reason.
+--print-cron [--python P] [--checkout C] (row 2033): prints the one cron line (the job's `at` from heartbeat.JOBS, python, this tool; no argument, no --apply) and nothing else; it installs and writes nothing.
 LIMIT: the live board read and the allow rule are NOT CHECKED against the tower; the tests use fixtures and no network."""
 import argparse
 import pathlib
@@ -31,16 +32,17 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+CHECKOUT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import drift, kv_ledger, shadow  # noqa: E402
+from bifrost import drift, heartbeat, kv_ledger, shadow  # noqa: E402
 
 PLAN_REPO = "insyncalan/clark-plan"
 EVENTS_NC = "NOT CHECKED: events: the KV holds no event log, the github event count is not compared"
 HOME = os.path.expanduser("~")
 
 
-def board_from_items(items):
-    """The project items (a list) -> {str(number): {"status", "release"}}; None when the list or an item is not readable. Only Issues of the plan repo are tickets."""
+def board_from_items(items, unique=False):
+    """The project items (a list) -> {str(number): {"status", "release"}}; None when the list or an item is not readable (with unique=True also when two cards hold one issue). Only Issues of the plan repo are tickets."""
     if not isinstance(items, list):
         return None
     out = {}
@@ -56,11 +58,13 @@ def board_from_items(items):
         rel = it.get("release")
         if rel is not None and not isinstance(rel, str):
             return None
+        if unique and str(n) in out:      # row 2194: unique=True (drift_hourly): two cards for one issue are NOT CHECKED, the last must not silently win
+            return None
         out[str(n)] = {"status": it["status"], "release": rel or None}
     return out
 
 
-def read_board_live(now, run=subprocess.run):
+def read_board_live(now, run=subprocess.run, unique=False):
     """Dum-E READ project.items.list, then the full list from the ISSUEBODY copy. None when any step failed (never a guess)."""
     try:
         sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
@@ -71,7 +75,7 @@ def read_board_live(now, run=subprocess.run):
             return None
         r = run([sys.executable, os.path.join(HOME, "wo", "dume_store.py"), "get", "project.items.3"], capture_output=True, text=True, timeout=120)
         doc = json.loads(r.stdout)
-        return board_from_items(json.loads(doc["body"]))
+        return board_from_items(json.loads(doc["body"]), unique)
     except Exception:      # noqa: BLE001  (an unreadable board is not_checked)
         return None
 
@@ -95,11 +99,29 @@ def _open_regular(path):
     return open(exit_tick.open_regular(path, os.O_RDONLY))
 
 
+def duplicate_cards(items):
+    """{ticket} with more than one Issue card of the plan repo on the items list (a set: empty = none, so `if duplicate_cards(items)` is the row 2194 check of drift_hourly; the board dict keeps one card: such a ticket gets no order, row 2183: merge_tick uses it too). Anything unreadable (an item that is not a dict, a bool or non-int number) is skipped, never an error."""
+    seen, dup = set(), set()
+    for it in items if isinstance(items, list) else []:
+        c = it.get("content") if isinstance(it, dict) and isinstance(it.get("content"), dict) else {}
+        if isinstance(it, dict) and it.get("type") == "Issue" and c.get("repository") == PLAN_REPO and isinstance(c.get("number"), int) and not isinstance(c.get("number"), bool):
+            (dup if str(c["number"]) in seen else seen).add(str(c["number"]))
+    return dup
+
+
+def _safe(x):
+    """row 2193: one printable line (a newline in a board Status text must not forge a second summary line): the repo helper exit_tick.safe_line"""
+    import exit_tick
+    t = exit_tick.safe_line(x)
+    t = re.sub("[\x80-\x9f\u2028\u2029]", lambda m: ("\\x%02x" if ord(m.group()) < 256 else "\\u%04x") % ord(m.group()), t)      # row 2279: the C1 controls (U+0085 is a line break to some readers) and U+2028 / U+2029 are escaped too
+    return t if len(t) <= 500 else t[:497] + "..."      # row 2279: one short line, never the whole of a long board text
+
+
 def load_json(path, default=None):
     try:
         with _open_regular(path) as f:
             return json.load(f)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError, MemoryError):      # row 2183: a file nested too deep is NOT CHECKED for that file, never a crash
         return default
 
 
@@ -109,11 +131,40 @@ def keeper_side(path):
     return side if isinstance(side, dict) else None
 
 
+def _real_date(v):
+    """row 2279: True for a real calendar date YYYY-MM-DD (2026-13-45 is not one)"""
+    try:
+        datetime.date.fromisoformat(v)
+        return True
+    except ValueError:
+        return False
+
+
+def _sweep_orphans(state_dir, day, now=None):
+    """row 2279: a run killed between the temp write and the rename leaves <day>.json.<pid>.tmp. Remove such a file of THIS day when it is older than 1 hour (a younger one may belong to a run that overlaps); nothing else is touched. Errors are ignored."""
+    import stat
+    now = time.time() if now is None else now
+    try:
+        names = os.listdir(state_dir)
+    except OSError:
+        return
+    for n in names:
+        if not re.fullmatch(re.escape(day) + r"\.json\.[0-9]+\.tmp", n):
+            continue
+        p = os.path.join(state_dir, n)
+        try:
+            st = os.lstat(p)
+            if stat.S_ISREG(st.st_mode) and now - st.st_mtime > 3600:
+                os.remove(p)
+        except OSError:
+            pass
+
+
 def history(state_dir, day):
     """The day results in the state dir before `day`, in date order."""
     out = []
     try:
-        names = sorted(n for n in os.listdir(state_dir) if n.endswith(".json") and n[:-5] < day and n[:4].isascii() and n[:4].isdigit())
+        names = sorted(n for n in os.listdir(state_dir) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.json", n) and _real_date(n[:-5]) and n[:-5] < day)      # row 2193: only a regular <YYYY-MM-DD>.json counts (a copy file does not)
     except OSError:
         return out
     for n in names:
@@ -145,6 +196,8 @@ def kv_engine_side(rows, board):
     tickets, want, skip, nc = {}, {}, set(), []
     for t, r in sorted(rows.items(), key=lambda kv: (len(str(kv[0])), str(kv[0]))):
         if not isinstance(r, dict):
+            nc.append("NOT CHECKED: ticket %s: the KV row is not a dict" % t)      # row 2193: said, as event_writers_tick does
+            skip.add(str(t))
             continue
         try:
             st = kv_ledger.row_engine_stage(r, t)[0]
@@ -211,11 +264,11 @@ def main_kv(a):
     st = shadow.status(history(a.state_dir, day) + [{"day": day, "status": out["status"], "diffs": out["diffs"]}], drills if isinstance(drills, list) else [])
     why = [n for n, v in (("board", board), ("keeper side", keeper)) if v is None]
     odd = sorted({b["status"] for b in (board or {}).values() if b["status"] not in drift.STATUS.values()})
-    print("shadow %s kv %s diffs=%d unexplained=%d streak=%d/%d drills_missing=%s%s%s not_checked=%d read-only" % (
+    print(_safe("shadow %s kv %s diffs=%d unexplained=%d streak=%d/%d drills_missing=%s%s%s not_checked=%d read-only" % (
         day, out["status"].upper(), len(out["diffs"]), sum(1 for d in out["diffs"] if d["explained"] is None), st["streak"], st["needed"], ",".join(st["drills_missing"]) or "none",
-        (" not_read=" + ",".join(why)) if why else "", (" unknown_status=" + "|".join(odd)) if odd else "", len(out["not_checked"])))
+        (" not_read=" + ",".join(why)) if why else "", (" unknown_status=" + "|".join(odd)) if odd else "", len(out["not_checked"]))))
     for x in out["not_checked"]:
-        print(x)
+        print(_safe(x))
     return 2
 
 
@@ -233,6 +286,16 @@ def run(args, now=None, read_board=None):
     explained = {tuple(k.split("|", 1)): v for k, v in reasons.items() if isinstance(k, str) and "|" in k} if isinstance(reasons, dict) else {}
     result = shadow.compare_day(day, engine, keeper, explained)
     why = [n for n, v in (("ledger", con), ("board", board), ("keeper side", keeper)) if v is None]
+    empty = []      # row 2193: an input that holds nothing proves nothing: never CLEAN (a real difference stays unexplained)
+    if engine is not None and not engine["tickets"]:
+        empty.append("empty ledger")
+    if board is not None and not board:
+        empty.append("empty board")
+    if keeper is not None and isinstance(keeper.get("tickets"), dict) and not keeper["tickets"]:
+        empty.append("empty keeper side")
+    if empty and result["status"] == "clean":
+        result = dict(result, status="not_checked")
+        why = empty
     if result["status"] == "not_checked" and not why:
         why = ["a side with a null or unreadable events/writes/tickets"]
     results = history(args.state_dir, day) + [result]
@@ -240,19 +303,27 @@ def run(args, now=None, read_board=None):
     st = shadow.status(results, drills if isinstance(drills, list) else [])
     odd = sorted({b["status"] for b in (board or {}).values() if b["status"] not in drift.STATUS.values()})
     unexplained = sum(1 for d in result["diffs"] if d["explained"] is None)
-    line = "shadow %s %s diffs=%d unexplained=%d streak=%d/%d drills_missing=%s%s%s" % (
+    line = _safe("shadow %s %s diffs=%d unexplained=%d streak=%d/%d drills_missing=%s%s%s" % (
         day, result["status"].upper(), len(result["diffs"]), unexplained, st["streak"], st["needed"], ",".join(st["drills_missing"]) or "none",
-        (" not_read=" + ",".join(why)) if why else "", (" unknown_status=" + "|".join(odd)) if odd else "")
+        (" not_read=" + ",".join(why)) if why else "", (" unknown_status=" + "|".join(odd)) if odd else ""))
     result = dict(result, verdict=line, status_of_shadow=st)
     os.makedirs(args.state_dir, exist_ok=True)
-    old = load_json(os.path.join(args.state_dir, day + ".json"))
+    day_path = os.path.join(args.state_dir, day + ".json")
+    old = load_json(day_path)
+    if os.path.lexists(day_path) and not isinstance(old, dict):
+        print("shadow %s NOT_RECORDED day file exists but cannot be read" % day)      # row 2193: a cut-short day file is never silently rebuilt as CLEAN
+        return 2
     result = dict(result, recorded_at=now.strftime("%H:%M"))
     if isinstance(old, dict) and old.get("status") == "not_checked" and result["status"] == "clean":
         result["replaced"] = "not_checked at %s" % (old.get("recorded_at") or "unknown time")      # ruling: a blip must not cost the day, so ONE clean same-day re-run replaces a not_checked day (and says so)
+    elif isinstance(old, dict) and old.get("status") == "clean" and result["status"] == "not_checked":
+        print("shadow %s NOT_RECORDED day already recorded as clean, this run was not_checked (%s)" % (day, ",".join(why) or "a side unreadable"))      # row 2193: a clean day is not overwritten by a transient failure
+        return 2
     elif isinstance(old, dict) and old.get("status") in ("unexplained", "not_checked") and (old.get("status"), old.get("diffs")) != (result["status"], result["diffs"]):
         print("shadow %s NOT_RECORDED day already recorded as %s" % (day, old["status"]))      # a day is recorded ONCE: an unexplained day is final, a not_checked day only gives way to a clean re-run (an identical re-run and a clean day are allowed)
         return 2
-    tmp = os.path.join(args.state_dir, day + ".json.tmp")
+    _sweep_orphans(args.state_dir, day)
+    tmp = os.path.join(args.state_dir, "%s.json.%d.tmp" % (day, os.getpid()))      # row 2193: the pid, so two overlapping runs never share a temp file
     with open(tmp, "w") as f:
         json.dump(result, f, indent=1, sort_keys=True)
     os.replace(tmp, os.path.join(args.state_dir, day + ".json"))
@@ -272,6 +343,9 @@ def _day(v):
 
 
 def main(argv=None):
+    rc = heartbeat.print_cron_if_asked("shadow_daily", argv, CHECKOUT)      # row 2033
+    if rc is not None:
+        return rc
     ap = argparse.ArgumentParser(description="W9-2c daily shadow runner")
     ap.add_argument("--db")      # BIFROST_DB is the default of the sqlite path only: with --kv it is not read
     ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; read only; tower python only")

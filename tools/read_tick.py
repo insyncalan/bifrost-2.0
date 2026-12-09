@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """read_tick --kv [--facts-dir DIR | --facts FILE ...] [--apply]: turn the READ comments held by the facts files of tools/gh_facts_collect.py ({ticket: facts}, default folder ~/wo/state/gh-facts) into read_record entries and hand them to tools/read_record_write.py (the existing writer). Only rows at KV stage 2 to 6 are written (kv_stage_of as stored under either numbering; 2 to 6 like the collector, ruling Jarvis 16:52). Dry by default: prints `entry` lines and what would be written. --apply writes through the guarded helper only. Reads local files and the KV; never calls GitHub.
 A facts file that cannot be read, or whose comments were not read in full, is NOT CHECKED for that ticket only; the rest goes on. A fact for a ticket with no KV row is skipped and counted (`T: skipped: no KV row`, then one line `no KV row: skipped <n>`; not NOT CHECKED, no exit code). A ticket key that is not plain digits is NOT CHECKED and never reaches the KV. A KV read that fails, or facts that are not an object for a row that exists, is still NOT CHECKED.
+AGE RULE (defect 2235, the facts FOLDER only, not a file named with --facts): a facts file whose read_at is older than facts_age.FACTS_MAX_AGE_HOURS, or has none, a future one or a read_at that is not text of the collector's form, is `<file>: NOT CHECKED: facts file <why>` (the age named), rc 2, never read as current, never deleted; so is a file name with a space, a control character or '..'. A file that cannot be read as a regular file (FIFO, symlink) is NOT CHECKED by load().
 Exit 0 = every line done or unchanged, 1 = a rule refused a read (REFUSED), 2 = anything NOT CHECKED."""
 import argparse
 import json
@@ -12,6 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import gh_facts, kv_ledger, read_tick  # noqa: E402
 import read_record_write  # noqa: E402
+import exit_tick  # noqa: E402      # _load: a regular file only (a FIFO or a symlink is refused, never opened), too deep nesting is ValueError
+import facts_age  # noqa: E402      # FACTS_MAX_AGE_HOURS and facts_age_why: the one age rule
 
 DEFAULT_DIR = "~/wo/state/gh-facts"
 
@@ -19,7 +22,7 @@ DEFAULT_DIR = "~/wo/state/gh-facts"
 def load(path):
     """-> ({ticket: facts}, None) or (None, note)."""
     try:
-        d = json.load(open(path))
+        d = exit_tick._load(path)
     except (OSError, ValueError, RecursionError) as e:      # RecursionError: a deeply nested file is NOT CHECKED, not a traceback
         return None, "%s: NOT CHECKED: facts file: %s" % (os.path.basename(path), type(e).__name__)
     if not isinstance(d, dict) or not d:
@@ -174,6 +177,27 @@ def run(kvl, paths, apply=False):
     return out, rc
 
 
+def _age_gate(paths):
+    """-> (paths that may be read, NOT CHECKED lines). Reads only regular files (exit_tick._load); a file that cannot be read goes on to run(), whose load() says why."""
+    ok, notes = [], []
+    for p in paths:
+        base = os.path.basename(p)
+        if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in base) or ".." in base:
+            notes.append("%s: NOT CHECKED: facts file name has a space, a control character or '..'" % facts_age.printable(base))
+            continue
+        try:
+            d = exit_tick._load(p)
+        except (OSError, ValueError, RecursionError):
+            ok.append(p)
+            continue
+        why = facts_age.facts_age_why(d)
+        if why:
+            notes.append("%s: NOT CHECKED: facts file %s" % (facts_age.printable(base), why))
+        else:
+            ok.append(p)
+    return ok, notes
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kv", action="store_true")
@@ -196,6 +220,9 @@ def main(argv=None):
             print("NOT CHECKED: facts folder %s is not a folder" % d, file=sys.stderr)
             return 2
         paths = sorted(str(x) for x in d.glob("*-*.json"))
+    stale = []
+    if not a.facts:      # the folder (the cron path) is age-gated; a file named with --facts is the caller's own choice
+        paths, stale = _age_gate(paths)
     kvl = kv_ledger.cli_open(read_record_write.NAME)
     if kvl is None:
         return 2
@@ -203,8 +230,9 @@ def main(argv=None):
         out, rc = run(kvl, paths, apply=a.apply)
     finally:
         kvl.close()
+    out = stale + out
     print("\n".join(out))
-    return rc
+    return 2 if stale else rc
 
 
 if __name__ == "__main__":

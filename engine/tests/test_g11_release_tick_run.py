@@ -117,7 +117,7 @@ class Cron(Base):
         line = self.lines[1]
         self.assertTrue(line.startswith("20 * * * * flock -n %s " % os.path.join(self.state, "release-tick-run.cron.lock")), line)
         self.assertIn("/x/py /x/co/tools/release_tick_run.py --state-dir %s --repo-dir /x/co" % self.state, line)
-        self.assertTrue(line.endswith(">> %s 2>&1" % os.path.join(self.state, "logs", "release-tick.out")), line)
+        self.assertTrue(line.endswith(">> %s 2>&1 || echo \"NOT CHECKED: release-tick did not run or did not finish (lock held, timeout or error)\" >> %s" % (os.path.join(self.state, "logs", "release-tick.out"), os.path.join(self.state, "logs", "release-tick.out"))), line)
         self.assertNotIn("CRON_TZ", line)
         self.assertNotIn("--apply", "\n".join(self.lines))
         self.assertEqual(os.listdir(self.state), [])
@@ -142,6 +142,7 @@ class Apply(ra.Base):
         st = os.path.join(self.d.name, "st")
         with open(os.path.join(st, "cut.json"), "w") as f:
             json.dump(ra.CUT, f)
+        os.utime(os.path.join(st, "cut.json"), (NOW.timestamp(), NOW.timestamp()))      # 2256: the file time is the test's now, not the real clock
         flag = os.path.join(st, "release-tick.apply")
         if with_file:
             open(flag, "w").close()

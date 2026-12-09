@@ -16,6 +16,7 @@ from tests import kvfake_merge as fk  # noqa: E402
 from tests.test_kv_merge_event import krow  # noqa: E402
 from tests.test_w9_4b_poller import EVENTS, PLAN, Fake  # noqa: E402
 import merge_tick_run  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 PLANREPO = "insyncalan/clark-plan"
 FIELD, OPT = 4242, "OPT_MERGED"
@@ -60,13 +61,13 @@ class Runner(unittest.TestCase):
         return json.loads(Path(self.sd, "merge-events.json").read_text())
 
     def reopen(self, by):
-        n = fk.kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by="t")
+        n = with_fake_sender(fk.kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by="t"))
         n.bucket = self.kv.bucket
         return n
 
     def run_it(self, extra=(), fetch=None, now=None):
         lines = []
-        rc = merge_tick_run.main(["--repo", PLAN, "--state-dir", self.sd] + list(extra), fetch=fetch or self.fetch, opener=self.reopen, client=self.client, out=lines.append, now=now)
+        rc = merge_tick_run.main(["--repo", PLAN, "--state-dir", self.sd, "--no-done-check"] + list(extra), fetch=fetch or self.fetch, opener=self.reopen, client=self.client, out=lines.append, now=now)
         return rc, "\n".join(lines)
 
     def test_poll_lines_become_a_list_and_the_status_line_is_dropped(self):
@@ -443,7 +444,7 @@ class Runner(unittest.TestCase):
         lines = []
         before = sorted(os.listdir(self.sd))
         rc = merge_tick_run.main(["--print-cron", "--repo", "o/r", "--state-dir", "/s", "--checkout", "/c", "--logs-dir", "/l"], out=lines.append)
-        self.assertEqual((rc, lines), (0, ["# once, by hand, before installing the line below: mkdir -p /l", "7 * * * * flock -n /s/merge-tick.cron.lock python3 /c/tools/merge_tick_run.py --repo o/r --state-dir /s >> /l/merge-tick.out 2>&1"]))
+        self.assertEqual((rc, lines), (0, ["# once, by hand, before installing the line below: mkdir -p /l", "7 * * * * flock -n /s/merge-tick.cron.lock timeout -k 10 600 python3 /c/tools/merge_tick_run.py --repo o/r --state-dir /s >> /l/merge-tick.out 2>&1 || echo \"NOT CHECKED: merge-tick did not run or did not finish (lock held, timeout or error)\" >> /l/merge-tick.out"]))
         self.assertNotIn("--send", lines[1])
         lines.clear()
         merge_tick_run.main(["--print-cron", "--repo", "o/r", "--state-dir", "/s", "--checkout", "/c"], out=lines.append)      # default logs dir = STATE/logs, named in the mkdir comment

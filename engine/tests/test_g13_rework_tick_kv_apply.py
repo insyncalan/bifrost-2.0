@@ -34,6 +34,9 @@ class FakeKV:
     def rows(self):
         return self.r
 
+    def get(self, ticket):      # row 2192: the fresh row and its revision (the tick re-reads the row before it moves it)
+        return (dict(self.r[ticket]), 1) if ticket in self.r else None
+
     def failed_lines(self):
         return []
 
@@ -110,7 +113,7 @@ class Kv(unittest.TestCase):
         self.apply(kv)                                                 # a rerun: the same key, still one row, no second job
         self.assertEqual(self.outbox(), [("1", rt.JOB_KIND)])
         # an open job in the KV row, and an open job row in the outbox file: held, no new row
-        kv2 = FakeKV({"7": dict(OLD_NUM, rework_job={"head": OLD, "lead": "lead-a", "opened_at": "t", "closed_at": None})})
+        kv2 = FakeKV({"7": dict(OLD_NUM, rework_job={"head": H, "lead": "lead-a", "opened_at": "t", "closed_at": None})})
         self.write_prs({"7": facts(BAD)})
         rc, out, err = self.apply(kv2)
         self.assertEqual((json.loads(out)["held"], self.outbox()), (["7"], [("1", rt.JOB_KIND)]))

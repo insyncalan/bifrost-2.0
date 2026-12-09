@@ -43,8 +43,8 @@ REFUSED_KV_FLAGS = "REFUSED: --kv needs --runlog and takes neither --db nor --ti
 REFUSED_KV_APPLY = "REFUSED: --kv --apply needs --outbox and --done (the job rows and the checked heads must be kept)"
 KV_PREFIX = "the event was not written: KvStop: "      # how drive() words a KvStop from kv_writer
 SHA40 = re.compile(r"^[0-9a-f]{40}\Z")
-PR_URL = re.compile(r"/pull/(\d+)/?\Z")
-READY_ID = re.compile(r"^github:pr:(\d+):ready:")      # the READY_FOR_QA event id (collector.py:108): the PR number is in it
+PR_URL = re.compile(r"\Ahttps://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/([0-9]{1,15})/?\Z")
+READY_ID = re.compile(r"^github:pr:([0-9]{1,15}):ready:")      # the READY_FOR_QA event id (collector.py:108): the PR number is in it
 NO_COUNTS = "exit_tick tickets=- checked=- jobs=- written=- not_checked=-"
 MAX_INPUT = 8 * 1024 * 1024      # an input file (tickets, facts, done) bigger than this is NOT CHECKED, never read whole
 
@@ -72,6 +72,20 @@ def _signal_matches(tickets, facts):
                 continue
         keep[t] = v
     return keep, facts, bad
+
+
+def _stale_heads(tickets, facts):
+    """-> (tickets, bad) for the --tickets source (Row 2177): a ticket whose facts (full sha head) say another head than the ticket's own ready_for_qa signal is NOT CHECKED (taken out, nothing written),
+    the same signal source as the --runlog check. A ticket with no signal dict, no facts or facts with no full sha head stays in (the driver lists it)."""
+    keep, bad = {}, []
+    for t, v in tickets.items():
+        sig, f = (v.get("ready_for_qa") if isinstance(v, dict) else None), facts.get(t)
+        fh = f.get("head") if isinstance(f, dict) else None
+        if isinstance(sig, dict) and isinstance(fh, str) and SHA40.match(fh) and fh != sig.get("head"):
+            bad.append({"ticket": t, "why": "the facts are for head %s, the ticket's ready_for_qa is for head %s" % (fh[:8], str(sig.get("head"))[:8])})
+            continue
+        keep[t] = v
+    return keep, bad
 
 
 def driven(tickets):
@@ -348,6 +362,9 @@ def _main(argv, out, writer):
         facts, rc = {}, 2
     if a.runlog:
         tickets, facts, bad = _signal_matches(tickets, facts)
+        pre_nc = pre_nc + bad
+    if not a.runlog:
+        tickets, bad = _stale_heads(tickets, facts)
         pre_nc = pre_nc + bad
     con = None
     try:

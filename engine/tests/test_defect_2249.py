@@ -31,6 +31,10 @@ class Base(unittest.TestCase):
         os.makedirs(self.stubs)
         self.link = self.stub("link_stub.py", "link")
         self.mover = self.stub("mover_stub.py", "move")
+        # row 2253: a gh_state stub that records nothing, so the linker/mover call lists below stay as they were
+        self.gstate = os.path.join(self.stubs, "gstate_stub.py")
+        with open(self.gstate, "w") as fh:
+            fh.write("import sys\nsys.exit(0)\n")
         self.feed = os.path.join(self.stubs, "feed_stub.py")
         with open(self.feed, "w") as fh:
             fh.write("import sys\nsys.exit(2)\n")        # a feeder that writes nothing; the list on disk is kept
@@ -49,7 +53,7 @@ class Base(unittest.TestCase):
 
     def run_wrapper(self, **over):
         env = dict(os.environ, PR_MERGED_STATE=self.st, PR_MERGED_PYTHON=sys.executable, PR_MERGED_TOOL=self.link,
-                   PR_MERGED_MOVER=self.mover, PR_MERGED_FEEDER=self.feed, PR_MERGED_FRESH=FEEDER)
+                   PR_MERGED_MOVER=self.mover, PR_MERGED_GSTATE=self.gstate, PR_MERGED_FEEDER=self.feed, PR_MERGED_FRESH=FEEDER)
         env.update(over)
         r = subprocess.run(["bash", WRAPPER], env=env, capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout, r.stderr

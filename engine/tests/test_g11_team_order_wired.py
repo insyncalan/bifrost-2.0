@@ -38,7 +38,7 @@ class Wired(unittest.TestCase):
         self.d = tempfile.TemporaryDirectory()
         self.addCleanup(self.d.cleanup)
         self.b = Path(self.d.name, "builders.json")
-        self.b.write_text(json.dumps(["B1", "B2"]))
+        self.b.write_text(json.dumps(["cap", "banner"]))
         self.ob = str(Path(self.d.name, "team.db"))
 
     def argv(self, *more):
@@ -46,25 +46,25 @@ class Wired(unittest.TestCase):
 
     def test_assign_queues_one_team_order(self):
         seen = []
-        rep = builder_assign.assign(ROWS, ["1901"], ["B1", "B2"], live=True, write=lambda i: None, notify=lambda i: None, team=seen.append, revs={"1901": 5})
-        self.assertEqual(seen, [{"ticket": "1901", "builder": "B1"}])
+        rep = builder_assign.assign(ROWS, ["1901"], ["cap", "banner"], live=True, write=lambda i: None, notify=lambda i: None, team=seen.append, revs={"1901": 5})
+        self.assertEqual(seen, [{"ticket": "1901", "builder": "cap"}])
         self.assertEqual(rep["not_checked"], [])
         code, _ = run(self.argv(), FakeKV({"1901": {"stage": 1, "stage_numbering": 2}}), write=lambda i: None, notify=lambda i: None, picked=["1901"])
         self.assertEqual(code, 0)
-        self.assertEqual([(t, p) for t, p, _ in orders(self.ob)], [("1901", {"field": "team", "value": "B1"})])
+        self.assertEqual([(t, p) for t, p, _ in orders(self.ob)], [("1901", {"field": "team", "value": "cap"})])
         run(self.argv(), FakeKV({"1901": {"stage": 1, "stage_numbering": 2}}), write=lambda i: None, notify=lambda i: None, picked=["1901"])      # a repeat run: still ONE order
         self.assertEqual(len(orders(self.ob)), 1)
-        self.assertEqual(orders(self.ob)[0][2], "BOARD_SET:1901:team:B1")
+        self.assertEqual(orders(self.ob)[0][2], "BOARD_SET:1901:team:cap")
 
     def test_refused_assignment_queues_nothing(self):
         seen = []
-        builder_assign.assign({"1901": {"stage": 1, "stage_numbering": 2, "builder": "B9"}}, ["1901"], ["B1"], live=True, write=lambda i: None, notify=lambda i: None, team=seen.append)
-        builder_assign.assign(ROWS, ["1901"], ["B1"], live=False, write=None, notify=None, team=seen.append)               # shadow
+        builder_assign.assign({"1901": {"stage": 1, "stage_numbering": 2, "builder": "B9"}}, ["1901"], ["cap"], live=True, write=lambda i: None, notify=lambda i: None, team=seen.append)
+        builder_assign.assign(ROWS, ["1901"], ["cap"], live=False, write=None, notify=None, team=seen.append)               # shadow
         self.assertEqual(seen, [])
 
         def boom(item):
             raise RuntimeError("row moved")
-        rep = builder_assign.assign(ROWS, ["1901"], ["B1"], live=True, write=boom, notify=lambda i: None, team=seen.append)   # a write that failed
+        rep = builder_assign.assign(ROWS, ["1901"], ["cap"], live=True, write=boom, notify=lambda i: None, team=seen.append)   # a write that failed
         self.assertEqual(seen, [])
         self.assertEqual(len(rep["not_checked"]), 1)
         code, _ = run(self.argv(), FakeKV({"1901": {"stage": 1, "stage_numbering": 2, "builder": "B9"}}), write=lambda i: None, notify=lambda i: None, picked=["1901"])
@@ -74,7 +74,7 @@ class Wired(unittest.TestCase):
         def bad(item):
             raise sqlite3.OperationalError("disk full")
         writes = []
-        rep = builder_assign.assign(ROWS, ["1901"], ["B1"], live=True, write=writes.append, notify=lambda i: None, team=bad)
+        rep = builder_assign.assign(ROWS, ["1901"], ["cap"], live=True, write=writes.append, notify=lambda i: None, team=bad)
         self.assertEqual(len(writes), 1)
         self.assertEqual(rep["writes"], 1)
         self.assertEqual(len(rep["not_checked"]), 1)

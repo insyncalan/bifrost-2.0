@@ -19,7 +19,7 @@
 
 It prints two lines and installs nothing (there is no `--apply` here; with it the tool refuses): a comment with `mkdir -p <LOGS>` (run that once by hand; default `STATE/logs`) and the cron line (every 5 minutes, ruled 02-12):
 
-    */5 * * * * flock -n STATE/ready-tick.cron.lock PYTHON CHECKOUT/tools/ready_tick_run.py --state-dir STATE >> LOGS/ready-tick.out 2>&1
+    */5 * * * * flock -n STATE/ready-tick.cron.lock timeout -k 10 1000 PYTHON CHECKOUT/tools/ready_tick_run.py --state-dir STATE >> LOGS/ready-tick.out 2>&1 || echo "NOT CHECKED: ready-tick did not run or did not finish (lock held, timeout or error)" >> LOGS/ready-tick.out
 
 The line never carries `--apply`. A person installs it by hand (Jarvis, after the 3 clean dry runs). The cadence is every 5 minutes (`*/5`; a 5-minute Done-when cannot be met hourly). `--print-cron` prints the same `*/5` line. The move to Ready needs `--board-json`, `--status-field` and `--options` on the `ready_fix_tick` command (next to the state file: `items.json`, `board-options.json`).
 
@@ -35,7 +35,7 @@ A clean dry run = mode dry and rc 0 (a NOT CHECKED ticket keeps rc 1, so it is n
 
 ## The one live command
 
-    python3 tools/ready_tick_run.py --state-dir STATE --apply --requester ID
+    python3 tools/ready_tick_run.py --state-dir STATE --apply --requester ID --status-field N
 
 The requester is jarvis (ruled 01-12 21:17). It runs `tools/ready_fix_tick.py --kv --apply --state STATE/ready-fix-state.json --requester ID`. Without a requester (or a blank one), or without the 3 clean dry runs: REFUSED, nothing runs. Its run line (`mode=apply`) is the log of the live command. The cron line stays dry; going live on a schedule is typed into the crontab by a person.
 

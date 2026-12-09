@@ -299,6 +299,9 @@ class Authors(Scratch):
         os.symlink(self.authors_file("writer-login\n"), os.path.join(self.d, "link.txt"))
         fifo = os.path.join(self.d, "fifo.txt")
         os.mkfifo(fifo)
+        home = mock.patch.dict(os.environ, {"HOME": self.d})      # the p=None case reads ~/wo/state under HOME: a temp HOME, never the real one (row 2251)
+        home.start()
+        self.addCleanup(home.stop)
         for p in (os.path.join(self.d, "adir"), os.path.join(self.d, "link.txt"), os.path.join(self.d, "missing.txt"), fifo, "", None, 5, os.path.join(self.d, "a\x00b")):
             got, why = rd(p)
             self.assertIsNone(got, repr(p))

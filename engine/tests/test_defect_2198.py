@@ -20,6 +20,7 @@ import merged_to_5 as m5  # noqa: E402
 import sweep_tick  # noqa: E402
 import pr_merged_feed as feedmod  # noqa: E402
 import time  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 HEAD = "c" * 40
 MSHA = "a" * 40
@@ -61,7 +62,7 @@ def krow_ck(pr=7, head=HEAD, **k):
 
 def guarded(rows):
     b = fk.Bucket(rows)
-    k = kv_ledger.KVLedger(fk.ledger_guard.GuardedKV(b), fk.ledger_guard, by="t")
+    k = with_fake_sender(kv_ledger.KVLedger(fk.ledger_guard.GuardedKV(b), fk.ledger_guard, by="t"))
     k.bucket = b
     k.close = lambda: None      # main() closes the ledger; the tests reuse it
     return k
@@ -399,6 +400,7 @@ class MergedTo5Extra(unittest.TestCase):
 
     def test_allowed_without_apply_is_validated_in_dry(self):
         with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "closed-by-hand.jsonl"), "w").close()      # the feed's list (row 2166): a missing one is NOT CHECKED, rc 2
             lines = []
             rc = sweep_tick.main(["--state-dir", d, "--allowed", "bad:x"], opener=lambda by: Stub(), out=lines.append, env={}, now=1000000, gather=lambda n, t: {"x": 1}, verify=lambda n, t, x: True, events={})
             self.assertEqual(rc, 2)
@@ -812,8 +814,9 @@ class SweepLive(unittest.TestCase):
     def go(self, *args):
         opened, lines = [], []
         with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "closed-by-hand.jsonl"), "w").close()      # the feed's list (row 2166): a missing one is NOT CHECKED, rc 2
             rc = sweep_tick.main(["--state-dir", d, *args], opener=lambda by: opened.append(by) or Stub(), out=lines.append, env={}, now=1000000, gather=lambda n, t: {"x": 1}, verify=lambda n, t, x: True, events={})
-            left = sorted(os.listdir(d))
+            left = [x for x in sorted(os.listdir(d)) if x != "closed-by-hand.jsonl"]      # what the run itself wrote
         return rc, lines, opened, left
 
     def test_the_sweep_goes_live_only_with_allowed_and_state(self):

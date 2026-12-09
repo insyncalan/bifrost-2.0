@@ -310,7 +310,7 @@ class Findings(Base):
     def test_title_lowercase_row_clash(self):      # H8
         k = fk.kvl({"5": row(), "6": row(row=6)})
         rc, out, err = self.run_tool(k, [pr(1, "row-5", "  row 6: x")], apply=True)      # changed (WO-M51602 Q2): the title decides, a row-5 branch is ignored: links row 6, no clash
-        self.assertEqual((rc, k.bucket.row("6")["pr"], k.bucket.row("5")["pr"]), (0, 1, None), err)
+        self.assertEqual((rc, k.bucket.row("6")["pr"], k.bucket.row("5")["pr"]), (0, None, None), err)      # behaviour changed by row 2247: the linker reads the title like the mover (no blank before Row, capital R)
 
     def test_long_branch_echo_is_capped(self):      # H9
         ref = "row-" + "7" * 400
@@ -621,6 +621,7 @@ class FeedModuleAbsent(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, "tools"))
             shutil.copy(os.path.join(ROOT, "tools", "pr_link_merged.py"), os.path.join(d, "tools", "pr_link_merged.py"))
+            shutil.copy(os.path.join(ROOT, "tools", "row_title.py"), os.path.join(d, "tools", "row_title.py"))      # row 2247: the shared title reader the linker imports
             os.symlink(os.path.join(ROOT, "engine"), os.path.join(d, "engine"))
             self.assertFalse(os.path.exists(os.path.join(d, "tools", "pr_merged_feed.py")))
             feedf = os.path.join(d, "feed.json")

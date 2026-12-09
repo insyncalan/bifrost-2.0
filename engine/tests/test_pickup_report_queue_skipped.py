@@ -51,8 +51,8 @@ class Report(unittest.TestCase):
         r = kvrows({"2": 1, "9": 3})      # the key of ticket 1 failed to read
         row = self.decide(["2"], r=r, failed=["1"])[0]
         self.assertEqual(row["queue_skipped"], [])
-        why = [x["why"] for x in row["check"]["failing"] if x["check"] == "queue_order"]
-        self.assertTrue(why and why[0].lower().startswith("not checked"), why)
+        why = [x["why"] for x in row["check"]["failing"] if x["check"] == "file_clash"]      # row 2200: 1 is skipped (not in queue_skipped); its files are unreadable = a clash
+        self.assertTrue(why and "skipped row 1" in why[0], why)
 
     def test_a_row_planned_earlier_in_the_run_is_left_out_of_the_walk_so_not_in_queue_skipped(self):
         out = self.decide(["1", "3"])      # row 1 is planned (and fails) first: its failure is on its own row

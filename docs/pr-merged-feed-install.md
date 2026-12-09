@@ -1,11 +1,11 @@
 # Merged PR list: feeder and cron wrapper, install and operate (row 2210)
 
-`tools/pr_merged_feed.py` writes the merged PR list of the last 3 days for the merged-PR linker (row 2196). `tools/pr_merged_cron.sh` runs the feeder, checks the list's own `written_at`, then runs the linker (`pr_link_merged.py`) and ONE mover step (`merged_to_5.py`, row 2249). This page turns nothing live: the cron line is installed by Wanda only, and the PR installs nothing and edits no crontab.
+`tools/pr_merged_feed.py` writes the merged PR list of the last 3 days for the merged-PR linker (row 2196). `tools/pr_merged_cron.sh` runs the feeder, checks the list's own `written_at`, then runs the linker (`pr_link_merged.py`), ONE gh_state step (`merged_gh_state.py`, row 2253) and ONE mover step (`merged_to_5.py`, row 2249). This page turns nothing live: the cron line is installed by Wanda only, and the PR installs nothing and edits no crontab.
 
 ## First thing Wanda does after the merge
 
 1. Install the cron line (below). No Dum-E allow rule is needed (see below).
-2. Two separate live switches (Jarvis 18:43): `echo live > STATE/pr-merged/apply-link` lets the linker (row 2196) write; `echo live > STATE/pr-merged/apply-move` lets the mover (row 2198) write. Each is a regular file with content. Both absent = both steps dry. Turn the linker on first and the mover only after row 2250 puts gh_state on the row (until then the mover refuses a row without it). The old single file `apply` switches nothing.
+2. Three separate live switches: `echo live > STATE/pr-merged/apply-link` lets the linker (row 2196) write; `echo live > STATE/pr-merged/apply-gstate` lets the gh_state step (row 2250 tool, row 2253 wrapper step) write; `echo live > STATE/pr-merged/apply-move` lets the mover (row 2198) write. Each is a regular, non-empty, non-symlink file. All absent = all steps dry. Turn the linker on first, then gh_state, and the mover last (the mover refuses a row without gh_state). The old single file `apply` switches nothing.
 
 ## Dum-E requester (no allow rule needed)
 
@@ -17,18 +17,20 @@ The feeder asks Dum-E as requester `pr_merged_feed`. No allow rule is needed: th
 2. Entries merged within 3 days (`WINDOW_DAYS`) are kept; an entry missing or with a non-text title, merged_at, merge_commit_sha, head_sha (40 lowercase hex) or base_ref, with a base_ref other than `main`, with a body or head_ref that is not text, or with a malformed value (non-integer number, merged_at in the future, repeated number), is dropped and named in the run line with the dropped count.
 3. The file is one JSON object: `written_at` (integer seconds), `window_from` (integer seconds) and `prs`. It is written through a unique temp file (O_CREAT, O_EXCL, O_NOFOLLOW, O_NONBLOCK, 0600), fsync, then renamed. A symlink, folder or FIFO at the target or temp is `NOT CHECKED` exit 2 without hanging. A regular temp older than 10 minutes (a killed run) is removed and never blocks.
 4. Age check: `written_at` inside the file (never file mtime). Missing, not an integer, a bool, in the future or older than 2 hours (7200 s) is `NOT CHECKED`, rc 2, and neither the linker nor the mover is started (the log says `link=skipped mover=skipped`).
-5. The linker runs as `pr_link_merged.py --prs LIST` and gets `--apply` only when `apply-link` is a regular, non-empty file; the mover then runs as `merged_to_5.py --kv --prs LIST` and gets `--apply` only when `apply-move` is. A folder, a symlink, an empty file or no file is dry. Both run only on a fresh list; the mover runs even if the linker failed. A tool that is not there prints one `NOT CHECKED` line and the log says `link=absent` or `mover=absent`, rc 2.
-6. One line per run is appended to `cron.log`: `<UTC time> mode=<dry|apply> mover_mode=<dry|apply> feed=<rc> fresh=<rc> link=<rc|skipped|absent> mover=<rc|skipped|absent> rc=<rc>` (`mode` is the linker's).
+5. The linker runs as `pr_link_merged.py --prs LIST` and gets `--apply` only when `apply-link` is a regular, non-empty file; `merged_gh_state.py --kv --prs LIST` runs next and gets `--apply` only when `apply-gstate` is; the mover then runs as `merged_to_5.py --kv --prs LIST` and gets `--apply` only when `apply-move` is. A folder, a symlink, an empty file or no file is dry. Both run only on a fresh list; the mover runs even if the linker failed. A tool that is not there prints one `NOT CHECKED` line and the log says `link=absent`, `gstate=absent` or `mover=absent`, rc 2; the others still run. A gh_state step that returns not 0 makes the wrapper rc 2.
+
+   Cap (row 2253): `merged_gh_state.py` reads Dum-E at most `--max-rows` times (default 10) and at most `--max-seconds` seconds in all (default 600) per run. The wrapper passes neither, so the defaults apply. Why: one read can take 120 s, and a first run after go-live may face many stage 2 rows. A row over the cap is printed `NOT CHECKED ... (cap: ...)`, nothing is written for it, and the step ends rc 2; a later run reads it (a row whose gh_state and checks are already written is not read again). A run that ends rc 2 only because of the cap is expected until the backlog is read.
+6. One line per run is appended to `cron.log`: `<UTC time> mode=<dry|apply> mover_mode=<dry|apply> feed=<rc> fresh=<rc> link=<rc|skipped|absent> mover=<rc|skipped|absent> gstate=<rc|skipped|absent> rc=<rc>` (`mode` is the linker's; `gstate` is the row 2253 field, the other fields keep their names and order).
 
    The wrapper masks a failed feed by design: when the feeder exits 2 but the old list's `written_at` is under 2 hours old, the age check passes, the linker runs on the old list and the run's rc is 0. The line then ends with `note=feed-failed-old-list-kept-under-2h` (feed=2 fresh=0). A failed feed is hidden from the exit code for up to 2 hours; read `cron.log` for the note. After 2 hours the age check fails and rc is 2.
 
 ## Files (default state dir `$HOME/wo/state/bifrost-ticks-main`)
 
 - `pr-merged/merged.json` the list
-- `pr-merged/apply-link` and `pr-merged/apply-move` the two live flag files: create with content to turn that step live, remove to go dry
+- `pr-merged/apply-link`, `pr-merged/apply-gstate` and `pr-merged/apply-move` the three live flag files: create with content to turn that step live, remove to go dry
 - `pr-merged/cron.log` one line per run
 
-Environment overrides: `PR_MERGED_STATE`, `PR_MERGED_CHECKOUT`, `PR_MERGED_PYTHON`, `PR_MERGED_FEEDER`, `PR_MERGED_FRESH`, `PR_MERGED_TOOL` (the linker), `PR_MERGED_MOVER`.
+Environment overrides: `PR_MERGED_STATE`, `PR_MERGED_CHECKOUT`, `PR_MERGED_PYTHON`, `PR_MERGED_FEEDER`, `PR_MERGED_FRESH`, `PR_MERGED_TOOL` (the linker), `PR_MERGED_MOVER`, `PR_MERGED_GSTATE` (the gh_state writer).
 
 ## Shape for the consumer (open)
 
