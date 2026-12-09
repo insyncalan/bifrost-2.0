@@ -45,6 +45,8 @@ def comments_read(d, name="issue-comments.json", mtime=None, **kw):
             f.write(d if isinstance(d, str) else json.dumps(d))
         if mtime is not None:
             os.utime(p, (mtime, mtime))
+        with open(os.path.join(sd, "closed-by-hand.jsonl"), "w"):      # row 2166: the closed-by-hand file must be there (empty = none)
+            pass
         lines = []
         rc = sweep_tick.main(["--state-dir", sd], opener=lambda by: Kv0(), out=lines.append, now=NOW, env={}, events={}, **kw)
         return rc, lines
