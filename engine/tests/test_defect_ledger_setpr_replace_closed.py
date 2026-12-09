@@ -1,25 +1,26 @@
 """Row 2296 (Alan 09-12 ~20:11): `ledger setpr --replace-closed` replaces the PR of a row whose current PR is CLOSED and NOT merged, only when the new PR is merged, names the row (no body override) and the done-check file ~/wo/state/donechecks-23-11/<ROW>.md has an APPROVE-DONECHECK line.
-Tree: pinned fixtures + the 2263, 2264, 2286 and reader patches + tower-patch/dume_ledger_setpr_replace_closed.patch, applied with `patch -p1` (no fuzz, no offset) to a temp copy. Fake KV, stub GitHub transport, a temp done-check directory; nothing outside a temp directory. A missing `patch` program is an error, never a skip."""
+Tree: the pinned fixtures, with the files this patch touches (and the modules they use) taken from the LIVE copies pinned in tower-patch/fixtures (they already hold the 2263, 2264, 2286 and reader patches), + tower-patch/dume_ledger_setpr_replace_closed.patch, applied with `patch -p1` (no fuzz, no offset) to a temp copy. Fake KV, stub GitHub transport, a temp done-check directory; nothing outside a temp directory. A missing `patch` program is an error, never a skip."""
 import hashlib, os, shutil, subprocess, sys, tempfile, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_ledger_setpr as T
 TP, FX, BIF, ROW, KV, PR, Transport = T.TP, T.FX, T.BIF, T.ROW, T.KV, T.PR, T.Transport
+LIVE = {"dume_cli.py": ("dume_cli.live-7d0c6d09.py", "7d0c6d09"), "dume_queue.py": ("dume_queue.live-b2518bdb.py", "b2518bdb"), "dume_consumer.py": ("dume_consumer.live-4eb1fcb0.py", "4eb1fcb0"), "ledger_cmds.py": ("ledger_cmds.live-a9f01612.py", "a9f01612"), "ledger_guard.py": ("ledger_guard.live-e5d34ee1.py", "e5d34ee1"), "ledger.py": ("ledger.live-fd9dd9e3.py", "fd9dd9e3"), "ledger_pr_read.py": ("ledger_pr_read.live-ee54671c.py", "ee54671c"), "state/dume-allow.json": ("dume-allow.live-680bbc48.json", "680bbc48")}
 PATCH = os.path.join(TP, "dume_ledger_setpr_replace_closed.patch")
 ROWN, OLD, NEW = 2296, 1237, 1242
 OLD_PATH, NEW_PATH = "repos/%s/pulls/%d" % (BIF, OLD), "repos/%s/pulls/%d" % (BIF, NEW)
 
 
 class ReplaceClosed(T.Reader2281):
-    """the Reader2281 tree (inherited tests run again on it) plus the 2296 patch"""
+    """the live tree (inherited tests run again on it) plus the 2296 patch"""
     @classmethod
     def setUpClass(c):
         assert os.path.isfile(PATCH), "%s is missing" % PATCH
         c.tmp = tempfile.mkdtemp(); c.saved = {m: T.sys.modules.get(m) for m in T.MODS}; c.path = list(T.sys.path)
         os.makedirs(os.path.join(c.tmp, "state"))
-        for name, (src, sha) in T.BASE.items():
+        for name, (src, sha) in dict(T.BASE, **{k: (os.path.join(FX, v[0]), v[1]) for k, v in LIVE.items()}).items():
             assert hashlib.sha256(T.rd_b(src)).hexdigest().startswith(sha), "%s is not the pinned file" % src
             shutil.copy(src, os.path.join(c.tmp, name))
-        for p in T.PATCHES + [os.path.join(TP, "dume_ledger_setpr_replace_merged.patch"), os.path.join(TP, "dume_ledger_setpr_reader.patch"), PATCH]:
+        for p in [PATCH]:
             r = subprocess.run(["patch", "-p1", "-i", p], cwd=c.tmp, capture_output=True, text=True)
             assert r.returncode == 0 and "fuzz" not in r.stdout and "offset" not in r.stdout, r.stdout + r.stderr
         for m in T.MODS: T.sys.modules.pop(m, None)
@@ -64,7 +65,15 @@ class ReplaceClosed(T.Reader2281):
 
     def test_marker_not_complete_is_refused(self):
         self.check("NOT-COMPLETE-DONECHECK 2296 by Romanoff\nno merged PR\n"); kv, tr = self.world(); self.refused(kv, self.go(kv, self.rq(replace_closed=True), tr), "NOT-COMPLETE-DONECHECK")
-        self.check("some text without a marker\n"); self.refused(kv, self.go(kv, self.rq(replace_closed=True), tr), "no APPROVE-DONECHECK")
+        self.check("# NOT-COMPLETE-DONECHECK in a comment\n# APPROVE-DONECHECK too\nsome text without a marker\n"); self.refused(kv, self.go(kv, self.rq(replace_closed=True), tr), "no APPROVE-DONECHECK")
+
+    def test_the_first_marker_line_decides_newest_on_top(self):
+        kv, tr = self.world()
+        self.check("APPROVE-DONECHECK 2296 by Romanoff\n\nNOT-COMPLETE-DONECHECK 2296 older, withdrawn\n"); res = self.go(kv, self.rq(replace_closed=True), tr)
+        self.assertEqual((res["status"], kv.writes), ("done", 1), res)
+        kv, tr = self.world(); self.check("NOT-COMPLETE-DONECHECK 2296 newest\nAPPROVE-DONECHECK 2296 older\n")
+        self.refused(kv, self.go(kv, self.rq(replace_closed=True), tr), "NOT-COMPLETE-DONECHECK on top")
+        self.check("# APPROVE-DONECHECK\n# NOT-COMPLETE-DONECHECK\nnotes only\n"); self.refused(kv, self.go(kv, self.rq(replace_closed=True), tr), "no APPROVE-DONECHECK line")
 
     def test_marker_file_missing_is_refused_not_checked(self):
         kv, tr = self.world(); self.refused(kv, self.go(kv, self.rq(replace_closed=True), tr), "2296.md", "NOT CHECKED")
@@ -110,7 +119,7 @@ class ReplaceClosed(T.Reader2281):
     def test_the_consumer_builds_the_replace_closed_args(self):
         import re
         src = open(os.path.join(self.tmp, "dume_consumer.py")).read()
-        self.assertIn('elif cmd == "setpr" and p.get("replace_closed") is True: a += [str(p["pr"]), "--repo", str(p["repo"]), "--replace-closed", "--merged-only"]', src)
+        self.assertIn('(["--replace-closed", "--merged-only"] if p.get("replace_closed") is True else', src)
         self.assertIn("--replace-closed", open(os.path.join(self.tmp, "dume_cli.py")).read())
 
 
