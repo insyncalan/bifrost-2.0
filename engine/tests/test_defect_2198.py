@@ -400,6 +400,7 @@ class MergedTo5Extra(unittest.TestCase):
 
     def test_allowed_without_apply_is_validated_in_dry(self):
         with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "closed-by-hand.jsonl"), "w").close()      # the feed's list (row 2166): a missing one is NOT CHECKED, rc 2
             lines = []
             rc = sweep_tick.main(["--state-dir", d, "--allowed", "bad:x"], opener=lambda by: Stub(), out=lines.append, env={}, now=1000000, gather=lambda n, t: {"x": 1}, verify=lambda n, t, x: True, events={})
             self.assertEqual(rc, 2)
@@ -813,8 +814,9 @@ class SweepLive(unittest.TestCase):
     def go(self, *args):
         opened, lines = [], []
         with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "closed-by-hand.jsonl"), "w").close()      # the feed's list (row 2166): a missing one is NOT CHECKED, rc 2
             rc = sweep_tick.main(["--state-dir", d, *args], opener=lambda by: opened.append(by) or Stub(), out=lines.append, env={}, now=1000000, gather=lambda n, t: {"x": 1}, verify=lambda n, t, x: True, events={})
-            left = sorted(os.listdir(d))
+            left = [x for x in sorted(os.listdir(d)) if x != "closed-by-hand.jsonl"]      # what the run itself wrote
         return rc, lines, opened, left
 
     def test_the_sweep_goes_live_only_with_allowed_and_state(self):

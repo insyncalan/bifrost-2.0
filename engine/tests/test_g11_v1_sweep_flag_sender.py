@@ -92,6 +92,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
         self.sd = self.td.name
+        open(os.path.join(self.sd, "closed-by-hand.jsonl"), "w").close()      # the feed's list (row 2166): a missing one is NOT CHECKED
         self.addCleanup(self.td.cleanup)
         self.box = os.path.join(self.sd, "flags.sqlite")
         self.lines = []
