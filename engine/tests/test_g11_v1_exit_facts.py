@@ -372,6 +372,15 @@ class Main(Base):
         self.assertTrue(self.out[0].startswith("NOT CHECKED: "), self.out)
         self.assertNotIn("/secret", " ".join(self.out))
 
+    def test_a_missing_run_log_file_is_named_not_the_generic_line(self):
+        open(self.db, "w").close()
+        argv = ["--gh-facts", self.gh, "--bodies", self.bodies, "--runlog", self.runlog, "--db", self.db, "--out", self.dest]
+        with open(self.bodies, "w") as f:
+            json.dump({}, f)
+        rc = exit_facts.main(argv, out=self.out.append)
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.out[0], "NOT CHECKED: the run log file %s does not exist, nothing written" % self.runlog, self.out)
+
     def test_the_written_file_has_mode_0600(self):
         self.put("1987", gh())
         self.run_tool("--write")
@@ -490,7 +499,7 @@ class Honesty(unittest.TestCase):
             src = f.read()
         body = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         self.assertIsNone(re.search(r"@unittest\.(skip|expectedFailure)|\bskipTest\(|\bxfail\b", body))
-        self.assertEqual(len(re.findall(r"(?m)^    def test_", src)), 57)
+        self.assertEqual(len(re.findall(r"(?m)^    def test_", src)), 58)
 
 
 if __name__ == "__main__":
