@@ -20,6 +20,8 @@ The writer is named: `tools/exit_tick.py --runlog FEED_RUN_LOG --db LEDGER` (row
 Dry is still the default. With no writer named (no `--db`, none injected) `--apply` writes nothing and exits 2 with
 `REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named`.
 
+The run log file must exist first: a missing --runlog is a FileNotFoundError, printed as 'a source could not be read (FileNotFoundError)'.
+
 The wrapper `exit_tick_run.py` passes no `--db` and no `--runlog` unless you give the mode flags (see Three modes below), and the line it builds never carries `--apply`, so a wrapper `--apply` is still REFUSED, exit 2.
 
 The delivery of the job to the lead is NOT CHECKED: no sender is read here.

@@ -84,7 +84,7 @@ class Writer(unittest.TestCase):
         with open(os.path.join(self.d, "exit-facts.json")) as fh:
             return json.load(fh)
 
-    # AP1: one state dir, the three files (PIN: bodies file is exit-bodies.json, the consumer exit_facts --state-bodies reads that name; Wanda 21:31, the ticket text says bodies.json)
+    # AP1: one state dir, the three files (PIN: bodies file is exit-bodies.json, the consumer exit_facts --state-bodies reads that name; Wanda 21:31, the ticket text said bodies.json, it is exit-bodies.json)
     def test_one_state_dir_holds_the_three_files_by_exact_name(self):
         self.write_runlog([trig("2300")])
         rc, text = self.go("--apply")
