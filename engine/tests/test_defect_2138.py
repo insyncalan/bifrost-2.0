@@ -80,7 +80,7 @@ class CutFail(unittest.TestCase):
         # (a) the base release commit is not in commit.list main since its date
         cl = dict(w9.Fake().t[("commit.list", "")], commits=[c for c in w9.Fake().t[("commit.list", "")]["commits"] if c["sha"] != w9.L])
         a = self.cut_of(w9.Fake({("commit.list", ""): cl}))
-        self.assertIn("NOT CHECKED: the last release commit %s (v1.3.14) is not in commit.list main since %s" % (w9.L[:8], w9.SINCE), a)
+        self.assertIn("NOT CHECKED: the last release commit %s (v1.3.14) is not in commit.list main" % w9.L[:8], a)      # the words before the date/parent part are the same with or without row 2294 (first parent as the base)
         self.assertNotIn("would cut", a)
         self.assertIn("DAILY CUT (no cut)", a)
         # (b) the release commit is found, commits follow it, none of the newest 60 is green
