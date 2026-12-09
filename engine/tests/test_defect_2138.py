@@ -93,8 +93,7 @@ class CutFail(unittest.TestCase):
         self.assertNotIn("would cut", b)
         self.assertNotIn("candidate", b)
         # the 60th newest commit green is used
-        ok = self.cut_of(w9.Fake({("commit.list", ""): cl61, ("run.list", ""): w9.runs({shas[59]: w9.GREEN}),
-                                  ("pr.list", ""): {"complete": True, "count": 0, "rows_shown": 0, "prs": []}}))
+        ok = self.cut_of(w9.Fake({("commit.list", ""): cl61, ("run.list", ""): w9.runs({shas[59]: w9.GREEN})}))
         self.assertNotIn("NO GREEN COMMIT", ok)
         self.assertIn("candidate %s" % shas[59][:8], ok)
         # (c) both cutfail texts start with the no-cut head
