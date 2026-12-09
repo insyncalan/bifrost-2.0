@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -284,8 +285,9 @@ class Collect(unittest.TestCase):
 
         class R:
             returncode, stdout = 0, '{"status": "done", "detail": {}}'
-        c.DumeClient(run=lambda cmd, **kw: seen.append(cmd) or R()).checks(H)
-        self.assertEqual(seen[0][:6], ["dume", "commit", "checks", H, "--repo", "code"])
+        with mock.patch.object(c, "dume_bin", return_value="/pinned/dume"):      # 2297: dume_bin() finds a real dume on any box that has one (the tower has ~/bin/dume)
+            c.DumeClient(run=lambda cmd, **kw: seen.append(cmd) or R()).checks(H)
+        self.assertEqual(seen[0][:6], ["/pinned/dume", "commit", "checks", H, "--repo", "code"])
 
     def test_real_open_list_must_be_complete_and_not_cut(self):
         class L(Fake):
@@ -373,11 +375,13 @@ class RepoOption(unittest.TestCase):
         self.assertEqual((f["repo"], f["gh_state"]["repo"]), ("insyncalan/clark", "insyncalan/clark"))
 
     def test_default_argv_is_pinned(self):
-        self.assertEqual(self._cmds(), [
-            ["dume", "pr", "get", "7", "--repo", "code", "--json"],
-            ["dume", "commit", "checks", H, "--repo", "code", "--json"],
-            ["dume", "comments", "list", "7", "--repo", "code", "--json"],
-            ["dume", "pr", "list", "--state", "open", "--repo", "code", "--json"]])
+        with mock.patch.object(c, "dume_bin", return_value="/pinned/dume"):      # 2297: pinned path, not the dume of the box the test runs on
+            got = self._cmds()
+        self.assertEqual(got, [
+            ["/pinned/dume", "pr", "get", "7", "--repo", "code", "--json"],
+            ["/pinned/dume", "commit", "checks", H, "--repo", "code", "--json"],
+            ["/pinned/dume", "comments", "list", "7", "--repo", "code", "--json"],
+            ["/pinned/dume", "pr", "list", "--state", "open", "--repo", "code", "--json"]])
 
     def test_repo_is_one_argv_element(self):
         for x in self._cmds(repo=BF):
