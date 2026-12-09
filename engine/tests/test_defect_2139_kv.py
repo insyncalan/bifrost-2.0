@@ -136,6 +136,7 @@ class Run(unittest.TestCase):
         with open(self.bodies, "w") as fh:
             json.dump({}, fh)
         self.calls = []
+        os.mkdir(os.path.join(self.d, "gh-facts"))
 
     def runner(self, argv, timeout, env):
         self.calls.append(argv)
