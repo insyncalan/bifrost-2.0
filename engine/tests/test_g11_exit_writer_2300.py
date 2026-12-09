@@ -84,7 +84,7 @@ class Writer(unittest.TestCase):
         with open(os.path.join(self.d, "exit-facts.json")) as fh:
             return json.load(fh)
 
-    # AP1: one state dir, the three files (PIN: bodies file is exit-bodies.json, the consumer exit_facts --state-bodies reads that name; Wanda 21:31, the ticket text says bodies.json)
+    # AP1: one state dir, the three files (PIN: bodies file is exit-bodies.json, the consumer exit_facts --state-bodies reads that name; Wanda 21:31, the ticket text said bodies.json, it is exit-bodies.json)
     def test_one_state_dir_holds_the_three_files_by_exact_name(self):
         self.write_runlog([trig("2300")])
         rc, text = self.go("--apply")
@@ -94,6 +94,53 @@ class Writer(unittest.TestCase):
             self.assertEqual(json.load(fh)["bodies"]["2300"], BODY)
         with open(exit_facts.__file__) as fh:
             self.assertIn("exit-bodies.json", fh.read())      # the consumer reads the same name
+
+    # AP7b: a dry run with no DIR/exit-bodies.json says so, names the file and says how to make it (--apply is typed by a person)
+    def test_a_dry_run_without_the_bodies_file_names_it_and_the_apply_step(self):
+        self.write_runlog([trig("2300")])
+        rc, text = self.go()
+        self.assertEqual(rc, 2, text)
+        self.assertIn("NOT CHECKED: %s does not exist: a dry run never writes it, make it once with --apply (typed by a person) or give --bodies FILE" % os.path.join(self.d, "exit-bodies.json"), text)
+        self.assertNotIn("a source could not be read (FileNotFoundError)", text)      # exit_facts names the missing file too
+        self.assertIn("NOT CHECKED: the bodies file %s does not exist, nothing written" % os.path.join(self.d, "exit-bodies.json"), text)
+
+    # AP7c: a body that cannot be read says why when the reader's own ValueError text is the reason (fixed strings of the reader, never body content)
+    def test_a_body_not_read_names_the_reason_of_a_value_error(self):
+        self.write_runlog([trig("2300"), trig("2302")])
+        rc, text = self.go("--apply")
+        self.assertIn("NOT CHECKED: 2302: ticket body not read (ValueError: no document)", text)
+
+    def test_a_body_not_read_with_another_error_keeps_the_type_only(self):
+        self.write_runlog([trig("2300")])
+
+        def boom(t):
+            raise OSError("secret path /x")
+        lines = []
+        exit_facts_run.main(["--state-dir", self.d, "--runlog", self.runlog, "--kv", "--apply"], run=self.runner, out=lines.append, read_body=boom)
+        text = "\n".join(lines)
+        self.assertIn("ticket body not read (OSError)", text)
+        self.assertNotIn("secret path", text)
+
+    # AP6 input (Jarvis 22:50): a SCRATCH sqlite ledger with ONE stage 2 row plus a run log line with its READY_FOR_QA gives a facts file through --db, the live KV never read
+    def test_a_scratch_ledger_with_a_stage_2_row_and_a_ready_for_qa_line_gives_facts_with_db(self):
+        import sqlite3
+        from bifrost import db, ledger
+        dbp = os.path.join(self.d, "LEDGER2300b.db")
+        con = db.migrate(db.connect(dbp))
+        con.execute("INSERT INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES ('2300', 1, 2, NULL, 'active', '{}', 1)")
+        ledger.outbox_put(con, "2300", "BOARD_SET", {"field": "team", "value": "parker"}, "BOARD_SET:2300:team:parker", 5)
+        con.commit()
+        con.close()
+        self.write_runlog([trig("2300")])
+        lines = []
+        rc = exit_facts_run.main(["--state-dir", self.d, "--runlog", self.runlog, "--db", dbp, "--apply"], run=self.runner, out=lines.append, read_body=self.read_body)
+        self.assertEqual(rc, 0, lines)
+        got = self.facts()
+        self.assertEqual(sorted(got), ["2300"])
+        self.assertEqual((got["2300"]["head"], got["2300"]["ready_for_qa"]["actor"]), (H, "builder-login"))
+        self.assertNotIn("--kv", self.calls[-1])
+        self.assertIn(dbp, self.calls[-1])
+        self.assertEqual(sqlite3.connect(dbp).execute("SELECT stage FROM ticket_state WHERE ticket='2300'").fetchone()[0], 2)      # the ledger file is read only: still stage 2
 
     # AP2: a dry run writes 0 data files and changes 0 (the lock is allowed, Wanda 21:31; test_defect_2139.py:144 pins it)
     def test_a_dry_run_writes_no_file(self):
