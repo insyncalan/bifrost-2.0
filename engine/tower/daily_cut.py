@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily release cut (Alan 17-11: a release every day from midnight Dubai; skip days with no user-visible item).
 
-Reads GitHub AT CUT TIME through the Dum-E READ ops release.list, commit.get, commit.list, run.list, pr.list and pr.diff (Dum-E is the only GitHub caller; no Keeper snapshot, no 15-minute rule). Any read that fails, is incomplete or is truncated = NOT CHECKED, no cut. Dry run by default; --apply creates the branch release-vX.Y.N and the tag vX.Y.N-rc1
+Reads GitHub AT CUT TIME through the Dum-E READ ops release.list, commit.get, commit.list, run.list and pr.diff (the merged PRs come from the commit messages, 2295; Dum-E is the only GitHub caller; no Keeper snapshot, no 15-minute rule). Any read that fails, is incomplete or is truncated = NOT CHECKED, no cut. Dry run by default; --apply creates the branch release-vX.Y.N and the tag vX.Y.N-rc1
 on the chosen commit. It never publishes: publishing stays Jarvis's step after the Ubuntu gate and the one macOS smoke run.
 
 Rule:
@@ -44,7 +44,7 @@ class ReadFailed(RuntimeError):
 
 
 class DumeReader:
-    """the live reader: one Dum-E READ op per call (release.list, commit.get, commit.list work for insyncalan/clark and are refused for the shield repos; the requester 'daily_cut' needs the allow rule for release.list, commit.get, commit.list, run.list, pr.list, pr.diff), asked as the cut's own requester; a fresh key each time (a read must not come from an old answer). Returns the reply's detail."""
+    """the live reader: one Dum-E READ op per call (release.list, commit.get, commit.list work for insyncalan/clark and are refused for the shield repos; the requester 'daily_cut' needs the allow rule for release.list, commit.get, commit.list, run.list, pr.diff), asked as the cut's own requester; a fresh key each time (a read must not come from an old answer). Returns the reply's detail."""
     requester = "daily_cut"
 
     def read(self, op, target, payload):
@@ -132,6 +132,10 @@ def prs_of_commits(commits, shas):
             out[int(m.group(1))] = msg
     return out
 
+
+def commits_without_pr(commits, shas):
+    """2295: how many of the commits in `shas` name no PR in the first line of their message (counted and printed by the cut, never silent)"""
+    return sum(1 for c in commits if c.get("sha") in shas and not prs_of_commits([c], shas))
 
 
 def main(argv=None, reader=None):
@@ -249,7 +253,8 @@ def main(argv=None, reader=None):
             raise NotChecked(f"NOT CHECKED: pr.diff #{n} is truncated or has no file list: no cut")
         visible[n] = user_visible([x for f in d["file_list"] for x in (f.get("filename"), f.get("previous_filename")) if x])
     vis = [n for n in sorted(prs) if visible[n]]
-    out.append(f"{len(prs)} merged PRs since {last}; {len(vis)} user-visible: " + ", ".join(f"#{n}" for n in vis))
+    nopr = commits_without_pr(commits, shas)
+    out.append(f"{len(prs)} merged PRs since {last}; {len(vis)} user-visible: " + ", ".join(f"#{n}" for n in vis) + (f"; {nopr} commits name no PR" if nopr else ""))
     if not vis or len(vis) < a.min:
         out.append(f"{len(vis)} user-visible, below this run's minimum {a.min}: no cut now.")
         return report(out, False, quiet=a.min > 1, nosend=a.no_send)
