@@ -26,20 +26,22 @@ from bifrost import gh_state_writer, kv_ledger, merge_event as me  # noqa: E402
 import merged_to_5 as m5  # noqa: E402
 
 NAME = "merged-gh-state"
-REPO = gh_state_writer.BIFROST_REPO
+REPO = gh_state_writer.BIFROST_REPO      # the default repo of a run (the cron's); row 2291: --repo takes the other known repo
+CLARK_REPO = "insyncalan/clark"
+KNOWN_REPOS = (REPO, CLARK_REPO)
 MAX_ROWS = 10        # row 2253: Dum-E reads per run (builder's pick, the ticket default)
 MAX_FAILED = 10      # row 2253: reads per run that gave no runs (unreadable rows); they do NOT use up MAX_ROWS
 MAX_SECONDS = 600    # row 2253: seconds in all for the Dum-E reads of one run
 
 
-def dume_checks_reader(client=None):
+def dume_checks_reader(client=None, repo=REPO):
     """The real checks reader: reader(head) -> (runs [[name, conclusion, ts]], None) or (None, why). ONLY the Dum-E READ op `commit checks` (tools/gh_facts_collect.DumeClient.checks, read-only by assertion); layout rules and the bifrost name table (engine -> Bifrost CI) are gh_facts' own. Not run against live Dum-E in tests: the layout is the one gh_facts documents (NOT CHECKED live)."""
     def read(head):
         try:
             c = client
             if c is None:
                 import gh_facts_collect as gfc
-                c = gfc.DumeClient(repo=REPO)
+                c = gfc.DumeClient(repo=repo)
             from bifrost import gh_facts
             res = c.checks(head)
             cd = gh_facts.detail_of(res)
@@ -51,7 +53,7 @@ def dume_checks_reader(client=None):
             runs, _sts = gh_facts._runs(cd)
             if runs is None:
                 return None, "the check runs layout is not readable"
-            table = gh_facts.CHECK_NAMES.get(REPO, {})
+            table = gh_facts.CHECK_NAMES.get(repo, {})
             return [[table.get(r[0], r[0])] + r[1:] for r in runs], None
         except Exception as e:      # noqa: BLE001
             return None, "the checks read failed (%s)" % type(e).__name__
@@ -67,7 +69,7 @@ def _norm(runs):
     return sorted(out, key=str)
 
 
-def plan_row(t, row, prs, reader=None):
+def plan_row(t, row, prs, reader=None, repo=REPO):
     """PURE. -> ("write", facts, line) | ("not_checked", None, line) | ("skip", None, None)"""
     if not isinstance(row, dict):
         return "not_checked", None, "NOT CHECKED: ticket %s: the row is not an object" % t
@@ -88,9 +90,9 @@ def plan_row(t, row, prs, reader=None):
     ma = rec.get("merged_at")
     if head is None or sha is None or not (isinstance(ma, str) and m5._merged_at_ok(ma)):
         return "not_checked", None, "NOT CHECKED: ticket %s: the MERGED record of PR %s is partial (head_sha, merge_sha, merged_at with a timezone), no gh_state written" % (t, pr)
-    repo = rec.get("repo")
-    if repo != REPO:
-        return "not_checked", None, "NOT CHECKED: ticket %s: the repo of PR %s is %r, not %s, no gh_state written" % (t, pr, repo, REPO)
+    run_repo, repo = repo, rec.get("repo")      # row 2291: repo is the repo of THIS run, rec.repo the one the feed says
+    if repo != run_repo:
+        return "not_checked", None, "NOT CHECKED: ticket %s: the repo of PR %s is %r, not %s, no gh_state written" % (t, pr, repo, run_repo)
     ck = rec.get("checks")
     if ck is not None and not m5._checks_ok(ck):
         return "not_checked", None, "NOT CHECKED: ticket %s: the checks of PR %s are not [name, conclusion, ts], no gh_state written" % (t, pr)
@@ -99,8 +101,8 @@ def plan_row(t, row, prs, reader=None):
         return "not_checked", None, "NOT CHECKED: ticket %s: gh_state is for PR %s, the row pr is %s; not overwritten" % (t, g["pr"], pr)
     if g.get("head_sha") not in (None, "", head):
         return "not_checked", None, "NOT CHECKED: ticket %s: gh_state head %s is not the merged head %s of PR %s; not overwritten" % (t, g.get("head_sha"), head, pr)
-    if g.get("repo") not in (None, "", REPO):
-        return "not_checked", None, "NOT CHECKED: ticket %s: gh_state repo %r is not %s; not overwritten" % (t, g.get("repo"), REPO)
+    if g.get("repo") not in (None, "", run_repo):
+        return "not_checked", None, "NOT CHECKED: ticket %s: gh_state repo %r is not %s; not overwritten" % (t, g.get("repo"), run_repo)
     live0 = g.get("checks")
     if ck is None and g.get("merge_sha") == sha and g.get("merged_at") == ma and g.get("pr") is not None and isinstance(live0, dict) and live0.get("runs"):
         # row 2253 AP3: gh_state already written for this head with checks: no Dum-E read, the next run does not read it again
@@ -191,7 +193,7 @@ def save_failed(path, failed):
         return False
 
 
-def run(kvl, rows, prs, apply=False, reader=None, max_rows=MAX_ROWS, max_seconds=MAX_SECONDS, clock=time.monotonic, max_failed=MAX_FAILED, failed=None, stats=None):
+def run(kvl, rows, prs, apply=False, reader=None, max_rows=MAX_ROWS, max_seconds=MAX_SECONDS, clock=time.monotonic, max_failed=MAX_FAILED, failed=None, stats=None, repo=REPO):
     """-> (lines, not_checked, written). One bad row never stops the rest. The reader is capped per run (row 2253). `failed` ({ticket: n}, updated in place) remembers rows whose read failed: they run AFTER the rows never refused, so the same unreadable rows do not come first every run; a good read clears the mark. `stats` (dict) gets read, written, not_checked, over."""
     if reader is not None:
         reader = capped_reader(reader, max_rows, max_seconds, clock, max_failed)
@@ -202,7 +204,7 @@ def run(kvl, rows, prs, apply=False, reader=None, max_rows=MAX_ROWS, max_seconds
             reader.ticket = t
         n_ok, n_bad = (reader.state["ok"], reader.state["failed"]) if reader is not None else (0, 0)
         try:
-            kind, facts, line = plan_row(t, rows[t], prs, reader)
+            kind, facts, line = plan_row(t, rows[t], prs, reader, repo)
         except Exception as e:      # noqa: BLE001
             kind, facts, line = "not_checked", None, "NOT CHECKED: ticket %s: the row could not be read (%s)" % (t, type(e).__name__)
         if reader is not None:
@@ -250,7 +252,11 @@ def main(argv=None, opener=None, reader=None, clock=time.monotonic):
     ap.add_argument("--max-failed", type=int, default=MAX_FAILED, help="reads per run that give no runs (default %d); they do not use up --max-rows" % MAX_FAILED)
     ap.add_argument("--state", help="file of rows whose read failed (default: gstate-failed.json next to --prs); written in --apply only")
     ap.add_argument("--max-seconds", type=int, default=MAX_SECONDS, help="seconds for the Dum-E reads of one run (default %d)" % MAX_SECONDS)
+    ap.add_argument("--repo", default=REPO, help="the repo of this run (default %s; the other known repo is %s): the checks read, the PR repo test and the gh_state repo test use it" % (REPO, CLARK_REPO))
     a = ap.parse_args(argv)
+    if a.repo not in KNOWN_REPOS:
+        print("usage: --repo %r is not one of %s (nothing read, nothing written)" % (a.repo, ", ".join(KNOWN_REPOS)), file=sys.stderr)
+        return 2
     if not a.kv:
         print("usage: --kv is required (this tool has no sqlite mode)", file=sys.stderr)
         return 2
@@ -276,7 +282,7 @@ def main(argv=None, opener=None, reader=None, clock=time.monotonic):
         spath = a.state or os.path.join(os.path.dirname(os.path.abspath(a.prs)), "gstate-failed.json")
         failed = load_failed(spath)
         stats = {}
-        lines, nc, w = run(kvl, rows, prs, apply=a.apply, reader=reader or dume_checks_reader(), max_rows=a.max_rows, max_seconds=a.max_seconds, clock=clock, max_failed=a.max_failed, failed=failed, stats=stats)
+        lines, nc, w = run(kvl, rows, prs, apply=a.apply, reader=reader or dume_checks_reader(repo=a.repo), repo=a.repo, max_rows=a.max_rows, max_seconds=a.max_seconds, clock=clock, max_failed=a.max_failed, failed=failed, stats=stats)
         if a.apply and not save_failed(spath, failed):
             lines.append("NOT CHECKED: the failed-read state file %s could not be written (the next run starts in the plain order)" % spath)
             nc += 1
