@@ -102,6 +102,8 @@ class Defect2295(unittest.TestCase):
         out = self.run_cut(r)
         self.assertIn("2 merged PRs since v1.5.4; 2 user-visible: #29, #31", out)   # the cut is not silently smaller: the 2 commits are said
         self.assertIn("2 commits name no PR", out)
+        self.assertIn(C2[:8], out)   # AP2: the 8-character short sha of each unnamed commit is printed
+        self.assertIn("e5".ljust(40, "0")[:8], out)
 
     def test_one_commit_that_names_no_pr_is_printed_as_1_commits(self):
         r = Fake([cm(C3, "Row 31: t (#31)"), cm(C2, "Release notes")])
