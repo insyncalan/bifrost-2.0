@@ -1,0 +1,47 @@
+--- a/ledger_guard.py
++++ b/ledger_guard.py
+@@ -128,4 +128,17 @@
+     return n if isinstance(n, int) and not isinstance(n, bool) and n in (1, 2) else None
++def _cut(v, n=40):
++    """2238: the bad value as a short one-line text (a huge int, a deep dict or a control character never crashes or floods the line)."""
++    try: t = repr(v)
++    except Exception: t = "<%s>" % type(v).__name__
++    return t[:n] + ("..." if len(t) > n else "")
++def stage_problem(old, nd):
++    """2238: None when every stage present on the OLD and the NEW row is an int (not a bool) in range, else ONE named line (field and bad value) for the refusal. Range: 0..6 under stage_numbering 2, 0..8 under 1 or an unknown numbering (the numbering gate refuses an unknown one itself). A row without a `stage` key is not checked here."""
++    for f, r in (("old stage", old), ("new stage", nd)):
++        if not isinstance(r, dict) or "stage" not in r: continue
++        v = r["stage"]; top = 6 if stage_numbering_of(r) == 2 else 8
++        if type(v) is not int or not 0 <= v <= top: return "%s %s is not an int 0..%d (never skipped)" % (f, _cut(v), top)
++    return None
+ def merge_gate(old, nd):
+     """1-12 (row 1878): does the stage 7 gate apply to this write? 'yes' = the NEW row ends at engine stage Merged or Released (numbering 1: stage 7 or 8; numbering 2: stage 5 or 6) and the OLD row is below it (numbering 1: stage < 7; numbering 2: stage < 5); 'no' = not a move into Merged/Released, or the old row is already there; 'unknown' = a numbering that is not 1 or 2 on a row that could end at Merged or Released (refused, not checked). Numbering 1 on both rows decides exactly as before."""
++    if isinstance(old, dict) and stage_problem(old, nd): return "invalid"   # 2238: a bad old or new stage is refused with a named line, never skipped
+     if not (isinstance(old, dict) and isinstance(old.get("stage"), int)): return "no"
+@@ -180,5 +193,9 @@
+     if gate == "no": return None, None
++    if gate == "invalid" and stage_problem(old, nd): return None, [stage_problem(old, nd)]
+     if gate == "invalid": return None, ["stage %r under stage_numbering 2 is not a valid target (numbering 2 ends at 6 Released): refused" % nd.get("stage")]
+     if gate == "unknown": return None, ["stage_numbering %r (old row) / %r (new row) is not 1 or 2: a move that could end at Merged or Released is not checked, so it is refused" % ((old or {}).get("stage_numbering"), nd.get("stage_numbering"))]
++    for src in (old, nd):   # 2238: a gh_state that is not a dict, or a pr_state the guard does not know, is a named refusal, never an exception
++        if src.get("gh_state") is not None and not isinstance(src["gh_state"], dict): return None, ["gh_state %s is not a dict: refused" % _cut(src["gh_state"])]
+     g = dict(old.get("gh_state") or {}); g.update(nd.get("gh_state") or {}); pr = nd.get("pr") or old.get("pr") or g.get("pr")
++    if g.get("pr_state") is not None and not (isinstance(g["pr_state"], str) and g["pr_state"].split(" ")[0] in ("open", "merged", "closed")): return None, ["gh_state.pr_state %s is not known (open|merged|closed): refused" % _cut(g["pr_state"])]
+     disp = nd.get("disposition") or old.get("disposition")
+@@ -311,3 +328,5 @@
+     if not isinstance(by, str) or not by.strip() or by.strip().lower() in ("unknown", "none", "-"): raise DirectWriteRefused("writer id (by) is required for a ledger write (row %s, cmd %s)" % (key, cmd))
+-    key = str(key); rb = raw(b); data = new if isinstance(new, (bytes, bytearray)) else json.dumps(new).encode()
++    key = str(key); rb = raw(b)
++    try: data = new if isinstance(new, (bytes, bytearray)) else json.dumps(new).encode()
++    except (ValueError, TypeError, RecursionError) as e: raise DirectWriteRefused("row %s: the write is refused: the row cannot be written as JSON text (%s: a value such as a stage is not storable, 2238)" % (key, type(e).__name__))
+     nd = new if isinstance(new, dict) else json.loads(data)
+@@ -325,2 +344,9 @@
+         if rec7: nd["gate7"] = rec7; data = json.dumps(nd).encode()
++    if isinstance(b, GuardedKV) and key.isdigit() and "stage" in nd and (type(nd["stage"]) is not int or nd["stage"] < 0):   # 2238: a new stage that is no plain int (str, float, None, list, dict) or is negative enters the gate too and is refused there, never skipped
++        if old is None:
++            try: old = json.loads((await rb.get(key)).value)
++            except Exception: old = None
++        if old is None: raise StageGateRefused("row %s stays as it is: INVALID: the old row could not be read, so the stage gate was not checked" % key)
++        miss_t = stage7_check(old, nd, by=by, now=now)[1]
++        if miss_t: raise Stage7GateRefused("row %s stays as it is: the stage gate is not met, missing: %s" % (key, "; ".join(miss_t)))
+     se_old, se_known = old, old is not None or mode == "create"   # row 1879 AP4: the row as it was before this write (the event's from)
