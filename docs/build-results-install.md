@@ -60,7 +60,7 @@ Not run against the live KV, GitHub, Dum-E or the tower crontab. Not checked her
 
 ## Live head source (row 2128 part 2)
 
-`--head-source` (and `--repo`, default `insyncalan/bifrost-2.0`) makes a stage 2 row with a `row-<ticket>` branch and no PR read its head through the head source of row 2143 (`tools/head_source.py`, Dum-E `commit.get` only, no write). Without the flag such a row stays NOT CHECKED. `--print-cron ... --head-source` prints the same cron line with `--head-source` added; a person puts it in the crontab. A head that cannot be read (no `~/wo/dume_cli.py`, no branch, no Dum-E answer) is NOT CHECKED for that row only. The requester `head_source` needs the Dum-E allow rule for `commit.get`.
+A stage 2 row with a `row-<ticket>` branch and no PR has its head read through the head source of row 2143 (`tools/head_source.py`, Dum-E `commit.get` only, no write): the command line and the cron entry always wire it (row 2288). `--repo` (default `insyncalan/bifrost-2.0`) names the repo that is read and, when given, replaces the default one. `--head-source` is the flag of row 2128 part 2 for the same wiring when `main()` is called as a function with no reader (there such a row stays NOT CHECKED without it). `--print-cron ... --head-source` prints the same cron line with `--head-source` added; a person puts it in the crontab. A head that cannot be read (no `~/wo/dume_cli.py`, no branch, no Dum-E answer) is NOT CHECKED for that row only. The requester `head_source` needs the Dum-E allow rule for `commit.get`.
 
 Dry sweep log for the stage 2 rows (live KV and Dum-E, run by the tower owner; writes only into a scratch folder):
 

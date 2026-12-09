@@ -13,7 +13,7 @@ Dry is the default: nothing is written. --write (needs --out and --history) writ
 Output: one `NOT CHECKED: ticket <t>: <why>` line per ticket left out, then `build_results tickets=<n> entries=<n> not_checked=<n> written=<path or ->`.
 Exit 0 = every entry made (or no ticket at stage 2), 2 = anything NOT CHECKED, a bad argument, an unreadable input or REFUSED.
 A row with a row-N branch and no pr (pr null, no head on the row) takes its head from the injected head_reader(ticket, row) (main(head_reader=...)); the KV row is never the source. The default is None: such a row is NOT CHECKED
-("branch head not read: no head reader wired"); an unreadable head is NOT CHECKED "branch head not read: <why>" (row 2288). The cron entry (the __main__ block) wires the live head source: tools/head_source.live_reader over the Dum-E commit.get READ op through engine/bifrost/head_source.as_head_reader (clark-plan #2143); no gh call. With --head-source (row 2128 part 2) the same live head source is wired for a run by hand (--repo, default insyncalan/bifrost-2.0); without it and without an injected head_reader no live source is wired (NOT CHECKED). Its results come from RUNS/row-<t>-<head8>/junit.xml (root ref row-<t>); no folder = NOT CHECKED "no run started on that head" (no entry, never count 0).
+("branch head not read: no head reader wired"); an unreadable head is NOT CHECKED "branch head not read: <why>" (row 2288). The cron entry (the __main__ block) wires the live head source: tools/head_source.live_reader over the Dum-E commit.get READ op through engine/bifrost/head_source.as_head_reader (clark-plan #2143); no gh call. With --head-source (row 2128 part 2) the same live head source is wired for a run by hand; --repo (default insyncalan/bifrost-2.0) names its repo and, when given, replaces the reader the cron entry pre-wires. Called as a function with no --head-source, no --repo and no injected head_reader no live source is wired (NOT CHECKED); the cron entry and the command line always wire one. Its results come from RUNS/row-<t>-<head8>/junit.xml (root ref row-<t>); no folder = NOT CHECKED "no run started on that head" (no entry, never count 0).
 A PR row or a branch-only row whose run folder is absent is NOT CHECKED "no run started on that head" (row 2288, NoRunFolder), told apart from a head that was not read.
 If the row carries a branch field it must be row-<t>, else NOT CHECKED; a row with no branch field is read through the head_reader alone.
 --write also makes the --runs folder when absent.
@@ -318,7 +318,7 @@ def _main(argv, reader, clock, out, head_reader=None):
         for ln in cron_lines(a):
             out(ln)
         return 0
-    if a.head_source and head_reader is None:
+    if a.repo or (a.head_source and head_reader is None):      # --repo always wins over the reader the cron entry pre-wires (row 2288): it names the repo of the head source
         head_reader = live_head_reader(a.repo)
     runs = a.runs or DEFAULT_RUNS
     now = int((clock or time.time)())

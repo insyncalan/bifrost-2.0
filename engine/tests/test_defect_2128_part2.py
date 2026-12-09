@@ -72,6 +72,34 @@ class Part2(n3a.Base):
         self.assertEqual(rc, 0, lines)
         self.assertEqual(calls, [("x/y", "row-10")])
 
+    def test_repo_replaces_the_reader_the_cron_entry_prewires(self):
+        from unittest import mock
+        calls = []
+        rd = fake_dume({"row-10": HEAD}, calls)
+        argv = ["--events", self.events_path, "--bodies", self.bodies_path, "--runs", self.runs] + self.write_args() + ["--repo", "x/y"]
+        self.junit(n3a.junit_text(GOOD, ref="row-10"), pr="row-10")
+        lines = []
+        with mock.patch.object(live, "live_reader", return_value=rd):
+            prewired = build_results.live_head_reader()      # what the __main__ block passes in (row 2288): the default repo
+            rc = build_results.main(argv, reader=lambda: ({"10": branch_row()}, []), head_reader=prewired, clock=lambda: SINCE + 10, out=lines.append)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(calls, [("x/y", "row-10")])
+
+    def test_dry_sweep_script_refuses_one_folder_for_scratch_and_state_and_a_step_that_did_not_run_is_exit_1(self):
+        import tempfile
+        path = os.path.join(TOOLS, "dry_sweep_log.sh")
+        with tempfile.TemporaryDirectory() as d:
+            for n, c in (("sweep-events.json", "[]"), ("bodies.json", "{}")):
+                with open(os.path.join(d, n), "w") as f:
+                    f.write(c)
+            same = subprocess.run(["sh", path, d, d], capture_output=True, text=True)
+            self.assertEqual(same.returncode, 2)
+            self.assertEqual(sorted(os.listdir(d)), ["bodies.json", "sweep-events.json"])      # nothing made in the state folder
+            scratch = os.path.join(d, "scratch")
+            r = subprocess.run(["sh", path, scratch, d], capture_output=True, text=True, env={**os.environ, "PYTHON": os.path.join(d, "no-such-python")})
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("build_results rc=127", r.stdout)
+
     def test_print_cron_carries_head_source_only_when_asked(self):
         base = ["--print-cron", "--state-dir", "/s"]
         a, b = [], []
