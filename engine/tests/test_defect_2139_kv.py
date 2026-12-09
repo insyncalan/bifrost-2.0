@@ -73,7 +73,7 @@ class Kv(unittest.TestCase):
         self.assertEqual(sorted(got), ["2139"], text)
         self.assertEqual((got["2139"]["head"], got["2139"]["pre_ci"]), (H, {"head": H, "result": "pass"}))
         self.assertEqual(self.opened, ["exit-facts"])
-        self.assertIn("NOT CHECKED: ticket 2140", text)      # a stage 2 row with no READY_FOR_QA event: said, left out
+        self.assertIn("NOT CHECKED: 2140", text)      # a stage 2 row with no READY_FOR_QA event: said, left out
         self.assertEqual(rc, 2)
 
     def test_kv_is_dry_by_default_and_never_writes_the_ledger(self):
@@ -142,7 +142,7 @@ class Run(unittest.TestCase):
         if os.path.basename(argv[1]) == "gh_facts_collect.py":
             return 0, "collected"
         lines = []
-        rc = exit_facts.main(argv[2:], out=lines.append, kv_opener=lambda by: fk.kvl({}))      # the REAL exit_facts flag parser: a flag the producer passes that exit_facts refuses is rc 2 here
+        rc = exit_facts.main(argv[2:], out=lines.append, kv_opener=lambda by: fk.kvl({"9": {"stage": 3, "stage_numbering": 2}}))      # the REAL exit_facts flag parser: a flag the producer passes that exit_facts refuses is rc 2 here
         return rc, "\n".join(lines)
 
     def go(self, *extra):
