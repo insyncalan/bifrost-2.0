@@ -23,6 +23,7 @@ import json
 import os
 import shlex
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
@@ -142,7 +143,7 @@ def cron_lines(a):
     return ["# once, by hand, before installing the line below: mkdir -p %s" % q(logs), line]
 
 
-def main(argv=None, out=print, opener=None, reader=None):
+def main(argv=None, out=print, opener=None, reader=None, now=None):
     raw, out = out, (lambda x: raw(exit_tick.safe_line(x)))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out")
@@ -204,7 +205,7 @@ def main(argv=None, out=print, opener=None, reader=None):
     for ln in capped:
         out(ln)
     nc += len(capped)
-    text = json.dumps({"version": FORMAT_VERSION, "comments": got}, indent=1, sort_keys=True, allow_nan=False) + "\n"
+    text = json.dumps({"version": FORMAT_VERSION, "comments": got, "written": int(time.time()) if now is None else now}, indent=1, sort_keys=True, allow_nan=False) + "\n"
     if not got:
         out("NOT CHECKED: no ticket could be read, nothing written")
         nc += 1
