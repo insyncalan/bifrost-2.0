@@ -101,6 +101,28 @@ class Live(n3a.Base):
         self.assertIn("branch head not read", no_head[0])
         self.assertTrue(issubclass(build_results.NoRunFolder, build_results.Cannot))
 
+    def test_a_branch_only_row_with_no_run_folder_is_not_checked_not_count_0(self):
+        # PM ruling 10:40: a branch-only row (row-N, no pr) whose run folder is absent is NOT CHECKED "no run started on that head", no entry, never an entry with count 0
+        lines = []
+        rc = build_results.main(["--events", self.events_path, "--bodies", self.bodies_path, "--runs", self.runs] + self.write_args(),
+                                reader=lambda: ({"10": BRANCH_ROW}, []), clock=lambda: SINCE + 10, out=lines.append, head_reader=lambda t, r: HEAD)
+        self.assertEqual(rc, 2, lines)
+        self.assertEqual(self.not_checked(lines), ["NOT CHECKED: ticket 10: no run started on that head: no junit.xml in the QA run folder row-10-%s" % HEAD[:8]])
+        self.assertIn("entries=0 not_checked=1", lines[-1])
+        self.assertFalse(os.path.exists(self.out_path), "an entry (count 0) was written for a run that never started")
+
+    def test_a_pr_row_is_unchanged(self):
+        self.junit(n3a.junit_text(GOOD))
+        rc, lines = self.run_tool()
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(lines, ["build_results tickets=1 entries=1 not_checked=0 written=-"])
+        rc, lines = self.run_tool(self.write_args())
+        self.assertEqual(rc, 0, lines)
+        ent = self.made()["10"]
+        self.assertEqual(ent["head"], HEAD)
+        self.assertEqual(ent["results"], {n3a.T1: "pass", n3a.T2: "pass", n3a.T3: "pass"})
+        self.assertNotIn("branch", ent)      # the PR entry has no branch key, as on main
+
 
 if __name__ == "__main__":
     unittest.main()
