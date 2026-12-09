@@ -126,6 +126,33 @@ class AP2(unittest.TestCase):
             self.assertEqual(err.getvalue().count("NOT CHECKED"), 1)
 
 
+class AP6(unittest.TestCase):
+    """clark: ~2000 closed PRs share one updated_at minute, so a 7 day read is ~2100 rows over 21 pages (read live 09-12). The read asks for 24 pages and accepts a complete 2100 row reply."""
+    def test_the_feed_asks_for_24_pages_and_accepts_a_complete_2100_row_read(self):
+        self.assertEqual(feedmod.MAX_PAGES, 24)
+        sent = []
+
+        class Mod:
+            @staticmethod
+            def send(op, repo, n, payload, requester, key, wait=0):
+                sent.append(payload)
+                return {"status": "done", "detail": {}}
+
+            @staticmethod
+            def ok(res):
+                return True
+        Mod.send = staticmethod(lambda op, repo, n, payload, requester, key, wait=0: (sent.append(payload), {"status": "done", "detail": closed_list([], pages=21)})[1])
+        feedmod.live_reader(wo=tempfile.gettempdir(), dume=Mod)(CLARK)
+        self.assertEqual(sent[0]["max_pages"], 24)
+        rows = [closed_pr(3000 + i, "Row %d: x" % i, 1) for i in range(2100)]
+        out, wf, dropped, counted = feedmod.entries_of(closed_list(rows, pages=21), int(time.time()))
+        self.assertEqual(len(out), 2100)
+        with self.assertRaises(feedmod.NotChecked):      # 25 pages is out of range, never a partial list
+            feedmod.entries_of(closed_list(rows, pages=25), int(time.time()))
+        with self.assertRaises(feedmod.NotChecked):      # a reply cut for size is refused even when 2100 rows came back
+            feedmod.entries_of(closed_list(rows, pages=21, result_rows_cut=True), int(time.time()))
+
+
 class Wrapper(Base):
     def setUp(self):
         super().setUp()
