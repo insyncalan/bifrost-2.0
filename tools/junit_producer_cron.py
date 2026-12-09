@@ -5,7 +5,7 @@
 Per tick: the stage 2 rows (KV, the same reader as build_results) in ticket order; a row whose FACTS/<ref>-<head8>/junit.xml exists is skipped; the first other row is taken.
 It fetches the head into the Dum-E mirror (`dume git fetch pull/<N>/head --sha <head>`, waits at most 120 s, no gh call), writes RUNS/named/<ref>.txt from the DoD lines of the ticket body,
 clones the head shallowly from the mirror to RUNS/work/<ref>-<head8>, runs tools/qa_server/qa_run.sh through `loadgate.sh -p 70` and a 900 s timeout with a clean environment, and removes the clone.
-Output words: NOT STARTED (the load gate), NOT CHECKED (head not in the mirror, run failed, timed out), REFUSED (a row with a bad branch or head). Exit 0: a junit.xml exists, nothing to run, or NOT STARTED; a refused or no-head row is printed and skipped. Exit 2: a run failed or timed out, head not in the mirror, or a row unreadable (NOT CHECKED)."""
+Output words: NOT STARTED (the load gate), NOT CHECKED (head not in the mirror, run failed, timed out), REFUSED (a row with a bad branch or head). Exit 0: a junit.xml exists, nothing to run, or NOT STARTED; a refused or no-head row is printed and skipped. Exit 2: a run failed or timed out, the head is not in the mirror, or a row is unreadable and no other row is left to run."""
 import argparse
 import os
 import re
