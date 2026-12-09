@@ -185,7 +185,7 @@ class Bodies(unittest.TestCase):
 
     def test_bodies_file_is_written_from_the_injected_reader(self):
         rc, lines = self.go(Fake(gh()), self.reader({"2139": BODY}), "--apply")
-        self.assertEqual(self.load("exit-bodies.json"), {"2139": BODY})
+        self.assertEqual(self.load("exit-bodies.json")["bodies"], {"2139": BODY})
         self.assertEqual((rc, self.read), (0, ["2139"]), lines)
         self.assertEqual(self.load("exit-facts.json")["2139"]["head"], H)
 
@@ -194,7 +194,7 @@ class Bodies(unittest.TestCase):
         text = "\n".join(lines)
         self.assertEqual(rc, 2)
         self.assertIn("NOT CHECKED: 2139: ticket body not read (OSError)", text)
-        self.assertEqual(self.load("exit-bodies.json"), {})
+        self.assertEqual(self.load("exit-bodies.json")["bodies"], {})
         self.assertEqual(self.load("exit-facts.json"), {})
 
     def test_bodies_file_given_means_no_read_and_nothing_written(self):

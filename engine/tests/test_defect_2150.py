@@ -102,7 +102,7 @@ class Guards(unittest.TestCase):
         self.assertEqual(len(self.store_calls()), 1)
         self.assertTrue(any(l.startswith("NOT CHECKED: 2150") for l in lines), lines)
         with open(os.path.join(self.d, "exit-bodies.json")) as f:
-            self.assertEqual(json.load(f), {})
+            self.assertEqual(json.load(f)["bodies"], {})
 
     def test_a_blank_body_is_not_written(self):      # AP4
         self.facts("2150", "2151")
@@ -111,7 +111,7 @@ class Guards(unittest.TestCase):
             rc, lines = self.go()
             self.assertEqual(len([l for l in lines if l.startswith("NOT CHECKED: 215")]), 2, lines)
             with open(os.path.join(self.d, "exit-bodies.json")) as f:
-                self.assertEqual(json.load(f), {})
+                self.assertEqual(json.load(f)["bodies"], {})
 
     def test_a_non_digit_ticket_is_not_checked_and_argv_has_dashdash(self):      # AP5
         bad = ["-x", "--help", "..", "12.5", "row-12"]
@@ -121,7 +121,7 @@ class Guards(unittest.TestCase):
         for t in bad:
             self.assertTrue(any(l.startswith("NOT CHECKED: %s:" % t) for l in lines), (t, lines))
         with open(os.path.join(self.d, "exit-bodies.json")) as f:
-            self.assertEqual(json.load(f), {"2150": "Row body"})
+            self.assertEqual(json.load(f)["bodies"], {"2150": "Row body"})
 
     def test_an_empty_bodies_or_mirror_is_refused(self):      # AP6
         self.facts("2150")
@@ -170,7 +170,7 @@ class Guards(unittest.TestCase):
         rc, lines = self.go()
         self.assertFalse(os.path.exists(tmp))
         with open(os.path.join(self.d, "exit-bodies.json")) as f:
-            self.assertEqual(json.load(f), {"2150": "Row body"})
+            self.assertEqual(json.load(f)["bodies"], {"2150": "Row body"})
         os.unlink(os.path.join(self.d, "exit-bodies.json"))
         with open(tmp, "w") as f:
             f.write("fresh")
@@ -193,7 +193,7 @@ class Guards(unittest.TestCase):
             rc, lines = self.go()
             self.assertTrue(any(l.startswith("NOT CHECKED: 2150") for l in lines), lines)
             with open(os.path.join(self.d, "exit-bodies.json")) as f:
-                self.assertEqual(json.load(f), {})
+                self.assertEqual(json.load(f)["bodies"], {})
 
 
 if __name__ == "__main__":

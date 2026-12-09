@@ -21,11 +21,12 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import exit_check, gh_facts, gh_state_writer, qa_named  # noqa: E402
+from bifrost import exit_check, file_age, gh_facts, gh_state_writer, qa_named  # noqa: E402
 import exit_tick  # noqa: E402
 
 MIRROR_REPO = "insyncalan__bifrost-2.0.git"
@@ -33,6 +34,7 @@ MAIN_REF = "refs/mirror/heads/main"
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 READ_AT = re.compile(r"[0-9]{4}-[0-9][0-9]-[0-9][0-9]T")
 MAX_TESTS = 200
+BODIES_MAX_AGE = 180 * 60      # row 2208: the writer's exit-bodies.json older than this is NOT CHECKED: 3 times an hourly writer (docs/exit-facts-install.md: hourly; the tower crontab line is NOT CHECKED)
 MAX_ID = 300
 GH_FILE = re.compile(r"([^/]+)-[0-9a-f]{8}\.json\Z")
 
@@ -203,13 +205,18 @@ def _write_atomic(path, text):
         raise
 
 
-def main(argv=None, out=print, tickets_reader=None, changed_reader=None):
+class _StaleBodies(Exception):
+    pass
+
+
+def main(argv=None, out=print, tickets_reader=None, changed_reader=None, now=None):
     raw, out = out, (lambda x: raw(exit_tick.safe_line(x)))      # every printed line is escaped (a lone surrogate in a body or name never reaches print)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     for k in ("--gh-facts", "--bodies", "--runlog", "--db", "--out"):
         ap.add_argument(k, required=True)
     ap.add_argument("--mirror")
     ap.add_argument("--write", action="store_true")
+    ap.add_argument("--state-bodies", action="store_true")      # row 2208: --bodies is the writer's exit-bodies.json ({"version", "written", "bodies"}); without it --bodies is a plain {ticket: body} file
     try:
         a = ap.parse_args(argv)
     except SystemExit:
@@ -218,9 +225,18 @@ def main(argv=None, out=print, tickets_reader=None, changed_reader=None):
     try:
         tickets, pre = (tickets_reader or exit_tick._tickets_from_ledger)(a.runlog, a.db)
         bodies = exit_tick._load(a.bodies)
+        if a.state_bodies:
+            why = file_age.stale_line("exit-bodies.json", bodies, int(time.time()) if now is None else now, BODIES_MAX_AGE)
+            if why is not None:
+                raise _StaleBodies(why)
+            bodies = bodies.get("bodies")
         if not isinstance(tickets, dict) or not isinstance(bodies, dict):
             raise ValueError("a source is not a json object")
         gh, ghnc = newest_gh_facts(a.gh_facts)
+    except _StaleBodies as e:      # row 2208: the writer's file is stale, unmarked or hostile: nothing is made from it
+        out(str(e))
+        out("exit_facts tickets=- entries=- not_checked=- written=-")
+        return 2
     except Exception as e:      # noqa: BLE001  a source (file, ledger, run log) that cannot be read: one line, rc 2, never a traceback
         out("NOT CHECKED: a source could not be read (%s), nothing written" % type(e).__name__)
         out("exit_facts tickets=- entries=- not_checked=- written=-")

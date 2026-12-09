@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = "insyncalan/bifrost-2.0"
 COLLECT_TIMEOUT, FACTS_TIMEOUT = 600, 300
 GH_FILE = re.compile(r"([^/]+)-[0-9a-f]{8}\.json\Z")      # the name tools/gh_facts_collect.py gives a facts file (same as exit_facts.GH_FILE)
+BODIES_VERSION = 2      # exit-bodies.json is {"version": 2, "written": epoch seconds, "bodies": {ticket: body}} since row 2208 (it was {ticket: body})
 STALE_TMP_SECONDS = 600      # a leftover exit-bodies.json.tmp (regular file) older than this is the tool's own dead temp and is removed before the write
 TICKET = re.compile(r"[0-9]+\Z")      # a ticket is all ASCII digits; anything else is never passed to dume_store
 
@@ -56,7 +57,7 @@ def real_run(argv, timeout, env):
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
-def main(argv=None, run=None, out=print, home=None, read_body=None):
+def main(argv=None, run=None, out=print, home=None, read_body=None, now=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--runlog", required=True)
@@ -101,7 +102,7 @@ def main(argv=None, run=None, out=print, home=None, read_body=None):
         except OSError:
             out("exit facts run: another run holds the lock, nothing done")
             return 0
-        return _run(a, run or real_run, out, home or os.path.expanduser("~"), read_body)
+        return _run(a, run or real_run, out, home or os.path.expanduser("~"), read_body, now)
     finally:
         lock.close()
 
@@ -119,7 +120,7 @@ def _call(run, argv, timeout, env, out):
     return rc, "exit %s" % rc
 
 
-def _bodies(a, gh_dir, read_body, out):
+def _bodies(a, gh_dir, read_body, out, now=None):
     """-> the --bodies path for exit_facts; builds DIR/exit-bodies.json (with --apply) when --bodies was not given"""
     path = os.path.join(a.state_dir, "exit-bodies.json")
     tickets = set()
@@ -159,7 +160,7 @@ def _bodies(a, gh_dir, read_body, out):
             return None
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(bodies, f)
+                json.dump({"version": BODIES_VERSION, "written": int(time.time()) if now is None else now, "bodies": bodies}, f)      # row 2208: the written-at marker; a run that fails before this leaves the old file and its old time
             os.replace(tmp, path)
         except OSError as e:
             try:
@@ -171,7 +172,7 @@ def _bodies(a, gh_dir, read_body, out):
     return path
 
 
-def _run(a, run, out, home, read_body=None):
+def _run(a, run, out, home, read_body=None, now=None):
     wo = a.wo_dir or os.path.join(home, "wo")
     if a.bodies is None:
         bp = os.path.join(a.state_dir, "exit-bodies.json")
@@ -203,11 +204,11 @@ def _run(a, run, out, home, read_body=None):
         return 2
     if c == 1:
         out("NOT CHECKED: exit facts run: collector exit 1 (some open PR not checked); exit_facts runs on the files already in %s, which may be stale" % gh_dir)
-    bodies = a.bodies if a.bodies is not None else _bodies(a, gh_dir, read_body, out)
+    bodies = a.bodies if a.bodies is not None else _bodies(a, gh_dir, read_body, out, now)
     if bodies is None:
         out("NOT CHECKED: exit facts run: no bodies file, exit_facts not run, the old file stays")
         return 2
-    cmd = [sys.executable, os.path.join(HERE, "exit_facts.py"), "--gh-facts", gh_dir, "--bodies", bodies, "--runlog", a.runlog, "--db", a.db,
+    cmd = [sys.executable, os.path.join(HERE, "exit_facts.py"), "--gh-facts", gh_dir, "--bodies", bodies] + ([] if a.bodies is not None else ["--state-bodies"]) + ["--runlog", a.runlog, "--db", a.db,
            "--out", os.path.join(a.state_dir, "exit-facts.json")] + (["--mirror", a.mirror] if a.mirror else []) + w
     c, why = _call(run, cmd, FACTS_TIMEOUT, env, out)
     if c is None:
