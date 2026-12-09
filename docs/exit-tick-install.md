@@ -36,7 +36,7 @@ With `--runlog` the tool makes its own tickets from the feed run log, so no `exi
 
 `--kv` needs the tower python (`~/wo/venv/bin/python`, which has nats-py): give it with `--python`. The path of the feed run log on the tower is NOT CHECKED: the tower owner names it at install.
 
-The chain: `exit_facts` writes `STATE/exit-facts.json` (hourly at minute 9, see `docs/exit-facts-install.md`), then `exit_tick_run` reads it (hourly at minute 14). Until the bodies file for `exit_facts --bodies` has a producer, every ticket stays NOT CHECKED and no pass is possible.
+The chain: `exit_facts` writes `STATE/exit-facts.json` (hourly at minute 9, see `docs/exit-facts-install.md`), then `exit_tick_run` reads it (hourly at minute 14). `tools/exit_facts_run.py` (row 2139) makes the bodies file `STATE/exit-bodies.json` for `exit_facts --bodies`, and the feed run log with the READY_FOR_QA lines is written by `tools/feed_events.py --run-log FILE`. A ticket with no signal, no body or no actor and time stays NOT CHECKED and no pass is possible.
 
 The `--apply` rule: the wrapper never turns anything live. `--apply` is REFUSED until the run log ends with 3 clean dry runs, only a person types `--apply` into a crontab, and `--print-cron` never prints it.
 
