@@ -88,6 +88,27 @@ class Part2(n3a.Base):
             self.assertNotIn(bad, text)
         self.assertEqual(subprocess.run(["sh", path], capture_output=True).returncode, 2)      # usage, nothing run
 
+    def test_dry_sweep_script_runs_both_steps_logs_not_checked_and_stays_in_scratch(self):
+        import tempfile
+        path = os.path.join(TOOLS, "dry_sweep_log.sh")
+        with tempfile.TemporaryDirectory() as d:
+            state = os.path.join(d, "state")
+            scratch = os.path.join(d, "scratch")
+            os.makedirs(state)
+            for n, c in (("sweep-events.json", "[]"), ("bodies.json", "{}")):
+                with open(os.path.join(state, n), "w") as f:
+                    f.write(c)
+            before = sorted(os.listdir(state))
+            r = subprocess.run(["sh", path, scratch, state], capture_output=True, text=True, env={**os.environ, "BIFROST_HEARTBEATS": ""})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(scratch, "dry-sweep.log")) as f:
+                log = f.read()
+            self.assertEqual(log, r.stdout)
+            for want in ("== build_results --head-source", "build_results rc=", "== build_progress_tick --results", "build_progress_tick rc="):
+                self.assertIn(want, log)
+            self.assertNotIn("BUILD_STOPPED applied", log)
+            self.assertEqual(sorted(os.listdir(state)), before)      # state dir read only
+
 
 if __name__ == "__main__":
     unittest.main()
