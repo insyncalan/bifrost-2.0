@@ -83,7 +83,7 @@ class Collect(unittest.TestCase):
         cl = c.DumeClient(run=lambda cmd, **kw: seen.append(cmd) or R())
         cl.pr(7), cl.checks(H), cl.comments(7), cl.open_prs()
         self.assertEqual([" ".join(x[1:3]) for x in seen], ["pr get", "commit checks", "comments list", "pr list"])
-        self.assertTrue(all(x[0] == "dume" for x in seen))
+        self.assertTrue(all(os.path.basename(x[0]) == "dume" for x in seen))
         self.assertTrue(all(" ".join(x[1:3]) in c.READ_OPS for x in seen))
         with self.assertRaises(AssertionError):
             cl._call(["pr", "merge", "7"])

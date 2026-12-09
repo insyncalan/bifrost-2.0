@@ -40,13 +40,35 @@ class AP3(Base):
         self.assertEqual((nc, w), (1, 1))      # the other row still ran
         self.assertTrue(any(x.startswith("WOULD WRITE ticket 2") for x in lines), lines)
 
-    def test_the_real_call_shape_names_dume_when_it_is_not_on_the_path(self):
-        """root cause of the tower's FileNotFoundError: DumeClient (tools/gh_facts_collect.py:91-92) starts the program `dume`; with a PATH that lacks it, Popen raises FileNotFoundError(2, ..., 'dume'). The reader turns it into one NOT CHECKED reason that names it."""
+    def test_the_real_call_shape_names_what_was_tried_when_dume_is_missing(self):
+        """root cause of the tower's FileNotFoundError: DumeClient (tools/gh_facts_collect.py) started the bare program `dume`; with a PATH that lacks it, Popen raised FileNotFoundError(2, ..., 'dume'). It now looks in $DUME_BIN, $HOME/bin/dume, PATH and, when none exists, names them."""
         import gh_facts_collect as gfc
-        with mock.patch.dict(os.environ, {"PATH": os.path.join(self.d, "nowhere")}):
+        home = os.path.join(self.d, "emptyhome")
+        os.makedirs(home)
+        with mock.patch.dict(os.environ, {"PATH": os.path.join(self.d, "nowhere"), "HOME": home}, clear=False):
+            os.environ.pop("DUME_BIN", None)
             why = mg.dume_checks_reader(gfc.DumeClient())("a" * 40)
         self.assertEqual(why[0], None)
-        self.assertIn("FileNotFoundError: dume", why[1])
+        self.assertIn("FileNotFoundError: dume (tried %s" % os.path.join(home, "bin", "dume"), why[1])
+
+    def test_dume_is_found_by_env_var_then_home_bin_then_path(self):
+        import gh_facts_collect as gfc
+        home = os.path.join(self.d, "h")
+        os.makedirs(os.path.join(home, "bin"))
+        shim, other = os.path.join(home, "bin", "dume"), os.path.join(self.d, "mydume")
+        for f in (shim, other):
+            Path(f).write_text("#!/bin/sh\nexit 0\n")
+            os.chmod(f, 0o755)
+        with mock.patch.dict(os.environ, {"HOME": home, "PATH": "/nowhere"}):
+            os.environ.pop("DUME_BIN", None)
+            self.assertEqual(gfc.dume_bin(), shim)      # no PATH needed
+            os.environ["DUME_BIN"] = other
+            self.assertEqual(gfc.dume_bin(), other)      # the env var wins
+        with mock.patch.dict(os.environ, {"HOME": os.path.join(self.d, "none"), "PATH": os.path.dirname(other)}):
+            os.environ.pop("DUME_BIN", None)
+            os.rename(other, os.path.join(self.d, "dume"))
+            with mock.patch.dict(os.environ, {"PATH": self.d}):
+                self.assertEqual(gfc.dume_bin(), os.path.join(self.d, "dume"))      # then PATH
 
     def test_the_cron_wrapper_finds_the_dume_shim_in_home_bin(self):
         """the tower's cron PATH is /usr/bin:/bin; `dume` is the shim ~/bin/dume. Without HOME/bin on PATH the checks read raised FileNotFoundError: 'dume' for every row."""
