@@ -35,9 +35,21 @@ Lowest p first (P0 first, no p last), then ticket number, but a ticket never ran
 
 ## State folder and install
 
-`plan-tick.stop` is the kill switch (`touch DIR/plan-tick.stop` stops every run; it is read at run start, again once the lock is held AND before every row write: a stop file made mid-run stops the run at the next row with `NOT CHECKED: ticket <t>: not written (Stopped)`, exit 2, rows already written keep their new ranks; `rm` it to go on); `plan-tick-runs.jsonl` is the run log; `plan-tick.lock` is the apply run's lock. How the tool is run and any schedule are a separate row; the tool adds no heartbeat job (`heartbeat.JOBS` is unchanged). Typing `--apply` is a person's decision, after 3 clean dry runs.
+`plan-tick.stop` is the kill switch (`touch DIR/plan-tick.stop` stops every run; it is read at run start, again once the lock is held AND before every row write: a stop file made mid-run stops the run at the next row with `NOT CHECKED: ticket <t>: not written (Stopped)`, exit 2, rows already written keep their new ranks; `rm` it to go on); `plan-tick-runs.jsonl` is the run log; `plan-tick.lock` is the apply run's lock. `tools/plan_tick_run.py` (row 2271) is the scheduled runner: it starts `plan_tick.py` dry, and with `--apply` ONLY when `DIR/plan-tick.apply` is a regular file (by lstat) that a person made; a symlink, folder or FIFO there is `NOT CHECKED: plan-tick.apply is not a regular file, run is dry`. `DIR/plan-tick.stop` wins over the apply file: nothing is started, one run log line with mode `stopped`, exit 0. `python3 tools/plan_tick_run.py --print-cron --state-dir DIR --plan FILE` prints a comment line and one crontab line, never with `--apply`, and writes nothing. Installing the cron line is a separate step (Wanda, dry first). The tool adds no heartbeat job (`heartbeat.JOBS` is unchanged). Typing `--apply` is a person's decision, after 3 clean dry runs.
 
 ## NOT CHECKED
 
 - A rank command in the guarded writer (Dum-E) is not built: the writes are proved against a fake guard only. Whether the tower guard accepts the new row fields is not checked (a refusal there is a NOT CHECKED line per ticket; the schema grant is a Wanda WO id).
 - Jarvis's permission mode for running /plan. Not run against the live KV, Dum-E, wo.py or the tower crontab.
+
+## Proof
+
+One command, on the tower python, on a state folder with no `DIR/plan-tick.apply` (dry):
+
+    ~/wo/venv/bin/python tools/plan_tick_run.py --state-dir DIR --plan FILE
+
+The runner prints the lines of `plan_tick.py` unchanged, so the last line is plan_tick's own summary, and a dry run writes nothing:
+
+    plan-tick <ts> mode=dry rows=<n> planned=<n> written=0 not_checked=0
+
+`written=0` and `mode=dry` prove no row was touched. Kill switch: `touch DIR/plan-tick.stop` (it wins over the apply file; `rm` it to go on). Apply file: `DIR/plan-tick.apply`, made by a person only, after 3 clean dry runs (plan_tick.py refuses `--apply` before that). Live proof of tick 52 also needs the cron installed and one real stage 1 row showing rank, build_order and parallel_group in `dume get`: outside this row.
