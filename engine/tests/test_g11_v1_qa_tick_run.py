@@ -229,6 +229,27 @@ class Apply(Base):
         self.assertNotIn("--apply", r.calls[0])
         self.assertNotIn("--state", r.calls[0])
 
+    def test_stop_file_wins_over_an_open_apply_gate(self):
+        job = "qa_tick"
+        self.seed(job, [dict(CLEAN, job=job)] * 3)
+        Path(self.p("qa_tick.stop")).write_text("")
+        rc, r = self.go(job, ["--apply"])
+        self.assertEqual((rc, r.calls), (0, []))
+        self.assertEqual(self.out, ["qa-tick-run stopped: %s is present, nothing run" % self.p("qa_tick.stop")])
+        log = self.log(job)
+        self.assertEqual(len(log), 4)
+        self.assertEqual(log[-1]["mode"], "stopped")
+        self.assertEqual([e for e in log if e["mode"] == "apply"], [])
+
+    def test_dry_run_ignores_a_stale_state_file(self):
+        stale = b'{"stale": true}\n'
+        Path(self.p("qa-tick-state.json")).write_bytes(stale)
+        rc, r = self.go("qa_tick")
+        self.assertEqual(rc, 0)
+        self.assertEqual(r.calls[0].count("--apply"), 0)
+        self.assertEqual(r.calls[0].count("--state"), 0)
+        self.assertEqual(Path(self.p("qa-tick-state.json")).read_bytes(), stale)
+
     def test_apply_reaches_qa_tick_and_read_tick_and_is_refused_for_reentry(self):
         # name kept (test honesty: no test deleted); since #2111 reentry_tick is allowed too, see the test above
         for job in JOBS:
@@ -389,6 +410,24 @@ class Doc(unittest.TestCase):
         nc = text.split("## NOT CHECKED", 1)[1]
         for needle in ("live KV", "crontab", "tower python", "timezone"):
             self.assertIn(needle, nc)
+
+
+class LiveProofDoc(unittest.TestCase):
+    @staticmethod
+    def section():
+        text = Path(ROOT, "docs", "qa-tick-install.md").read_text()
+        assert text.count("## Live proof") == 1 and text.index("## Live proof") < text.index("## Stop")
+        return text.split("## Live proof", 1)[1].split("\n## ", 1)[0]
+
+    def test_install_doc_has_a_live_proof_section_with_the_command_and_both_outcomes(self):
+        s = self.section()
+        for needle in ("python3 dume_store.py get", "QA_PASSED", "QA_FAILED", "stage 4", "stage 2"):
+            self.assertIn(needle, s)
+
+    def test_live_proof_section_names_the_kill_switch(self):
+        s = self.section()
+        self.assertIn("touch STATE/qa_tick.stop", s)
+        self.assertIn("rm STATE/qa_tick.stop", [ln.strip() for ln in s.splitlines()])  # the exact line, not a substring of a word
 
 
 if __name__ == "__main__":
