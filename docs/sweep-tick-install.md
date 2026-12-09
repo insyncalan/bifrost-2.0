@@ -78,6 +78,26 @@ The kill switch is read first, and the state file is read or created only after 
 
 Every write goes through `guard.write` of the one opened ledger, once per key. The set of writes allowed is `ALLOWED` in the tool and ships EMPTY: any item it does not cover (and every `fail` item) is listed NOT CHECKED and not written. Filling it is a decision for a person, with the row field the write sets. Roll back: create `STATE/sweep-tick.off`, or remove the line.
 
+## Step 2 proof (tick 23, row 2267)
+
+Step 2 of the flip (plan step F-10, "add BUILD_STOPPED to ALLOWED") is a list given on the live line, never an edit of `ALLOWED` in the tool (it ships EMPTY, and a live run with no list is `NOT CHECKED: --apply needs an explicit ALLOWED list`, exit 2, nothing written). The names are pending a ruling (the `sweep` field is NOT RULED, see above); Wanda owns the cron line.
+
+The exact step-2 `--allowed` text:
+
+    --allowed act:baseline,act:measure,log:BUILD_PROGRESS_MEASURED,log:BUILD_STOPPED,log:QA_TIMEOUT
+
+A `fail` item is never written, even when named: BUILD_STOPPED and QA_TIMEOUT are fail events, so naming them writes nothing (0 guard calls); the red marker and the escalation messages go by `--board-outbox` and `--send-outbox`. Only `act:` and `log:` items can be written.
+
+Proof command (by hand, on the tower; `kv-read` is `~/bin/kv-read`, not in this repo): list the stage 2 rows and check that each row has open work, none wrongly stopped.
+
+    kv-read list 2
+
+Kill switch, read first, forces dry even with `--apply` and the step-2 list:
+
+    touch STATE/sweep-tick.off
+
+The env `BIFROST_SWEEP_OFF=1` is the same switch. The pin is `python3 -m unittest engine.tests.test_tick23_sweep_step2_pin -v`.
+
 ## Exit codes
 
 | Code | Meaning |
