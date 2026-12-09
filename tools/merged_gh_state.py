@@ -54,6 +54,8 @@ def dume_checks_reader(client=None):
             table = gh_facts.CHECK_NAMES.get(REPO, {})
             return [[table.get(r[0], r[0])] + r[1:] for r in runs], None
         except Exception as e:      # noqa: BLE001
+            if isinstance(e, OSError) and e.filename:      # row 2285: a missing file is named with its path
+                return None, "the checks read failed (%s: %s)" % (type(e).__name__, e.filename)
             return None, "the checks read failed (%s)" % type(e).__name__
     return read
 
@@ -67,7 +69,7 @@ def _norm(runs):
     return sorted(out, key=str)
 
 
-def plan_row(t, row, prs, reader=None):
+def plan_row(t, row, prs, reader=None, window_from=None):
     """PURE. -> ("write", facts, line) | ("not_checked", None, line) | ("skip", None, None)"""
     if not isinstance(row, dict):
         return "not_checked", None, "NOT CHECKED: ticket %s: the row is not an object" % t
@@ -80,6 +82,9 @@ def plan_row(t, row, prs, reader=None):
         return "skip", None, None
     rec = prs.get(str(pr))
     if not isinstance(rec, dict):
+        old = m5.row_old_why(row, window_from)      # row 2285: a row whose own merge date is before the feed window says so
+        if old:
+            return "not_checked", None, "NOT CHECKED: ticket %s: PR %s %s, no gh_state written" % (t, pr, old)
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s is not in the merged feed, no gh_state written" % (t, pr)
     tr, why = rec.get("title_row", (None, "no title read"))
     if tr != str(t):
@@ -191,7 +196,7 @@ def save_failed(path, failed):
         return False
 
 
-def run(kvl, rows, prs, apply=False, reader=None, max_rows=MAX_ROWS, max_seconds=MAX_SECONDS, clock=time.monotonic, max_failed=MAX_FAILED, failed=None, stats=None):
+def run(kvl, rows, prs, apply=False, reader=None, max_rows=MAX_ROWS, max_seconds=MAX_SECONDS, clock=time.monotonic, max_failed=MAX_FAILED, failed=None, stats=None, window_from=None):
     """-> (lines, not_checked, written). One bad row never stops the rest. The reader is capped per run (row 2253). `failed` ({ticket: n}, updated in place) remembers rows whose read failed: they run AFTER the rows never refused, so the same unreadable rows do not come first every run; a good read clears the mark. `stats` (dict) gets read, written, not_checked, over."""
     if reader is not None:
         reader = capped_reader(reader, max_rows, max_seconds, clock, max_failed)
@@ -202,7 +207,7 @@ def run(kvl, rows, prs, apply=False, reader=None, max_rows=MAX_ROWS, max_seconds
             reader.ticket = t
         n_ok, n_bad = (reader.state["ok"], reader.state["failed"]) if reader is not None else (0, 0)
         try:
-            kind, facts, line = plan_row(t, rows[t], prs, reader)
+            kind, facts, line = plan_row(t, rows[t], prs, reader, window_from)
         except Exception as e:      # noqa: BLE001
             kind, facts, line = "not_checked", None, "NOT CHECKED: ticket %s: the row could not be read (%s)" % (t, type(e).__name__)
         if reader is not None:
@@ -276,7 +281,7 @@ def main(argv=None, opener=None, reader=None, clock=time.monotonic):
         spath = a.state or os.path.join(os.path.dirname(os.path.abspath(a.prs)), "gstate-failed.json")
         failed = load_failed(spath)
         stats = {}
-        lines, nc, w = run(kvl, rows, prs, apply=a.apply, reader=reader or dume_checks_reader(), max_rows=a.max_rows, max_seconds=a.max_seconds, clock=clock, max_failed=a.max_failed, failed=failed, stats=stats)
+        lines, nc, w = run(kvl, rows, prs, apply=a.apply, reader=reader or dume_checks_reader(), max_rows=a.max_rows, max_seconds=a.max_seconds, clock=clock, max_failed=a.max_failed, failed=failed, stats=stats, window_from=window_from)
         if a.apply and not save_failed(spath, failed):
             lines.append("NOT CHECKED: the failed-read state file %s could not be written (the next run starts in the plain order)" % spath)
             nc += 1
