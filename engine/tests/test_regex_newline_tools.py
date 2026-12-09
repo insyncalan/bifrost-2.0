@@ -104,6 +104,12 @@ class Sites(unittest.TestCase):
             self.assertIsNotNone(ci_scan.NOREPLY.match(e), e)
         self.assertIsNone(ci_scan.NOREPLY.match("a@example.com"))
 
+    def test_ci_scan_noreply_allows_only_the_mergify_queue_committer(self):
+        self.assertIsNotNone(ci_scan.NOREPLY.match("commit-signer@mergify.com"))
+        self.assertIsNone(ci_scan.NOREPLY.match("commit-signer@mergify.com\n"))
+        for e in ("other@mergify.com", "someone@example.com", "commit-signer@mergify.com.evil.io", "xcommit-signer@mergify.com"):
+            self.assertIsNone(ci_scan.NOREPLY.match(e), e)
+
     # AP7 shadow_report.TS_RE
     def test_shadow_report_ts_refuses_trailing_newline(self):
         self.assertIsNone(shadow_report.TS_RE.match(TS + "\n"))
