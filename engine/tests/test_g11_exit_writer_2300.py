@@ -121,6 +121,27 @@ class Writer(unittest.TestCase):
         self.assertIn("ticket body not read (OSError)", text)
         self.assertNotIn("secret path", text)
 
+    # AP6 input (Jarvis 22:50): a SCRATCH sqlite ledger with ONE stage 2 row plus a run log line with its READY_FOR_QA gives a facts file through --db, the live KV never read
+    def test_a_scratch_ledger_with_a_stage_2_row_and_a_ready_for_qa_line_gives_facts_with_db(self):
+        import sqlite3
+        from bifrost import db, ledger
+        dbp = os.path.join(self.d, "LEDGER2300b.db")
+        con = db.migrate(db.connect(dbp))
+        con.execute("INSERT INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES ('2300', 1, 2, NULL, 'active', '{}', 1)")
+        ledger.outbox_put(con, "2300", "BOARD_SET", {"field": "team", "value": "parker"}, "BOARD_SET:2300:team:parker", 5)
+        con.commit()
+        con.close()
+        self.write_runlog([trig("2300")])
+        lines = []
+        rc = exit_facts_run.main(["--state-dir", self.d, "--runlog", self.runlog, "--db", dbp, "--apply"], run=self.runner, out=lines.append, read_body=self.read_body)
+        self.assertEqual(rc, 0, lines)
+        got = self.facts()
+        self.assertEqual(sorted(got), ["2300"])
+        self.assertEqual((got["2300"]["head"], got["2300"]["ready_for_qa"]["actor"]), (H, "builder-login"))
+        self.assertNotIn("--kv", self.calls[-1])
+        self.assertIn(dbp, self.calls[-1])
+        self.assertEqual(sqlite3.connect(dbp).execute("SELECT stage FROM ticket_state WHERE ticket='2300'").fetchone()[0], 2)      # the ledger file is read only: still stage 2
+
     # AP2: a dry run writes 0 data files and changes 0 (the lock is allowed, Wanda 21:31; test_defect_2139.py:144 pins it)
     def test_a_dry_run_writes_no_file(self):
         self.write_runlog([trig("2300")])
