@@ -49,6 +49,20 @@ The KV tools need the tower python that has nats-py: pass `--python ~/wo/venv/bi
 
 The line never carries `--apply` (`--print-cron --apply` is REFUSED). Going live = a person types `--apply` after 3 clean dry runs, into the crontab. The row turns nothing live.
 
+## Live proof
+
+Proof that `qa_tick` works live (tick 27): after a run with `--apply` on a stage 3 row, read the stored row from the wo folder on the tower:
+
+    cd ~/wo && python3 dume_store.py get N
+
+Expected, one of two outcomes for the row N: stage 4 with QA_PASSED, or stage 2 with QA_FAILED. The words QA_PASSED and QA_FAILED are the tick plan's wording (row 27), not read from the `get` output; the fields `get` prints for them are NOT CHECKED. The proof run waits for a stage 3 row and for `qa-facts.json` to hold real facts. If the run does the wrong thing, stop it:
+
+    touch STATE/qa_tick.stop
+
+and to go on again:
+
+    rm STATE/qa_tick.stop
+
 ## Stop
 
 `touch STATE/qa_tick.stop` stops that job (one line, nothing run); `rm` it to go on. Same for `read_tick.stop` and `reentry_tick.stop`.
