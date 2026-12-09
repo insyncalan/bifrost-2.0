@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import pickup_path  # noqa: E402
 from bifrost import back_move, kv_ledger  # noqa: E402
+from tests.fake_stage_sender import FakeStageSender  # noqa: E402
 
 BIFROST, MAIN = "insyncalan/bifrost-2.0", "b" * 40
 CLARK_SHA, GOOD_SHA = "ca3ce0d0" + "0" * 32, "a" * 40
@@ -86,13 +87,17 @@ class Defect2204(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
         b = Bucket({"12": {"row": 12, "stage": 2, "stage_numbering": 2, "owner": "Owner-x", "entry_head": CLARK_SHA}})
-        k = kv_ledger.KVLedger(b, guard, by="tester", log_path=os.path.join(tmp, "moves.log"))
+        sender = FakeStageSender()      # main (row 2276): a stage move is one request to the Dum-E queue, not a write of this process
+        k = sender.bind(kv_ledger.KVLedger(b, guard, by="tester", log_path=os.path.join(tmp, "moves.log"), stage_sender=sender))
         code, lines = back_move.run_kv(k, "12", "1", apply=True, event_id="e1")
-        self.assertEqual((code, b.updates), (0, 1), lines)
-        row = b.row()
-        self.assertEqual(row["stage"], 1)
-        self.assertNotIn("entry_head", row)
-        self.assertTrue(row.get("back_move_key"))
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(len(sender.requests), 1)      # 1 request: the move and the drop travel together
+        pl = sender.requests[0]["payload"]
+        self.assertEqual(pl["stage"], 1)
+        self.assertIn("entry_head", pl["fields"])
+        self.assertIsNone(pl["fields"]["entry_head"])      # a field gone from the row travels as None (stage_queue.diff_fields form)
+        self.assertTrue(pl["fields"].get("back_move_key"))
+        # NOT CHECKED: that the tower's ledger.correct removes a None field (the consumer is not in this repo)
 
     def test_hostile_sha_values_are_not_checked(self):      # AP5
         for bad in ("", None, "abc1234", "A" * 40, "g" * 40, ["a" * 40], 1234, "a" * 41):

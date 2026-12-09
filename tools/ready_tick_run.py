@@ -28,7 +28,7 @@ TAIL_BYTES = 262144      # the clean-run check reads only the end of the log
 CLEAN_NEEDED = 3
 SUMMARY_MAX = 500
 FRESH_SECONDS = 1800     # a clean dry line must be younger than 30 minutes (row 2184)
-NOT_CHECKED_COUNT = re.compile(r"(?<!\w)not_checked=(\d+)(?!\w)")
+NOT_CHECKED_COUNT = re.compile(r"(?<!\w)(\w*not_checked)=(\d+)(?!\w)")      # every key that ends in not_checked (row 2279: kv_not_checked=3 is not clean)
 
 
 def build_command(python, apply, state_dir, requester, status_field=None, board_json=None, options=None):
@@ -70,7 +70,7 @@ def fresh_clean(e, now):
     if not (isinstance(ts, str) and isinstance(summary, str) and summary.startswith("ready_fix_tick ")):
         return False
     counts = NOT_CHECKED_COUNT.findall(summary)
-    if not counts or any(int(c) != 0 for c in counts):
+    if not any(k == "not_checked" for k, _ in counts) or any(c.strip("0") for _, c in counts):      # all zeros as TEXT: a 5000-digit value is never turned into an int (row 2279)
         return False
     try:
         t = datetime.datetime.strptime(ts, "%Y-%m-%d %H:%M").replace(tzinfo=DUBAI)
@@ -184,6 +184,9 @@ def main(argv=None, runner=None, now=None, out=print):
     if a.apply and not (a.requester and a.requester.strip()):
         out("REFUSED: --apply needs --requester (no default, not blank)")
         return 2
+    if a.apply and (a.status_field is not None and a.status_field < 1):
+        out("REFUSED: --status-field must be a positive whole number")
+        return 2
     if a.apply and not clean_dry_runs(log_p, t_now):
         out("REFUSED: --apply needs 3 clean dry runs in a row, each younger than 30 minutes with not_checked=0 (run log %s)" % log_p)
         return 2
@@ -195,8 +198,12 @@ def main(argv=None, runner=None, now=None, out=print):
             missing.append("--status-field")
         if not os.path.isfile(board_json):
             missing.append("--board-json (no file %s)" % board_json)
+        elif os.path.getsize(board_json) == 0:
+            missing.append("--board-json (empty file %s)" % board_json)
         if not os.path.isfile(options):
             missing.append("--options (no file %s)" % options)
+        elif os.path.getsize(options) == 0:
+            missing.append("--options (empty file %s)" % options)
         if missing:
             out("NOT CHECKED: --apply cannot move a ticket to Ready, missing %s; nothing run" % ", ".join(missing))
             return 2
