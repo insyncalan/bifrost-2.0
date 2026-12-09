@@ -81,6 +81,20 @@ def _kill_group(p, grace):
             pass
 
 
+def dume_tried():
+    """row 2297: where the Dum-E CLI is looked for, in order: $DUME_BIN, $HOME/bin/dume (the tower's shim, which a cron or non-interactive ssh PATH does not hold), then PATH."""
+    return [os.environ.get("DUME_BIN") or "", os.path.join(os.path.expanduser("~"), "bin", "dume")]
+
+
+def dume_bin():
+    """-> the path of the dume program to run: the first of dume_tried() that is an executable file, else the one found on PATH, else the bare name 'dume' (the caller names what was tried)"""
+    import shutil
+    for c in dume_tried():
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return shutil.which("dume") or "dume"
+
+
 class DumeClient:
     """The real client: shells the dume read commands. Every method returns the dume result object, or {"status": "queued"|"failed"} when no final JSON came back; it may raise."""
 
@@ -89,7 +103,10 @@ class DumeClient:
 
     def _call(self, args):
         assert " ".join(args[:2]) in READ_OPS, "not a read op"
-        r = self.run(["dume"] + args + ["--json"], capture_output=True, text=True, timeout=self.timeout)
+        try:
+            r = self.run([dume_bin()] + args + ["--json"], capture_output=True, text=True, timeout=self.timeout)
+        except FileNotFoundError:      # row 2297: never a bare FileNotFoundError: the paths tried are named
+            raise FileNotFoundError(2, "No such file or directory", "dume (tried %s, then PATH)" % ", ".join(x for x in dume_tried() if x)) from None
         try:
             out = json.loads(r.stdout)
         except ValueError:
