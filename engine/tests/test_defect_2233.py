@@ -233,11 +233,33 @@ class Migration(unittest.TestCase):
                "test_g11_v1_red_marker_sender": 7, "test_g11_v1_sweep_flag_sender": 5, "test_g11_v1_sweep_flags": 2, "test_g11_v1_sweep_wiring": 8, "test_p2_build_progress_data": 1, "test_p2_sweep_runner": 2,
                "test_p3_qa_sendback": 1, "test_sweep_readers_live": 8, "test_defect_2128_junit": 2}
 
+    # row 2166: the tick now reads closed-by-hand.jsonl, so the state dir lists it. These 6 state-dir listing asserts (normalized) are the ONLY asserts a later change may remove, each with an added line that names the file.
+    LISTING_HUNKS = ('self.assertEqual(os.listdir(self.sd), ["sweep-tick.lock"])',
+                     'self.assertEqual(sorted(os.listdir(self.sd)), ["sweep-tick.lock", "sweep-tick.off"]) # the lock file is made by flock',
+                     'self.assertEqual((opened, os.listdir(self.sd)), ([], []))',
+                     'self.assertEqual(sorted(os.listdir(self.sd)), ["cut.json", "sweep-tick.lock"])',
+                     'self.assertEqual(os.listdir(self.sub), ["sweep-tick.lock"]) # no file opened or made')
+
+    def check_only_listing_hunks(self, files):
+        removed = 0
+        for f, (old, new) in files.items():
+            if not f.endswith(".py") or f.endswith("test_defect_2233.py") or os.path.basename(f)[:-3] not in self.ENTERED:      # only the 22 migrated files are checked here (18 plain + 4 rewritten): any other test file is not row 2233's to guard
+                continue
+            for o in old:
+                if "assert" in o:
+                    self.assertIn(self.norm(o), self.LISTING_HUNKS, "%s: an assert was removed that is not one of the state-dir listing asserts of row 2166: %s" % (f, o.strip()))
+                    self.assertTrue(any("closed-by-hand.jsonl" in n and "listdir" in n for n in new), "%s: the listing assert was not replaced by one that names closed-by-hand.jsonl: %s" % (f, o.strip()))
+                    removed += 1
+        self.assertLessEqual(removed, 6)      # exactly the 6 listing hunks of row 2166 and no more
+
     def test_the_migration_adds_fields_and_removes_no_assert(self):
         for m, n in self.ENTERED.items():
             self.assertGreaterEqual((HERE / (m + ".py")).read_text().count('"entered"'), n, m)      # the migration is there
         files = self.changed()
-        if not files or not any(os.path.basename(f) in self.REWRITTEN for f in files):      # no origin/main ref (None), an empty diff (a push to main: HEAD is origin/main) or a diff that does not carry the row 2233 migration (a later change): the migration diff cannot be read here, the field counts above still hold
+        if files and not all(any(os.path.basename(f) == r for f in files) for r in self.REWRITTEN):      # row 2166: a diff that does not carry the whole migration (all 4 rewritten files) is a later change: in the 22 migrated files it may remove only the 6 state-dir listing asserts it names
+            self.check_only_listing_hunks(files)
+            return
+        if not files:      # no origin/main ref (None), an empty diff (a push to main: HEAD is origin/main) or a diff that does not carry the row 2233 migration (a later change): the migration diff cannot be read here, the field counts above still hold
             return
         checked = 0
         for f, (old, new) in files.items():
