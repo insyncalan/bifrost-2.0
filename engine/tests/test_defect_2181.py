@@ -324,6 +324,22 @@ class PickupCronEdges(PickupCron):
         self.assertIn("NOT CHECKED", r.stdout)
         self.assertNotIn("TICK RAN", r.stdout)
 
+    def test_pickup_cron_stops_with_rc_2_when_old_inputs_remain(self):
+        # a find stub: the clearing (-exec rm) "succeeds" but leaves an entry behind, as an undeletable one would
+        bindir = os.path.join(self.d, "bin")
+        os.makedirs(bindir)
+        fake = os.path.join(bindir, "find")
+        with open(fake, "w") as fh:
+            fh.write('#!/bin/bash\nfor a in "$@"; do [ "$a" = -exec ] && exit 0; done\necho leftover\n')
+        os.chmod(fake, 0o755)
+        env = dict(os.environ, PICKUP_STATE=self.st, PICKUP_CHECKOUT=self.ck, PICKUP_PYTHON=self.py, PICKUP_QUOTE="test words 07-12 10:00", PATH=bindir + os.pathsep + os.environ["PATH"])
+        env.pop("PICKUP_CLARK_CHECKOUT", None)
+        env.pop("PICKUP_INPUTS_EXTRA", None)
+        r = subprocess.run(["bash", PICKUP_CRON], capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("NOT CHECKED: old inputs remain", r.stdout)
+        self.assertNotIn("TICK RAN", r.stdout)
+
     def test_pickup_cron_refuses_a_timeout_that_is_not_a_positive_whole_number(self):
         for bad in ("0", "abc", "-5", "", "1.5", "99999999999999999999"):
             env = dict(os.environ, PICKUP_STATE=self.st, PICKUP_CHECKOUT=self.ck, PICKUP_PYTHON=self.py, PICKUP_QUOTE="test words 07-12 10:00", PICKUP_TIMEOUT=bad)

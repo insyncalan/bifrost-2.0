@@ -35,7 +35,7 @@ exec 9>"$ST/pickup-cron.lock" && flock -n 9 || { echo "NOT CHECKED: pickup-cron 
 if [ -L "$I" ]; then rm -f "$I" || { echo "NOT CHECKED: cannot remove the symlink $I: no tick run"; exit 2; }; fi
 mkdir -p "$I" || { echo "NOT CHECKED: cannot create $I: no tick run"; exit 2; }
 find "$I" -mindepth 1 -maxdepth 1 -exec rm -rf {} + || { echo "NOT CHECKED: cannot clear the old inputs in $I: no tick run"; exit 2; }
-if [ -n "$(find "$I" -mindepth 1 -maxdepth 1 -print -quit)" ]; then echo "NOT CHECKED: old inputs remain in $I: no tick run"; exit "$RC"; fi
+if [ -n "$(find "$I" -mindepth 1 -maxdepth 1 -print -quit)" ]; then echo "NOT CHECKED: old inputs remain in $I: no tick run"; exit 2; fi
 # the builder's exit 2 (some fact NOT CHECKED) does not stop the tick: the tick then says not checked for that fact; any other non-zero exit stops here and fails the script
 timeout "$TMO" "$PY" "$CK/tools/pickup_inputs.py" --queue "$ST/pickup-queue.json" --out "$I" --claims-map "$ST/pickup-claims-map.json" --checkout "$CK" ${CLARK[@]+"${CLARK[@]}"} ${EXTRA[@]+"${EXTRA[@]}"}
 RC=$?
