@@ -210,6 +210,31 @@ class T(unittest.TestCase):
         self.assertIn("old row could not be read", str(err))
         self.assertEqual(kv.store, {})
 
+    def test_pr_state_merged_by_x_is_accepted_and_upper_merged_is_refused(self):
+        """Row 2238 PM order: the guard reads the first word of pr_state (open|merged|closed, lower case); 'merged by x' passes that check, 'MERGED' is refused with a named line.
+        Numbering-aware as built: the same holds under stage_numbering 1 and 2. A wrong variant (exact match on 'merged') is shown red."""
+        def pr_lines(g, ps, num):
+            nd = row(5 if num == 2 else 7, stage_numbering=num, pr=7, gh_state=merged_gh(pr_state=ps))
+            rec, miss = g.stage7_check(row(4 if num == 2 else 6, stage_numbering=num), nd, ks={}, wo=[], commits={})
+            return [m for m in (miss or []) if "pr_state" in m]
+        for num in (1, 2):
+            with self.subTest(numbering=num):
+                self.assertEqual(pr_lines(self.g, "merged by x", num), [])
+                bad = pr_lines(self.g, "MERGED", num)
+                self.assertEqual(len(bad), 1, bad)
+                self.assertIn("not known", bad[0])
+        with open(os.path.join(self.tmp, "new", "ledger_guard.py")) as fh:
+            good = fh.read()
+        wrong_src = good.replace('g["pr_state"].split(" ")[0] in ("open", "merged", "closed")', 'g["pr_state"] in ("open", "merged", "closed")')
+        self.assertNotEqual(wrong_src, good)
+        wp = os.path.join(self.tmp, "wrong", "ledger_guard.py")
+        os.makedirs(os.path.dirname(wp), exist_ok=True)
+        with open(wp, "w") as fh:
+            fh.write(wrong_src)
+        wrong, why = gp.load_guard(wp)
+        self.assertTrue(wrong, why)
+        self.assertEqual(len(pr_lines(wrong, "merged by x", 2)), 1)   # the wrong variant refuses it: the first assert above is red there
+
 
 if __name__ == "__main__":
     unittest.main()
