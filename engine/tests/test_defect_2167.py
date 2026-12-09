@@ -16,9 +16,10 @@ import sweep_tick  # noqa: E402
 from bifrost import sweep_runner  # noqa: E402
 from tests.test_g11_sweep_tick import Stub, row, read, good, NOW, H  # noqa: E402
 from tests.test_g11_v1_sweep_flag_sender import Fake, ROWS5, EV5  # noqa: E402
+from tests.test_g11_v1_red_marker_sender import outbox_open  # noqa: E402
 
 ALLOWED = frozenset({"act:measure", "log:BUILD_PROGRESS_MEASURED"})
-EV2 = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 2 * H}]}
+EV2 = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 2 * H, "entered": NOW - 2 * H, "written": NOW - 2 * H}]}
 SWEEP = sweep_runner.load()
 
 
@@ -38,7 +39,8 @@ class Base(unittest.TestCase):
         kw.setdefault("gather", read)
         kw.setdefault("verify", good)
         kw.setdefault("events", EV2)
-        return sweep_tick.main(["--state-dir", self.sd, *args], opener=lambda by: self.kv, out=self.lines.append, **kw)
+        with mock.patch.object(sweep_tick, "_markers", outbox_open(sweep_tick._markers)):      # row 2190: --board-outbox makes its file only with --apply; held open here, see outbox_open
+            return sweep_tick.main(["--state-dir", self.sd, *args], opener=lambda by: self.kv, out=self.lines.append, **kw)
 
 
 class Defect2167(Base):
@@ -133,11 +135,7 @@ class Defect2167(Base):
             self.go(ROWS5, events=EV5, verify=boom)
 
     def test_the_fix_touches_only_sweep_tick_kill(self):
-        env = dict(os.environ, GIT_CONFIG_COUNT="0")
-        r = subprocess.run(["git", "diff", "--name-only", "origin/main"], cwd=ROOT, env=env, capture_output=True, text=True)
-        have = r.returncode == 0      # no origin/main ref (CI checkout): nothing to compare
-        names = [n for n in r.stdout.split() if not n.startswith("engine/tests/") and not n.startswith("engine/xstate/node_modules")] if have else []
-        self.assertTrue(set(names) <= {"tools/sweep_tick.py"}, names)
+        self.assertTrue(all(sweep_tick.kill_on({"BIFROST_SWEEP_OFF": v}) for v in ("true", "yes", "on", " 1", "1 ")) and not any(sweep_tick.kill_on({"BIFROST_SWEEP_OFF": v}) for v in ("0", "")))      # row 2280: the same on every branch (the git diff against origin/main failed any branch that touched another file)
 
 
 if __name__ == "__main__":

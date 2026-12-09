@@ -18,6 +18,7 @@ Board read: one project Issue without a string Status makes the WHOLE board unre
 The streak and the drills seen are counted from the day files in the state dir, in date order. The Status texts of the board that are not a Status text of transitions.json are listed in the line (the first live run must be read by eye).
 --kv: the live KV (bucket ITEMS, kv_ledger.cli_open('shadow-daily'); tower python) instead of --db, READ ONLY, and NO day file is written (the sqlite run is the one that records a day). --kv with --db is REFUSED (exit 2). The engine side is the rows' stage by name (kv_ledger.row_engine_stage; KV 7 = Merged, 8 = Released, sub_state refines 3..6; a 3..6 row with no sub_state is a provisional read), the release is the row's `release` of a Released ticket, the would-be writes are the fixes against the board.
   The KV holds NO event log: the github event COUNT is NOT CHECKED (the Keeper's events are not compared), so a KV day is never "clean": the line says NOT_CHECKED (or UNEXPLAINED when a stage/release/write differs) and the exit is 2 whenever a NOT CHECKED line exists (always, for the events). A key whose read failed, a stage outside 0..8, a (stage, sub_state) pair outside the rules and a Released row with no readable release are NOT CHECKED and left out of BOTH sides. The Keeper side and the board are still caller-supplied (--keeper-json, --board-json or the live Dum-E board read); absent = NOT CHECKED with the reason.
+--print-cron [--python P] [--checkout C] (row 2033): prints the one cron line (the job's `at` from heartbeat.JOBS, python, this tool; no argument, no --apply) and nothing else; it installs and writes nothing.
 LIMIT: the live board read and the allow rule are NOT CHECKED against the tower; the tests use fixtures and no network."""
 import argparse
 import pathlib
@@ -31,8 +32,9 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+CHECKOUT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import drift, kv_ledger, shadow  # noqa: E402
+from bifrost import drift, heartbeat, kv_ledger, shadow  # noqa: E402
 
 PLAN_REPO = "insyncalan/clark-plan"
 EVENTS_NC = "NOT CHECKED: events: the KV holds no event log, the github event count is not compared"
@@ -110,7 +112,9 @@ def duplicate_cards(items):
 def _safe(x):
     """row 2193: one printable line (a newline in a board Status text must not forge a second summary line): the repo helper exit_tick.safe_line"""
     import exit_tick
-    return exit_tick.safe_line(x)
+    t = exit_tick.safe_line(x)
+    t = re.sub("[\x80-\x9f\u2028\u2029]", lambda m: ("\\x%02x" if ord(m.group()) < 256 else "\\u%04x") % ord(m.group()), t)      # row 2279: the C1 controls (U+0085 is a line break to some readers) and U+2028 / U+2029 are escaped too
+    return t if len(t) <= 500 else t[:497] + "..."      # row 2279: one short line, never the whole of a long board text
 
 
 def load_json(path, default=None):
@@ -127,11 +131,40 @@ def keeper_side(path):
     return side if isinstance(side, dict) else None
 
 
+def _real_date(v):
+    """row 2279: True for a real calendar date YYYY-MM-DD (2026-13-45 is not one)"""
+    try:
+        datetime.date.fromisoformat(v)
+        return True
+    except ValueError:
+        return False
+
+
+def _sweep_orphans(state_dir, day, now=None):
+    """row 2279: a run killed between the temp write and the rename leaves <day>.json.<pid>.tmp. Remove such a file of THIS day when it is older than 1 hour (a younger one may belong to a run that overlaps); nothing else is touched. Errors are ignored."""
+    import stat
+    now = time.time() if now is None else now
+    try:
+        names = os.listdir(state_dir)
+    except OSError:
+        return
+    for n in names:
+        if not re.fullmatch(re.escape(day) + r"\.json\.[0-9]+\.tmp", n):
+            continue
+        p = os.path.join(state_dir, n)
+        try:
+            st = os.lstat(p)
+            if stat.S_ISREG(st.st_mode) and now - st.st_mtime > 3600:
+                os.remove(p)
+        except OSError:
+            pass
+
+
 def history(state_dir, day):
     """The day results in the state dir before `day`, in date order."""
     out = []
     try:
-        names = sorted(n for n in os.listdir(state_dir) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.json", n) and n[:-5] < day)      # row 2193: only a regular <YYYY-MM-DD>.json counts (a copy file does not)
+        names = sorted(n for n in os.listdir(state_dir) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.json", n) and _real_date(n[:-5]) and n[:-5] < day)      # row 2193: only a regular <YYYY-MM-DD>.json counts (a copy file does not)
     except OSError:
         return out
     for n in names:
@@ -289,6 +322,7 @@ def run(args, now=None, read_board=None):
     elif isinstance(old, dict) and old.get("status") in ("unexplained", "not_checked") and (old.get("status"), old.get("diffs")) != (result["status"], result["diffs"]):
         print("shadow %s NOT_RECORDED day already recorded as %s" % (day, old["status"]))      # a day is recorded ONCE: an unexplained day is final, a not_checked day only gives way to a clean re-run (an identical re-run and a clean day are allowed)
         return 2
+    _sweep_orphans(args.state_dir, day)
     tmp = os.path.join(args.state_dir, "%s.json.%d.tmp" % (day, os.getpid()))      # row 2193: the pid, so two overlapping runs never share a temp file
     with open(tmp, "w") as f:
         json.dump(result, f, indent=1, sort_keys=True)
@@ -309,6 +343,9 @@ def _day(v):
 
 
 def main(argv=None):
+    rc = heartbeat.print_cron_if_asked("shadow_daily", argv, CHECKOUT)      # row 2033
+    if rc is not None:
+        return rc
     ap = argparse.ArgumentParser(description="W9-2c daily shadow runner")
     ap.add_argument("--db")      # BIFROST_DB is the default of the sqlite path only: with --kv it is not read
     ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; read only; tower python only")

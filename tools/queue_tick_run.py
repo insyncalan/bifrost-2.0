@@ -40,7 +40,7 @@ def cron_lines(a):
     lock = os.path.join(state, "queue-tick.cron.lock")
     cmd = "%s %s --state-dir %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(state))
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs),
-            "*/10 * * * * flock -n %s %s >> %s 2>&1" % (shlex.quote(lock), cmd, shlex.quote(os.path.join(logs, "queue-tick.out")))]
+            "*/10 * * * * flock -n %s timeout -k 10 600 %s >> %s 2>&1 || echo \"NOT CHECKED: queue-tick did not run or did not finish (lock held, timeout or error)\" >> %s" % (shlex.quote(lock), cmd, shlex.quote(os.path.join(logs, "queue-tick.out")), shlex.quote(os.path.join(logs, "queue-tick.out")))]
 
 
 def main(argv=None, run=None, clock=None, out=print):
@@ -56,13 +56,13 @@ def main(argv=None, run=None, clock=None, out=print):
         a = ap.parse_args(argv)
     except SystemExit:
         return 1
+    if a.repo not in KNOWN_REPOS:      # row 2279: before --print-cron, so a cron line is never printed for a repo the run would refuse
+        out("REFUSED: --repo %r is not one of %s, nothing called" % (a.repo, ", ".join(KNOWN_REPOS)))
+        return 2
     if a.print_cron:
         for ln in cron_lines(a):
             out(ln)
         return 0
-    if a.repo not in KNOWN_REPOS:
-        out("REFUSED: --repo %r is not one of %s, nothing called" % (a.repo, ", ".join(KNOWN_REPOS)))
-        return 2
     if a.check_name is None:
         a.check_name = KNOWN_REPOS[a.repo]
     if not a.check_name.strip():

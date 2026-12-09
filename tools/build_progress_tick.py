@@ -18,6 +18,7 @@ Row 2136b: with --bundle-dir DIR a stop then (1) reads the KV row ONCE, before t
 DIR/build-stop-<t>-<since>.done, made after (2) and (3) both succeeded (O_CREAT|O_EXCL|O_NOFOLLOW; anything of any type already at that path, a folder or a link even dangling, is NOT CHECKED and never rewritten): a rerun is "already written", a failed bundle or move may be retried. Row 2155: the order is bundle, KV move, THEN the sqlite event, then the once-record: a KV that refuses the move (the row turned stage 3 after the read) leaves sqlite and the outbox untouched. Two stores cannot share one transaction: a ledger failure AFTER the move is a NOT CHECKED line (exit 2, KV at 1, sqlite at 2, the install doc says what to do).
 A stage that is not 2 at the check while the ledger already holds BUILD_STOPPED for the ticket (a split the old order made) prints one line `SPLIT: sqlite stage 1, KV stage <s>, ticket <t>` and a NOT CHECKED line naming the install doc; nothing is written. --apply needs a usable --bundle-dir: made with os.makedirs(exist_ok) when missing, then it must be a folder with os.access W_OK|X_OK, else REFUSED exit 2 and nothing is written (only a failure of the bundle or the move itself: the bundle dir, the branch and the KV stage 2 are all checked BEFORE the event is written, so a misconfigured run or a stage 3 row writes nothing). Dry prints `would bundle:` and `would move:` lines. Not checked: that run_kv is the Dum-E identity, the live KV, a real bundle on a live branch.
 An entry that stops needs `since` (a whole number of seconds, 0 to 4102444800); without it the ticket is NOT CHECKED and stops nothing.
+Row 2195 AP3: a `since` after the clock, or a stop hour above the whole hours since `since` plus one, is also NOT CHECKED and stops nothing.
 Output, one result line per ticket (a stop adds its would write / written / already written line), then one summary line:
     ticket <t> movement count <n> last <m>          the count rose
     ticket <t> no movement count <n> last <m>       the count did not rise (at the stop hour the step says stop)
@@ -55,6 +56,7 @@ REFUSED_BUNDLE = "REFUSED: --apply needs --bundle-dir, a folder that exists or c
 WRITER_NAME = "ledger-event"
 MAX_SINCE = 4102444800      # year 2100: a larger time is not a time
 MAX_HOUR = 100000           # a stop at a larger hour is not a build hour
+MAX_RESULTS_AGE = 24 * 3600    # row 2195: a results file whose own `written_at` is older than this (seconds) is NOT CHECKED for every ticket; no `written_at` = input age NOT CHECKED (LIMIT), never the file time
 SUMMARY = "build-progress tickets=%s not_checked=%s"
 SPLIT = "SPLIT: sqlite stage 1, KV stage %s, ticket %s"
 SPLIT_DOC = "docs/build-progress-install.md, section The SPLIT line"
@@ -153,11 +155,15 @@ def stage_2(rows, nc=None):
     A row engine_view refuses (an old-numbered row, row 1878 step 6b) is skipped, never stops the tick: one 'NOT CHECKED: ticket T: <why>' line is appended to the list nc (when given) for it."""
     got = []
     for t, r in rows.items():
-        if not (isinstance(t, str) and t.isascii() and t.isdigit() and isinstance(r, dict)):
+        if not isinstance(r, dict):
             continue
+        plain = isinstance(t, str) and t.isascii() and t.isdigit()
         try:
             if kv_ledger.engine_view(r)[0] == STAGE:
-                got.append(t)
+                if plain:
+                    got.append(t)
+                elif nc is not None:      # row 2195: a stage 2 row under a key that is not a plain number is NOT CHECKED, never skipped without a word
+                    nc.append("NOT CHECKED: ticket %s: the key is not a plain ticket number" % str(t)[:60])
         except kv_ledger.NotChecked as e:
             if nc is not None:
                 nc.append("NOT CHECKED: ticket %s: %s" % (t, e))
@@ -289,6 +295,12 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None):
             raise ValueError("the results file must hold a json object")
     except (OSError, ValueError, RecursionError) as e:
         why = "results file not read (%s: %s)" % (type(e).__name__, e)
+    else:
+        if "written_at" in results:      # row 2195 (PM ruling 15:30): only a timestamp INSIDE the file may judge its age; the file time (mtime) is never used
+            w = results["written_at"]
+            if not isinstance(w, int) or isinstance(w, bool) or w <= 0 or w > clock() or clock() - w > MAX_RESULTS_AGE:
+                why, results = "the results file's written_at is not a past whole number of seconds within %d hours: input age NOT CHECKED" % (MAX_RESULTS_AGE // 3600), None
+        # LIMIT (named in the PR body): a results file with no written_at has an input age that is NOT CHECKED; it is decided on as before, never judged by its file time
     bad, con, kv = 0, None, None
     try:
         if a.apply and a.db and tickets:
@@ -311,6 +323,11 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None):
                 since = window_start(ent)
                 if ent["hour"] > MAX_HOUR:
                     raise ValueError("a stop needs a build hour of at most %d" % MAX_HOUR)
+                now = clock()      # row 2195 AP3: a stop whose `since` is in the future, or whose hour is more than the whole hours since `since` plus one, is NOT CHECKED (nothing written)
+                if since > now:
+                    raise ValueError("a stop needs a `since` that is not in the future (since %d, now %d)" % (since, now))
+                if ent["hour"] * 3600 > now - since + 3600:
+                    raise ValueError("a stop needs a build hour within the time since `since` (hour %d, %d seconds since)" % (ent["hour"], now - since))
                 tag = "ticket %s BUILD_STOPPED hour %s" % (t, ent["hour"])
                 if con is None:
                     out("would write: " + tag)

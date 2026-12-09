@@ -16,6 +16,7 @@ from bifrost import db, kv_ledger, merge_event as me  # noqa: E402
 from tests import kvfake_merge as fk  # noqa: E402
 import drift_daily as dd  # noqa: E402
 import merge_tick  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 SHA = "a" * 40
 HEAD = "c" * 40
@@ -119,8 +120,8 @@ class KvWrite(unittest.TestCase):
         body = src[src.index("def kv_writer"):src.index("def kv_done")]
         self.assertNotIn("mode=\"put\"", body)
         self.assertNotIn(".put(", body)
-        self.assertIn("mode=\"update\"", body)
-        self.assertIn("last=rev", body)
+        self.assertIn("kvl.send_stage(", body)      # row 2276: the write is one Dum-E request (if_rev = the revision read), no guard.write
+        self.assertIn(", rev, cmd,", body)
 
 
 class MergeMarker(unittest.TestCase):
@@ -223,7 +224,7 @@ class Stage7Gate(unittest.TestCase):
 
     def kvl(self, row):
         b = fk.Bucket({"1": row})
-        k = kv_ledger.KVLedger(fk.ledger_guard.GuardedKV(b), fk.ledger_guard, by="t")
+        k = with_fake_sender(kv_ledger.KVLedger(fk.ledger_guard.GuardedKV(b), fk.ledger_guard, by="t"))
         k.bucket = b
         return k
 
@@ -261,7 +262,7 @@ class DriftApply(unittest.TestCase):
 
     def go(self, *a, opener=None):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out), mock.patch.object(kv_ledger, "open_live", opener or (lambda by, wo_dir=None: kv_ledger.KVLedger(self.k.bucket, self.k.guard, by=by))):
+        with contextlib.redirect_stdout(out), mock.patch.object(kv_ledger, "open_live", opener or (lambda by, wo_dir=None: with_fake_sender(kv_ledger.KVLedger(self.k.bucket, self.k.guard, by=by)))):
             code = dd.main(["--db", self.db, "--day", "2026-11-30", "--board-json", self.board, "--merged-json", self.merged, *a])
         return code, out.getvalue()
 

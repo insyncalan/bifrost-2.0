@@ -128,5 +128,70 @@ class Setpr(unittest.TestCase):
         self.assertEqual([Q.allowed("ledger.setpr", who, path) for who in ("jarvis", "wanda", "parker", "cap", "romanoff")], [True, True, False, False, False])
 
 
+class Reader2281(Setpr):
+    """row 2281: the four faults Hawkeye found in the setpr reader. The tree is the 2263, 2264 and 2286 (replace_merged) patches plus tower-patch/dume_ledger_setpr_reader.patch (the 6 tests above run again on it)."""
+    @classmethod
+    def setUpClass(c):
+        c.tmp = tempfile.mkdtemp(); c.saved = {m: sys.modules.get(m) for m in MODS}; c.path = list(sys.path)
+        os.makedirs(os.path.join(c.tmp, "state"))
+        for name, (src, sha) in BASE.items():
+            assert hashlib.sha256(rd_b(src)).hexdigest().startswith(sha), "%s is not the pinned file" % src
+            shutil.copy(src, os.path.join(c.tmp, name))
+        for p in PATCHES + [os.path.join(TP, "dume_ledger_setpr_replace_merged.patch"), os.path.join(TP, "dume_ledger_setpr_reader.patch")]:
+            r = subprocess.run(["patch", "-p1", "-i", p], cwd=c.tmp, capture_output=True, text=True)
+            assert r.returncode == 0 and "fuzz" not in r.stdout and "offset" not in r.stdout, r.stdout + r.stderr
+        for m in MODS: sys.modules.pop(m, None)
+        sys.path.insert(0, c.tmp); sys.modules["gh_shared"] = types.ModuleType("gh_shared")
+        c.Q = importlib.import_module("dume_queue"); c.C = importlib.import_module("dume_consumer"); c.L = importlib.import_module("ledger_cmds"); c.P = importlib.import_module("ledger_pr_read"); c.G = importlib.import_module("ledger")
+
+    def test_the_payload_takes_only_pr_and_repo_and_the_allow_list_names_jarvis_and_wanda(self):   # same test as in Setpr, minus replace_merged=True: the 2286 patch (applied here) accepts it
+        Q = self.Q
+        for bad in (dict(pr=1105, repo="plan"), dict(pr=True, repo=BIF), dict(pr=0, repo=BIF), dict(pr=1105, repo=BIF, body_verified_by="x"), dict(pr=1105)):
+            with self.assertRaises(Q.Invalid, msg=str(bad)): Q.validate(Q.request("ledger.setpr", "plan", 2244, bad, "jarvis", "r"))
+        with self.assertRaises(Q.Invalid): Q.validate(Q.request("ledger.setpr", "plan", 2244, dict(pr=1105, repo=BIF), "jarvis", ""))
+        path = os.path.join(self.tmp, "state", "dume-allow.json")
+        self.assertEqual([Q.allowed("ledger.setpr", who, path) for who in ("jarvis", "wanda", "parker", "cap", "romanoff")], [True, True, False, False, False])
+
+    def test_a_title_number_longer_than_four_digits_names_no_row(self):
+        for title, want in (("Row 22441: x", set()), ("Row 2244: x", {2244}), ("rows 1353, 1285, 1347", {1353, 1285, 1347}), ("#2244", {2244}), ("2244 x", {2244}), ("Row 224: x", {224})):
+            self.assertEqual(self.G.prrows(dict(title=title, body="")) | self.L.pr_names_rows(dict(title=title, body="")), want, title)
+        self.assertEqual(self.G.prrows(dict(title="x", body="Row: 22441")), set())   # the body Row line, a separate hunk
+        self.assertEqual(self.G.prrows(dict(title="x", body="Rows: 2244, 1353")), {2244, 1353})
+        self.assertEqual(self.L.pr_names_rows(dict(title="rows 1353, 22441", body="")), {1353})   # pr_names_rows: a longer number in a title list names no row
+        kv = KV({2244: ROW()}); tr = Transport({"repos/%s/pulls/1105" % BIF: PR(title="Row 22441: x")}); res = self.go(kv, self.req(2244), tr)
+        self.assertEqual((res["status"], kv.writes), ("failed", 0), res); self.assertIn("does not name row 2244", res["detail"]["error"])
+
+    def test_a_payload_repo_that_differs_from_the_row_repo_is_refused(self):
+        for gh in (dict(repo="insyncalan/clark"), dict(checks=dict(repo="insyncalan/clark"))):
+            kv = KV({2244: ROW(gh_state=gh)}); tr = Transport({"repos/%s/pulls/1105" % BIF: PR()}); res = self.go(kv, self.req(2244), tr)
+            self.assertEqual((res["status"], kv.writes, tr.paths), ("failed", 0, []), res); self.assertIn("gh_state names repo insyncalan/clark, not %s" % BIF, res["detail"]["error"])
+        kv = KV({2244: ROW(gh_state=dict(repo=BIF))}); tr = Transport({"repos/%s/pulls/1105" % BIF: PR()}); res = self.go(kv, self.req(2244), tr)
+        self.assertEqual((res["status"], kv.writes), ("done", 1), res)   # the same repo, and a row with no repo (the first test above), stay as they were
+
+    def test_a_boolean_number_is_not_a_pr_number(self):
+        kv = KV({2244: ROW()}); tr = Transport({"repos/%s/pulls/1" % BIF: (200, dict(number=True, title="Row 2244: x", body="", state="closed", merged_at="2026-12-08T07:00:00Z"))}); res = self.go(kv, self.req(2244, pr=1), tr)
+        self.assertEqual((res["status"], kv.writes), ("failed", 0), res); self.assertIn("NOT CHECKED", res["detail"]["error"])
+        tr = Transport({"repos/%s/pulls/1" % BIF: PR(n=1, title="Row 2244: x")}); res = self.go(kv, self.req(2244, pr=1), tr)
+        self.assertEqual((res["status"], kv.writes), ("done", 1), res)
+
+    def test_the_result_counts_the_pr_read(self):
+        kv = KV({2244: ROW()}); tr = Transport({"repos/%s/pulls/1105" % BIF: PR()}); res = self.go(kv, self.req(2244), tr)
+        self.assertEqual((res["status"], res["gh_calls"], len(tr.paths)), ("done", 1, 1), res)
+        kv = KV({2244: ROW(pr=1104)}); tr = Transport({}); res = self.go(kv, self.req(2244), tr)   # refused before the reader
+        self.assertEqual((res["status"], res["gh_calls"], tr.paths), ("failed", 0, []), res)
+
+    def test_a_refusal_that_says_already_is_not_a_noop(self):
+        for title, row in (("Row 2300: already fixed", 2244), ("Row 22441: already done", 2244)):
+            kv = KV({2244: ROW()}); tr = Transport({"repos/%s/pulls/1105" % BIF: PR(title=title)}); res = self.go(kv, self.req(row), tr)
+            self.assertEqual((res["status"], kv.writes), ("failed", 0), (title, res))
+        kv = KV({2244: ROW(pr=1105)}); res = self.go(kv, self.req(2244), Transport({}))   # the PR is already on the row: the one real noop of setpr
+        self.assertEqual((res["status"], kv.writes), ("noop", 0), res)
+
+    def test_a_non_dict_gh_state_is_refused(self):
+        for g in ("x", ["a"], 7, {"checks": "x"}, {"checks": ["a"]}):
+            kv = KV({2244: ROW(gh_state=g)}); tr = Transport({"repos/%s/pulls/1105" % BIF: PR()}); res = self.go(kv, self.req(2244), tr)
+            self.assertEqual((res["status"], kv.writes, tr.paths), ("failed", 0, []), (g, res))
+
+
 if __name__ == "__main__":
     unittest.main()

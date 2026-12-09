@@ -11,14 +11,18 @@ The guard is the tower's ledger_guard.py (NOT in this repo): `guard` is that mod
 refuse off the tower); with a plain bucket it does not, and log_path says where the one line goes. `apply` is False by default: a move is checked and described, nothing is written.
 """
 import asyncio
+import hashlib
 import json
 import os
+import stat
 import sys
+import time
 import weakref
 
 ENGINE_TO_KV = {0: 0, 1: 1, 2: 2, 5: 7, 6: 8}
 MERGE_NAMES = {"merged": 7, "released": 8}
 NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"      # the CLI --kv message of the tools that take a KVLedger from a function parameter only
+QUEUE_UNREACHABLE = "NOT CHECKED: Dum-E queue not reachable, nothing written"      # row 2276: a stage change goes through the Dum-E queue only; no sender or an unreachable queue writes nothing and never falls back to guard.write
 SUB_STATES = ("qa", "ready_to_merge", "rework")
 STEP_SUB = {"3": "qa", "4": "ready_to_merge", "4R": "rework"}      # engine steps that live in KV 3..6 as a sub_state
 STAGE_NAMES_KV = {0: "Backlog", 1: "Ready for Build", 2: "Build", 3: "QA", 4: "Ready to Merge", 5: "Merged", 6: "Released"}      # row 1878 step 6b (AP8): the KV stage IS the engine stage 0..6 (stage_numbering 2); the old numbers 7 Merged and 8 Released and the old board names are refused
@@ -80,6 +84,12 @@ def engine_view(row):
 
 class NotChecked(Exception):
     """A fact the KV does not hold, or a stage with no ruling yet: said as NOT CHECKED, never guessed."""
+
+
+class QueueUnreachable(NotChecked):
+    """Row 2276: the Dum-E queue could not be reached (raised by a stage_sender, or by a KVLedger with none). Its text is QUEUE_UNREACHABLE; nothing was written."""
+    def __init__(self, msg=None):
+        super().__init__(QUEUE_UNREACHABLE)
 
 
 def classify_read_error(exc):
@@ -276,9 +286,175 @@ def p_rank_cli(kvl, ticket, p=UNSET, rank=UNSET, apply=False, cmd="p_rank", reas
     return 0
 
 
+# ---- row 2221 (N45): the write log of the KV ledger. One JSON line per write the engine makes through KVLedger, appended BEFORE the write; a write that then fails appends a not_applied line naming it.
+# This is the engine-side file log of every field (who, row, field, before, after, time). The stage-only JetStream log of row 1879 is written by the tower's ledger_guard (not in this repo) and is not touched.
+WRITE_KEYS = ("kind", "ts", "by", "ticket", "cmd", "field", "before", "after")
+MAX_TEXT = 200
+RELEASE_MAX = 64
+MAX_LINE = 4096      # READ 1056 (4): an event line is at most this many characters
+
+
+class EventLogError(NotChecked):
+    """The event line could not be appended: the write that needed it is not made."""
+
+
+def _clean_text(v, what):
+    if not isinstance(v, str) or not v.strip() or len(v) > MAX_TEXT or not v.isprintable():
+        raise NotChecked("NOT CHECKED: %s is not one printable line of 1..%d characters, nothing written" % (what, MAX_TEXT))
+    return v
+
+
+def _clean_ticket(t):
+    """READ 1056 (4): the ticket of an event line is one canonical ASCII whole number (no space, zero, #, float, bool or other digits), else NotChecked."""
+    if isinstance(t, int) and not isinstance(t, bool) and t > 0:
+        return str(t)
+    if isinstance(t, str) and t.isascii() and t.isdigit() and t[0] != "0":
+        return t
+    raise NotChecked("NOT CHECKED: ticket %s is not a plain whole number, nothing written" % _shown(t))
+
+
+def _event_id(body):
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
+
+
+class WriteLog:
+    """Append-only JSON-lines file of the ledger writes. now() gives whole seconds (injected; the default is the real clock)."""
+    def __init__(self, path, now=None):
+        self.path, self.now = path, now or (lambda: int(time.time()))
+
+    def _append(self, body):
+        line = json.dumps(dict(body, id=_event_id(body)), sort_keys=True) + "\n"
+        if len(line) > MAX_LINE:
+            raise EventLogError("NOT CHECKED: the event line is %d characters, over the %d cap, nothing written" % (len(line), MAX_LINE))
+        try:
+            fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK, 0o644)      # READ 1056 (1): never block on a FIFO
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise OSError("not a regular file")
+                os.write(fd, line.encode("utf-8"))
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except (OSError, ValueError) as e:
+            raise EventLogError("NOT CHECKED: the event line could not be appended (%s), nothing written" % type(e).__name__)
+        return _event_id(body)
+
+    def write_event(self, by, ticket, cmd, field, before, after):
+        return self._append(dict(kind="write", ts=self.now(), by=_clean_text(by, "by"), ticket=_clean_ticket(ticket), cmd=_clean_text(cmd, "cmd"), field=field, before=before, after=after))
+
+    def request_event(self, by, ticket, cmd, field, before, after):
+        """Row 2221 after row 2276: the line of a stage move the tick REQUESTS from the Dum-E queue. Its own kind ('requested', so its own id: the tower's stage event of the queue write is deduped by msg_id and must never meet this line); it says what was asked, not that the row changed."""
+        return self._append(dict(kind="requested", ts=self.now(), by=_clean_text(by, "by"), ticket=_clean_ticket(ticket), cmd=_clean_text(cmd, "cmd"), field=field, before=before, after=after))
+
+    def not_applied(self, of, by):
+        try:
+            self._append(dict(kind="not_applied", ts=self.now(), by=by, of=of))
+        except EventLogError:
+            pass      # the write line stays; verify_log compares it with the row and lists a disagreement
+
+
+def read_log(path):
+    """The events of a log file, in order. NotChecked for a file that is missing, unreadable, not UTF-8, truncated (no end of line on the last line), holds a line that is not JSON, has other keys than a write or not_applied line has, or whose id is not the hash of its own content (a forged line)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)      # READ 1056 (1): never block on a FIFO
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("not a regular file")
+            chunks = []
+            while True:
+                b = os.read(fd, 1 << 20)
+                if not b:
+                    break
+                chunks.append(b)
+            raw = b"".join(chunks)
+        finally:
+            os.close(fd)
+        text = raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise NotChecked("NOT CHECKED: the event log is not readable (%s)" % type(e).__name__)
+    if text and not text.endswith("\n"):
+        raise NotChecked("NOT CHECKED: the event log is truncated (the last line has no end)")
+    out = []
+    for i, line in enumerate(text.splitlines(), 1):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            raise NotChecked("NOT CHECKED: the event log line %d is not JSON" % i)
+        want = set(WRITE_KEYS) if isinstance(ev, dict) and ev.get("kind") in ("write", "requested") else {"kind", "ts", "by", "of"} if isinstance(ev, dict) and ev.get("kind") == "not_applied" else None
+        if want is None or set(ev) != want | {"id"} or isinstance(ev.get("ts"), bool) or not isinstance(ev.get("ts"), int):
+            raise NotChecked("NOT CHECKED: the event log line %d is not a write line" % i)
+        if ev["id"] != _event_id({k: v for k, v in ev.items() if k != "id"}):
+            raise NotChecked("NOT CHECKED: the event log line %d does not match its own id (forged or damaged)" % i)
+        out.append(ev)
+    return out
+
+
+def log_disagreements(rows, events):
+    """PURE. One line per ticket and field whose KV value is not the `after` of the last write event that was not marked not_applied. A field written as several at once (field 'a+b') is compared per name."""
+    dead = {e["of"] for e in events if e["kind"] == "not_applied"}
+    last = {}
+    for e in events:
+        if e["kind"] != "write" or e["id"] in dead:
+            continue
+        names = e["field"].split("+")
+        for n in names:
+            last[(e["ticket"], n)] = (e["after"][n] if len(names) > 1 and isinstance(e["after"], dict) else e["after"])
+    out = []
+    for (t, n), want in sorted(last.items()):
+        r = rows.get(t)
+        got = r.get(n) if isinstance(r, dict) else None
+        if got != want:
+            out.append("FAIL ticket %s field %s: the KV holds %s, the last event says %s" % (t, n, _shown(got), _shown(want)))
+    return out
+
+
+def verify_log(path, rows):
+    """READ ONLY (appends nothing). -> (rc, lines): (0, []) agree; (1, failing lines) a row and its last event disagree; (2, ['NOT CHECKED: ...']) the log cannot be read: never 0."""
+    try:
+        events = read_log(path)
+    except NotChecked as e:
+        return 2, [str(e)]
+    if not events:
+        return 2, ["NOT CHECKED: the event log is empty, nothing to compare the rows with"]      # READ 1056 (2): empty is never a pass
+    lines = log_disagreements(rows, events)
+    return (1, lines) if lines else (0, [])
+
+
+def check_release(v, known):
+    """The release text when it is one of `known` (a string without newline, at most 64 characters), else NotChecked: a bool, a list, a text with a newline or a name outside the list is never written."""
+    if isinstance(v, str) and 0 < len(v) <= RELEASE_MAX and v.isprintable() and v in known:
+        return v
+    raise NotChecked("NOT CHECKED: release %s is not one of the known releases, nothing written" % _shown(v))
+
+
+MOVE_FIELDS = ("entry_head", "rework_job", "merge_failed_seen", "back_move_key", "stopped")      # row 2186 AP1: the keys the callers send in move(fields=) (pickup_path, merge_failed_tick, back_move, reentry_tick); stopped only as None (re-entry clears it); never stage, stage_numbering, sub_state, rev, owner, hold, gate7, pr
+
+
+def check_move_args(cmd, reason, fields, if_rev):
+    """PURE. Row 2186 AP1-AP3: Refused (nothing read, nothing written) for a fields key outside MOVE_FIELDS, a stopped value that is not None, an entry_head that is not non-blank one-line text, an if_rev that is not an int (None, float, bool), or a cmd or reason that is not non-blank text with no control character (tab, line break, U+2028)."""
+    for name, v in (("cmd", cmd), ("reason", reason)):
+        if not isinstance(v, str) or not v.strip() or not v.isprintable():
+            raise Refused("REFUSED: move %s must be non-blank one-line text, got %s" % (name, _shown(v)))
+    if if_rev is not UNSET and (not isinstance(if_rev, int) or isinstance(if_rev, bool)):
+        raise Refused("REFUSED: move if_rev must be an int, got %s" % _shown(if_rev))
+    if fields:
+        if not isinstance(fields, dict):
+            raise Refused("REFUSED: move fields must be a dict, got %s" % _shown(fields))
+        for k, v in fields.items():
+            if k not in MOVE_FIELDS:
+                raise Refused("REFUSED: move fields key %s is not allowed (allowed: %s)" % (_shown(k), ", ".join(MOVE_FIELDS)))
+            if (k == "stopped" and v is not None) or (k == "entry_head" and (not isinstance(v, str) or not v.strip() or not v.isprintable())):
+                raise Refused("REFUSED: move fields %s has a value that is not allowed: %s" % (k, _shown(v)))
+
+
 class KVLedger:
-    def __init__(self, bucket, guard, by, log_path=None, loop=None):
+    def __init__(self, bucket, guard, by, log_path=None, loop=None, clock=None, horizon=None, stage_sender=None, events=None):
+        """clock / horizon (row 2207): callables returning whole epoch seconds, injectable so a test never reads the wall clock. clock = the move's time written as `entered`; horizon = the latest time a clock value may have (a later one is a future time, NOT CHECKED). Defaults: the wall clock, and the wall clock plus 60 s."""
         self.b, self.guard, self.by, self.log_path = bucket, guard, by, log_path
+        self.stage_sender = stage_sender      # row 2276: stage_sender(op, row, payload, key, by, reason), the Dum-E queue; None = a stage change is NOT CHECKED (QUEUE_UNREACHABLE), never a direct write
+        self.clock = clock or (lambda: int(time.time()))
+        self.horizon = horizon or (lambda: int(time.time()) + 60)
+        self.events = events      # row 2221: a WriteLog; None = no event line (the old behaviour)
         self._own_loop = loop is None      # row 2262: only a loop this ledger made itself is closed when it is dropped
         self.loop = loop or asyncio.new_event_loop()
         self._lender = None
@@ -416,21 +592,86 @@ class KVLedger:
         """KV stage for an engine step (see plan); 4R needs `cur`."""
         return cls.plan(step, cur)[0]
 
-    def move(self, ticket, step, cmd, reason, apply=False, sub_state=None, fields=None, if_rev=None):
+    def _event_before(self, ticket, new, got, cmd, requested=False):
+        """Row 2221: the event line of a write about to be made (None when this ledger keeps no log). A failed append raises EventLogError: the caller writes nothing."""
+        if self.events is None:
+            return None
+        old = got[0]
+        names = sorted(k for k in set(old) | set(new) if old.get(k) != new.get(k))
+        one = len(names) == 1
+        return (self.events.request_event if requested else self.events.write_event)(self.by, ticket, cmd, "+".join(names), old.get(names[0]) if one else {k: old.get(k) for k in names}, new.get(names[0]) if one else {k: new.get(k) for k in names})
+
+    def _event_failed(self, eid):
+        if eid is not None:
+            self.events.not_applied(eid, self.by)
+
+    def _write(self, ticket, new, got, cmd, reason):
+        """The KV write of move and set_release: the event line first, then guard.write; a failed write marks the event not applied and raises on. -> the revision."""
+        eid = self._event_before(ticket, new, got, cmd)
+        try:
+            return self._run(self.guard.write(self.b, str(ticket), new, by=self.by, cmd=cmd, mode="update", last=got[1], old=got[0], reason=reason, log_path=self.log_path))
+        except BaseException:
+            self._event_failed(eid)
+            raise
+
+    def _entry_time(self):
+        """Row 2207: the move's time, whole epoch seconds from self.clock (the form of `ts`). None, empty, a bool, a non-integer, 0 or less, or a time after self.horizon() is NotChecked: the move is not made."""
+        try:
+            t, h = self.clock(), self.horizon()
+        except Exception as e:
+            raise NotChecked("NOT CHECKED: the clock could not be read (%s), nothing written" % type(e).__name__)
+        if isinstance(t, bool) or not isinstance(t, int) or t <= 0:
+            raise NotChecked("NOT CHECKED: the clock gave %r, not a whole number of seconds above 0, nothing written" % (t,))
+        if isinstance(h, bool) or not isinstance(h, int) or t > h:
+            raise NotChecked("NOT CHECKED: the clock gave %r, a time in the future, nothing written" % (t,))
+        return t
+
+    def move(self, ticket, step, cmd, reason, apply=False, sub_state=None, fields=None, if_rev=UNSET, drop=()):
         """I/O: read the row, decide with the pure plan_move, write through guard.write when apply. -> dict(ticket, frm, to, sub, applied, rev).
+        A move that changes the KV stage also sets the row field `entered` to the move's time (self.clock, whole seconds) in the same write (row 2207); a bad clock is NotChecked, nothing written.
         fields: optional {name: value} set on the row in the SAME write as the move (one compare-and-set); it never makes a write by itself (an unchanged stage and sub_state stays 0 writes).
-        if_rev: when given, the revision the read must still be at; another revision raises NotChecked and nothing is written (the guard's `last` then holds the same revision for the write)."""
+        if_rev: when given, a real int (not None, float or bool; else Refused) and the revision the read must still be at; another revision raises NotChecked and nothing is written (the guard's `last` then holds the same revision for the write). Left out = no revision check, as before.
+        Row 2186: cmd and reason must be non-blank one-line text and fields keys must be in MOVE_FIELDS (else Refused, before the read and before any write)."""
+        check_move_args(cmd, reason, fields, if_rev)
         got = self.get(ticket)
-        if if_rev is not None and (got is None or got[1] != if_rev):
+        if if_rev is not UNSET and (got is None or got[1] != if_rev):
             raise NotChecked("NOT CHECKED: ticket %s changed since the read (revision), nothing written" % ticket)
         p = plan_move(got[0] if got else None, ticket, step, sub_state)
         if p["changed"] and fields:
             p["new"] = dict(p["new"], **fields)
+        if p["changed"] and drop:      # row 2204: field names removed from the row in the same write
+            p["new"] = {k: v for k, v in p["new"].items() if k not in drop}
+        if p["changed"] and apply and p["frm"] != p["to"]:
+            # row 2207: every applied move that CHANGES the KV stage also writes `entered` (the move's time) in the same write; a same-stage write (sub_state only) leaves it alone; a dry run never reads the clock (same plan as main)
+            p["new"] = dict(p["new"], entered=self._entry_time())
         res = dict(ticket=p["ticket"], frm=p["frm"], to=p["to"], sub=p["sub"], applied=False, rev=None)
         if p["changed"] and apply:
-            res["rev"] = self._run(self.guard.write(self.b, str(ticket), p["new"], by=self.by, cmd=cmd, mode="update", last=got[1], old=got[0], reason=reason, log_path=self.log_path))
+            sent = dict(fields) if fields else {}
+            if "entered" in p["new"] and p["new"].get("entered") != got[0].get("entered"):
+                sent["entered"] = p["new"]["entered"]      # the move's time travels in the same request (row 2207)
+            for k in drop:
+                if k in got[0] and k not in p["new"]:
+                    sent[k] = None      # row 2204: a field gone from the new row travels as None, the stage_queue.diff_fields form
+            eid = self._event_before(ticket, p["new"], got, cmd, requested=True)      # row 2221: logged at REQUEST time, before the request leaves; a failed append sends nothing
+            try:
+                self.send_stage(ticket, p["new"]["stage"], p["new"].get("sub_state"), sent or None, got[1], cmd, reason)
+            except BaseException:
+                self._event_failed(eid)
+                raise
             res["applied"] = True
         return res
+
+    def send_stage(self, ticket, stage, sub_state, fields, rev, cmd, reason, by=None):
+        """Row 2276: the ONE way a stage change leaves a tick: one request to the Dum-E queue through the injected stage_sender (op ledger.correct, payload stage, sub_state, fields, if_rev = the revision read, key tick-<cmd>-<row>-<rev>). No sender: QueueUnreachable, nothing written, no fallback to guard.write. A request that cannot be built is Refused, nothing sent."""
+        if self.stage_sender is None:
+            raise QueueUnreachable()
+        from . import stage_queue
+        try:
+            req = stage_queue.build(ticket, stage, sub_state, fields, rev, cmd, rev, by or self.by, reason)
+        except ValueError as e:
+            raise Refused("REFUSED: stage request not built: %s" % e)
+        stage_queue.send(self.stage_sender, req)
+        return req
 
     def set_p_rank(self, ticket, p=UNSET, rank=UNSET, cmd="p_rank", reason="", apply=False):
         """Row 2045. Set the row fields p and/or rank in ONE guard.write (compare-and-set on the revision read). Both are validated first (Refused, nothing read or written). -> dict(ticket, p, rank, applied, rev).
@@ -442,12 +683,46 @@ class KVLedger:
         new = dict(got[0], **fields)
         res = dict(ticket=str(ticket), p=new.get("p"), rank=new.get("rank"), applied=False, rev=None)
         if fields and new != got[0] and apply:
-            res["rev"] = self._run(self.guard.write(self.b, str(ticket), new, by=self.by, cmd=cmd, mode="update", last=got[1], old=got[0], reason=reason, log_path=self.log_path))
+            eid = self._event_before(ticket, new, got, cmd)
+            try:
+                res["rev"] = self._run(self.guard.write(self.b, str(ticket), new, by=self.by, cmd=cmd, mode="update", last=got[1], old=got[0], reason=reason, log_path=self.log_path))
+            except BaseException:
+                self._event_failed(eid)
+                raise
             res["applied"] = True
         return res
 
+    def set_release(self, ticket, release, known, cmd="release", reason="", apply=False):
+        """Row 2221. Set the row field release in ONE guard.write, only on a row that holds none (absent, null or empty text). A row with a valid release is kept (0 writes); a row whose release is any other value, a row that is not a dict, a stage that is not an int and a bad new value are NotChecked, nothing written.
+        -> dict(ticket, release, applied, rev)."""
+        want = check_release(release, known)
+        got = self.get(ticket)
+        r = got[0] if got else None
+        if not isinstance(r, dict):
+            raise NotChecked("NOT CHECKED: ticket %s has no row in the KV, nothing written" % ticket)
+        if numbering_of(r) != 2:      # READ 1056 (1): only stage_numbering 2 rows are read; an old-number stage 6 is Ready to Merge, not Released
+            raise NotChecked("NOT CHECKED: ticket %s: stage_numbering is not 2, nothing written" % ticket)
+        if isinstance(r.get("stage"), bool) or not isinstance(r.get("stage"), int):
+            raise NotChecked("NOT CHECKED: ticket %s: stage %s is not a whole number, nothing written" % (ticket, _shown(r.get("stage"))))
+        if r["stage"] != 6:      # READ 1056 (3): a release belongs to a row that is Released (KV stage 6)
+            raise NotChecked("NOT CHECKED: ticket %s is at stage %s, a release is set only at stage 6, nothing written" % (ticket, r["stage"]))
+        cur = r.get("release")
+        res = dict(ticket=str(ticket), release=cur, applied=False, rev=None)
+        if cur not in (None, ""):
+            if isinstance(cur, str) and cur in known:
+                return res      # a valid release is never overwritten
+            raise NotChecked("NOT CHECKED: ticket %s: its release %s is not a known release, left as it is" % (ticket, _shown(cur)))
+        if apply:
+            res["rev"] = self._write(ticket, dict(r, release=want), got, cmd, reason)
+            res["release"], res["applied"] = want, True
+        return res
 
-def open_live(by, wo_dir=None):
+    def write_row(self, ticket, new, last, old, cmd, reason, by=None):
+        """Row 2220. ONE compare-and-set guard.write of a whole row built by the caller (back_move.run_reverts), on the revision `last` and the row `old` it read. -> the new revision. The guard's refusal or any failure is raised as it came; nothing else is written."""
+        return self._run(self.guard.write(self.b, str(ticket), new, by=by or self.by, cmd=cmd, mode="update", last=last, old=old, reason=reason, log_path=self.log_path))
+
+
+def open_live(by, wo_dir=None, stage_sender=None):
     """The live KV: the NATS bucket ITEMS, opened through the tower's own ledger.kv() (NATS_URL and the cred file are read by THAT module at run time, never here and never printed).
     Run the --kv CLIs with the tower python that has nats-py (~/wo/venv/bin/python). `by` names the writer (the guard refuses an empty one). Returns the KVLedger over the guarded bucket (reads pass, a direct write is refused: writes go through ledger_guard.write only).
     Raises NotChecked, with the reason in one line, when the tower modules or the bucket cannot be reached: the caller prints it and exits 2, never falls back to another store.
@@ -468,12 +743,15 @@ def open_live(by, wo_dir=None):
     except BaseException as e:
         loop.close()
         raise NotChecked("NOT CHECKED: live KV not reachable: %s" % (str(e)[:120] or type(e).__name__))
-    k = KVLedger(bucket, ledger_guard, by=by, loop=loop)
+    k = KVLedger(bucket, ledger_guard, by=by, loop=loop, stage_sender=stage_sender)
     k.nc = nc
     return k
 
 
-def open_issuebody(by, wo_dir=None):
+ISSUEBODY_MOVE_LOG = "issuebody-moves.log"      # in the tower folder (wo): the guard's log line of a move on the raw ISSUEBODY bucket
+
+
+def open_issuebody(by, wo_dir=None, stage_sender=None):
     """The live ISSUEBODY bucket (Dum-E's store of issue text, key = plan issue number; the tower's dume_store.open_bucket) as a KVLedger over the raw bucket, write path = ledger_guard.write. Row 1884 piece d.
     Same rules as open_live: tower python, NotChecked with one line when dume_store.py / ledger_guard.py are not in wo_dir (env BIFROST_WO, default ~/wo), do not import, or the bucket is not there. NOT CHECKED against the real tower: that ledger_guard.write accepts this bucket."""
     wo = wo_dir or os.environ.get("BIFROST_WO") or os.path.expanduser("~/wo")
@@ -495,7 +773,7 @@ def open_issuebody(by, wo_dir=None):
     if bucket is None:
         loop.close()
         raise NotChecked("NOT CHECKED: live ISSUEBODY not reachable: the bucket is not there")
-    k = KVLedger(bucket, ledger_guard, by=by, loop=loop)
+    k = KVLedger(bucket, ledger_guard, by=by, log_path=os.path.join(wo, ISSUEBODY_MOVE_LOG), loop=loop, stage_sender=stage_sender)      # row 2186 AP4: a raw bucket writes no log line unless the guard gets a path, so every move here is logged to this file
     k.nc = nc
     return k
 

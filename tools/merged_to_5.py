@@ -5,7 +5,7 @@
 
 Link key: a PR belongs to a row ONLY by its TITLE starting "Row N" (ruling 13:23), never by head ref; head.sha is the commit evidence. A title with no Row N, or two rows, or two merged PRs titled for one row: NOT CHECKED rc 2.
 --prs FILE is the merged-PR feed of row 2210 (tools/pr_merged_feed.py, the tool never calls GitHub): ONE json object {"written_at": int, "window_from": int, "prs": [{"number", "title", "head_sha", "merge_commit_sha", "merged_at", ...} (the shape #1032 writes; the old "head": {"sha"} / "merge_commit" form is still read)}, ...]}. It is read ONLY through the shared reader pr_merged_feed.read_list (imported, not copied): a bare array (the old shape), a non-regular or unreadable file, a missing or non-int written_at or window_from, a written_at in the future or over 2 hours old is NOT CHECKED, rc 2, nothing written. Every entry of the feed is a MERGED PR: the head is head.sha, merge_sha is merge_commit, the repo is insyncalan/bifrost-2.0 unless the entry says another (the feed file does not carry the repo). The feed has NO check runs and none are required of the entry (the ROW's gh_state.checks must show the last Tests and the last Scan success on the row head, ts order, else NOT CHECKED rc 2, row 2198): an entry MAY carry `checks` [[name, conclusion, ts], ...] (then they are read and must show Bifrost CI and Scan success) and `repo`; without them the guard reads Tests and Scan itself.
-A PR not in the feed is NOT CHECKED (open, closed or merged before window_from: the feed cannot say which); an entry merged before window_from is NOT CHECKED (not provable from this window; the window is the feeder's WINDOW_DAYS = 3 days since row 2248, so a PR merged earlier, e.g. rows 1908 and 2027, PRs 702 and 932, stays NOT CHECKED). A feed entry that is not an object, or a number repeated, makes the whole read NOT CHECKED.
+A PR not in the feed is NOT CHECKED (open, closed or merged before window_from: the feed cannot say which); an entry merged before window_from is NOT CHECKED (not provable from this window; the window is the feeder's WINDOW_DAYS = 7 days since ticket 2297 (3 days since row 2248), so a PR merged earlier, e.g. rows 1908 and 2027, PRs 702 and 932, stays NOT CHECKED). A feed entry that is not an object, or a number repeated, makes the whole read NOT CHECKED.
 A row at stage 2 whose `pr` (row 2196 sets it) has a MERGED record on the row's own head (gh_state.head_sha, 40 lowercase hex) is moved to 5 by the ONE merge_event.kv_writer write (the guard's merge_gate checks pr, merged state, merged_at, head, Tests and Scan, and a counted READ APPROVE on that head: nothing is waived here; the table row is T42 MERGED_EXTERNAL, from 2 to 5, taken by kv_plan only with this tool's evidence flag).
 Dry by default: `WOULD MOVE` lines, nothing written; --apply writes. Lines: MOVED | WOULD MOVE ticket T: stage 2 -> 5, PR n MERGED on head <40 hex> | ticket T: refused: <reason> (no PR, head differs, hostile pr or head) | ticket T: duplicate (a row at 5 or 6 is not written again) | NOT CHECKED: <reason>.
 A MERGED record with no usable merged_at or merge_sha (or checks that are present but unreadable) is NOT CHECKED, never MERGED. A guard refusal is NOT CHECKED with the guard's words and `change for Alan`; nothing is bypassed and no guard file is edited.
@@ -56,6 +56,11 @@ def _merged_at_ok(t):
         return d.tzinfo is not None and d.year >= 2000 and d.timestamp() <= time.time() + 86400
     except Exception:      # noqa: BLE001
         return False
+
+
+CLARK_REPO = "insyncalan/clark"      # row 2292
+KNOWN_REPOS = (gh_state_writer.BIFROST_REPO, CLARK_REPO)
+CLARK_TESTS = "Tests passed"
 
 
 def _last_ok(runs, name):
@@ -109,6 +114,18 @@ def feed_to_prs(doc):
     return prs, doc["window_from"]
 
 
+def row_old_why(row, window_from):
+    """row 2285. "merged before the feed window (YYYY-MM-DD)" when the row's OWN merge date (gh_state.merged_at, else merge_event.merged_at) is before the feed window start, else None (a row with no usable date cannot be told: the caller keeps "not in the feed")"""
+    if window_from is None or not isinstance(row, dict):
+        return None
+    for k in ("gh_state", "merge_event"):
+        m = row.get(k)
+        at = m.get("merged_at") if isinstance(m, dict) else None
+        if isinstance(at, str) and _merged_at_ok(at) and me._epoch(at) < window_from:
+            return "merged before the feed window (%s)" % time.strftime("%Y-%m-%d", time.gmtime(window_from))
+    return None
+
+
 def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None):
     """PURE. -> ("candidate", env, line) | ("refused", None, line) | ("not_checked", None, line) | ("skip", None, None) for one KV row. claims {pr: [tickets at stage 2]}, held {pr numbers of rows at 5 or 6} and others {pr: [tickets at stage 0, 1, 3, 4]} come from run()."""
     if not isinstance(row, dict):
@@ -134,20 +151,27 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s is also on the row at stage 0, 1, 3 or 4: %s" % (t, pr, ", ".join(others[pr]))
     if claims and len(claims.get(pr, ())) > 1:
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s claimed by rows %s" % (t, pr, ", ".join(claims[pr]))
-    rec = prs.get(str(pr))
+    g = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}
+    rec, amb = _lookup(prs, pr, t, g)
+    if amb:
+        return "not_checked", None, "NOT CHECKED: ticket %s: %s" % (t, amb)
     if not isinstance(rec, dict) or rec.get("state") != "MERGED":
+        old = row_old_why(row, window_from) if not isinstance(rec, dict) else None
+        if old:
+            return "not_checked", None, "NOT CHECKED: ticket %s: PR %s %s: not provable from this feed, never MERGED" % (t, pr, old)
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s is not in the merged feed (open, closed, or merged before window_from %s: the feed cannot say which), never MERGED" % (t, pr, window_from)
     tr, why = rec.get("title_row", (None, "no title read"))
     if tr is None:
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s: %s; a PR is linked to its row by the title Row N only, never by head ref" % (t, pr, why)
     if tr != str(t):
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s has the title Row %s, not Row %s" % (t, pr, tr, t)
-    same = sorted(k for k, r in (prs or {}).items() if isinstance(r, dict) and r.get("title_row", (None,))[0] == tr)
-    if len(same) > 1:
-        return "not_checked", None, "NOT CHECKED: ticket %s: PRs %s are all merged with the title Row %s" % (t, ", ".join(same), tr)
+    sames = sorted((r for r in (prs or {}).values() if isinstance(r, dict) and r.get("title_row", (None,))[0] == tr and r.get("repo") == rec.get("repo")), key=lambda r: str(r.get("pr")))
+    if len(sames) > 1:
+        why = _part_why(row, rec, sames)      # row 2297: two merged PRs for one row are NOT CHECKED unless every earlier one is a recorded part of the row
+        if why:
+            return "not_checked", None, "NOT CHECKED: ticket %s: PRs %s are all merged with the title Row %s (%s)" % (t, ", ".join(str(r.get("pr")) for r in sames), tr, why)
     if window_from is not None and isinstance(rec.get("merged_at"), str) and _merged_at_ok(rec["merged_at"]) and me._epoch(rec["merged_at"]) < window_from:
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s merged before window_from %s: not provable from this feed" % (t, pr, window_from)
-    g = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}
     if type(g.get("pr")) is not int or g.get("pr") != pr:
         return "not_checked", None, "NOT CHECKED: ticket %s: the row pr %s is not the gh_state pr %r" % (t, pr, g.get("pr"))
     if "pr" in rec and (type(rec["pr"]) is not int or rec["pr"] != pr):
@@ -160,8 +184,8 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
     if rowhead != prhead:
         return "refused", None, "ticket %s: refused: PR %s merged on head %s, the row head is %s" % (t, pr, prhead, rowhead)
     repo = rec.get("repo")
-    if repo != gh_state_writer.BIFROST_REPO or ("repo" in g and g["repo"] != repo):
-        return "not_checked", None, "NOT CHECKED: ticket %s: the repo of PR %s (%r) is not %s or not the row repo (%r)" % (t, pr, repo, gh_state_writer.BIFROST_REPO, g.get("repo"))
+    if repo not in KNOWN_REPOS or ("repo" in g and g["repo"] != repo):      # row 2292: the clark repo is known too; a record and a row of two repos stay NOT CHECKED
+        return "not_checked", None, "NOT CHECKED: ticket %s: the repo of PR %s (%r) is not one of %s or not the row repo (%r)" % (t, pr, repo, " and ".join(KNOWN_REPOS), g.get("repo"))
     ts = me._epoch(rec.get("merged_at")) if isinstance(rec.get("merged_at"), str) and _merged_at_ok(rec["merged_at"]) else None
     sha = me._sha40(rec.get("merge_sha"))
     ck = rec.get("checks")
@@ -169,8 +193,9 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
         return "not_checked", None, "NOT CHECKED: ticket %s: the MERGED record of PR %s is partial or not usable (merged_at with a timezone, merge_sha, or checks [name, conclusion, ts] when the entry carries them, not read)" % (t, pr)
     if ck is not None:      # an entry MAY carry checks; the #1032 feed has none and the guard reads Tests and Scan itself
         runs, _why = gh_state_writer._ordered_checks(ck)
-        if runs is None or not _last_ok(runs, gh_state_writer.BIFROST_CHECK) or not _last_ok(runs, "Scan"):
-            return "not_checked", None, "NOT CHECKED: ticket %s: PR %s needs the last '%s' and the last 'Scan' run to be success" % (t, pr, gh_state_writer.BIFROST_CHECK)
+        tests_name = gh_state_writer.BIFROST_CHECK if repo == gh_state_writer.BIFROST_REPO else CLARK_TESTS      # row 2292: clark's Tests run is 'Tests passed'
+        if runs is None or not _last_ok(runs, tests_name) or not _last_ok(runs, "Scan"):
+            return "not_checked", None, "NOT CHECKED: ticket %s: PR %s needs the last '%s' and the last 'Scan' run to be success" % (t, pr, tests_name)
     why = _row_gate(g, rowhead)
     if why is not None:
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s: %s; Tests and Scan must both be success on the row head before the move" % (t, pr, why)
@@ -259,11 +284,62 @@ def _load_prs(path, now=None):
     return prs, wf, doc["written_at"]
 
 
+def repo_key(repo, n):
+    """row 2297: the key of a record in the merged map: the PR number text for bifrost (as before), 'repo#number' for any other repo, so PR 7 of two repos never collide"""
+    return str(n) if repo == gh_state_writer.BIFROST_REPO else "%s#%s" % (repo, n)
+
+
+def _load_many(paths, now=None):
+    """row 2297: one or more feeds (the bifrost list, then the clark list) -> ({key: record}, window_from, written_at). window_from is the LATEST of the feeds (a PR is provable only inside every window), written_at the OLDEST. A repeat of a repo+number: ValueError."""
+    prs, wf, wa = {}, None, None
+    for path in paths:
+        one, w, at = _load_prs(path, now=now)
+        for rec in one.values():
+            k = repo_key(rec.get("repo"), rec["pr"])
+            if k in prs:
+                raise ValueError("PR %s of %s is repeated in the feeds" % (rec["pr"], rec.get("repo")))
+            prs[k] = rec
+        wf = w if wf is None else max(wf, w)
+        wa = at if wa is None else min(wa, at)
+    return prs, wf, wa
+
+
+def _lookup(prs, pr, t, g):
+    """row 2297: the record of the row's PR among the feeds -> (record or None, ambiguous text or None). The row's gh_state repo decides when it names one; else the records of that number whose title is Row <t> (one = it, two = ambiguous); else the bifrost record as before."""
+    if g.get("repo") not in (None, ""):
+        hit = prs.get(repo_key(g["repo"], pr)) or next((r for r in prs.values() if isinstance(r, dict) and r.get("pr") == pr and r.get("repo") == g["repo"]), None)
+        return (hit if hit is not None else prs.get(str(pr))), None      # none of the row's repo: the plain record, which the repo test below names as NOT CHECKED
+    same_no = [r for k, r in prs.items() if isinstance(r, dict) and r.get("pr", None) == pr and (k == str(pr) or k.endswith("#%s" % pr))]
+    mine = [r for r in same_no if r.get("title_row", (None,))[0] == str(t)]
+    if len(mine) > 1:
+        return None, "PR %s is merged in %s, both titled Row %s" % (pr, " and ".join(sorted(str(r.get("repo")) for r in mine)), t)
+    if mine:
+        return mine[0], None
+    return prs.get(str(pr)), None
+
+
+def _part_why(row, rec, same):
+    """row 2297 (AP4): two or more merged PRs are titled for one row. The row's PR may still be the row's PR when every OTHER such PR is a recorded part of the row (row['parts'], a list of PR numbers) and the row's PR has the strictly latest merged_at. -> None when it holds, else why not."""
+    parts = row.get("parts")
+    if not isinstance(parts, list) or any(type(x) is not int for x in parts):
+        return "no recorded parts"
+    others = [r for r in same if r is not rec]
+    if any(r.get("pr") not in parts for r in others):
+        return "an earlier PR is not a recorded part of the row"
+    ts = [me._epoch(r["merged_at"]) if isinstance(r.get("merged_at"), str) and _merged_at_ok(r["merged_at"]) else None for r in same]
+    mine = me._epoch(rec["merged_at"]) if isinstance(rec.get("merged_at"), str) and _merged_at_ok(rec["merged_at"]) else None
+    if mine is None or any(x is None for x in ts):
+        return "a merged_at cannot be read"
+    if any(x >= mine for x, r in zip(ts, same) if r is not rec):
+        return "the row PR is not the one with the latest merged_at"
+    return None
+
+
 def main(argv=None, opener=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kv", action="store_true")
     ap.add_argument("--db")
-    ap.add_argument("--prs")
+    ap.add_argument("--prs", action="append", help="a merged feed; repeat it for a second repo (the bifrost feed, then the clark feed)")
     ap.add_argument("--apply", action="store_true", help="write the moves (default: dry)")
     a = ap.parse_args(argv)
     if not a.kv:
@@ -276,9 +352,9 @@ def main(argv=None, opener=None):
         print("usage: --prs FILE is required", file=sys.stderr)
         return 2
     try:
-        prs, window_from, written_at = _load_prs(a.prs)
+        prs, window_from, written_at = _load_many(a.prs)
     except (OSError, ValueError, RecursionError) as e:
-        print("NOT CHECKED: PR data %s: %s (nothing written)" % (a.prs, e))
+        print("NOT CHECKED: PR data %s: %s (nothing written)" % (" ".join(a.prs), e))
         return 2
     kvl = (opener or kv_ledger.cli_open)(NAME)
     if kvl is None:

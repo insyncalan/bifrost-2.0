@@ -103,6 +103,28 @@ class Run(Base):
             self.assertTrue(m and m.group(1) == "2")
             self.assertFalse(any("Traceback" in ln for ln in self.lines))
 
+    def test_write_run_prints_exit_0_mode_write_after_unchanged_output(self):
+        self.switch()
+        self.assertEqual(self.go(Fake(rc=0, text=OK_TEXT)), 0)
+        m = RUN_LINE.match(self.lines[-1])
+        self.assertTrue(m and m.group(1) == "0" and m.group(2) == "write", self.lines)
+        self.assertEqual("\n".join(self.lines[:-1]), OK_TEXT)
+
+    def test_removing_the_switch_prints_mode_dry_and_keeps_the_queue_file(self):
+        sw = self.switch()
+        q = os.path.join(self.d, "pickup-queue.json")
+        with open(q, "wb") as h:
+            h.write(b'["old"]')
+        self.go(Fake())
+        self.assertEqual(RUN_LINE.match(self.lines[-1]).group(2), "write")
+        os.remove(sw)
+        self.lines.clear()
+        self.go(Fake())
+        m = RUN_LINE.match(self.lines[-1])
+        self.assertTrue(m and m.group(2) == "dry", self.lines)
+        with open(q, "rb") as h:
+            self.assertEqual(h.read(), b'["old"]')
+
 
 class Lock(Base):
     def test_held_lock_missing_folder_and_stop_file(self):
@@ -131,6 +153,17 @@ class Lock(Base):
         self.assertEqual(f.calls, [])
         os.remove(stop)
         self.assertEqual(self.go(Fake(rc=2, text="NOT CHECKED: pickup_queue did not run (k)")), 2)
+
+    def test_stop_file_wins_over_the_switch_file(self):
+        sw = self.switch("keep")
+        stop = os.path.join(self.d, "pickup-queue.stop")
+        open(stop, "w").close()
+        f = Fake()
+        self.assertEqual(self.go(f), 0)
+        self.assertEqual(f.calls, [])
+        self.assertEqual(self.lines, ["pickup-queue-run stopped: %s is present, nothing run" % stop])
+        with open(sw) as h:
+            self.assertEqual(h.read(), "keep")
 
 
 class Hostile(Base):
@@ -204,6 +237,28 @@ class Doc(unittest.TestCase):
             self.assertIn(word, doc)
         self.assertEqual(len(re.findall(r"^\s*\*/5 .*flock .*pickup_tick_run\.py", doc, re.M)), 1)
         self.assertIn("No heartbeat entry exists for this job", doc)
+
+    def live_proof(self):
+        with open(DOC, encoding="utf-8") as f:
+            doc = f.read()
+        self.assertEqual(doc.count("Live proof"), 1)
+        start = doc.index("Live proof")
+        end = doc.find("\n\n", start)
+        return doc[start:end if end >= 0 else len(doc)]
+
+    def test_doc_has_the_live_proof_command_and_the_two_write_lines(self):
+        p = self.live_proof()
+        self.assertEqual(p.count("tail -n 5 LOGS/pickup-queue.out"), 1)
+        self.assertEqual(p.count("not necessarily adjacent"), 1)
+        self.assertEqual(p.count("exit=0 mode=write"), 1)
+        self.assertEqual(p.count("listed=<n> written=<path>"), 1)
+        self.assertEqual(p.count("a proof needs written=<path> and exit=0"), 1)
+
+    def test_doc_names_the_kill_switch_the_stop_file_and_the_dry_run_after_removal(self):
+        p = self.live_proof()
+        self.assertEqual(p.count("rm STATE/pickup-queue.write"), 1)
+        self.assertEqual(p.count("touch STATE/pickup-queue.stop"), 1)
+        self.assertEqual(p.count("mode=dry"), 1)
 
 
 class Dry(unittest.TestCase):

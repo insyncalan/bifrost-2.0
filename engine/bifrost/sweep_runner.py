@@ -17,11 +17,23 @@ class DriverError(RuntimeError):
     pass
 
 
+MAX_STAMP = 10 ** 11      # the bound of tools/sweep_tick._stamp
 NO_DATA = ("none",)          # a gather named "none" needs no data and counts as read
 
 
 def load(path=None):
     return json.loads(Path(path or SWEEP_PATH).read_text())
+
+
+def entered_why(ent, now=None):
+    """Row 2233. None when `ent` is a whole number of 0 or more (no bool) not after `now`, else why not. The same rule as tools/sweep_tick.entered_why, here so the runner needs no tool."""
+    if ent is None:
+        return "the row has no entered, no clock"
+    if not isinstance(ent, int) or isinstance(ent, bool) or ent < 0 or ent >= MAX_STAMP:
+        return "the row's entered is not a whole number of 0 up to the limit, no clock"
+    if isinstance(now, int) and not isinstance(now, bool) and ent > now:
+        return "the row's entered (%d) is after now (%d), no clock" % (ent, now)
+    return None
 
 
 def hour_of(sweep, t, now):
@@ -52,14 +64,21 @@ def run(tickets, now, gather, verify=None, sweep=None, writer=None, live=False, 
     if live and not callable(getattr(writer, "write", None)):
         raise DriverError("live needs a writer with write(item)")      # never a report that says shadow=False and wrote nothing
     rep = {"shadow": not live, "visits": [], "items": [], "writes": [], "not_checked": [], "held": []}
-    skip = set(sweep.get("skip", []))
+    skip = sweep.get("skip", [])
+    if not isinstance(skip, (list, tuple)) or not all(isinstance(k, str) for k in skip):
+        raise DriverError("sweep.json skip is not a list of names")      # row 2190: a string would be read as a set of letters
+    skip = set(skip)
     for ticket in sorted(tickets):
         t = tickets[ticket]
         if ticket in held:
             rep["held"].append(ticket)                  # a held ticket: no visit, no gather, no write
             continue
-        if any(t.get(k) for k in skip):
+        if any(t.get(k) is True for k in skip):
             continue                                    # on the skip list: no rung at any stage
+        why = entered_why(t.get("entered"), now)
+        if why:
+            rep["not_checked"].append({"ticket": ticket, "why": why})      # row 2233: no valid entered = NOT CHECKED, no visit, no gather, no order
+            continue
         rep["visits"].append(ticket)
         hour = hour_of(sweep, t, now)
         if hour is None:

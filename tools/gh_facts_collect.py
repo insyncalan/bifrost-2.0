@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """gh_facts_collect (row 1881): read open PRs through Dum-E READ ops only and write ONE facts file per ticket and head, <ticket>-<head8>.json, holding {ticket: facts} (the shape tools/live_gates_write.py --facts reads; gh_state, merge and approvals stay inside the ticket's facts).
-    python3 tools/gh_facts_collect.py (--prs N[,N...] | --open) [--out-dir DIR] [--write] [--repo REPO]
+    python3 tools/gh_facts_collect.py (--prs N[,N...] | --open) [--out-dir DIR] [--write] --repo REPO
 Dry by default: prints the facts, writes nothing. --write writes (temp file in the same folder, then os.replace). Default --out-dir: ~/wo/state/gh-facts (expanded when the tool runs).
 The ticket of a PR comes from the KV rows (the row whose pr field is the PR number, at KV stage 2 to 6); the 'Row N' of the PR title is only a cross-check. A PR with no such row, a row outside stage 2 to 6, two rows for one PR, or a title that does not agree is NOT CHECKED: listed, not written.
 A file whose head differs from an existing file of the same ticket with a read_at equal or later is REFUSED (listed, nothing written); an existing file that cannot be read (an old flat file included) is refused too.
-Real dume layouts (detail.pr.head_sha, check_runs with complete flags, comments last-vs-count, pr list complete): see engine/bifrost/gh_facts.py. A checks, comments or open-list read that is not shown complete, or has an unexpected layout, is NOT CHECKED. --repo REPO (default 'code', the clark repo) is passed as `--repo REPO` to every dume read; the facts' `repo` key and gh_state.repo name the repo the facts were read from ('code' = insyncalan/clark, anything else as given, e.g. insyncalan/bifrost-2.0). After the read the PR title must carry the KV row's 'Row N', else NOT CHECKED.
+Real dume layouts (detail.pr.head_sha, check_runs with complete flags, comments last-vs-count, pr list complete): see engine/bifrost/gh_facts.py. A checks, comments or open-list read that is not shown complete, or has an unexpected layout, is NOT CHECKED. --repo REPO (REQUIRED since row 2176, no default; 'code' = the clark repo) is passed as `--repo REPO` to every dume read; the facts' `repo` key and gh_state.repo name the repo the facts were read from ('code' = insyncalan/clark, anything else as given, e.g. insyncalan/bifrost-2.0). After the read the PR title must carry the KV row's 'Row N', else NOT CHECKED.
 A read that is queued, failed, rate limited or raises is that fact NOT CHECKED (the key says "not checked"); the ticket is still written. A PR whose own read failed has no head and is listed, not written.
-With --repo insyncalan/bifrost-2.0 this collector reads bifrost-2.0 PRs through dume. ASSUMED: the layout of pr get, commit checks, comments list and pr list for that repo is the same as clark's. Only pr get on bifrost PR 632 was tested: NOT CHECKED the checks and comments layout for that repo. With --repo code (the default) a PR whose title Row differs from the KV row is a clark PR with another Row (the dume repo guard).
+With --repo insyncalan/bifrost-2.0 this collector reads bifrost-2.0 PRs through dume. ASSUMED: the layout of pr get, commit checks, comments list and pr list for that repo is the same as clark's. Only pr get on bifrost PR 632 was tested: NOT CHECKED the checks and comments layout for that repo. With --repo code a PR whose title Row differs from the KV row is a clark PR with another Row (the dume repo guard).
 CHECK NAMES PER REPO (gh_facts.CHECK_NAMES, keyed by the repo the facts were read from, the value of the facts' repo key): for insyncalan/bifrost-2.0 the check 'engine' is the tests run (recorded as 'Bifrost CI', original name in facts.check_source_names); a bifrost commit with no 'Scan' run leaves approvals.scan NOT CHECKED with the reason. The clark repo keeps 'Tests passed' and 'Scan'. pr_author comes from the 'Built by:' line of the PR body (detail.pr.built_by; exactly one line), else NOT CHECKED with the reason; the GitHub login detail.pr.user_login is kept as pr_login and is never pr_author.
-HOW THE REPO IS CHOSEN PER TICKET (read from the code): there is NO per-ticket repo choice. --repo is ONE global value for the whole run (default code); every dume read of every PR in that run goes to it, and the facts' repo key is that value for every ticket written. The KV rows read here are used for their pr and stage fields only; no row['repo'] is read (kv_ledger has no such field), so a run mixing clark and bifrost-2.0 PRs needs two runs. live_gates and gh_state_writer only read the facts' repo key (per-ticket facts field; bifrost-2.0 or anything else = clark default). What protects a wrong-repo read: after the read the PR title 'Row N' must equal the KV row's ticket, else NOT CHECKED and nothing written (a PR number that exists in both repos is caught only because the title Row differs; the same Row in both repos would not be).
+HOW THE REPO IS CHOSEN PER TICKET (read from the code): there is NO per-ticket repo choice. --repo is ONE global value for the whole run (no default, --repo is required); every dume read of every PR in that run goes to it, and the facts' repo key is that value for every ticket written. The KV rows read here are used for their pr and stage fields only; no row['repo'] is read (kv_ledger has no such field), so a run mixing clark and bifrost-2.0 PRs needs two runs. live_gates and gh_state_writer only read the facts' repo key (per-ticket facts field; bifrost-2.0 or anything else = clark default). What protects a wrong-repo read: after the read the PR title 'Row N' must equal the KV row's ticket, else NOT CHECKED and nothing written (a PR number that exists in both repos is caught only because the title Row differs; the same Row in both repos would not be).
 --repo is checked before anything runs: re.fullmatch of ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$, no part (split at '/') starting with '-' or equal to '.', no '..' anywhere, 100 characters at most; else exit 2 with 'NOT CHECKED: --repo must be a repo name such as code or insyncalan/bifrost-2.0'. dume is run with an argv list (no shell), the value is one argv element.
 FULL COMMENT LIST (row 1902): when the comments reply shows fewer comments than it counts, the full list is read from the store the reply names (detail.store) through queue_tick.full_list_raw (complete true in reply and store, store length == count, fetched_at not before the request second) and a reply with a next/truncated marker is refused; any failure keeps 'only the last N of M comments were read; full list not read: <reason>'. A client without store_get reads no store.
 Reads only: the KV rows, dume pr get, dume commit checks, dume comments list, dume pr list. Never a dume write op, no ledger, nothing outside --out-dir.
@@ -44,6 +44,7 @@ DEFAULT_REPO = "code"
 CLARK_REPO = "insyncalan/clark"      # what dume's 'code' repo is (the same string dume_client maps it to); gh_state_writer treats any value but BIFROST_REPO as the clark default
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$")
 REPO_MSG = "NOT CHECKED: --repo must be a repo name such as code or insyncalan/bifrost-2.0"
+TITLE_RE = re.compile(r"\ARow (0|[1-9][0-9]*)(?:[ :]|\Z)")      # row 2176: exactly 'Row N' then a space, a colon or the end (ASCII digits, no leading zero, no trailing newline)
 READ_OPS = ("pr get", "commit checks", "comments list", "pr list")
 LOCK_NAME, BEAT_NAME, LOG_NAME = "gh-facts-collect.lock", "gh-facts-collect.heartbeat.json", "gh-facts-collect.log"
 DEFAULT_TIMEOUT = 300
@@ -80,6 +81,20 @@ def _kill_group(p, grace):
             pass
 
 
+def dume_tried():
+    """row 2297: where the Dum-E CLI is looked for, in order: $DUME_BIN, $HOME/bin/dume (the tower's shim, which a cron or non-interactive ssh PATH does not hold), then PATH."""
+    return [os.environ.get("DUME_BIN") or "", os.path.join(os.path.expanduser("~"), "bin", "dume")]
+
+
+def dume_bin():
+    """-> the path of the dume program to run: the first of dume_tried() that is an executable file, else the one found on PATH, else the bare name 'dume' (the caller names what was tried)"""
+    import shutil
+    for c in dume_tried():
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return shutil.which("dume") or "dume"
+
+
 class DumeClient:
     """The real client: shells the dume read commands. Every method returns the dume result object, or {"status": "queued"|"failed"} when no final JSON came back; it may raise."""
 
@@ -88,7 +103,10 @@ class DumeClient:
 
     def _call(self, args):
         assert " ".join(args[:2]) in READ_OPS, "not a read op"
-        r = self.run(["dume"] + args + ["--json"], capture_output=True, text=True, timeout=self.timeout)
+        try:
+            r = self.run([dume_bin()] + args + ["--json"], capture_output=True, text=True, timeout=self.timeout)
+        except FileNotFoundError:      # row 2297: never a bare FileNotFoundError: the paths tried are named
+            raise FileNotFoundError(2, "No such file or directory", "dume (tried %s, then PATH)" % ", ".join(x for x in dume_tried() if x)) from None
         try:
             out = json.loads(r.stdout)
         except ValueError:
@@ -183,13 +201,22 @@ def collect_one(client, n, read_at, ticket, repo=DEFAULT_REPO, clock=time.time, 
     f = gh_facts.facts_of(pr, chk, _safe(client.comments, n), read_at, repo_name=repo_name, full_list=full, pre_ci_authors=pre_ci_authors)
     if f is None:
         return None, "PR %s: NOT CHECKED: the PR was not read (no head sha)" % n
+    prd = head["pr"]
+    base = gh_facts._get(prd, "base", "repo", "full_name")
+    if isinstance(base, str) and base != repo_name:      # row 2176 AP1: the PR's own base repo (when the reply carries it) must be the repo asked
+        return None, "PR %s: NOT CHECKED: the PR base repo is %s, --repo asks for %s" % (n, base, repo_name)
     if f["ticket"] == gh_facts.NC:
         return None, "PR %s: NOT CHECKED: no 'Row N' in the PR title to cross-check KV ticket %s" % (n, ticket)
     if f["ticket"] != ticket:
         if repo == DEFAULT_REPO:
             return None, "PR %s: NOT CHECKED: the PR read through dume is a clark PR with another Row, bifrost-2.0 PRs are not readable through dume (title says Row %s, KV row says %s)" % (n, f["ticket"], ticket)
         return None, "PR %s: NOT CHECKED: PR title says Row %s, KV row says %s" % (n, f["ticket"], ticket)
-    f["repo"] = f["gh_state"]["repo"] = repo_name
+    if prd.get("number") != n:      # row 2176 AP2: the reply must be for the PR asked
+        return None, "PR %s: NOT CHECKED: the reply is for PR %s, not the PR asked" % (n, prd.get("number"))
+    tm = TITLE_RE.match(prd.get("title") if isinstance(prd.get("title"), str) else "")
+    if not tm or tm.group(1) != ticket:      # row 2176 AP3
+        return None, "PR %s: NOT CHECKED: PR title must be exactly 'Row %s' followed by a space, a colon or the end" % (n, ticket)
+    f["repo"] = f["gh_state"]["repo"] = base if isinstance(base, str) else repo_name
     return f, None
 
 
@@ -206,10 +233,12 @@ def stale_why(out_dir, f):
     """-> why text when an existing file of the same ticket records ANOTHER head with a read_at equal or later (or cannot be read), else None."""
     mine = gh_facts._epoch(f["read_at"])
     for p in sorted(Path(out_dir).glob("%s-*.json" % f["ticket"])) if Path(out_dir).is_dir() else []:
-        if p.name == "%s-%s.json" % (f["ticket"], f["head8"]):
-            continue
+        if p.name == "%s-%s.json" % (f["ticket"], f["head8"]) and irregular_out([str(p)]):
+            continue      # row 2176 + defect 2235: a same-head name that is not a regular file is refused up front by irregular_out, never opened here
         theirs = _read_at_of(p)
         if theirs is None or mine is None or theirs >= mine:
+            if p.name == "%s-%s.json" % (f["ticket"], f["head8"]):      # row 2176 AP4: the same-head file is read too before it is overwritten
+                return "REFUSED: %s: %s records this head with read_at %s (not older than this read): never overwritten" % (f["ticket"], p.name, "not readable" if theirs is None else f["read_at"] if theirs == mine else "later")
             return "REFUSED: %s: %s records another head with read_at %s (not older than this read): newer head never overwritten" % (f["ticket"], p.name, "not readable" if theirs is None else f["read_at"] if theirs == mine else "later")
     return None
 
@@ -335,7 +364,7 @@ def main(argv=None, client=None, now=None, out=print, replace=os.replace, rows=N
     ap.add_argument("--open", action="store_true")
     ap.add_argument("--out-dir")
     ap.add_argument("--write", action="store_true")
-    ap.add_argument("--repo", type=repo_arg, default=DEFAULT_REPO, help="the dume repo every read goes to (default code = the clark repo; insyncalan/bifrost-2.0 reads bifrost PRs, layout ASSUMED the same as clark's)")
+    ap.add_argument("--repo", type=repo_arg, required=True, help="the dume repo every read goes to (required, no default; code = the clark repo; insyncalan/bifrost-2.0 reads bifrost PRs, layout ASSUMED the same as clark's)")
     ap.add_argument("--state-dir", help="folder of the lock, the heartbeat and the run log (a scheduled run)")
     ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="seconds one run may take (default %d); with or without --state-dir" % DEFAULT_TIMEOUT)
     ap.add_argument("--pre-ci-authors", help="file of the trusted pre-CI logins (default %s)" % gh_facts.PRE_CI_AUTHORS_FILE)

@@ -422,7 +422,7 @@ class Hardening(Scratch):
 
     def _two(self):
         prs = {7: "1881", 8: "1882"}
-        old = {"1881-%s.json" % head_of(7)[:8]: b'{"old": 1}\n'}
+        old = {"1881-%s.json" % head_of(7)[:8]: b'{"1881": {"read_at": "2000-01-01T00:00:00Z"}}\n'}      # row 2176: a readable older same-head file (an unreadable one is refused)
         for n, b in old.items():
             open(os.path.join(self.out, n), "wb").write(b)
         return prs, old
@@ -490,7 +490,7 @@ class Hardening(Scratch):
 
     def test_a_timeout_in_the_commit_puts_the_replaced_files_back_and_leaves_no_temp_file(self):
         prs = {7: "1881", 8: "1882"}
-        old = {"1881-%s.json" % head_of(7)[:8]: b'{"old": 1}\n', "1882-%s.json" % head_of(8)[:8]: b'{"old": 2}\n'}
+        old = {"1881-%s.json" % head_of(7)[:8]: b'{"1881": {"read_at": "2000-01-01T00:00:00Z"}}\n', "1882-%s.json" % head_of(8)[:8]: b'{"1882": {"read_at": "2000-01-01T00:00:00Z"}}\n'}      # row 2176: readable older same-head files (an unreadable one is refused)
         for n, b in old.items():
             open(os.path.join(self.out, n), "wb").write(b)
         calls = {"n": 0}

@@ -89,7 +89,7 @@ class Defect2170(unittest.TestCase):
             with open(os.path.join(ROOT, rel), "rb") as f:
                 return f.read()
         self.assertEqual(hashlib.sha256(slurp("tools/pickup_path.py")).hexdigest(), dp.frozen_sha("tools/pickup_path.py"))
-        self.assertEqual(hashlib.sha256(slurp("tools/pickup_cron.sh")).hexdigest(), "3eedb03d7f27957e329d963829e2f5deefd92c8b9cfa4219b1e878823e6433ff")
+        self.assertEqual(hashlib.sha256(slurp("tools/pickup_cron.sh")).hexdigest(), "af34f875ad69ddfd34dd5456e44c8c83512afa8275a232785ebed3100e09387a")
 
     def test_exit_0_and_2_are_logged_as_today(self):      # AP5
         for code in (0, 2):

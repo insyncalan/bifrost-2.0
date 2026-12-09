@@ -192,7 +192,7 @@ class Cron(Base):
         self.assertEqual(rc, 0)
         self.assertEqual(len(self.out), 2)
         self.assertIn("mkdir -p /lg", self.out[0])
-        self.assertEqual(self.out[1], "*/5 * * * * flock -n %s/ready-tick.cron.lock /py/python /co/tools/ready_tick_run.py --state-dir %s >> /lg/ready-tick.out 2>&1" % (self.sd, self.sd))
+        self.assertEqual(self.out[1], "*/5 * * * * flock -n %s/ready-tick.cron.lock timeout -k 10 1000 /py/python /co/tools/ready_tick_run.py --state-dir %s >> /lg/ready-tick.out 2>&1 || echo \"NOT CHECKED: ready-tick did not run or did not finish (lock held, timeout or error)\" >> /lg/ready-tick.out" % (self.sd, self.sd))
         for ln in self.out:
             self.assertNotIn("--apply", ln)
         self.assertEqual((sorted(os.listdir(self.sd)), r.calls), (before, []))
@@ -293,6 +293,47 @@ class Hostile(Base):
     test_directory_in_place_of_the_stop_file = _bounded(_t_dir_stop)
     test_a_two_million_line_log = _bounded(_t_big_log, 60)
     test_blank_requester_variants = _bounded(_t_blank_requester)
+
+
+
+class Row2279(Base):
+    """row 2279: edge cases the reader found on the heads of #1108 and #1109"""
+    def entry(self, summary):
+        return {"ts": FRESH, "mode": "dry", "rc": 0, "summary": summary}
+
+    def test_kv_prefixed_not_checked_count_is_not_clean(self):
+        now = NOW + datetime.timedelta(minutes=10)
+        self.assertFalse(ready_tick_run.fresh_clean(self.entry("ready_fix_tick not_checked=0 kv_not_checked=3"), now))
+        self.assertTrue(ready_tick_run.fresh_clean(self.entry("ready_fix_tick not_checked=0 kv_not_checked=0"), now))
+        self.assertTrue(ready_tick_run.fresh_clean(self.entry("ready_fix_tick not_checked=0"), now))
+
+    def test_huge_not_checked_value_is_refused_not_a_crash(self):
+        huge = self.entry("ready_fix_tick not_checked=" + "9" * 5000)
+        self.assertFalse(ready_tick_run.fresh_clean(huge, NOW))
+        self.seed([huge] * 3)
+        rc, r = self.run_it(["--apply", "--requester", "x"])
+        self.assertEqual((rc, r.calls), (2, []))
+        self.assertTrue(self.out[0].startswith("REFUSED: --apply needs 3 clean dry runs in a row"), self.out)
+
+    def test_apply_refuses_status_field_below_1_and_empty_board_files(self):
+        for bad in ("0", "-1"):
+            self.out.clear(); self.seed(self.clean())
+            rc, r = self.run_it(["--apply", "--requester", "x", "--status-field", bad])
+            self.assertEqual((rc, r.calls, self.out), (2, [], ["REFUSED: --status-field must be a positive whole number"]), bad)
+        self.out.clear()
+        Path(self.sd, "items.json").write_text(""); Path(self.sd, "board-options.json").write_text("")
+        rc, r = self.run_it(["--apply", "--requester", "x", "--status-field", "7"])
+        self.assertEqual((rc, r.calls), (2, []))
+        self.assertEqual(self.out, ["NOT CHECKED: --apply cannot move a ticket to Ready, missing --board-json (empty file %s), --options (empty file %s); nothing run" % (self.p("items.json"), self.p("board-options.json"))])
+        self.out.clear()
+        Path(self.sd, "items.json").write_text("[]"); Path(self.sd, "board-options.json").write_text("{}")
+        rc, r = self.run_it(["--apply", "--requester", "x", "--status-field", "7"])
+        self.assertEqual((rc, len(r.calls)), (0, 1))
+
+    def test_install_doc_live_command_has_status_field(self):
+        text = Path(HERE, "..", "..", "docs", "ready-tick-install.md").read_text()
+        self.assertEqual(text.count("python3 tools/ready_tick_run.py --state-dir STATE --apply --requester ID --status-field N"), 1)
+        self.assertEqual([x for x in text.splitlines() if x.rstrip().endswith("--apply --requester ID")], [])
 
 
 if __name__ == "__main__":

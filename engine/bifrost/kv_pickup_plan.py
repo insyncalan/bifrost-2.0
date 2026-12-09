@@ -6,11 +6,16 @@ checks {ticket: entry check result dict {"result": "pass"|"fail", "failing": [..
 
 A ticket that fails, is skipped or is not checked is SKIPPED with its reason and the plan goes on with the next one: one bad row never blocks the queue. (A not checked ticket still counts in the queue walk of the tickets behind it: pickup_path leaves a planned ticket out of `passed` unless it passed or truly failed.)
 """
+import re
 from bifrost import kv_ledger, pickup
+from bifrost.entry_check import claim_count      # row 2188: the ONE count of the claim list (re-exported here)
 
 NC_READY = "NOT CHECKED: the KV row has no ready_hash"
 NC_HEAD = "NOT CHECKED: the KV row has no entry_head"
+NC_BAD_HEAD = "NOT CHECKED: the KV row entry_head is not a full 40-hex lowercase sha"      # row 2154
 NC_STOP_CLAIM = "NOT CHECKED: stopped: the claim lead was not read or is not one name"
+NC_STOP_OWNER = "NOT CHECKED: stopped: the KV row has no owner, only the owner may re-enter this ticket"
+NC_CLAIM_COUNT = "NOT CHECKED: the claim names the same lead more than once, it must name one"
 NC_STOP_FIELD = "NOT CHECKED: stopped: the `stopped` field of the KV row is malformed (needs at, reason, by)"
 
 
@@ -28,9 +33,23 @@ def stop_state(row):
     return "ok"
 
 
+# Row 2188: the leads that may claim a row, in lower case, kept in ONE place (a change to it is the Product Manager's line).
+ROSTER = ("cap", "banner", "stark", "parker", "wanda")
+
+
+def on_roster(name):
+    """PURE (row 2188). True when `name` is text that is, compared stripped and in lower case, one of ROSTER."""
+    return isinstance(name, str) and name.strip().lower() in ROSTER
+
+
+def roster_name(name):
+    """PURE (row 2188). The lower-case roster name for a text that is on the roster, else `name` unchanged (the order goes to the lower-case name)."""
+    return name.strip().lower() if on_roster(name) else name
+
+
 def claim_lead(owners):
-    """PURE. The one claim lead: the text every entry of `owners` has, when `owners` is a non-empty list of non-blank texts that are all the same text; else None (unread or malformed)."""
-    if isinstance(owners, list) and owners and all(owner_name(o) is not None for o in owners) and len(set(owners)) == 1:
+    """PURE. The one claim lead: the only entry of `owners` (claim_count 1), when it is one name (owner_name); else None (unread, blank, malformed or named more than once, row 2188)."""
+    if claim_count(owners) == 1 and owner_name(owners[0]) is not None:
         return owners[0]
     return None
 
@@ -52,13 +71,24 @@ def stopped_gate(row, owners, caller):
     lead = claim_lead(owners)
     if lead is None:
         return {"line": NC_STOP_CLAIM, "allow": False, "refused": False}
-    if caller == lead:
-        return {"line": "stopped: claim lead %s" % lead, "allow": True, "refused": False}
-    return {"line": "stopped: only the claim lead %s may re-enter this ticket (caller %s)" % (lead, caller), "allow": False, "refused": True}
+    if not on_roster(lead):
+        return {"line": NC_ROSTER, "allow": False, "refused": False}
+    if caller != lead:
+        return {"line": "stopped: only the claim lead %s may re-enter this ticket (caller %s)" % (lead, caller), "allow": False, "refused": True}
+    if row_stage(row)[0] == 1:      # row 2188: a stopped stage-1 row is re-entered only by its owner; another owner or none is NOT CHECKED, naming the owner
+        owner = row_field(row, "owner")
+        if owner is None or (isinstance(owner, str) and not owner.strip()):
+            return {"line": NC_STOP_OWNER, "allow": False, "refused": False}
+        if owner_name(owner) is None:
+            return {"line": NC_OWNER_TYPE, "allow": False, "refused": False}
+        if owner.strip().casefold() != lead.strip().casefold():
+            return {"line": "NOT CHECKED: stopped: the KV row owner is %s, only the owner may re-enter this ticket" % owner.strip(), "allow": False, "refused": False}
+    return {"line": "stopped: claim lead %s" % lead, "allow": True, "refused": False}
 
 
 NC_OWNER = "NOT CHECKED: the KV row has no owner, the claim lead was not compared"
 NC_OWNER_TYPE = "NOT CHECKED: owner is not a name"
+NC_ROSTER = "NOT CHECKED: the claim lead is not on the roster"
 
 
 def single_name(s):
@@ -71,11 +101,15 @@ def owner_gate(row, owners):
     a row with no owner (missing, None, blank) -> NC_OWNER, allow True (never a block); an owner (or a claim entry) that is not text -> NC_OWNER_TYPE, allow False (row 2055); another owner -> 'claim lead <lead> is not the KV row owner <owner>', allow False. Names are compared after strip and casefold."""
     lead = claim_lead(owners)
     if lead is None:
+        if claim_count(owners) and claim_count(owners) > 1 and all(isinstance(o, str) for o in owners) and len(set(owners)) == 1 and owner_name(owners[0]) is not None:      # row 2188: the same lead twice is not one lead (two different names are the entry check's)
+            return {"line": NC_CLAIM_COUNT, "allow": False}
         if isinstance(owners, list) and any(not isinstance(o, str) or not o.strip() or owner_name(o) is None for o in owners):      # row 2055: a claim owner that is not a name cannot be read: no pick; row 2162: a blank one neither
             return {"line": NC_OWNER_TYPE, "allow": False}
         return None
     if not single_name(lead):      # row 2162: a lead with a space or a control character in it (or around it) is not one name: no pick, whatever the KV owner is
         return {"line": NC_OWNER_TYPE, "allow": False}
+    if not on_roster(lead):      # row 2188: a lead that is not on the roster picks nothing, whatever the KV owner is (even none)
+        return {"line": NC_ROSTER, "allow": False}
     owner = row_field(row, "owner")
     if owner is not None and not isinstance(owner, str):      # row 2055: a wrong-type owner is not "no owner": skip, no write
         return {"line": NC_OWNER_TYPE, "allow": False}
@@ -185,6 +219,15 @@ def hash_state(row, override, now):
     return "match" if ready == now else "mismatch"
 
 
+def head_unchecked(ticket, row_head, entry_head):
+    """Row 2236. None when the row head equals the entry_head (both already full 40-lowercase-hex text), else the one NOT CHECKED line naming the ticket and both heads (or which side is unreadable). Nothing is guessed from the other side; a newer row head is a mismatch too."""
+    if not (isinstance(row_head, str) and re.fullmatch(r"[0-9a-f]{40}", row_head)):
+        return "NOT CHECKED: ticket %s: the KV row field head is missing or not a full 40-hex lowercase sha (head %r, entry_head %r), not picked" % (ticket, row_head, entry_head)
+    if row_head != entry_head:
+        return "NOT CHECKED: ticket %s: the KV row field head %s differs from the field entry_head %s, not picked" % (ticket, row_head, entry_head)
+    return None
+
+
 def plan_row(ticket, row, check, hashes_ok_note=None):
     """The plan of one ticket: {ticket, stage, action, reason?, not_checked?}. action: 'pick' (stage 1 and the entry check passed), 'resume' (stage 2 with an entry_head: branch order only), 'skip'."""
     out = {"ticket": ticket}
@@ -198,6 +241,10 @@ def plan_row(ticket, row, check, hashes_ok_note=None):
         head = row_field(row, "entry_head")
         if head is None:
             out.update(action="skip", reason="stage 2, the entry check head: " + NC_HEAD, not_checked=[NC_HEAD])
+        elif not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head)):      # row 2154: this row only, no branch order
+            out.update(action="skip", reason="stage 2, the entry check head: " + NC_BAD_HEAD, not_checked=[NC_BAD_HEAD])
+        elif isinstance(row, dict) and "head" in row and (nc := head_unchecked(ticket, row["head"], head)):      # row 2236: the row head is compared with the entry_head of the same row
+            out.update(action="skip", reason="stage 2, the entry check head: " + nc, not_checked=[nc])
         else:
             out.update(action="resume", head=head, reason="branch order only: the pickup and the entry check are already recorded")
         return out

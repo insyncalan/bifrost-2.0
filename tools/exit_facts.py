@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """exit_facts (row 1987, G11): the producer of the facts file that tools/exit_tick.py --facts reads (until now hand-made input, the LIMIT of rows 1968 and 1984). It decides nothing; the checks stay exit_check's.
 
-    python3 tools/exit_facts.py --gh-facts DIR --bodies FILE --runlog FEED_RUN_LOG --db LEDGER --out FILE [--mirror DIR] [--write]
+    python3 tools/exit_facts.py --gh-facts DIR --bodies FILE --runlog FEED_RUN_LOG (--db LEDGER | --kv) --out FILE [--mirror DIR] [--write]
 
 Sources:
   --gh-facts DIR   the files <ticket>-<head8>.json of tools/gh_facts_collect.py (row 1881), each {ticket: facts}. Per ticket the newest read_at (parsed as a time) wins; a read_at that does not parse, two files with the same newest read_at and different facts, a ticket key that is not the ticket of the file name or of the facts, a file that is not a regular file, not json or not an object = NOT CHECKED for that ticket.
@@ -21,11 +21,12 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import exit_check, gh_facts, gh_state_writer, qa_named  # noqa: E402
+from bifrost import exit_check, file_age, gh_facts, gh_state_writer, qa_named  # noqa: E402
 import exit_tick  # noqa: E402
 
 MIRROR_REPO = "insyncalan__bifrost-2.0.git"
@@ -33,6 +34,7 @@ MAIN_REF = "refs/mirror/heads/main"
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 READ_AT = re.compile(r"[0-9]{4}-[0-9][0-9]-[0-9][0-9]T")
 MAX_TESTS = 200
+BODIES_MAX_AGE = 180 * 60      # row 2208: the writer's exit-bodies.json older than this is NOT CHECKED: 3 times an hourly writer (docs/exit-facts-install.md: hourly; the tower crontab line is NOT CHECKED)
 MAX_ID = 300
 GH_FILE = re.compile(r"([^/]+)-[0-9a-f]{8}\.json\Z")
 
@@ -203,24 +205,69 @@ def _write_atomic(path, text):
         raise
 
 
-def main(argv=None, out=print, tickets_reader=None, changed_reader=None):
+class _StaleBodies(Exception):
+    pass
+
+
+def kv_tickets_reader(opener=None):
+    """-> read(runlog, None) -> (tickets, [{ticket, why}]): the stage 2 rows of the live KV (READ ONLY: rows, get, close; tower python) and the READY_FOR_QA signal of the run log, as exit_tick --kv reads them. A KV that cannot be opened or read raises NotChecked (rc 2, nothing written)."""
+    def read(runlog, _db):
+        import exit_tick_kv
+        from bifrost import kv_ledger
+        events = exit_tick._runlog_events(runlog)
+        kvl = (opener or kv_ledger.cli_open)("exit-facts")
+        if kvl is None:
+            raise NotChecked("the KV could not be opened")
+        try:
+            tickets, _revs, lines = exit_tick_kv.kv_tickets(kvl, events)
+        except kv_ledger.NotChecked as e:
+            raise NotChecked(str(e)[:200]) from None
+        finally:
+            kvl.close()
+        nc = []
+        for ln in lines:
+            m = re.match(r"NOT CHECKED: ticket (\S+?): (.*)\Z", ln)
+            nc.append({"ticket": m.group(1), "why": m.group(2)} if m else {"ticket": "<kv>", "why": _line(ln)})
+        return tickets, nc
+    return read
+
+
+def main(argv=None, out=print, tickets_reader=None, changed_reader=None, kv_opener=None, now=None):
     raw, out = out, (lambda x: raw(exit_tick.safe_line(x)))      # every printed line is escaped (a lone surrogate in a body or name never reaches print)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    for k in ("--gh-facts", "--bodies", "--runlog", "--db", "--out"):
+    for k in ("--gh-facts", "--bodies", "--runlog", "--out"):
         ap.add_argument(k, required=True)
+    ap.add_argument("--db")
+    ap.add_argument("--kv", action="store_true", help="the ledger is the live KV (bucket ITEMS, read only; tower python) instead of --db")
     ap.add_argument("--mirror")
     ap.add_argument("--write", action="store_true")
+    ap.add_argument("--state-bodies", action="store_true")      # row 2208: --bodies is the writer's exit-bodies.json ({"version", "written", "bodies"}); without it --bodies is a plain {ticket: body} file
     try:
         a = ap.parse_args(argv)
     except SystemExit:
         return 2
+    if a.kv and a.db:
+        out("REFUSED: --kv takes no --db (the KV is the ledger), nothing opened")
+        return 2
+    if not a.kv and not a.db:
+        out("REFUSED: --db or --kv is required, nothing opened")
+        return 2
     nc = {}
     try:
-        tickets, pre = (tickets_reader or exit_tick._tickets_from_ledger)(a.runlog, a.db)
+        tickets, pre = (tickets_reader or (kv_tickets_reader(kv_opener) if a.kv else exit_tick._tickets_from_ledger))(a.runlog, a.db)
         bodies = exit_tick._load(a.bodies)
+        if a.state_bodies:
+            why = file_age.stale_line("exit-bodies.json", bodies, int(time.time()) if now is None else now, BODIES_MAX_AGE)
+            if why is not None:
+                raise _StaleBodies(why)
+            bodies = bodies.get("bodies")
         if not isinstance(tickets, dict) or not isinstance(bodies, dict):
             raise ValueError("a source is not a json object")
         gh, ghnc = newest_gh_facts(a.gh_facts)
+    except _StaleBodies as e:      # row 2208: the writer's file is stale, unmarked or hostile: nothing is made from it
+        out(str(e))
+        out("exit_facts tickets=- entries=- not_checked=- written=-")
+        return 2
     except Exception as e:      # noqa: BLE001  a source (file, ledger, run log) that cannot be read: one line, rc 2, never a traceback
         out("NOT CHECKED: a source could not be read (%s), nothing written" % type(e).__name__)
         out("exit_facts tickets=- entries=- not_checked=- written=-")

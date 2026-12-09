@@ -12,13 +12,13 @@ One run: (1) lock DIR/pickup-tick.lock (a held lock = one line, exit 0, nothing 
 (6) one run line:
     pickup-tick-run <ts Dubai> mode=<dry|live> tickets=<n> picked=<n> skipped=<n> exit=<code>
 tickets = len(rows) of the one json document pickup_path prints, picked = rows with action pick, skipped = rows with action skip; a count that cannot be read prints "-". (7) one json line in DIR/pickup-tick-runs.jsonl: {ts, mode dry|apply|stopped, rc, clean, tickets, picked, skipped}.
-clean = a dry run with exit 0 and no NOT CHECKED or REFUSED line (no gate reads it; shadow_report reads the .out run lines, not this log).
+clean = a dry run with exit 0 and a not-checked count of 0 (row 2189: counted from the structured result, the not_checked_reads and row not_checked lists of the one json document, plus every NOT CHECKED or REFUSED in any letter case in it or around it; no gate reads it; shadow_report reads the .out run lines, not this log).
 Exit = pickup_path's exit (0 all passed, 1 a ticket failed or was skipped, 2 not checked); 2 for anything else.
 --print-cron only PRINTS two lines (a comment with the one-time mkdir and the every-5-minutes crontab line); it installs and writes nothing, and the line never carries --apply (a live run is typed into the crontab by a person).
 Files: lock, log, queue and the stop file are lstat-checked and opened with O_NONBLOCK|O_NOFOLLOW plus S_ISREG on the fd (a link, FIFO or folder is refused: NOT CHECKED, exit 2, with a run line); a run log that cannot be written is "NOT CHECKED: run log <path> not written", exit 2; the cron line starts with "timeout -k 10 600".
 (8) with --plan FILE (a json {entries, shortfall} pickup plan, made by another row): after the run line, ONE digest_send.send_digest call with that plan and --digest-deadline; dry unless --apply (0 sends, the messages are printed); with --apply a sender and con are handed in by the caller or by --sender MODULE:FUNC and --outbox FILE (read only with --apply and --plan; the module is imported only then; none: NOT CHECKED; the repo ships no sender). A plan that cannot be read, or a call that fails: "NOT CHECKED: digest not sent (<reason>)", nothing sent; the exit and the log line are the pickup run's. No --plan: no digest, no new line.
 (9) row 2123, the builder signal (needs the --claims input; without it nothing is done or printed): after the run line, ONE order to the claim owner of each row that the run moved to Build (a row with action pick and a `moved` that has applied true and to 2, written and read back; a noop or a failed move sends nothing). The owner is the one lead in the --claims file; no owner, or more than one, sends nothing and prints "NOT SENT: row N has no claim owner ...". The text is the one Jarvis approved on clark-plan #2123 (tools/builder_order.py order_text): "Jarvis (pickup): row <N> '<title>' is yours at stage 2 Build. Branch <branch> in <repo> exists at <sha8>. Ticket: <ticket link>. Build now: commit on the branch, open the PR 'Row <N>: ...' citing the row and Built by: <owner>, run ci_scan first, then tell Jarvis the PR number." Dry (no --apply): nothing is sent and one line "WOULD SEND to <owner>: <text>" is printed per row with action pick. With --apply the sender is handed in by the caller, else builder_order:tower_sender (or --order-sender MODULE:FUNC). A failed send is one "NOT CHECKED: builder order not sent for row N (<reason>)" line and the tick ends exit 2 (row 2165, fourth read; the next row is still tried). A pending order older than 24 h is dropped unsent with a NOT CHECKED line (exit 2); orders that neither the pending file nor the send kept are named in a "builder orders LOST" line (exit 2). Delivery is at-least-once (see signal_builders). Row 2165: the order is kept in DIR/pickup-tick-pending-orders.json and re-sent at the next live tick until it is sent or the row leaves stage 2; only an exact True, or a dict with ok exactly True and no non-empty error, is a send (fifth read; None, 1, text, NaN, {} are failures; tower_sender returns True); a pending stamp more than 5 min in the future is dropped with a NOT CHECKED line; an order dropped as older than 24 h is told once to jarvis ("SENT drop notice" or a NOT CHECKED line); SystemExit and KeyboardInterrupt propagate. --titles FILE is an optional json {ticket: title} (not passed to pickup_path); a row without a title there reads "(no title in the inputs)". Row 2162: the owner is never trimmed; a name with a space or a control character in it or around it, or (--builders FILE, a json list of the lead names the tower keeps, not passed to pickup_path; entries that are not one name are ignored) a name that is not exactly in that list, sends nothing and prints "NOT CHECKED: builder order not sent for row N (claim owner is not one known lead name)"; a --builders file that cannot be read is the one NOT CHECKED line of an unreadable input. Without --builders nothing is sent: one NOT CHECKED line per row (no --builders lead registry given).
-LIMIT: not run against the live KV (NOT CHECKED here); the tower python, crontab and timezone are NOT CHECKED; the tower send call of the builder order (tools/builder_order.py) is NOT CHECKED against the live tower."""
+LIMIT: --apply needs no prior clean dry record (no gate is built; row 2132, row 2189). LIMIT: not run against the live KV (NOT CHECKED here); the tower python, crontab and timezone are NOT CHECKED; the tower send call of the builder order (tools/builder_order.py) is NOT CHECKED against the live tower."""
 import argparse
 import datetime
 import fcntl
@@ -244,13 +244,53 @@ def log_line(a, entry):
         os.close(fd)
 
 
+NC_WORDS = re.compile(r"not checked|refused", re.I)
+NC_KEYS = ("not_checked", "not_checked_reads")
+
+
+def _nc_walk(v, listed, depth=0):
+    """-> the number of not-checked facts in a decoded value: every non-empty string under a not_checked key, and any other string with the words in any letter case."""
+    if depth > 60:
+        return 1      # too deep to read: not clean
+    if isinstance(v, str):
+        return 1 if (listed and v.strip()) or NC_WORDS.search(v) else 0
+    if isinstance(v, dict):
+        return sum(_nc_walk(x, listed or k in NC_KEYS, depth + 1) + (1 if k in NC_KEYS and x is True else 0) for k, x in v.items())
+    if isinstance(v, list):
+        return sum(_nc_walk(x, listed, depth + 1) for x in v)
+    return 0
+
+
+def not_checked_count(text):
+    """row 2189: the explicit count of not-checked facts of one pickup run: those of the one json document (see pickup_rows) plus the lines around it, any letter case. A document that cannot be read counts 1 when the text has the words, else the lines are all there is."""
+    dec, pos, rest = json.JSONDecoder(), 0, text
+    while pos < len(text):
+        i = text.find("{", pos)
+        if i < 0:
+            break
+        if i == 0 or text[i - 1] == "\n":
+            try:
+                d, end = dec.raw_decode(text, i)
+            except (ValueError, RecursionError):
+                d, end = None, i
+            if isinstance(d, dict) and isinstance(d.get("rows"), list):
+                try:
+                    n = _nc_walk(d, False)
+                except RecursionError:
+                    n = 1
+                return n + sum(1 for ln in (text[:i] + text[end:]).splitlines() if NC_WORDS.search(ln))
+        pos = i + 1
+    return sum(1 for ln in rest.splitlines() if NC_WORDS.search(ln))
+
+
 def finish(a, now, rc, text, c, out, reason=None):
     """print the text, the run line, write the log line; a log that cannot be written is NOT CHECKED and exit 2, never silent."""
     mode = "apply" if a.apply else "dry"
     ts = now.strftime("%Y-%m-%d %H:%M")
     if text:
         out(text.rstrip("\n"))
-    clean = mode == "dry" and rc == 0 and not re.search(r"NOT CHECKED|REFUSED", text)
+    nc = not_checked_count(text)
+    clean = mode == "dry" and rc == 0 and nc == 0
     out("pickup-tick-run %s mode=%s tickets=%s picked=%s skipped=%s exit=%d" % (ts, "live" if a.apply else "dry", c[0], c[1], c[2], rc))
     entry = {"ts": ts, "mode": mode, "rc": rc, "clean": clean, "tickets": c[0], "picked": c[1], "skipped": c[2]}
     if reason:

@@ -16,6 +16,7 @@ from tests import kvfake_merge as fk  # noqa: E402
 from tests.test_kv_merge_event import krow  # noqa: E402
 import board_tick  # noqa: E402
 from bifrost import board_tick as pure  # noqa: E402
+from tests.fake_stage_sender import with_fake_sender  # noqa: E402
 
 PLANREPO = "insyncalan/clark-plan"
 FIELD = 4242
@@ -65,7 +66,7 @@ class Base(unittest.TestCase):
             os.remove(os.path.join(self.sd, "board-options.json"))
 
     def reopen(self, by):
-        n = fk.kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by="t")
+        n = with_fake_sender(fk.kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by="t"))
         n.bucket = self.kv.bucket
         return n
 
@@ -296,7 +297,7 @@ class Cron(Base):
         self.assertEqual((rc, sorted(os.listdir(self.sd))), (0, before))
         self.assertEqual(len(lines), 2)
         self.assertTrue(lines[0].startswith("# once, by hand") and "mkdir -p" in lines[0])
-        m = re.match(r"^(\d+) \* \* \* \* flock -n \S+/board-tick\.cron\.lock /py/python3 /co/tools/board_tick\.py --state-dir \S+ >> \S+/logs/board-tick\.out 2>&1$", lines[1])
+        m = re.match(r"^(\d+) \* \* \* \* flock -n \S+/board-tick\.cron\.lock timeout -k 10 600 /py/python3 /co/tools/board_tick\.py --state-dir \S+ >> \S+/logs/board-tick\.out 2>&1 \|\| echo \"NOT CHECKED: board-tick did not run or did not finish \(lock held, timeout or error\)\" >> \S+/logs/board-tick\.out$", lines[1])
         self.assertTrue(m, lines[1])
         self.assertNotIn("--send", " ".join(lines))
         self.assertTrue(int(m.group(1)) != 7 and int(m.group(1)) % 5 != 3)

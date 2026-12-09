@@ -167,17 +167,17 @@ class Runner(unittest.TestCase):
 
     def test_apply_flag_only_with_the_apply_file(self):
         _, run, _ = self.go()
-        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--min", "1"])
+        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--no-send", "--state", self.state, "--min", "1"])
         self.assertNotIn("--apply", run.calls[0])
         self.touch("cut.apply")
         _, run, _ = self.go()
-        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--apply", "--min", "1"])
+        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--state", self.state, "--apply", "--min", "1"])
         self.touch("cut.version", "1.5.0\n")
         _, run, _ = self.go()
-        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--apply", "--min", "1", "--version", "1.5.0"])
+        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--state", self.state, "--apply", "--min", "1", "--version", "1.5.0"])
         os.remove(os.path.join(self.state, "cut.apply"))
         _, run, _ = self.go()
-        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--min", "1", "--version", "1.5.0"])
+        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--no-send", "--state", self.state, "--min", "1", "--version", "1.5.0"])
         self.assertTrue(self.lines[0].startswith("CUT RUN dry:"))
         self.assertTrue(os.path.isfile(cut_run.DAILY_CUT))
 
@@ -490,8 +490,8 @@ class Runner(unittest.TestCase):
         out = []
         later = NOW.replace(minute=10)
         empty = tempfile.mkdtemp(dir=self.state)
-        self.assertEqual(cut_run.main(["--check-slot", "--state", empty], now=later, out=out.append, slot_alert=self.slot_alert), 0)
-        self.assertEqual(cut_run.main(["--check-slot", "--state", empty], now=later, out=out.append, slot_alert=self.slot_alert), 0)
+        self.assertEqual(cut_run.main(["--check-slot", "--state", empty], now=later, out=out.append, slot_alert=self.slot_alert), 2)
+        self.assertEqual(cut_run.main(["--check-slot", "--state", empty], now=later, out=out.append, slot_alert=self.slot_alert), 2)
         self.assertEqual([x[:2] for x in self.slot_sent[-1:]], [("missed", "2026-12-02-00")])
         self.assertEqual(len([x for x in self.slot_sent if x[0] == "missed"]), 1)
         self.assertIn("NEVER STARTED", out[0])
