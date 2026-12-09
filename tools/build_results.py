@@ -13,7 +13,7 @@ Dry is the default: nothing is written. --write (needs --out and --history) writ
 Output: one `NOT CHECKED: ticket <t>: <why>` line per ticket left out, then `build_results tickets=<n> entries=<n> not_checked=<n> written=<path or ->`.
 Exit 0 = every entry made (or no ticket at stage 2), 2 = anything NOT CHECKED, a bad argument, an unreadable input or REFUSED.
 A row with a row-N branch and no pr (pr null, no head on the row) takes its head from the injected head_reader(ticket, row) (main(head_reader=...)); the KV row is never the source. The default is None: such a row is NOT CHECKED
-("branch head not read: no head reader wired"); an unreadable head is NOT CHECKED "branch head not read: <why>" (row 2288). The cron entry (the __main__ block) wires the live head source: tools/head_source.live_reader over the Dum-E commit.get READ op through engine/bifrost/head_source.as_head_reader (clark-plan #2143); no gh call. Its results come from RUNS/row-<t>-<head8>/junit.xml (root ref row-<t>); no folder = NOT CHECKED "no run started on that head" (no entry, never count 0).
+("branch head not read: no head reader wired"); an unreadable head is NOT CHECKED "branch head not read: <why>" (row 2288). The cron entry (the __main__ block) wires the live head source: tools/head_source.live_reader over the Dum-E commit.get READ op through engine/bifrost/head_source.as_head_reader (clark-plan #2143); no gh call. With --head-source (row 2128 part 2) the same live head source is wired for a run by hand; --repo (default insyncalan/bifrost-2.0) names its repo and, when given, replaces the reader the cron entry pre-wires. Called as a function with no --head-source, no --repo and no injected head_reader no live source is wired (NOT CHECKED); the cron entry and the command line always wire one. Its results come from RUNS/row-<t>-<head8>/junit.xml (root ref row-<t>); no folder = NOT CHECKED "no run started on that head" (no entry, never count 0).
 A PR row or a branch-only row whose run folder is absent is NOT CHECKED "no run started on that head" (row 2288, NoRunFolder), told apart from a head that was not read.
 If the row carries a branch field it must be row-<t>, else NOT CHECKED; a row with no branch field is read through the head_reader alone.
 --write also makes the --runs folder when absent.
@@ -259,25 +259,28 @@ def cron_lines(a):
     q = shlex.quote
     j = lambda n: q(os.path.join(state, n))      # noqa: E731
     cmd = "%s %s --events %s --bodies %s --runs %s --history %s --out %s" % (q(a.python), q(tool), j("sweep-events.json"), j("bodies.json"), q(a.runs or DEFAULT_RUNS), j("build-history.json"), j("build-results.json"))
+    if getattr(a, "head_source", False):
+        cmd += " --head-source"      # row 2128 part 2: the live head of row-<ticket> through Dum-E (read only)
     return ["# once, by hand, before installing the line below: mkdir -p %s" % q(logs),
             "2-57/5 * * * * flock -n %s timeout -k 10 120 %s >> %s 2>&1" % (j("build-results.cron.lock"), cmd, q(os.path.join(logs, "build-results.out")))]
 
 
-def live_head_reader(wo=None):
-    """Row 2288 AP1: head_reader(ticket, row) over Dum-E commit.get (READ only, no gh). A head that cannot be read raises HeadNotRead with the reason (never a bare None)."""
+def live_head_reader(repo=None, source=None, wo=None):
+    """Row 2288 AP1 + row 2128 part 2: head_reader(ticket, row) over Dum-E commit.get (READ only, no gh). source = a reader(repo, branch) for tests, none = the tower's Dum-E (tools/head_source.live_reader(wo)); repo default insyncalan/bifrost-2.0.
+    A head that cannot be read raises HeadNotRead with the reason (never a bare None, never a sha)."""
     import head_source as tool
     from bifrost import head_source as hs
-    reader = tool.live_reader(wo)
+    reader = source or tool.live_reader(wo)
+    repo = repo or tool.DEFAULT_REPO
 
     def head_reader(ticket, row=None):
         if isinstance(row, dict) and row.get("branch") is not None and row["branch"] != hs.branch_of(ticket):
             raise HeadNotRead("the row's branch is not %s" % hs.branch_of(ticket))
-        r = hs.read_head(str(ticket), reader, tool.DEFAULT_REPO)
+        r = hs.read_head(str(ticket), reader, repo)
         if r["sha"] is None:
             raise HeadNotRead(str(r["note"]).replace(hs.NC, "", 1)[:200])
         return r["sha"]
     return head_reader
-
 
 
 def main(argv=None, reader=None, clock=None, out=print, head_reader=None):
@@ -297,6 +300,8 @@ def _main(argv, reader, clock, out, head_reader=None):
         ap.add_argument("--" + f)
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--print-cron", action="store_true")
+    ap.add_argument("--head-source", action="store_true", help="read the head of row-<ticket> for a branch-only row through Dum-E commit.get (tools/head_source.py, read only); without it such a row is NOT CHECKED")
+    ap.add_argument("--repo", default=None, help="the repo of --head-source (default insyncalan/bifrost-2.0)")
     try:
         a = ap.parse_args(argv)
         if a.print_cron:
@@ -313,6 +318,8 @@ def _main(argv, reader, clock, out, head_reader=None):
         for ln in cron_lines(a):
             out(ln)
         return 0
+    if a.repo or (a.head_source and head_reader is None):      # --repo always wins over the reader the cron entry pre-wires (row 2288): it names the repo of the head source
+        head_reader = live_head_reader(a.repo)
     runs = a.runs or DEFAULT_RUNS
     now = int((clock or time.time)())
 
