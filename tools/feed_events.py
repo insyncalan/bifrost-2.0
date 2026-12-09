@@ -944,6 +944,48 @@ def _apply_locked(a, out, fetch, send, clock, store_reader=None):
         _close(kvl)
 
 
+RUN_LOG_KEYS = ("name", "ticket", "head_sha", "actor", "time", "evidence", "event_id")      # the keys of a trigger_log entry, as engine/bifrost/feed.py run_once writes them
+
+
+def _pr_row_of(state):
+    """Row 2302: the saved PR-to-ticket map {"9": "7"} -> {9: "7"} for the Collector, the same text keys the --db state keeps. Absent = {}. -> the map, or raises ValueError."""
+    raw = state.get("pr_row", {})
+    if not isinstance(raw, dict):
+        raise ValueError("it is not an object")
+    out = {}
+    for k, v in raw.items():
+        if not (isinstance(k, str) and k.isascii() and k.isdigit() and isinstance(v, str)):
+            raise ValueError("an entry is not {PR number: ticket}")
+        out[int(k)] = v
+    return out
+
+
+def _run_log_problem(path):
+    """Row 2302: -> None, or why the --run-log FILE is refused before anything is polled: a link, a file that is not regular, a missing directory (the 0600 test of an existing file is made at the write, so a reset-only run is not changed)."""
+    d = os.path.dirname(os.path.abspath(path))
+    if not os.path.isdir(d):
+        return "its directory %s does not exist" % d
+    if os.path.lexists(path):
+        if os.path.islink(path):
+            return "it is a link"
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return "it is not a regular file"
+    return None
+
+
+def _append_run_log(path, line):
+    """Row 2302: append ONE json line to the run log (created 0600, never through a link). Raises OSError when it cannot."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o077:
+            raise OSError("the run log is not a private regular file")
+        os.write(fd, (json.dumps(line, sort_keys=True) + "\n").encode())
+    finally:
+        os.close(fd)
+
+
 def _apply_open(a, out, fetch, send, clock, kvl, state, store_reader=None):
     if send is None:
         sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
@@ -952,6 +994,16 @@ def _apply_open(a, out, fetch, send, clock, kvl, state, store_reader=None):
     get_send = _GetOnly(send)
     got = []
     col = Collector(emit=got.append, plan_repo=a.plan_repo)
+    if a.run_log:      # row 2302: refused before anything is polled or created
+        why = _run_log_problem(a.run_log)
+        if why:
+            out("NOT CHECKED: the run log %s is refused (%s), nothing polled, nothing written" % (a.run_log, why))
+            return 2
+    try:
+        col.pr_row = _pr_row_of(state)      # row 2302: a READY_FOR_QA whose PR_OPENED came in an earlier poll still has its ticket
+    except ValueError as e:
+        out("NOT CHECKED: the state file pr_row is not usable (%s), nothing polled, nothing written" % e)
+        return 2
     try:
         r = poller.poll_once(fetch or poll_events.dume_fetch(a.requester), a.repo or a.plan_repo, state, col.ingest, reset=a.reset_cursor is not None)
     except Exception as e:      # noqa: BLE001
@@ -1008,6 +1060,17 @@ def _apply_open(a, out, fetch, send, clock, kvl, state, store_reader=None):
         out(x)
     out("intake: created=%d deferred=%d not_checked=%d" % (len(ap["created"]), len(ap["deferred"]), len(lines)))
     if not ap["transient"] and not res["unread_hit"] and not ap["deferred"]:      # a failed read or write, or an event skipped for an unread KV key, keeps the poll state: the event is read again next run (a create is idempotent)
+        state["pr_row"] = {str(k): v for k, v in col.pr_row.items()}
+        trig = [e for e in got if e.get("name") in feed.TRIGGERS]
+        if a.run_log and trig:      # row 2302: ONE line for a poll that saw a trigger event, written BEFORE the cursor moves; a poll with none writes nothing
+            count = {}
+            for e in trig:
+                feed._bump(count, e["name"])
+            try:
+                _append_run_log(a.run_log, dict(poll=r["status"], trigger=count, trigger_log=[{k: e.get(k) for k in RUN_LOG_KEYS} for e in trig], ts=now))
+            except OSError as e:
+                out("NOT CHECKED: the run log %s could not be written (%s), the cursor did not move" % (a.run_log, type(e).__name__))
+                return 2
         try:
             tmp = a.state_file + ".tmp"
             with open(tmp, "w") as f:
