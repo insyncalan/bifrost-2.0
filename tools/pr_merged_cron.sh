@@ -1,6 +1,8 @@
 #!/bin/bash
 # clark-plan #2210 / #2249: refresh the merged PR list, check its own written_at, then run the linker (row 2196), the gh_state writer (row 2253) and the 2-to-5 mover (row 2198). Each step is DRY unless ITS OWN apply flag file is a regular, non-empty, non-symlink file: pr-merged/apply-link for the linker, pr-merged/apply-gstate for the gh_state writer, pr-merged/apply-move for the mover (three independent switches; all absent = all dry). The mover runs only on a fresh list. (going live = a person creating it).
 # Never edits the crontab. Paths come from the environment; the defaults are the tower's.
+# row 2297: the cron PATH is /usr/bin:/bin, but the tower's `dume` is the shim ~/bin/dume (the checks read raised FileNotFoundError: 'dume' for every row without it).
+case ":$PATH:" in *":$HOME/bin:"*) ;; *) PATH="$PATH:$HOME/bin"; export PATH;; esac
 ST=${PR_MERGED_STATE:-$HOME/wo/state/bifrost-ticks-main}
 CK=${PR_MERGED_CHECKOUT:-$HOME/bifrost-ticks-main}
 PY=${PR_MERGED_PYTHON:-$HOME/wo/venv/bin/python}
