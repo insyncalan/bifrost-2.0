@@ -40,3 +40,34 @@ The one allow rule (Wanda grants it): the session or user that runs the cron may
 
 - The live say.sh, its path and the allow rule are NOT CHECKED: tests stub subprocess, no message was sent.
 - Not run against the live outbox. The tower crontab, its timezone and its python are not checked. The job `rework_notify_run` is in `heartbeat.JOBS` (every 10 minutes); a missing beat of two intervals (1200 s) is listed by the heartbeat tick.
+
+## Live proof
+
+Proof that ONE message goes out for a scratch 4R row, then the send file is taken away again. Everything runs on a scratch state folder STATE (not the live one) with one open rework job for the scratch ticket. Every notice goes to wanda (ruling 06-12), so the message is looked for in Wanda's inbox, not in the builder's.
+
+Before it starts: the scratch ticket needs an engine stage below 5 in the live KV ledger. Without that the run prints `NOT CHECKED: ticket T: its state is not known, no notice` and sends nothing; an unreadable ledger gives exit 2 and no send.
+
+1. The dry run first (no send file, nothing is sent):
+
+        python3 tools/rework_notify_run.py --state-dir STATE
+
+   Expected: one `would send to LEAD: ...` line and `mode=dry would=1 not_checked=0 exit=0`.
+
+2. Create the send file by hand and run once with the say.sh of the team:
+
+        touch STATE/rework-notify.send
+        REWORK_NOTIFY_SAY_SH=<path to say.sh> python3 tools/rework_notify_run.py --state-dir STATE
+
+   Expected summary: `mode=send would=0 not_checked=0 exit=0`.
+
+3. `would=0` in send mode does NOT prove a send: `would` counts only `would send to` lines, so it is 0 in send mode whether or not anything went out. The evidence is both of these:
+   - the say.sh call: one message arrives in Wanda's inbox (text: the failing steps, the ticket id, the 8-character head, `Lead: LEAD.`);
+   - the sent row, expected value 1:
+
+         sqlite3 STATE/rework-outbox.sqlite "SELECT count(*) FROM outbox WHERE kind='NOTIFY' AND status='sent'"
+
+4. Flip back at once, so the next run is dry again:
+
+        rm STATE/rework-notify.send
+
+   The next run says `mode=dry`; a later open job at another head is only listed as `would send to`, never sent.
