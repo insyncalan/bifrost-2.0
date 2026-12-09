@@ -109,6 +109,37 @@ class Defect2295(unittest.TestCase):
         r = Fake([cm(C3, "Row 31: t (#31)"), cm(C2, "Release notes")])
         self.assertIn("1 commits name no PR", self.run_cut(r))
 
+    def nopr(self, n):
+        return [cm(("%x" % (0xe0 + i)).ljust(40, "0"), "Bump %d" % i) for i in range(n)]
+
+    def test_more_than_5_commits_without_a_pr_print_5_shas_then_dots(self):
+        extra = self.nopr(7)   # newest first: e0 .. e6
+        out = self.run_cut(Fake([cm(C3, "Row 31: t (#31)")] + extra))
+        want = ", ".join(c["sha"][:8] for c in extra[:5])
+        self.assertIn("7 commits name no PR (%s, ...)" % want, out)
+        self.assertNotIn(extra[5]["sha"][:8], out)
+        self.assertNotIn(extra[6]["sha"][:8], out)
+
+    def test_exactly_5_commits_without_a_pr_print_all_5_and_no_dots(self):
+        extra = self.nopr(5)
+        out = self.run_cut(Fake([cm(C3, "Row 31: t (#31)")] + extra))
+        self.assertIn("5 commits name no PR (%s)" % ", ".join(c["sha"][:8] for c in extra), out)
+        self.assertNotIn("...", out)
+
+    def test_one_commit_without_a_pr_prints_its_sha_and_no_dots(self):
+        out = self.run_cut(Fake([cm(C3, "Row 31: t (#31)"), cm(C2, "Release notes")]))
+        self.assertIn("1 commits name no PR (%s)" % C2[:8], out)
+        self.assertNotIn("...", out)
+
+    def test_no_commit_without_a_pr_prints_no_such_text(self):
+        out = self.run_cut(Fake([cm(C3, "Row 31: t (#31)")]))
+        self.assertNotIn("name no PR", out)
+
+    def test_shas_without_pr_are_8_characters_in_commit_order(self):
+        cs = [cm(C3, "A (#1)"), cm(C2, "x"), cm(C1, "y")]
+        self.assertEqual(dc.shas_without_pr(cs, {C3, C2, C1}), [C2[:8], C1[:8]])
+        self.assertEqual(dc.shas_without_pr(cs, {C1}), [C1[:8]])
+
 
 if __name__ == "__main__":
     unittest.main()
