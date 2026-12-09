@@ -12,6 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   read-gate:
+    if: ${{ !startsWith(github.head_ref, 'mergify/merge-queue/') }}
     name: read-gate
     runs-on: ubuntu-latest
     timeout-minutes: 10
