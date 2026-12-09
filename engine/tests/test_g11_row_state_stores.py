@@ -53,6 +53,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "engine/bifrost/kv_ledger.py": "the WriteLog event log of KV ledger writes (row 2221): an append-only JSONL, not row state",
     "engine/bifrost/qa_results.py": "qa result lines",
     "engine/bifrost/stage_events.py": "stage event run marker",
+    "engine/bifrost/stage_events_cutover.py": "the cutover run record stage_events_cutover.json (AP8 of row 1879)",
     "engine/tower/daily_cut.py": "last cut and tag json",
     "tools/acceptance_evidence.py": "the evidence set of one ticket: --save writes a text file the person names (open_regular for the inputs; the output is a report, not row state; a FIFO at the --save path is replaced by a file: a LIMIT)",
     "tools/auto_stamp_tick.py": "tick state keyed by ticket",

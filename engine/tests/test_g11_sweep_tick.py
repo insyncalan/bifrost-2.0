@@ -171,7 +171,7 @@ class Volume(Base):
 
 
     def test_read_failed_and_outside_the_rules_lines_are_bounded_too(self):
-        Path(self.sd, "issue-comments.json").write_text("{}")      # row 2134: the stored comments copy is present
+        Path(self.sd, "issue-comments.json").write_text('{"written": %d}' % NOW)      # row 2134: the stored comments copy is present
         rows = {str(i): row(9) for i in range(1, 301)}
         rows.update({str(i): row(2, sub_state="hold") for i in range(301, 601)})
         kv = Stub(rows)
@@ -421,7 +421,7 @@ class Raises(Base):
             self.lines.clear()
             self.assertEqual(self.go(None, kv=kv), 2)
             self.assertEqual(self.lines, [line])
-        Path(self.sd, "issue-comments.json").write_text("{}")      # row 2134: the stored comments copy is present
+        Path(self.sd, "issue-comments.json").write_text('{"written": %d}' % NOW)      # row 2134: the stored comments copy is present
         old = sweep_tick.sweep_runner.run
         self.addCleanup(setattr, sweep_tick.sweep_runner, "run", old)
         for fake in (lambda *a, **k: (_ for _ in ()).throw(ValueError("x")), lambda *a, **k: None, lambda *a, **k: {"items": 1}):

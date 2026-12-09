@@ -240,12 +240,18 @@ class Migration(unittest.TestCase):
                      'self.assertEqual(sorted(os.listdir(self.sd)), ["cut.json", "sweep-tick.lock"])',
                      'self.assertEqual(os.listdir(self.sub), ["sweep-tick.lock"]) # no file opened or made')
 
+    # row 2288: the one assert whose expected words changed (an absent PR run folder now says "no run started on that head"); its replacement must carry those words
+    ROW_2288_HUNKS = ('self.assertIn("NOT CHECKED: ticket 10: no junit.xml in the QA run folder %s-%s" % (PR, H8), out)',)
+
     def check_only_listing_hunks(self, files):
         removed = 0
         for f, (old, new) in files.items():
             if not f.endswith(".py") or f.endswith("test_defect_2233.py") or os.path.basename(f)[:-3] not in self.ENTERED:      # only the 22 migrated files are checked here (18 plain + 4 rewritten): any other test file is not row 2233's to guard
                 continue
             for o in old:
+                if "assert" in o and self.norm(o) in self.ROW_2288_HUNKS:
+                    self.assertTrue(any("no run started on that head" in n for n in new), "%s: the row 2288 assert was not replaced by one that names the new words" % f)
+                    continue
                 if "assert" in o:
                     self.assertIn(self.norm(o), self.LISTING_HUNKS, "%s: an assert was removed that is not one of the state-dir listing asserts of row 2166: %s" % (f, o.strip()))
                     self.assertTrue(any("closed-by-hand.jsonl" in n and "listdir" in n for n in new), "%s: the listing assert was not replaced by one that names closed-by-hand.jsonl: %s" % (f, o.strip()))

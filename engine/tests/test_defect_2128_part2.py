@@ -7,7 +7,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import test_g11_v1_n3a_build_results as n3a  # noqa: E402
-from test_g11_v1_n3a_build_results import HEAD, SINCE  # noqa: E402
+from test_g11_v1_n3a_build_results import HEAD, SINCE, GOOD  # noqa: E402
 from test_defect_2128 import branch_row  # noqa: E402
 import build_results  # noqa: E402
 import head_source as live  # noqa: E402
@@ -26,6 +26,7 @@ def fake_dume(shas, calls):
 class Part2(n3a.Base):
     def run_with(self, argv_extra, rows, shas, calls):
         argv = ["--events", self.events_path, "--bodies", self.bodies_path, "--runs", self.runs] + argv_extra
+        self.junit(n3a.junit_text(GOOD, ref="row-10"), pr="row-10")      # row 2288: a run folder must exist on the head, else NOT CHECKED
         lines = []
         hr = build_results.live_head_reader(source=fake_dume(shas, calls)) if "--head-source" in argv_extra else None
         rc = build_results.main(argv, reader=lambda: (rows, []), clock=lambda: SINCE + 10, out=lines.append, head_reader=hr)
@@ -56,13 +57,15 @@ class Part2(n3a.Base):
 
     def test_no_dume_on_the_box_is_not_checked_never_a_sha(self):
         rd = live.live_reader(wo=self.dir)      # no dume_cli.py there
-        self.assertIsNone(build_results.live_head_reader(source=rd)("10", {}))
+        with self.assertRaises(build_results.HeadNotRead):      # R4: was assertIsNone, row 2288 raises with the reason
+            build_results.live_head_reader(source=rd)("10", {})
 
     def test_cli_branch_builds_the_live_reader_from_head_source_and_repo(self):
         from unittest import mock
         calls = []
         rd = fake_dume({"row-10": HEAD}, calls)
         argv = ["--events", self.events_path, "--bodies", self.bodies_path, "--runs", self.runs] + self.write_args() + ["--head-source", "--repo", "x/y"]
+        self.junit(n3a.junit_text(GOOD, ref="row-10"), pr="row-10")
         lines = []
         with mock.patch.object(live, "live_reader", return_value=rd):
             rc = build_results.main(argv, reader=lambda: ({"10": branch_row()}, []), clock=lambda: SINCE + 10, out=lines.append)
