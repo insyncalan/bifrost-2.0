@@ -45,7 +45,7 @@ class Base(unittest.TestCase):
 
     def write_list(self, age=300, n=3):
         with open(self.list, "w") as fh:
-            json.dump({"written_at": NOW - age, "window_from": WINDOW_FROM, "prs": [{"number": i + 1} for i in range(n)]}, fh)
+            json.dump({"written_at": int(time.time()) - age, "window_from": int(time.time()) - 3 * 86400, "prs": [{"number": i + 1} for i in range(n)]}, fh)
 
     def run_wrapper(self, link=("", "", 0), gstate=("", "", 0), mover=("", "", 0)):
         env = dict(os.environ, PR_MERGED_STATE=self.st, PR_MERGED_PYTHON=sys.executable, PR_MERGED_FEEDER=self.feed, PR_MERGED_FRESH=FEEDER,
