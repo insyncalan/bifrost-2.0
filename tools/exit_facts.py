@@ -271,6 +271,8 @@ def main(argv=None, out=print, tickets_reader=None, changed_reader=None, kv_open
     except Exception as e:      # noqa: BLE001  a source (file, ledger, run log) that cannot be read: one line, rc 2, never a traceback
         if isinstance(e, FileNotFoundError) and e.filename is not None and os.fspath(e.filename) == a.runlog:
             out("NOT CHECKED: the run log file %s does not exist, nothing written" % a.runlog)
+        elif isinstance(e, FileNotFoundError) and e.filename is not None and a.bodies is not None and os.fspath(e.filename) == a.bodies:
+            out("NOT CHECKED: the bodies file %s does not exist, nothing written" % a.bodies)
         else:
             out("NOT CHECKED: a source could not be read (%s), nothing written" % type(e).__name__)
         out("exit_facts tickets=- entries=- not_checked=- written=-")

@@ -20,7 +20,7 @@ The writer is named: `tools/exit_tick.py --runlog FEED_RUN_LOG --db LEDGER` (row
 Dry is still the default. With no writer named (no `--db`, none injected) `--apply` writes nothing and exits 2 with
 `REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named`.
 
-The run log file must exist first: a missing --runlog stops exit_facts with the named line 'NOT CHECKED: the run log file <path> does not exist, nothing written' (exit 2); any other unreadable source keeps the generic 'a source could not be read (<error name>)' line.
+The run log file must exist first: a missing --runlog stops exit_facts with the named line 'NOT CHECKED: the run log file <path> does not exist, nothing written' (exit 2); any other unreadable source keeps the generic 'a source could not be read (<error name>)' line. A dry run needs DIR/exit-bodies.json from an earlier --apply run (or --bodies FILE): without it the run says 'NOT CHECKED: <path> does not exist: a dry run never writes it, make it once with --apply (typed by a person) or give --bodies FILE'. A ticket body that cannot be read says why when the reader's own ValueError text is the reason (dume_store exit N, no body in the stored document, blank body).
 
 The wrapper `exit_tick_run.py` passes no `--db` and no `--runlog` unless you give the mode flags (see Three modes below), and the line it builds never carries `--apply`, so a wrapper `--apply` is still REFUSED, exit 2.
 

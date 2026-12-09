@@ -95,6 +95,32 @@ class Writer(unittest.TestCase):
         with open(exit_facts.__file__) as fh:
             self.assertIn("exit-bodies.json", fh.read())      # the consumer reads the same name
 
+    # AP7b: a dry run with no DIR/exit-bodies.json says so, names the file and says how to make it (--apply is typed by a person)
+    def test_a_dry_run_without_the_bodies_file_names_it_and_the_apply_step(self):
+        self.write_runlog([trig("2300")])
+        rc, text = self.go()
+        self.assertEqual(rc, 2, text)
+        self.assertIn("NOT CHECKED: %s does not exist: a dry run never writes it, make it once with --apply (typed by a person) or give --bodies FILE" % os.path.join(self.d, "exit-bodies.json"), text)
+        self.assertNotIn("a source could not be read (FileNotFoundError)", text)      # exit_facts names the missing file too
+        self.assertIn("NOT CHECKED: the bodies file %s does not exist, nothing written" % os.path.join(self.d, "exit-bodies.json"), text)
+
+    # AP7c: a body that cannot be read says why when the reader's own ValueError text is the reason (fixed strings of the reader, never body content)
+    def test_a_body_not_read_names_the_reason_of_a_value_error(self):
+        self.write_runlog([trig("2300"), trig("2302")])
+        rc, text = self.go("--apply")
+        self.assertIn("NOT CHECKED: 2302: ticket body not read (ValueError: no document)", text)
+
+    def test_a_body_not_read_with_another_error_keeps_the_type_only(self):
+        self.write_runlog([trig("2300")])
+
+        def boom(t):
+            raise OSError("secret path /x")
+        lines = []
+        exit_facts_run.main(["--state-dir", self.d, "--runlog", self.runlog, "--kv", "--apply"], run=self.runner, out=lines.append, read_body=boom)
+        text = "\n".join(lines)
+        self.assertIn("ticket body not read (OSError)", text)
+        self.assertNotIn("secret path", text)
+
     # AP2: a dry run writes 0 data files and changes 0 (the lock is allowed, Wanda 21:31; test_defect_2139.py:144 pins it)
     def test_a_dry_run_writes_no_file(self):
         self.write_runlog([trig("2300")])

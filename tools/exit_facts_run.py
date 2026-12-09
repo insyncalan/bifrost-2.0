@@ -7,7 +7,7 @@ One run: (1) kill switch DIR/exit-facts.stop present (any content): one line, ex
 Dry unless --apply is typed: --apply becomes --write on both calls and nothing else. exit_facts writes ONE file (exit-facts.json); a ticket whose facts, signal or body are missing is left OUT of it with a NOT CHECKED line (exit_facts' own), so the exit tick cannot move it.
 A collector call that raises, times out (600 s) or exits other than 0 or 1 is NOT CHECKED, exit 2, and exit_facts is NOT run (the old file stays). Collector exit 1 (some open PR not checked) is kept going: exit_facts still runs on the files already in G (possibly stale, a ticket's file is its newest read) and ONE 'NOT CHECKED: ... collector exit 1' line says so. exit_facts has a 300 s timeout, same NOT CHECKED, exit 2.
 Dry: the first dry run exits 2 when G does not exist yet (exit_facts: NOT CHECKED, nothing to read). The lock file DIR/exit-facts-run.lock is created even in dry mode. Every call runs with stdin closed (DEVNULL). Exit: exit_facts' own code (0 clean, 2 anything NOT CHECKED), else 2 for a failed call. Every line a call prints is printed unchanged.
-The run log file must exist first: a missing --runlog stops exit_facts with the named line 'NOT CHECKED: the run log file <path> does not exist, nothing written' (exit 2); any other unreadable source keeps the generic 'a source could not be read (<error name>)' line. The READY_FOR_QA run log (--runlog) is written by its own step before this one: tools/feed_events.py --run-log FILE (trigger_log, engine/bifrost/feed.py); this tool only passes the path.
+The run log file must exist first: a missing --runlog stops exit_facts with the named line 'NOT CHECKED: the run log file <path> does not exist, nothing written' (exit 2); any other unreadable source keeps the generic 'a source could not be read (<error name>)' line. A dry run needs DIR/exit-bodies.json from an earlier --apply run (or --bodies FILE): without it the run says 'NOT CHECKED: <path> does not exist: a dry run never writes it, make it once with --apply (typed by a person) or give --bodies FILE'. A ticket body that cannot be read says why when the reader's own ValueError text is the reason (dume_store exit N, no body in the stored document, blank body). The READY_FOR_QA run log (--runlog) is written by its own step before this one: tools/feed_events.py --run-log FILE (trigger_log, engine/bifrost/feed.py); this tool only passes the path.
 The default read_body is the one shape the repo already uses for a ticket body (tools/pickup_inputs.py Live.doc): `python3 WO/dume_store.py get TICKET`, json, key body. No WO/dume_store.py = 'NOT CHECKED: no ticket reader', exit 2, nothing run. exit_facts reads the ledger through --db (sqlite) or --kv (the live KV, read only, tower python); this tool passes whichever it was given.
 LIMIT: not run against the live KV, Dum-E (the live ticket body read included), mirror or tower crontab (NOT CHECKED). With --kv the stage 2 rows come from the live KV through exit_facts (fakes only in tests, NOT CHECKED live); this producer itself reads nothing of the ledger and passes --db or --kv, --runlog and --bodies on; the run log itself comes from tools/feed_events.py --run-log FILE (not run here, NOT CHECKED)."""
 import argparse
@@ -148,7 +148,7 @@ def _bodies(a, gh_dir, read_body, out, now=None):
                 raise ValueError("blank body")
             bodies[t] = b
         except Exception as e:      # noqa: BLE001
-            out("NOT CHECKED: %s: ticket body not read (%s)" % (t, type(e).__name__))
+            out("NOT CHECKED: %s: ticket body not read (%s)" % (t, type(e).__name__ + (": %s" % e if type(e) is ValueError else "")))      # a plain ValueError is the reader's own fixed text (dume_store exit N, no body in the stored document, blank body); any other error keeps the type only
     if a.apply:
         tmp = path + ".tmp"      # fixed name; a stale regular file (STALE_TMP_SECONDS) is removed first; anything else already there (fresh file, link, folder, FIFO) is NOT CHECKED and left alone; our own temp is removed when the write fails
         try:      # a stale regular temp (older than STALE_TMP_SECONDS) is ours and goes; a fresh one, a link, folder or FIFO stays
@@ -209,6 +209,8 @@ def _run(a, run, out, home, read_body=None, now=None):
     if c == 1:
         out("NOT CHECKED: exit facts run: collector exit 1 (some open PR not checked); exit_facts runs on the files already in %s, which may be stale" % gh_dir)
     bodies = a.bodies if a.bodies is not None else _bodies(a, gh_dir, read_body, out, now)
+    if bodies is not None and a.bodies is None and not a.apply and not os.path.exists(bodies):
+        out("NOT CHECKED: %s does not exist: a dry run never writes it, make it once with --apply (typed by a person) or give --bodies FILE" % bodies)
     if bodies is None:
         out("NOT CHECKED: exit facts run: no bodies file, exit_facts not run, the old file stays")
         return 2
