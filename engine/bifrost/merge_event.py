@@ -240,6 +240,34 @@ def env_identity(env):
     return (pr if _int(pr) else None, f.get("merged_at") if _text(f.get("merged_at")) else None, ev.get("sha") if _text(ev.get("sha")) else None)
 
 
+CARRIED_FACTS = ("pr", "merged_at", "head_sha", "merge_sha", "checks")      # row 2277: the 5 facts a hand merge carries
+
+
+def carried_envelope(ticket, carried, ts):
+    """PURE. Row 2277: the merge envelope of a PR merged by hand (outside the Bifrost merge tick) from the 5 facts the caller carries: pr (whole number above 0), merged_at (non-blank text), head_sha and merge_sha (40 lowercase hex), checks (a non-empty list). -> (envelope, []) with hand_merge True and the 5 facts in gh_state_facts (the shape kv_plan and kv_writer take), or (None, [names of the facts that are missing or not usable]). Writes nothing, calls nothing."""
+    c = carried if isinstance(carried, dict) else {}
+    bad = [k for k in CARRIED_FACTS if not _carried_ok(k, c.get(k))]
+    if not _text(ticket):
+        bad = ["ticket"] + bad
+    if not _int(ts) or ts <= 0:
+        bad = bad + ["ts"]
+    if bad:
+        return None, bad
+    ev = {"pr": c["pr"], "sha": c["merge_sha"], "merge_sha": c["merge_sha"], "merged_at": c["merged_at"], "head_sha": c["head_sha"], "checks": c["checks"],
+          "merged_by": "hand-merge", "ts": ts, "outside_pipeline": True}
+    return build_envelope(ev, {}, str(ticket).strip()), []
+
+
+def _carried_ok(name, v):
+    if name == "pr":
+        return _int(v) and 0 < v <= PR_MAX
+    if name == "merged_at":
+        return _text(v)
+    if name in ("head_sha", "merge_sha"):
+        return isinstance(v, str) and bool(_SHA40.match(v))
+    return isinstance(v, list) and len(v) > 0      # checks
+
+
 def marker_of(row):
     """PURE. (pr, merged_at, sha) of the row's top-level merge_event marker, or None when the row has none (or it is not an object)."""
     m = row.get("merge_event") if isinstance(row, dict) else None
