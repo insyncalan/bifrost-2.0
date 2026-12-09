@@ -40,11 +40,9 @@ class Fake:
         self.t = {
             ("release.list", ""): {"complete": True, "count": 3, "releases": [{"tag_name": "v1.3.14", "draft": False}, {"tag_name": "v1.3.13", "draft": False}, {"tag_name": "v1.3.15", "draft": True}]},
             ("commit.get", "v1.3.14"): {"ref": "v1.3.14", "sha": L, "date": SINCE, "committer_date": SINCE},
-            ("commit.list", ""): {"commits": [{"sha": C3, "date": "2026-11-28T08:00:00Z"}, {"sha": C2, "date": "2026-11-28T07:00:00Z"}, {"sha": C1, "date": "2026-11-28T06:00:00Z"},
+            ("commit.list", ""): {"commits": [{"sha": C3, "date": "2026-11-28T08:00:00Z", "message": "Row 21: title (#21)"}, {"sha": C2, "date": "2026-11-28T07:00:00Z", "message": "Row 20: title (#20)"}, {"sha": C1, "date": "2026-11-28T06:00:00Z"},
                                               {"sha": L, "date": SINCE}], "count": 4, "rows_shown": 4, "complete": True, "truncated": False, "ref": "main"},
             ("run.list", ""): runs({C3: GREEN, C2: GREEN, C1: GREEN}),
-            ("pr.list", ""): {"complete": False, "count": 900, "rows_shown": 300, "prs": [pr(21, C3, "2026-11-28T08:30:00Z"), pr(20, C2, "2026-11-28T07:30:00Z"),
-                                                                                       pr(5, "f" * 40, "2026-11-20T00:00:00Z", merged="2026-11-20T00:00:00Z")]},
             ("pr.diff", "21"): {"pr": 21, "truncated": False, "file_list": [{"filename": "src/clark/app.py", "status": "modified"}]},
             ("pr.diff", "20"): {"pr": 20, "truncated": False, "file_list": [{"filename": "docs/a.md", "status": "added"}]},
         }
@@ -88,7 +86,7 @@ class Cut(unittest.TestCase):
         self.assertIn("would cut v1.3.15: branch release-v1.3.15 and tag v1.3.15-rc1 on %s" % C3[:8], out)
         self.assertIn("1 user-visible: #21", out)
         self.assertNotIn("keeper_snap", sys.modules)
-        self.assertEqual({op for op, _, _ in r.calls}, {"release.list", "commit.get", "commit.list", "run.list", "pr.list", "pr.diff"})
+        self.assertEqual({op for op, _, _ in r.calls}, {"release.list", "commit.get", "commit.list", "run.list", "pr.diff"})
 
     def test_a_stale_keeper_snapshot_file_is_neither_read_nor_needed(self):
         with tempfile.TemporaryDirectory() as home:
@@ -100,7 +98,7 @@ class Cut(unittest.TestCase):
             self.assertNotIn("keeper_snap", fh.read().split('"""')[2])      # no import or call of the snapshot reader in the code
 
     def test_a_failed_read_is_not_checked_and_nothing_is_cut(self):
-        for op_key in (("release.list", ""), ("commit.list", ""), ("pr.list", ""), ("pr.diff", "21"), ("run.list", "")):
+        for op_key in (("release.list", ""), ("commit.list", ""), ("pr.diff", "21"), ("run.list", "")):
             r = Fake({op_key: dc.ReadFailed(op_key[0], {"status": "error"})})
             out = self.run_cut(r)
             self.assertIn("NOT CHECKED", out, op_key)
@@ -112,10 +110,12 @@ class Cut(unittest.TestCase):
         self.assertIn("NOT CHECKED", self.run_cut(Fake({("release.list", ""): {"complete": False, "count": 40, "releases": []}})))
         self.assertIn("NOT CHECKED", self.run_cut(Fake({("pr.diff", "21"): {"pr": 21, "truncated": True, "file_list": []}})))
 
-    def test_the_merged_pr_list_must_reach_back_to_the_last_release_or_it_is_not_checked(self):
-        prs = [pr(21, C3, "2026-11-28T08:30:00Z"), pr(20, C2, "2026-11-28T07:30:00Z")]       # oldest entry is newer than the last release: older merges may be cut off
-        self.assertIn("NOT CHECKED", self.run_cut(Fake({("pr.list", ""): {"complete": False, "count": 900, "rows_shown": 300, "prs": prs}})))
-        self.assertIn("would cut", self.run_cut(Fake({("pr.list", ""): {"complete": True, "count": 2, "rows_shown": 2, "prs": prs}})))
+    def test_the_merged_prs_come_from_commit_messages_not_pr_list(self):    # 2295: replaces the old pr.list "must reach back" NOT CHECKED test
+        r = Fake()
+        out = self.run_cut(r)
+        self.assertIn("would cut", out)
+        self.assertNotIn("pr.list", {c[0] for c in r.calls})
+        self.assertNotIn("NOT CHECKED", out)
 
     def test_a_head_without_tests_and_scan_green_is_skipped_for_the_next_green_one(self):
         r = Fake({("run.list", ""): runs({C3: [("Tests", "success")], C2: GREEN, C1: GREEN}),

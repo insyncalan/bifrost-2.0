@@ -16,7 +16,7 @@ Rule:
   3b. --head-any (option D, Alan 18-11): candidate = newest main head, green not required; branch cut-vX.Y.N (the release-* name would start macOS); the Ubuntu gate runs on that branch.
   4. the version comes from state/train.json {"line":"1.3","next_patch":0}. Without that file: report only, no cut.
 """
-import argparse, json, subprocess, sys, time, datetime as dt, os
+import argparse, json, re, subprocess, sys, time, datetime as dt, os
 sys.path.insert(0, os.path.expanduser('~/wo'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -118,6 +118,20 @@ def green(runs, sha):
     """Tests (push, schedule or workflow_dispatch) and Scan (push) workflow runs both completed with success on that exact head, the newest run of each name winning; a head without them is not green"""
     got = runs.get(sha) or {}
     return got.get("Tests") == "success" and got.get("Scan") == "success"
+
+
+def prs_of_commits(commits, shas):
+    """2295: {PR number: title} for the commits in `shas`, read from the first line of the commit message: a squash ends "(#N)", a merge commit starts "Merge pull request #N". A commit that names no PR adds none."""
+    out = {}
+    for c in commits:
+        if c.get("sha") not in shas:
+            continue
+        msg = (c.get("message") or "").split("\n")[0].strip()
+        m = re.search(r"\(#(\d+)\)\s*$", msg) or re.match(r"Merge pull request #(\d+)\b", msg)
+        if m:
+            out[int(m.group(1))] = msg
+    return out
+
 
 
 def main(argv=None, reader=None):
@@ -227,15 +241,7 @@ def main(argv=None, reader=None):
         return report(out, False, nosend=a.no_send)
     out.append(f"candidate {cand[:8]} (" + ("newest commit before the cutoff, main green NOT required: the gate runs on the cut branch" if a.head_any else "newest commit before the cutoff with Tests and Scan green on that head") + ")")
     shas = {c["sha"] for c in commits[[c["sha"] for c in commits].index(cand):]}   # the commits after the last release up to the candidate
-    pl = rd(reader, "pr.list", "", {"state": "closed", "since": since, "max_pages": 10})   # 30-11: Dum-E pr.list takes since; pages back to it, complete=true
-    prs_all = pl.get("prs") or []
-    ups = [p.get("updated_at") for p in prs_all]
-    if pl.get("complete") is not True and not (ups and all(isinstance(u, str) for u in ups) and ups == sorted(ups, reverse=True) and ups[-1] < since):
-        raise NotChecked(f"NOT CHECKED: pr.list closed does not reach back to {since} (oldest listed {ups[-1] if ups else None}, newest first not shown): no cut")
-    prs = {}
-    for p in prs_all:
-        if p.get("merged_at") and p.get("merge_commit_sha") in shas:
-            prs[p["number"]] = p.get("title")
+    prs = prs_of_commits(commits, shas)   # 2295: the merged PRs are the ones named by the commits after the base (squash "(#N)" or "Merge pull request #N"): commit.list is already checked complete above; pr.list closed ordered by updated_at cannot reach back when 1000+ closed PRs were touched in a day
     visible = {}
     for n in sorted(prs):
         d = rd(reader, "pr.diff", str(n), {})
