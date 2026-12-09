@@ -6,7 +6,7 @@
 
 1. Takes a non-blocking lock (`sweep-tick.lock`). A held lock: one line, exit 0, the KV is not opened.
 2. Opens the KV ledger with `kv_ledger.cli_open("sweep-tick")`. Not reachable: its one NOT CHECKED line, exit 2, no other store.
-3. Reads the rows and makes the tickets: the engine stage, `"4R"` for a row whose `sub_state` is `rework`, `entered` from the row field of that name when it is a whole number, `closed_by_hand` from the row. A row outside the stage rules is listed NOT CHECKED and the others still run.
+3. Reads the rows and makes the tickets: the engine stage, `"4R"` for a row whose `sub_state` is `rework`, `entered` from the row field of that name when it is a whole number, `closed_by_hand` when the row field is exactly `true` or the ticket is listed in `STATE/closed-by-hand.jsonl` (row 2166; any other non-empty value is a NOT CHECKED line). A row key that is not a whole number without a leading zero (`12.5`, `row-12`, `012`, ` 12`) is listed `NOT CHECKED: row key ... is not a ticket number` and is not swept (row 2190). A row outside the stage rules is listed NOT CHECKED and the others still run.
 4. Calls `sweep_runner.run` once, dry (`live=False`, no writer). Prints one line per ticket and a last line:
    `sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True`
 5. A gather or verify that raises is listed `NOT CHECKED: ticket T: ... raised ...`; that ticket is skipped, the next is still swept.
@@ -77,6 +77,19 @@ Typed by a person into the crontab, never printed by the tool:
 The kill switch is read first, and the state file is read or created only after the lock is held: with the switch set no state file is read or created and no write happens (the lock file is still created). `--apply` without `--state` prints `NOT CHECKED: --apply needs --state`, exit 2, nothing written. **FIELD NOT RULED (invented default; ALLOWED ships EMPTY so nothing is written): needs a ruling and an owner.** The row field `sweep` that an allowed write would set has no other user and holds one marker per ticket.
 
 Every write goes through `guard.write` of the one opened ledger, once per key. The set of writes allowed is `ALLOWED` in the tool and ships EMPTY: any item it does not cover (and every `fail` item) is listed NOT CHECKED and not written. Filling it is a decision for a person, with the row field the write sets. Roll back: create `STATE/sweep-tick.off`, or remove the line.
+
+## Exit 0 with a NOT CHECKED line (a LIMIT, row 2190)
+
+Exit 0 can come with a `NOT CHECKED:` line, and it stays so by ruling (Romanoff PM 07-12): when no stage 5 ticket needs the comments file, a missing default `STATE/issue-comments.json` prints `NOT CHECKED: --comments ...: missing` and the exit is 0 (a file named with `--comments` and missing is exit 2). A rung that fails is also exit 0: the tick ran; the failure is in the `sweep ... fail` line, the flags and the markers. The heartbeat counts exit 0 and 1 as ok. Read the lines, not only the exit code.
+
+## Stale inputs (row 2190)
+
+- The events file: an entry older than the ticket's stage entry, or with no `entered` and `written`, is NOT CHECKED for that ticket (rows 2168, 2233).
+- The comments file: a comment made before the row's `entered` (the ticket moved into Merged after it) does not count; with no other counted line the done-check verdict is none, NOT CHECKED. A comment with no readable `created_at` or by an author outside `engine/rules/donecheck.json` never counted.
+- The cut file: a cut with no readable `when` (ISO text with an offset, or whole seconds), or made before the row's `entered`, is NOT CHECKED for that ticket, never a pass.
+- A QA result written as `NOT CHECKED` or `Not checked` is the same as `not checked`: the blocking checks rung fails on it.
+- `engine/rules/sweep.json` is checked on load: rungs a non-empty list; each rung with text `gather`, `verify` and `act`, a whole-number or `4R` stage and a whole-number or `{every, from}` hour; no two rungs with the same stage and hour; `clocks` an object of lists of event names; `skip` a non-empty list of known names. Anything else is `NOT CHECKED: sweep.json: <why>`, exit 2, nothing swept.
+- The kill switch (`BIFROST_SWEEP_OFF`) fails closed: unset, empty or `0` is off, any other value (`1`, `true`, `yes`, ` 1`) is on.
 
 ## Exit codes
 
