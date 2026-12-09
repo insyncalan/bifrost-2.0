@@ -19,7 +19,7 @@ Print the line once:
 
     python3 tools/live_gates_run.py --print-cron --state-dir STATE --python PYTHON --checkout CHECKOUT
 
-It prints a comment with `mkdir -p LOGS` (run it once by hand) and the line `5,20,35,50 * * * * flock -n STATE/live-gates-run.cron.lock PYTHON CHECKOUT/tools/live_gates_run.py --state-dir STATE >> LOGS/live-gates-run.out 2>&1`. The minutes are 10 before each feed minute 0, 15, 30, 45: a stored record is 600 s old at the feed, 1500 s after one missed run, under the 1800 s limit. The printed line never carries `--apply`.
+It prints a comment with `mkdir -p LOGS` (run it once by hand) and the line `5,20,35,50 * * * * flock -n STATE/live-gates-run.cron.lock timeout -k 10 1500 PYTHON CHECKOUT/tools/live_gates_run.py --state-dir STATE >> LOGS/live-gates-run.out 2>&1 || echo "NOT CHECKED: live-gates-run did not run or did not finish (lock held, timeout or error)" >> LOGS/live-gates-run.out`. The minutes are 10 before each feed minute 0, 15, 30, 45: a stored record is 600 s old at the feed, 1500 s after one missed run, under the 1800 s limit. The printed line never carries `--apply`.
 
 The nine items for the installer:
 

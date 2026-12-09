@@ -48,7 +48,16 @@ class CronC(unittest.TestCase):
         self.assertEqual(interval_of(f[:5]), heartbeat.JOBS[job]["interval"], line)
         if minute_text is not None:
             self.assertEqual(f[0], minute_text, line)
-        self.assertRegex(line, r" >> %s 2>&1$" % re.escape(shlex.quote(os.path.join(state, "logs", log)) if log != "cut.out" else os.path.join(state, log)))
+        logq = re.escape(shlex.quote(os.path.join(state, "logs", log)) if log != "cut.out" else os.path.join(state, log))
+        if job in ("release_tick", "release_exec"):      # row 2181: these two lines REQUIRE the timeout and the NOT CHECKED echo; the others keep the old strict end
+            script, name = {"release_tick": ("release_tick_run.py", "release-tick"), "release_exec": ("release_exec.py", "release-exec")}[job]
+            q = shlex.quote
+            cmd = "python3 %s --state-dir %s --repo-dir %s" % (q(os.path.join(ROOT, "tools", script)), q(state), q(ROOT))
+            logp = q(os.path.join(state, "logs", log))
+            exact = "%s flock -n %s timeout -k 10 900 %s >> %s 2>&1 || echo \"NOT CHECKED: %s did not run or did not finish (lock held, timeout or error)\" >> %s" % (" ".join(f[:5]), q(os.path.join(state, flock_lock)), cmd, logp, name, logp)
+            self.assertEqual(line, exact)      # row 2181: the whole printed line, byte for byte
+        else:
+            self.assertRegex(line, r" >> %s 2>&1$" % logq)
         self.assertTrue(log.endswith(".out"))
         if flock_lock is None:
             self.assertEqual(line.count("flock"), 0, line)

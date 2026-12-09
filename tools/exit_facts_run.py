@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """exit_facts_run (defect 2139, part 1): one scheduled run that makes DIR/exit-facts.json, the facts file tools/exit_tick_run.py reads.
 
-    python3 tools/exit_facts_run.py --state-dir DIR --runlog FILE --db FILE [--bodies FILE] [--gh-facts-dir DIR] [--mirror DIR] [--wo-dir DIR] [--apply]
+    python3 tools/exit_facts_run.py --state-dir DIR --runlog FILE (--db FILE | --kv) [--bodies FILE] [--gh-facts-dir DIR] [--mirror DIR] [--wo-dir DIR] [--apply]
 
 One run: (1) kill switch DIR/exit-facts.stop present (any content): one line, exit 0, nothing run; (2) lock DIR/exit-facts-run.lock (held: one line, exit 0); (3) tools/gh_facts_collect.py --open --repo insyncalan/bifrost-2.0 --out-dir G [--write]; (3b) unless --bodies FILE is given: DIR/exit-bodies.json = {ticket: body} from read_body(ticket) for each ticket named by a G file <ticket>-<head8>.json (a body that cannot be read: NOT CHECKED line with the reason, ticket left out; written only with --apply); with --bodies FILE that file is used, nothing is read or written; (4) tools/exit_facts.py --gh-facts G --bodies F --runlog R --db B --out DIR/exit-facts.json [--mirror M] [--write]. G defaults to DIR/gh-facts (made when it is missing and --apply is given).
 Dry unless --apply is typed: --apply becomes --write on both calls and nothing else. exit_facts writes ONE file (exit-facts.json); a ticket whose facts, signal or body are missing is left OUT of it with a NOT CHECKED line (exit_facts' own), so the exit tick cannot move it.
@@ -60,7 +60,8 @@ def main(argv=None, run=None, out=print, home=None, read_body=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--runlog", required=True)
-    ap.add_argument("--db", required=True)
+    ap.add_argument("--db")
+    ap.add_argument("--kv", action="store_true", help="the ledger is the live KV (read only), no --db; passed on to exit_facts")
     ap.add_argument("--bodies")
     ap.add_argument("--gh-facts-dir")
     ap.add_argument("--mirror")
@@ -70,6 +71,9 @@ def main(argv=None, run=None, out=print, home=None, read_body=None):
         a = ap.parse_args(argv)
     except SystemExit as e:
         return 2 if e.code else 0
+    if a.kv == bool(a.db):
+        out("REFUSED: exactly one of --db and --kv is required, nothing run")
+        return 2
     if not os.path.isdir(a.state_dir):
         out("REFUSED: --state-dir %s is not a folder" % a.state_dir)
         return 1
@@ -207,7 +211,7 @@ def _run(a, run, out, home, read_body=None):
     if bodies is None:
         out("NOT CHECKED: exit facts run: no bodies file, exit_facts not run, the old file stays")
         return 2
-    cmd = [sys.executable, os.path.join(HERE, "exit_facts.py"), "--gh-facts", gh_dir, "--bodies", bodies, "--runlog", a.runlog, "--db", a.db,
+    cmd = [sys.executable, os.path.join(HERE, "exit_facts.py"), "--gh-facts", gh_dir, "--bodies", bodies, "--runlog", a.runlog] + (["--kv"] if a.kv else ["--db", a.db]) + [
            "--out", os.path.join(a.state_dir, "exit-facts.json")] + (["--mirror", a.mirror] if a.mirror else []) + w
     c, why = _call(run, cmd, FACTS_TIMEOUT, env, out)
     if c is None:

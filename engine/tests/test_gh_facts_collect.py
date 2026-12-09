@@ -53,6 +53,7 @@ ROWS = {"1881": {"stage": 3, "stage_numbering": 2, "pr": 7}}
 
 def run(args, client, now=at(10), rows=None, **kw):
     lines = []
+    args = args if any(x.startswith("--repo") for x in args) else args + ["--repo", "code"]      # row 2176: --repo is required
     rc = c.main(args, client=client, now=now, out=lines.append, rows=lambda: ROWS if rows is None else rows, **kw)
     return rc, lines
 
@@ -219,7 +220,7 @@ class Collect(unittest.TestCase):
         def bad():
             raise RuntimeError("kv down")
         lines = []
-        self.assertEqual(c.main(["--prs", "7", "--out-dir", self.d], client=Fake(), now=at(10), out=lines.append, rows=bad), 2)
+        self.assertEqual(c.main(["--prs", "7", "--out-dir", self.d, "--repo", "code"], client=Fake(), now=at(10), out=lines.append, rows=bad), 2)
         self.assertEqual(self.files(), [])
 
     def test_checks_are_requested_for_the_pr_head_sha(self):
@@ -343,7 +344,9 @@ class RepoOption(unittest.TestCase):
         self.assertEqual(built, [{"repo": BF}, {"repo": "code"}])
 
     def test_facts_name_the_bifrost_repo(self):
-        rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write", "--repo", BF], Fake())
+        bpr = copy.deepcopy(PR)
+        bpr["detail"]["pr"]["base"] = {"repo": {"full_name": BF}}      # row 2176: the PR's own base repo must be the repo asked
+        rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write", "--repo", BF], Fake(pr=bpr))
         self.assertEqual(rc, 0)
         f = json.load(open(os.path.join(self.d, os.listdir(self.d)[0])))["1881"]
         self.assertEqual((f["repo"], f["gh_state"]["repo"]), (BF, BF))
@@ -357,6 +360,7 @@ class RepoOption(unittest.TestCase):
                                             "check_runs": [{"name": "engine", "status": "completed", "conclusion": "success", "completed_at": "2026-12-01T08:00:00Z"}], "statuses": []}}
         got = {}
         for repo, d in ((BF, tempfile.mkdtemp()), ("code", tempfile.mkdtemp())):
+            pr["detail"]["pr"]["base"] = {"repo": {"full_name": BF if repo == BF else "insyncalan/clark"}}      # row 2176: base repo of the PR = the repo asked
             rc, lines = run(["--prs", "7", "--out-dir", d, "--write", "--repo", repo], Fake(pr=pr, checks=chk))
             got[repo] = json.load(open(os.path.join(d, os.listdir(d)[0])))["1881"]
         self.assertEqual((got[BF]["approvals"]["tests"], got[BF]["approvals"]["scan"]), ("pass", "not checked"))
@@ -455,7 +459,8 @@ class RetractEndToEnd(unittest.TestCase):
 
     def collect(self, items):
         res = {"status": "done", "detail": {"issue": 7, "count": len(items), "pages": 1, "complete": True, "store": "comments.clark.7", "last": items}}
-        rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(comments=res))
+        self.ticks = getattr(self, "ticks", 0) + 1      # row 2176: a same-head file is refused unless this read is later, so each collect is one minute later
+        rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(comments=res), now=at(10, self.ticks))
         self.assertEqual(rc, 0, lines)
         return os.path.join(self.d, "1881-%s.json" % self.H8)
 
