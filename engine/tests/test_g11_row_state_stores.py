@@ -50,6 +50,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "engine/bifrost/controls.py": "control log and hold marker files",
     "engine/bifrost/db.py": "the ledger file itself: connect() makes a missing ledger file with os.open O_CREAT|O_RDWR 0600 (db.py:15; an existing file is only chmod 0600)",
     "engine/bifrost/heartbeat.py": "heartbeat jsonl (not row state)",
+    "engine/bifrost/kv_ledger.py": "the WriteLog event log of KV ledger writes (row 2221): an append-only JSONL, not row state",
     "engine/bifrost/qa_results.py": "qa result lines",
     "engine/bifrost/stage_events.py": "stage event run marker",
     "engine/tower/daily_cut.py": "last cut and tag json",

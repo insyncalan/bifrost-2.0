@@ -13,6 +13,7 @@ import daily_cut as dc  # noqa: E402
 
 L, C1, C2, C3 = (("%x" % n).ljust(40, "0") for n in (0xa1, 0xb2, 0xc3, 0xd4))
 SINCE = "2026-11-27T20:00:00Z"
+T = "e5" * 20   # a release tag commit on the cut branch, never in main; its first parent is L
 
 
 def ok(detail):
@@ -225,6 +226,56 @@ class Cut(unittest.TestCase):
         out = self.run_cut(t, last_cut={"sha": C1, "version": "1.3.15"})
         self.assertIn("would cut v1.3.16", out)
         self.assertIn("last release v1.3.15", out)
+
+    def off_main(self, parents, over=None):
+        """the tag v1.3.14 points at T (not in commit.list main); commit.get of L answers as the parent"""
+        t = {("commit.get", "v1.3.14"): {"ref": "v1.3.14", "sha": T, "date": "2026-11-27T21:00:00Z", "committer_date": "2026-11-27T21:00:00Z", "parents": parents},
+             ("commit.get", L): {"ref": L, "sha": L, "date": SINCE, "committer_date": SINCE, "parents": []}}
+        t.update(over or {})
+        return Fake(t)
+
+    def test_a_tag_commit_off_main_uses_its_first_parent_as_the_base(self):
+        r = self.off_main([L, C1])
+        out = self.run_cut(r)
+        self.assertNotIn("NOT CHECKED", out)
+        self.assertIn("would cut v1.3.15: branch release-v1.3.15 and tag v1.3.15-rc1 on %s" % C3[:8], out)
+        self.assertIn("1 user-visible: #21", out)
+        self.assertEqual([c[1] for c in r.calls if c[0] == "commit.get"][:2], ["v1.3.14", L])
+        self.assertEqual([c[2]["since"] for c in r.calls if c[0] == "commit.list"][-1], SINCE)
+
+    def test_a_tag_commit_that_is_in_main_makes_no_parent_read(self):
+        r = Fake({("commit.get", "v1.3.14"): {"ref": "v1.3.14", "sha": L, "date": SINCE, "committer_date": SINCE, "parents": [C1]}})
+        self.assertIn("would cut", self.run_cut(r))
+        self.assertNotIn(C1, [c[1] for c in r.calls])   # 0 reads of the tag commit's parent
+        self.assertEqual(len([c for c in r.calls if c[0] == "commit.list"]), 1)
+
+    def test_the_base_line_names_the_tag_the_tag_commit_and_the_parent(self):
+        out = self.run_cut(self.off_main([L]))
+        line = [x for x in out.splitlines() if "last release" in x][0]
+        self.assertIn("v1.3.14", line)
+        self.assertIn(T[:8], line)
+        self.assertIn("parent " + L[:8], line)
+
+    def test_an_unreadable_or_off_main_parent_is_not_checked_and_nothing_is_cut(self):
+        cases = {"unreadable parent": self.off_main([L], {("commit.get", L): dc.ReadFailed("commit.get", {"status": "error"})}),
+                 "no parents list": Fake({("commit.get", "v1.3.14"): {"ref": "v1.3.14", "sha": T, "date": SINCE, "committer_date": SINCE}}),
+                 "parent not in main": self.off_main(["9" * 40], {("commit.get", "9" * 40): {"ref": "9" * 40, "sha": "9" * 40, "date": SINCE}})}
+        for name, r in cases.items():
+            out = self.run_cut(r)
+            self.assertIn("NOT CHECKED", out, name)
+            self.assertIn("v1.3.14", out, name)
+            self.assertIn(T[:8], out, name)
+            self.assertIn("parent", out, name)   # its own named line, not the line for a base that is off main
+            self.assertNotIn("would cut", out, name)
+            self.assertEqual({c[0] for c in r.calls} - {"release.list", "commit.get", "commit.list"}, set(), name)
+
+    def test_a_hostile_parent_list_is_not_checked_without_a_crash(self):
+        for name, parents in {"string": L, "bool": True, "numbers": [1, 2], "long sha": ["a" * 100000]}.items():
+            out = self.run_cut(self.off_main(parents))
+            self.assertIn("NOT CHECKED", out, name)
+            self.assertIn("parent", out, name)
+            self.assertNotIn("would cut", out, name)
+            self.assertNotIn("Traceback", out, name)
 
     def test_apply_creates_the_branch_and_the_rc_through_dume_and_records_the_cut(self):
         sent = []
