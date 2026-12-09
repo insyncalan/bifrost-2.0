@@ -18,14 +18,13 @@ class NoBuilder(unittest.TestCase):
     def test_replay_after_a_no_builder_move_moves_nothing(self):
         k = kvl({"1": row4(builder=None)})
         tick(k, [ev()], "--apply")
-        self.assertEqual(k.bucket.updates, ["1"])
+        self.assertEqual(k.bucket.updates, [])
         self.assertNotIn("rework_job", k.bucket.row("1"))
-        self.assertIn("merge_failed_seen", k.bucket.row("1"))
-        back_to_stage_4(k)
+        self.assertNotIn("merge_failed_seen", k.bucket.row("1"))
         rc, lines = tick(k, [ev()], "--apply")
-        self.assertEqual((k.bucket.updates, k.bucket.row("1")["sub_state"]), (["1"], "ready_to_merge"))
+        self.assertEqual((k.bucket.updates, k.bucket.row("1")["sub_state"]), ([], "ready_to_merge"))
         self.assertTrue(lines[0].startswith("merge failed tick moves=0 "), lines[0])
-        self.assertTrue(any(x.startswith("already handled: ticket 1: ") for x in lines), lines)
+        self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1: the row has no owner or no builder field") for x in lines), lines)
 
 
 class KeptJob(unittest.TestCase):

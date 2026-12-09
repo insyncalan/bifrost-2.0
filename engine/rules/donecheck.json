@@ -1,0 +1,5 @@
+{
+ "about": "Row 2157: who may give the sweep a done-check verdict. A line counts only when the comment author login is in `authors` (compared as written) and the line says `by <by>`. One login: every agent comment is posted through that account, so `by` is what ties a line to the product manager. Any other login is NOT CHECKED. Change the list here, not in code.",
+ "authors": ["insyncalan"],
+ "by": "Romanoff"
+}

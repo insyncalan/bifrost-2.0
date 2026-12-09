@@ -142,6 +142,7 @@ class Apply(ra.Base):
         st = os.path.join(self.d.name, "st")
         with open(os.path.join(st, "cut.json"), "w") as f:
             json.dump(ra.CUT, f)
+        os.utime(os.path.join(st, "cut.json"), (NOW.timestamp(), NOW.timestamp()))      # 2256: the file time is the test's now, not the real clock
         flag = os.path.join(st, "release-tick.apply")
         if with_file:
             open(flag, "w").close()

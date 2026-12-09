@@ -106,16 +106,27 @@ def report_kv(entries, apply=False, failed=None):
 
 def run_kv(kvl, rows, ts=None, apply=False, expect=None):
     """--kv, thin I/O: read the rows, decide with plan_kv, write each move through KVLedger.move only when apply, report with report_kv. -> (exit code, lines)."""
-    bad, entries = plan_kv(rows, kvl.rows(), expect)
+    kv_rows = kvl.rows()
+    bad, entries = plan_kv(rows, kv_rows, expect)
     if bad:
         return 2, bad
     failed = {}
     if apply:
+        stopped = False
         for e in entries:
             if e["kind"] != "move":
                 continue
+            if stopped:      # row 2276: the queue was unreachable on an earlier ticket; this one was never tried, so it is NOT CHECKED and never reported applied
+                failed[e["ticket"]] = ("nc", "not tried: the queue stopped the run, nothing written")
+                continue
             try:
-                kvl.move(e["ticket"], 0, "cutover", "cutover to 0 Backlog", apply=True)
+                got = kvl.get(e["ticket"])      # row 2191 AP4: the write is made on the revision of a read that still shows the row the plan was made on
+                if got is None or got[0] != kv_rows.get(e["ticket"]):
+                    raise kv_ledger.NotChecked("NOT CHECKED: ticket %s changed since the read (revision), nothing written" % e["ticket"])
+                kvl.move(e["ticket"], 0, "cutover", "cutover to 0 Backlog", apply=True, if_rev=got[1])
+            except kv_ledger.QueueUnreachable as x:      # row 2276: one entry, the loop stops, no direct write
+                failed[e["ticket"]] = ("nc", str(x))
+                stopped = True
             except kv_ledger.NotChecked as x:
                 failed[e["ticket"]] = ("nc", str(x))
             except Exception as x:

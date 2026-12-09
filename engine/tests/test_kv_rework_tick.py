@@ -73,7 +73,7 @@ class RunKv(unittest.TestCase):
         self.assertEqual([(j["ticket"], j["lead"]) for j in out["jobs"]], [("1", "Stark")])
 
     def test_open_job_is_held_and_no_facts_is_not_checked(self):
-        out = rt.run_kv(Stub({"1": dict(R4, rework_job={"head": OLD, "lead": "lead-a", "opened_at": "t", "closed_at": None}), "2": R4}), {"1": facts(proofs={"honesty": None, "named_tests": H, "affected_tests": H})})
+        out = rt.run_kv(Stub({"1": dict(R4, rework_job={"head": H, "lead": "lead-a", "opened_at": "t", "closed_at": None}), "2": R4}), {"1": facts(proofs={"honesty": None, "named_tests": H, "affected_tests": H})})
         self.assertEqual((out["held"], [x["ticket"] for x in out["not_checked"]]), (["1"], ["2"]))
 
     def test_held_row_is_not_chased(self):

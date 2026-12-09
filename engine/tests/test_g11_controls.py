@@ -162,6 +162,18 @@ class Switch(Base):
         rc, out = self.run_cmd("switch", "cut", "shadow", "--by", "ops", "--reason", "back", "--apply")
         self.assertEqual((rc, os.path.exists(live), len(self.log())), (0, False, 2))
 
+    def test_switch_queue_tick_live_and_back_moves_only_the_send_file(self):
+        self.runner("queue_tick_run.py")
+        ev = self.evidence()
+        send = os.path.join(self.state, "queue-tick.send")
+        logf = os.path.join(self.ctl, "controls-log.jsonl")
+        rc, out = self.run_cmd("switch", "queue-tick", "live", "--by", "ops", "--reason", "go", "--evidence", ev, "--apply")
+        self.assertEqual((rc, os.path.exists(send), len(self.log())), (0, True, 1), out)
+        self.assertEqual(self.files(), sorted([logf, send]))
+        rc, out = self.run_cmd("switch", "queue-tick", "shadow", "--by", "ops", "--reason", "back", "--apply")
+        self.assertEqual((rc, os.path.exists(send), len(self.log())), (0, False, 2), out)
+        self.assertEqual(self.files(), [logf])
+
     def test_unknown_missing_runner_and_unbuilt_jobs_are_refused_by_name(self):
         ev = self.evidence()
         for job in ("nope", "release-tick", "queue-tick", "merge-failed", "sweep-tick", "merge-tick", "ready-driver"):

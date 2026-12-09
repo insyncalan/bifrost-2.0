@@ -37,7 +37,7 @@ def ev(ticket="1", head=HEAD, pr=7, run_id=55, check="Merge queue: checks", key=
 
 
 def row4(**k):
-    r = dict(row=1, stage=4, stage_numbering=2, sub_state="ready_to_merge", pr=7, title="t", owner="o", builder="dev-a", gh_state={"pr": 7, "head_sha": HEAD})
+    r = dict(row=1, stage=4, stage_numbering=2, sub_state="ready_to_merge", pr=7, title="t", owner="dev-a", builder="dev-a", gh_state={"pr": 7, "head_sha": HEAD})
     r.update(k)
     return r
 
@@ -160,7 +160,7 @@ class Move(unittest.TestCase):
 
 class Job(unittest.TestCase):
     def test_one_job_per_ticket_and_head_to_the_builder(self):
-        res = mft.plan({"1": row4(), "2": row4(builder="dev-b", gh_state={"pr": 7, "head_sha": "d" * 40})}, [ev("1"), ev("1"), ev("2", head="d" * 40, check="queue")], NOW)
+        res = mft.plan({"1": row4(), "2": row4(owner="dev-b", builder="dev-b", gh_state={"pr": 7, "head_sha": "d" * 40})}, [ev("1"), ev("1"), ev("2", head="d" * 40, check="queue")], NOW)
         self.assertEqual([(m["ticket"], m["lead"], m["head"]) for m in res["moves"]], [("1", "dev-a", HEAD), ("2", "dev-b", "d" * 40)])
         self.assertEqual(res["already"], 1)      # the second event of ticket 1 finds the working copy at 4R: no second job
         # the job itself is feed_merge_failed's: {ticket, lead, kind, failing = the event's check, head}
@@ -169,11 +169,11 @@ class Job(unittest.TestCase):
         self.assertEqual(rep["jobs"][0]["failing"], ["Merge queue: checks"])
         self.assertEqual(set(rep["jobs"][0]), {"ticket", "lead", "kind", "failing", "head"})
         self.assertEqual(rep["done"], ["1|" + HEAD])
-        # a ticket with no builder: NOT CHECKED, the move still happens, no job record
+        # a ticket with no builder: owner==builder NOT CHECKED, no move
         res = mft.plan({"3": row4(builder=None)}, [ev("3")], NOW)
-        self.assertEqual(len(res["moves"]), 1)
-        self.assertIsNone(res["moves"][0]["job"])
-        self.assertEqual(res["not_checked"], ["NOT CHECKED: ticket 3: no lead named, the job has nobody to go to"])
+        self.assertEqual(len(res["moves"]), 0)
+        self.assertEqual(res["moves"], [])      # no move, so no rework job record for ticket 3 either
+        self.assertEqual(res["not_checked"], ["NOT CHECKED: ticket 3: the row has no owner or no builder field, owner==builder NOT CHECKED, no move"])
         # an open job already on the row is kept: the move happens, no second record
         old = {"head": "e" * 40, "lead": "dev-a", "opened_at": mft._iso(NOW - 7200), "closed_at": None}
         res = mft.plan({"4": row4(rework_job=old)}, [ev("4")], NOW)
@@ -183,14 +183,14 @@ class Job(unittest.TestCase):
         k = kvl({"1": row4(), "2": row4(builder=None, gh_state={"pr": 7, "head_sha": "d" * 40})})
         rc, _ = tick(k, [ev("1"), ev("2", head="d" * 40)], "--apply")
         self.assertEqual(rc, 2)      # ticket 2 has no builder: NOT CHECKED
-        self.assertEqual(len(k.guard.calls), 2)
+        self.assertEqual(len(k.guard.calls), 1)      # only ticket 1 moves; ticket 2 has no builder
         _, new, _ = k.guard.calls[0]
         self.assertEqual((new["stage"], new["sub_state"]), (4, "rework"))
         self.assertEqual(new["rework_job"], {"head": HEAD, "lead": "dev-a", "opened_at": mft._iso(NOW), "closed_at": None})
         self.assertEqual(k.bucket.row("1"), new)      # the stored row is that one write: stage, sub_state and rework_job together
-        self.assertEqual(k.bucket.updates, ["1", "2"])      # one write per row, no second write for the job
+        self.assertEqual(k.bucket.updates, ["1"])      # one write per row, no second write for the job
         self.assertNotIn("rework_job", k.bucket.row("2"))
-        self.assertEqual(k.bucket.row("2")["sub_state"], "rework")
+        self.assertEqual(k.bucket.row("2")["sub_state"], "ready_to_merge")      # ticket 2 has no builder: not moved
         import rework_tick      # the reader of the field sees the job as open
         self.assertEqual(rework_tick.open_jobs_kv({"1": k.bucket.row("1")}), ({"1"}, {}))
 

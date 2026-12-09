@@ -161,7 +161,7 @@ class P(unittest.TestCase):
         code, out = lines_of(rows)
         self.assertEqual(code, 0)      # the exit code stays as today
         nc = [x for x in out if x.startswith("NOT CHECKED: ticket ")]
-        self.assertEqual(nc, ["NOT CHECKED: ticket 1 has no p, sorted after P3", "NOT CHECKED: ticket 4 has no p, sorted after P3"])
+        self.assertEqual(nc, ["NOT CHECKED: ticket 1 has no p, sorted after P3", "NOT CHECKED: ticket 4 has an invalid p (p0), sorted after P3"])      # row 2173: a present bad p is worded as invalid
         self.assertEqual(json.loads(out[[i for i, x in enumerate(out) if x.startswith("[")][0]]), ["3", "2", "1", "4"])
         self.assertFalse(any("ticket 5" in x for x in nc))      # a row that is not Ready is not listed, so no line
         code, out = lines_of({"1": {"stage": 1, "stage_numbering": 2, "p": "P2"}})

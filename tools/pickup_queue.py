@@ -8,6 +8,7 @@
 The list = the tickets of the KV rows that are ready to be picked, in the order the pickup uses. Ready = bifrost.kv_ledger.engine_view(row) says engine stage 1 (Ready for Build); there is no second rule here.
 Order = kv_pickup_plan.order (row 2045): a ticket with a well-formed `stopped` field first (oldest stop first), then the others by the row field `p` (P0 first), then the row field `rank` (lower first), then ticket number. A row with no (or a bad) p sorts after P3 and its own line `NOT CHECKED: ticket <t> has no p, sorted after P3` is printed (the exit code does not change). Rows with no p and no rank are in today's order: stopped first, then ticket number.
 The KV is only READ (the one call kvl.rows(), through kv_ledger.open_live; run with the tower python). Nothing is written to the KV, no Dum-E, no wo.py, no process is started, no crontab is touched.
+No Ready row after a successful read (row 2173): with --write the queue file is replaced by [] (atomic) before the NOT CHECKED line and exit 2; with a failed key the old file stays. --write and --plan-write with the same path: REFUSED (NOT CHECKED line, exit 2, nothing written). A present p that is not P0..P3 is "has an invalid p (<value>)", not "no p". A stopped.at that is not an int (text, float, bool) is not listed first and has its own NOT CHECKED line.
 A key whose read failed (kvl.failed_lines()) is NOT CHECKED (ticket AP4): it is named in its own NOT CHECKED line and the run exits 2. The keys that read fine are still listed (printed). With --write and a failed key NOTHING is written: an existing queue file stays byte for byte, the good tickets are only printed. All keys failed: exit 2, nothing listed.
 
 Output: line 1 the json list, line 2  pickup-queue <ts Dubai> mode=<dry|write> ready=<n> listed=<n> written=<path|no>.
@@ -104,7 +105,7 @@ def ready_tickets(rows, nc=None):
                 nc.append("NOT CHECKED: ticket %s: %s" % (t, e))
             continue
         ready.append(t)
-        if kv_pickup_plan.stop_state(r) == "ok":
+        if kv_pickup_plan.stop_state(r) == "ok" and stop_at_is_int(r):      # row 2173: a text or float `at` is not a stop time
             stopped.append((t, int(r["stopped"]["at"])))
     ready.sort(key=int)
     p = {t: rows[t].get("p") for t in ready}
@@ -112,9 +113,30 @@ def ready_tickets(rows, nc=None):
     return kv_pickup_plan.order(ready, None, stopped, p=p, rank=rank), len(ready)
 
 
+def stop_at_is_int(row):
+    """PURE. True when the well-formed `stopped` of the row has an `at` that is an int (not a bool, not text, not a float). Row 2173."""
+    s = kv_ledger.stopped_of(row)
+    return s is not None and type(s["at"]) is int
+
+
+def bad_stop_lines(rows, tickets):
+    """PURE. Row 2173: one 'NOT CHECKED: ticket <t> stopped.at is not an int, not listed first' line per listed ticket whose row has a well-formed stop with an `at` that is not an int, in list order."""
+    return ["NOT CHECKED: ticket %s stopped.at is not an int, not listed first" % t for t in tickets
+            if kv_ledger.stopped_of(rows[t]) is not None and not stop_at_is_int(rows[t])]
+
+
 def no_p_lines(rows, tickets):
-    """PURE. One 'NOT CHECKED: ticket <t> has no p, sorted after P3' line per listed ticket whose row has no valid p (missing, or not one of P0..P3), in list order."""
-    return ["NOT CHECKED: ticket %s has no p, sorted after P3" % t for t in tickets if rows[t].get("p") not in kv_ledger.P_VALUES]
+    """PURE. One line per listed ticket whose row has no valid p, in list order: 'NOT CHECKED: ticket <t> has no p, sorted after P3' when p is missing or null, 'NOT CHECKED: ticket <t> has an invalid p (<value>), sorted after P3' when p is present but not one of P0..P3 (row 2173)."""
+    out = []
+    for t in tickets:
+        p = rows[t].get("p")
+        if isinstance(p, str) and p in kv_ledger.P_VALUES:
+            continue
+        if p is None:
+            out.append("NOT CHECKED: ticket %s has no p, sorted after P3" % t)
+        else:
+            out.append("NOT CHECKED: ticket %s has an invalid p (%s), sorted after P3" % (t, safe_line(str(p))[:60]))
+    return out
 
 
 def lead_counts(rows, leads=BUILD_LEADS, field=LEAD_FIELD, nc=None):
@@ -165,6 +187,8 @@ def main(argv=None, reader=None, now=None, out=print):
         return 2
     target = os.path.abspath(a.write) if a.write else None
     plan_target = os.path.abspath(a.plan_write) if a.plan_write else None
+    if target and plan_target and os.path.realpath(target) == os.path.realpath(plan_target):
+        return fail(out, "REFUSED: --write and --plan-write are the same path")      # row 2173: the second write would replace the first
     for t in (target, plan_target):
         try:
             if t:
@@ -203,6 +227,11 @@ def main(argv=None, reader=None, now=None, out=print):
     if not tickets:
         if plan_line:
             out(plan_line)
+        if target and not notes:      # row 2173: the KV was read, nothing is Ready: the old list would be read as fresh, so it is replaced by []
+            try:
+                write_list(target, "[]\n")
+            except OSError as e:
+                return fail(out, "file %s not written: %s" % (target, type(e).__name__))
         return fail(out, "no ready row in the KV")
     text = json.dumps(tickets)
     if target and not notes:
@@ -212,6 +241,8 @@ def main(argv=None, reader=None, now=None, out=print):
             return fail(out, "file %s not written: %s" % (target, type(e).__name__))
     out(text)
     for n in no_p_lines(rows, tickets):
+        out(n)
+    for n in bad_stop_lines(rows, tickets):
         out(n)
     out("pickup-queue %s mode=%s ready=%d listed=%d written=%s" % (ts, "write" if target else "dry", n_ready, len(tickets), safe_line(target) if target and not notes else "no"))
     if plan_line:

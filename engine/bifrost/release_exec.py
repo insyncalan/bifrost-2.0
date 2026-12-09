@@ -7,7 +7,7 @@ import stat
 
 KINDS = ("publish", "filing", "alert", "request")
 STEPS = ("request", "cut", "release", "assets", "macos", "publish")
-TAG_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+TAG_RE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")      # no leading zeros (row 2185)
 READ_PAYLOAD = {"n": 200, "max_pages": 5}
 HELD = "held for the release owner (row NEW-N10b)"
 DETAIL_MAX, MAX_DEPTH = 300, 64

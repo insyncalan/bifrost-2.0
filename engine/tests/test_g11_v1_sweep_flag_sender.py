@@ -68,7 +68,7 @@ class Fake:
 
 
 def row(stage, **kw):
-    return {"stage": stage, "stage_numbering": 2, "title": "t", **kw}
+    return {"stage": stage, "stage_numbering": 2, "entered": 1, "title": "t", **kw}
 
 
 def read(name, ticket):
@@ -85,13 +85,14 @@ def green(name, ticket, data):
 
 # ticket 7 is at Build hour 5: the BUILD_STOPPED rung fails and goes to Jarvis and Wanda
 ROWS5 = {"7": row(2, owner="Hawkeye")}
-EV5 = {"7": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 5 * H}]}
+EV5 = {"7": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 5 * H, "entered": NOW - 5 * H, "written": NOW - 5 * H}]}
 
 
 class Base(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
         self.sd = self.td.name
+        open(os.path.join(self.sd, "closed-by-hand.jsonl"), "w").close()      # the feed's list (row 2166): a missing one is NOT CHECKED
         self.addCleanup(self.td.cleanup)
         self.box = os.path.join(self.sd, "flags.sqlite")
         self.lines = []
@@ -195,7 +196,7 @@ class Live(Base):
         self.assertEqual([c[:2] for c in self.fake.calls], [("Jarvis", REASON5 + " 7 before the next sweep"), ("Wanda", REASON5 + " 7 before the next sweep")])
         self.assertEqual(self.outbox(), [("NOTIFY:7:%s:sweep-build-stopped:%s" % (to, TODAY), "sent", "NOTIFY") for to in ("Jarvis", "Wanda")])
         self.assertEqual(self.flag_lines(), ["sweep flags messages=2 sent=2 duplicate=0 failed=0 no_lead=0 invalid=0 shadow=False"])
-        self.assertEqual(self.lines[-1], "sweep tick visits=1 waiting=0 pass=0 fail=1 not_checked=0 would_write=3 shadow=True")
+        self.assertEqual(self.lines[-1], "sweep tick visits=1 waiting=0 pass=0 fail=1 not_checked=0 would_write=3 kv_shadow=True outbox_sent=2")
 
     def test_kill_switch_stops_the_send_even_without_apply(self):
         for mode in ("file", "env"):
@@ -226,8 +227,11 @@ class Live(Base):
         os.remove(self.box)
         self.go(ROWS5, "--apply", "--state", st, gather=read, verify=red, events=EV5)
         self.assertEqual((self.kv.guard.calls, self.fake.calls, os.path.exists(self.box)), ([], [], False))
+        # the same with an explicit --allowed (ALLOWED of the file stays empty): live, and still no outbox and no sender
+        self.go(ROWS5, "--apply", "--state", st, "--allowed", "act:baseline", gather=read, verify=red, events=EV5)
+        self.assertEqual((self.fake.calls, os.path.exists(self.box)), ([], False))
         # both together: the outbox part still writes nothing to the KV
-        self.go(ROWS5, "--apply", "--state", st, "--send-outbox", self.box, "--requester", "req1", gather=read, verify=red, events=EV5)
+        self.go(ROWS5, "--apply", "--state", st, "--allowed", "act:baseline", "--send-outbox", self.box, "--requester", "req1", gather=read, verify=red, events=EV5)
         self.assertEqual(self.kv.guard.calls, [])
         self.assertEqual(len(self.fake.calls), 2)
 
@@ -241,7 +245,7 @@ class Dedupe(Base):
         self.assertEqual(self.flag_lines(), ["sweep flags messages=2 sent=0 duplicate=2 failed=0 no_lead=0 invalid=0 shadow=False"])
         # once: Merged hour 3 gives a message with once true, sent once ever
         rows = {"9": row(5, owner="Hawkeye")}
-        ev = {"9": [{"event": "MERGED", "ts": NOW - 3 * H}]}
+        ev = {"9": [{"event": "MERGED", "ts": NOW - 3 * H, "entered": NOW - 3 * H, "written": NOW - 3 * H}]}
         self.fake.calls.clear()
         os.remove(self.box)
         self.live(rows, events=ev)
@@ -290,7 +294,7 @@ class Failed(Base):
         self.assertEqual((self.fake.calls, rc), ([], 0))
         self.assertNotIn("NOT CHECKED: 1 sweep notes of an earlier day are still pending", self.lines)      # the compliant note is not a sweep note
         self.fake.fail = True
-        self.live(now=NOW + DAY, events={"7": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW + DAY - 5 * H}]})
+        self.live(now=NOW + DAY, events={"7": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW + DAY - 5 * H, "entered": NOW + DAY - 5 * H, "written": NOW + DAY - 5 * H}]})
         self.fake.fail = False
         self.fake.calls.clear()
         self.live(verify=green, now=NOW + 2 * DAY)
@@ -300,7 +304,7 @@ class Failed(Base):
 
     def test_no_recipient_and_invalid_are_listed_not_dropped(self):
         rows = {"8": row(2)}      # Build hour 1, no owner
-        ev = {"8": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H}]}
+        ev = {"8": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}]}
         rc = self.live(rows, events=ev)
         self.assertEqual(rc, 2)
         self.assertIn("sweep flags messages=1 sent=0 duplicate=0 failed=0 no_lead=1 invalid=0 shadow=False", self.lines)

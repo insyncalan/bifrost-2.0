@@ -1,0 +1,138 @@
+diff -ruN a/dume_cli.py b/dume_cli.py
+--- a/dume_cli.py
++++ b/dume_cli.py
+@@ -33,7 +33,7 @@
+   dume release-delete-draft --tag rehearsal-X --by jarvis|wanda [--repo code]   (WRITE op release.delete_draft: deletes the DRAFT release of a rehearsal- tag only; a published release is refused; none = noop)
+   dume run-artifact RUN_ID --name NAME --by jarvis|wanda|parker [--repo code]   (READ op run.artifact.download: saves the artifact zip in the directory fixed by the consumer config, never a caller path; prints file, size, sha256)
+   dume comment-edit COMMENT_ID --body TEXT|--body-file F [--repo plan|code]   (WRITE op, jarvis and wanda only: replaces the whole comment text; the previous text is stored)
+-  dume ledger.remove ROW --reason T --by NAME   (queued; remove a closed row or a row with a disposition: archive, CAS delete, offboard, log)   dume ledger dispose ROW KIND --ref R --reason T   (KIND superseded|not-planned|duplicate|shipped)
++  dume ledger.remove ROW --reason T --by NAME   (queued; remove a closed row or a row with a disposition: archive, CAS delete, offboard, log)   dume ledger dispose ROW KIND --ref R --reason T   (KIND superseded|not-planned|duplicate|shipped)   dume ledger setpr ROW PR --repo insyncalan/clark|insyncalan/bifrost-2.0 --reason T   (queued; the first PR of a row only, read live by the consumer)
+   dume get <row>   dume list [stage]   (ledger reads)     dume result KEY   dume queue   dume ops
+   common: --by NAME (default $DUME_BY, else hostname)  --key K  --reason TEXT  --wait SECONDS (default 60; 0 = do not wait)  --json
+ Exit: 0 done/noop/dry_run, 1 failed/conflict/invalid, 3 queued but no final result in time (it is NOT lost: dume result KEY)."""
+@@ -168,6 +168,7 @@
+                 try: pl = dict(title=opt(a, "--title", ""), parts=[int(x) for x in opt(a, "--parts", "").split(",") if x != ""])
+                 except ValueError: print("--parts must be sub-ticket numbers separated by commas"); return 1
+             elif sub == "dispose": pl = dict(kind=a[0] if a else "", ref=opt(a, "--ref", ""))   # row 2263: ledger dispose ROW KIND --ref R --reason T
++            elif sub == "setpr": pl = dict(pr=int(a[0]) if a else 0, repo=Q.REPOS.get(repo, repo))   # row 2264: ledger setpr ROW PR --repo insyncalan/clark|insyncalan/bifrost-2.0 --reason T (the repo default is the plan repo: the validator refuses it)
+             elif sub not in ("sizereason", "mirrorpr", "remove"): print(__doc__); return 1
+             req = Q.request("ledger." + sub, "plan", row, pl, by, reason, key, nonce=str(time.time()))   # a new act each time unless --key is given
+         elif cmd == "run":
+diff -ruN a/dume_consumer.py b/dume_consumer.py
+--- a/dume_consumer.py
++++ b/dume_consumer.py
+@@ -1312,7 +1312,19 @@
+     finally:
+         try: await nc.close()
+         except Exception: pass
+-async def execute_ledger(req, dry, opener=None, log_path=None, now=None, attempts=0):
++def setpr_reader(call):
++    """row 2264: -> a reader (repo, n, row, by) -> (open dict, closed dict) of the PR n, read with THIS consumer's own GitHub transport. ledger_cmds' default reader starts dume_cli and waits for the consumer's answer: inside the consumer that is a wait on itself. Anything unexpected raises ledger_pr_read.NotRead (the op fails, nothing is written)."""
++    import ledger_pr_read as P
++    def read(repo, n, d, by):
++        if repo not in P.REPOS: raise P.NotRead("--repo is required, one of %s (PR numbers collide between the repos)" % " | ".join(P.REPOS))
++        try: st, x = call("GET", "repos/%s/pulls/%d" % (repo, n))
++        except (RateLimit, Transient): raise
++        except Exception as e: raise P.NotRead("PR %d of %s not read, NOT CHECKED (%s)" % (n, repo, type(e).__name__))
++        if st != 200 or not isinstance(x, dict) or x.get("number") != n or not isinstance(x.get("title"), str) or x.get("state") not in ("open", "closed"): raise P.NotRead("PR %d of %s not read, NOT CHECKED (status %s)" % (n, repo, st))
++        rec = dict(number=n, title=x["title"], body=x.get("body") or "", state=x["state"], merged_at=x.get("merged_at"))
++        return ({n: rec} if rec["state"] == "open" else {}), ({} if rec["state"] == "open" else {n: rec})
++    return read
++async def execute_ledger(req, dry, opener=None, log_path=None, now=None, attempts=0, call=None):
+     """D2 (22-11): ledger.release / own / correct / sizereason / mirrorpr. Runs the SAME code as the CLI (ledger_cmds.run: validation, exact-version rule of correct at stage 8, compare-and-set, fix_log line, ledger_guard fixes log), writer = the requester id.
+     No GitHub call. Idempotent: 'already ...' (the wanted value is in the row) = noop. A refusal is final (failed); an unreadable ledger or a CAS conflict raises Transient (retried with the same key)."""
+     import ledger_cmds, ledger_remove
+@@ -1323,11 +1335,14 @@
+     elif cmd == "correct": a.append(str(int(p["stage"])))
+     elif cmd == "epic_split": a += ["--title", p["title"], "--parts", ",".join(str(x) for x in p["parts"])]   # row 1726
+     elif cmd == "dispose": a += [str(p["kind"]), "--ref", str(p["ref"])]   # row 2263: ledger_cmds dispose ROW KIND --ref R
++    elif cmd == "setpr": a += [str(p["pr"]), "--repo", str(p["repo"]), "--first-only"]   # row 2264: the first PR of a row only, no --replace-merged, no body override
+     clear = cmd == "sizereason" and p.get("clear") is True   # 22-11: --clear sets size_reason to null, no reason text
+     reason = "" if clear else why if cmd == "sizereason" else (why + tag).strip()
+     a += ["--by", by] + (["--reason", reason] if reason else []) + (["--pin"] if cmd == "correct" and p.get("pin") else []) + (["--clear"] if clear else []) + ([] if dry else ["--apply"])
+     lines = []; t0 = time.time()
+-    rc = await (ledger_remove.run if cmd == "remove" else ledger_cmds.run)(cmd, a, opener=opener, out=lines.append, log_path=log_path, now=now)   # row 2263: remove has its own module (a test forbids a delete in ledger_cmds)
++    ledger_cmds.PR_READER = setpr_reader(call or gh_call) if cmd == "setpr" else None   # row 2264
++    try: rc = await (ledger_remove.run if cmd == "remove" else ledger_cmds.run)(cmd, a, opener=opener, out=lines.append, log_path=log_path, now=now)   # row 2263: remove has its own module (a test forbids a delete in ledger_cmds)
++    finally: ledger_cmds.PR_READER = None
+     out = " | ".join(lines)[:500]
+     res = dict(key=req["key"], op=req["op"], repo=req["repo"], target=req.get("target"), requester=by, reason=req.get("reason", ""), mode="dry" if dry else "live", attempts=attempts + 1, ts=int(time.time()), ms=int((time.time() - t0) * 1000), gh_calls=0)
+     if rc in (2, 3): raise Transient("ledger: " + out)
+diff -ruN a/dume_queue.py b/dume_queue.py
+--- a/dume_queue.py
++++ b/dume_queue.py
+@@ -19,7 +19,7 @@
+        "run.list", "run.jobs", "pr.list", "pr.reviews.get",
+        "git.fetch", "pr.diff", "ruleset.get", "ruleset.raw", "ruleset.update_required_checks",   # D1 (22-11, Alan): READ ops. git.fetch = read-only fetch of a branch/ref into a local mirror dir; pr.diff = PR files + patches through the shared transport
+        "ledger.release", "ledger.own", "ledger.correct", "ledger.sizereason", "ledger.mirrorpr", "ledger.epic_split",
+-       "ledger.remove", "ledger.dispose",   # row 2263 (8-12, Alan: every ledger move goes through the queue): remove and dispose are queued ops; the consumer runs ledger_remove.run and ledger_cmds.run
++       "ledger.setpr", "ledger.remove", "ledger.dispose",   # row 2264 setpr; row 2263 (8-12, Alan: every ledger move goes through the queue): remove and dispose are queued ops; the consumer runs ledger_remove.run and ledger_cmds.run
+        "project.items.list", "events.list", "refs.list",
+        "run.get", "pr.get", "commit.checks", "issue.comments.list", "issue.comment.edit",
+        "issue.list", "release.list", "commit.list", "pr.search",
+@@ -33,7 +33,8 @@
+ #   github_done_ledger_pending (an irreversible GitHub change is made, the ledger step failed: retried with the SAME id until it succeeds; GitHub is never repeated), dry_run (not final).
+ STATUSES = ("queued", "running", "done", "noop", "failed", "conflict", "dry_run", "github_done_ledger_pending")
+ PENDING = "github_done_ledger_pending"
+-LEDGER_OPS = ("ledger.release", "ledger.own", "ledger.correct", "ledger.sizereason", "ledger.mirrorpr", "ledger.epic_split", "ledger.remove", "ledger.dispose")
++LEDGER_OPS = ("ledger.release", "ledger.own", "ledger.correct", "ledger.sizereason", "ledger.mirrorpr", "ledger.epic_split", "ledger.remove", "ledger.dispose", "ledger.setpr")
++SETPR_REPOS = ("insyncalan/clark", "insyncalan/bifrost-2.0")   # the PR numbers collide between the two repos: payload.repo says which one
+ DISPOSE_KINDS = ("superseded", "not-planned", "duplicate", "shipped")   # same list as ledger_cmds.KINDS
+ TEAM = ("cap", "banner", "stark", "lang", "wanda", "romanoff", "friday", "jarvis", "hill", "parker", "tower")
+ OWNERS = TEAM[:-1] + ("hawkeye",)   # names ledger.own accepts as a row owner; hawkeye is not in TEAM, so no default requester list changes
+@@ -218,6 +219,11 @@
+             if p["kind"] not in DISPOSE_KINDS: raise Invalid("ledger.dispose payload.kind: " + "|".join(DISPOSE_KINDS))
+             if not isinstance(p["ref"], str) or not p["ref"].strip() or len(p["ref"]) > 200 or "\n" in p["ref"]: raise Invalid("ledger.dispose payload.ref: one line of text, 1 to 200 characters")
+             if not str(r.get("reason") or "").strip(): raise Invalid("ledger.dispose needs a reason")
++        if r["op"] == "ledger.setpr":   # row 2264: payload exactly {pr, repo}; the first PR of a row only (no replace-merged, no body override: those flags are not carried)
++            if set(p) != {"pr", "repo"}: raise Invalid("ledger.setpr payload is exactly pr and repo")
++            if not isinstance(p["pr"], int) or isinstance(p["pr"], bool) or p["pr"] < 1: raise Invalid("ledger.setpr payload.pr: a PR number")
++            if p["repo"] not in SETPR_REPOS: raise Invalid("ledger.setpr needs --repo: " + " | ".join(SETPR_REPOS))
++            if not str(r.get("reason") or "").strip(): raise Invalid("ledger.setpr needs a reason")
+         if r["op"] == "ledger.epic_split":   # row 1726: payload exactly {title, parts}; target = the epic row
+             import ledger_epic_split as ES
+             try: ES.check_payload(r.get("target"), p)
+diff -ruN a/ledger_cmds.py b/ledger_cmds.py
+--- a/ledger_cmds.py
++++ b/ledger_cmds.py
+@@ -19,6 +19,7 @@
+ LEADS = {"cap", "banner", "stark", "lang", "wanda", "romanoff", "friday", "jarvis", "hill", "parker", "hawkeye"}
+ KINDS = ("superseded", "not-planned", "duplicate", "shipped")
+ STAGES = ["Not started", "Building", "PR open", "In reads", "Reads passed", "Merge ready", "Merged", "Released"]
++PR_READER = None   # row 2264: the consumer sets a reader of its own here (it must never start dume_cli: it would wait for itself); None = ledger_pr_read.pr_data, the CLI route
+ class Refused(Exception): pass
+ def match_tag(rel, tags):
+     """Release tag for a row's release string, from a list of tag names (newest first as the API gives them). One matcher for Keeper and `correct`.
+@@ -60,7 +61,7 @@
+         if x in ("--by", "--reason", "--ref", "--repo", "--why", "--body-verified-by", "--evidence"):
+             if i + 1 >= len(a) or a[i + 1].startswith("--"): raise Refused("%s needs a value" % x)
+             o["reason" if x == "--why" else x[2:]] = a[i + 1]; i += 2; continue
+-        if x in ("--apply", "--pin", "--clear", "--replace-merged"): o[x[2:]] = True
++        if x in ("--apply", "--pin", "--clear", "--replace-merged", "--first-only"): o[x[2:]] = True
+         elif x.startswith("--"): raise Refused("unknown flag %s" % x)
+         else: pos.append(x)
+         i += 1
+@@ -121,7 +122,8 @@
+         if not pos[1].isdigit(): raise Refused("pr must be a number")
+         n = int(pos[1]); row = d["row"]
+         if d.get("pin"): raise Refused("row %d is pinned (by %s): unpin it first" % (row, (d["pin"] or {}).get("by")))
+-        try: op, cl = ledger_pr_read.pr_data(o.get("repo"), n, d, o["by"])
++        if o.get("first-only") and d.get("pr"): raise Refused(("row %d already has pr %d" % (row, n)) if d["pr"] == n else ("row %d has pr %s: ledger.setpr sets the first PR only" % (row, d["pr"])))   # row 2264: before any read; the same PR again is the repeat (noop)
++        try: op, cl = (PR_READER or ledger_pr_read.pr_data)(o.get("repo"), n, d, o["by"])
+         except ledger_pr_read.NotRead as e: raise Refused(str(e))
+         x = op.get(n) or cl.get(n)
+         if not x: raise Refused("PR %d was not read: NOT CHECKED" % n)
+diff -ruN a/state/dume-allow.json b/state/dume-allow.json
+--- a/state/dume-allow.json
++++ b/state/dume-allow.json
+@@ -535,5 +535,9 @@
+   "ledger.dispose": [
+     "jarvis",
+     "wanda"
++  ],
++  "ledger.setpr": [
++    "jarvis",
++    "wanda"
+   ]
+ }
+\ No newline at end of file

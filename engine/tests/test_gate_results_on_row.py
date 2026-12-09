@@ -1,6 +1,8 @@
 """#2121: the gate results kept on the KV row (engine/bifrost/gate_results.py), written by the pickup move and by the tick. A recording guard.write stands in for the bucket."""
+import json
 import os
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -10,6 +12,15 @@ import live_gates_write  # noqa: E402
 import pickup_path  # noqa: E402
 
 HEAD = "a" * 40
+
+
+def repo_inputs(tickets, head):      # row 2171 AP3: no default repo, so a --kv apply run names the repo of every ticket (--repos) and its main sha (--heads)
+    d, inputs = tempfile.mkdtemp(), {}
+    for k, v in (("repos", {str(t): "insyncalan/bifrost-2.0" for t in tickets}), ("heads", {"insyncalan/bifrost-2.0": head})):
+        inputs[k] = os.path.join(d, k + ".json")
+        with open(inputs[k], "w") as f:
+            json.dump(v, f)
+    return inputs
 NOW = 1700000000
 
 
@@ -81,7 +92,7 @@ class GateResults(unittest.TestCase):
         pickup_path.kv_decide = lambda rows, tickets, head, pickup, data, *a, **kw: [{"ticket": "5", "stage": 2, "action": "resume", "head": HEAD}]
         try:
             gw = lambda t, r: gr.write_gate_results(k, t, r, "pickup-path", "pickup-path", "why", apply=True, now=NOW)      # noqa: E731
-            out = pickup_path.kv_run({"5": k.r}, [], ["5"], HEAD, "q", {}, apply=True, client=lambda op, payload, key, repo=None: {"status": "done"}, mover=None, gate_writer=gw)
+            out = pickup_path.kv_run({"5": k.r}, [], ["5"], HEAD, "q", repo_inputs(["5"], HEAD), apply=True, client=lambda op, payload, key, repo=None: {"status": "done"}, mover=None, gate_writer=gw)
         finally:
             pickup_path.kv_decide = real
         self.assertEqual(out["rows"][0].get("branch"), "row-5")

@@ -81,6 +81,12 @@ It prints two lines and writes nothing: the `mkdir -p LOGS` comment (run it once
 
     14 * * * * timeout -k 10 600 flock -n STATE/exit-tick.cron.lock python3 CHECKOUT/tools/exit_tick_run.py --state-dir STATE >> LOGS/exit-tick.out 2>&1
 
+The live line (row 2139 part 2): the venv python, the one state folder `bifrost-ticks-main` (never the old `bifrost-ticks`), `--kv --runlog`, dry. It is what `exit_tick_run.py --print-cron --state-dir /home/x/wo/state/bifrost-ticks-main --python /home/x/venv/bin/python --checkout /home/x/bifrost-ticks-main --kv --runlog /home/x/wo/state/bifrost-ticks-main/feed-runlog.jsonl` prints (`/home/x` stands for the tower home; the feed run log path is the tower owner's, NOT CHECKED here):
+
+    14 * * * * timeout -k 10 600 flock -n /home/x/wo/state/bifrost-ticks-main/exit-tick.cron.lock /home/x/venv/bin/python /home/x/bifrost-ticks-main/tools/exit_tick_run.py --state-dir /home/x/wo/state/bifrost-ticks-main --kv --runlog /home/x/wo/state/bifrost-ticks-main/feed-runlog.jsonl >> /home/x/wo/state/bifrost-ticks-main/logs/exit-tick.out 2>&1
+
+Order to go live: the facts producer (`exit_facts_run`, `docs/exit-facts-install.md`), this line, 3 clean dry runs read back, then `--apply` only on Jarvis's word (typed by hand; no code path sets it).
+
 With the mode flags the line carries them after `--state-dir` (for example `--kv --runlog R`). The line never carries `--apply`. Going live (typing `--apply` into the crontab) is a person's decision, only after 3 clean dry runs and only with `--db` or `--kv` (a writer).
 
 ## Stop

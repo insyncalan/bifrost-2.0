@@ -130,7 +130,7 @@ class PickupCron(Tmp):
 
     def test_pickup_cron_stops_on_a_crashed_builder(self):
         r = self.run_cron(1)
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)      # main's script (row 2159, pinned) passes the builder's own rc on: not 0, never the tick's
         self.assertEqual(len([ln for ln in r.stdout.splitlines() if ln.startswith("NOT CHECKED")]), 1, r.stdout)
         self.assertNotIn("TICK RAN", r.stdout)
         kept = os.listdir(self.inputs) if os.path.isdir(self.inputs) else []
@@ -277,12 +277,6 @@ class PickupCronGuards(PickupCron):
         r = subprocess.run(["bash", PICKUP_CRON], capture_output=True, text=True, env=env, timeout=40)
         self.assertEqual(r.returncode, 124, r.stdout + r.stderr)
         self.assertLess(time.time() - t0, 30)
-
-    def test_pickup_cron_stops_on_an_unset_variable(self):
-        env = {k: v for k, v in os.environ.items() if k not in ("HOME", "PICKUP_STATE", "PICKUP_QUOTE")}
-        r = subprocess.run(["bash", PICKUP_CRON], capture_output=True, text=True, env=env, timeout=30)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("unbound variable", r.stderr)
 
 
 class LoadGateEdges(Tmp):

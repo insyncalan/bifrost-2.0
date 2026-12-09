@@ -71,10 +71,10 @@ class QueueRows(unittest.TestCase):
     def test_an_unreadable_row_is_not_checked_and_stops_the_walk(self):
         json.dump({"1232": CLEAN}, open(self.bodies, "w"))      # no body for 1230: nothing of it can be read
         f = self.go("1232", ["1230", "1231", "1232"])
-        self.assertEqual([r["ticket"] for r in f["queue_rows"]], ["1230"])
+        self.assertEqual([r["ticket"] for r in f["queue_rows"]], ["1230", "1231", "1232"])      # row 2200: 1230 and 1231 have no body: both skipped, the walk ends at the ticket 1232
         got = ec.entry_check(f)
-        why = [x["why"] for x in got["failing"] if x["check"] == "queue_order"]
-        self.assertTrue(why and why[0].startswith(ec.NC) and "1230" in why[0], why)
+        self.assertEqual([u["ticket"] for u in got["unread_skipped"]], ["1230", "1231"])
+        self.assertTrue(any(x.startswith(ec.NC + "queue row 1230 skipped") for x in got["not_checked_lines"]), got["not_checked_lines"])      # the skipped row is named
 
     def test_a_row_past_stage_1_is_not_a_queue_row(self):
         f = self.go("1232", ["9", "1230", "1232"])      # 9 is in stage 2
@@ -161,16 +161,16 @@ class PickupPath(unittest.TestCase):
         r = kvrows({"2": 1})      # the key of ticket 1 failed to read
         d = data(["1", "2"], {"2": ["z.py"]})
         row = self.decide(["2"], r, d, failed=["1"])[0]
-        why = [x["why"] for x in row["check"]["failing"] if x["check"] == "queue_order"]
-        self.assertTrue(why and why[0].lower().startswith("not checked"), why)
+        why = [x["why"] for x in row["check"]["failing"] if x["check"] == "file_clash"]      # row 2200: 1 is skipped; its files are unreadable = a clash, so 2 is not picked
+        self.assertTrue(why and "skipped row 1" in why[0], why)
         self.assertEqual(row["action"], "skip")
         self.assertIn("NOT CHECKED: queue top: read of ticket 1 failed", row["not_checked"])
 
     def test_kv_a_row_with_no_files_input_is_not_checked_not_skipped(self):
         r = kvrows({"1": 1, "2": 1})
         d = data(["1", "2"], {"2": ["z.py"]})      # nothing known of row 1
-        why = [x["why"] for x in self.decide(["2"], r, d)[0]["check"]["failing"] if x["check"] == "queue_order"]
-        self.assertTrue(why and why[0].lower().startswith("not checked"), why)
+        why = [x["why"] for x in self.decide(["2"], r, d)[0]["check"]["failing"] if x["check"] == "file_clash"]      # row 2200: 1 is skipped; its files are unreadable = a clash
+        self.assertTrue(why and "skipped row 1" in why[0], why)
 
     def test_kv_a_planned_row_is_left_out_of_the_walk_and_no_queue_leaves_queue_top(self):
         r = kvrows({"1": 1, "2": 1})
