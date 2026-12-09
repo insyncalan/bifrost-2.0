@@ -67,9 +67,17 @@ class Defect2236(unittest.TestCase):
         # Pins today's behaviour. The ticket's AP3 wording asks for NOT CHECKED here; the existing resume tests use rows without a head key, so this needs a ruling.
         row = {"stage": 2, "stage_numbering": 2, "entry_head": A}
         self.assertNotIn("head", row)
+        before = dict(row)
         p = kv_pickup_plan.plan_row("6", row, None)
-        self.assertEqual(p["action"], "resume")
-        self.assertNotIn("skipped", p)
+        self.assertEqual(p, {"ticket": "6", "stage": 2, "provisional": False, "action": "resume", "head": A,
+                             "reason": "branch order only: the pickup and the entry check are already recorded"})
+        self.assertNotIn("not_checked", p)
+        self.assertEqual(row, before)      # the plan does not touch the row
+        pl = kv_pickup_plan.plan({"6": row}, ["6"], {})
+        self.assertEqual((pl["resumed"], pl["picked"], pl["skipped"], pl["exit"]), (["6"], [], [], 0))
+        out, orders = run({"6": row}, ["6"], True)
+        self.assertEqual(only(out, "6")["action"], "resume")
+        self.assertEqual(orders, ["refs/heads/row-6"])
 
     def test_hostile_head_values_are_not_checked(self):
         self.assertEqual(len(HOSTILE), 7)
