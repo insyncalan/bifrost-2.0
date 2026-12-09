@@ -182,14 +182,36 @@ def main(argv=None, reader=None):
     last_sha, since = cm.get("sha"), cm.get("committer_date") or cm.get("date")
     if not isinstance(last_sha, str) or not isinstance(since, str):
         raise NotChecked(f"NOT CHECKED: commit.get {ref} gave no sha or date: no cut")
-    out.append(f"last release {last} ({last_sha[:8]}; base from {'state/last_cut.json, a cut not yet published' if override else 'release.list'}); cutoff {cutoff}; read live from Dum-E at {time.strftime('%H:%M', time.gmtime(time.time() + 14400))} Dubai")
     cl = rd(reader, "commit.list", "", {"ref": "main", "since": since, "until": cutoff, "n": 300, "max_pages": 10})
     if cl.get("truncated") or (cl.get("complete") is not True and (cl.get("rows_shown") or 0) < (cl.get("count") or 0)):
         raise NotChecked(f"NOT CHECKED: commit.list main since {since} is incomplete (count {cl.get('count')}, shown {cl.get('rows_shown')}): no cut")
     allc = cl.get("commits") or []
     ids = [c.get("sha") for c in allc]
+    via = ""
+    if last_sha not in ids and not override:   # 2294: a release tag points at the cut branch commit, never in main: the base is its first parent, which must be in main
+        par = cm.get("parents")
+        pa = par[0] if isinstance(par, list) and par else None
+        if not isinstance(pa, str) or not re.fullmatch(r"[0-9a-f]{40}", pa, re.ASCII):
+            raise NotChecked(f"NOT CHECKED: the last release commit {last_sha[:8]} ({last}) is not in commit.list main and its first parent is missing or not a 40 character sha: no cut")
+        try:
+            pm = rd(reader, "commit.get", pa, {"ref": pa})
+        except NotChecked:
+            raise NotChecked(f"NOT CHECKED: the first parent {pa[:8]} of the last release commit {last_sha[:8]} ({last}) could not be read: no cut")
+        since = pm.get("committer_date") or pm.get("date")
+        if pm.get("sha") != pa or not isinstance(since, str):
+            raise NotChecked(f"NOT CHECKED: the first parent {pa[:8]} of the last release commit {last_sha[:8]} ({last}) gave no matching sha or date: no cut")
+        cl = rd(reader, "commit.list", "", {"ref": "main", "since": since, "until": cutoff, "n": 300, "max_pages": 10})
+        if cl.get("truncated") or (cl.get("complete") is not True and (cl.get("rows_shown") or 0) < (cl.get("count") or 0)):
+            raise NotChecked(f"NOT CHECKED: commit.list main since {since} (the first parent of {last}) is incomplete (count {cl.get('count')}, shown {cl.get('rows_shown')}): no cut")
+        allc = cl.get("commits") or []
+        ids = [c.get("sha") for c in allc]
+        if pa not in ids:
+            raise NotChecked(f"NOT CHECKED: the first parent {pa[:8]} of the last release commit {last_sha[:8]} ({last}) is not in commit.list main since {since}: no cut")
+        via = f"; tag commit {last_sha[:8]} is off main, base is its first parent {pa[:8]}"
+        last_sha = pa
     if last_sha not in ids:
         raise NotChecked(f"NOT CHECKED: the last release commit {last_sha[:8]} ({last}) is not in commit.list main since {since} (newest main commit {str(ids[0])[:8] if ids else 'none listed'}; a squash, a branch tag or an older date): no cut")
+    out.append(f"last release {last} ({cm['sha'][:8]}{via}; base from {'state/last_cut.json, a cut not yet published' if override else 'release.list'}); cutoff {cutoff}; read live from Dum-E at {time.strftime('%H:%M', time.gmtime(time.time() + 14400))} Dubai")
     commits = allc[:ids.index(last_sha)]   # newest first: the commits after the last release, at or before the cutoff
     if not commits:   # 2218: nothing on main after the base tag is a stated no cut, not a "no green commit"
         out.append(f"0 merged PRs since {last}; 0 user-visible: no commit on main after {last_sha[:8]}: no cut now.")
