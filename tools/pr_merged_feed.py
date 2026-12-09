@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pr_merged_feed (row 2210): writes the MERGED PR list of the last 3 days for the merged-PR linker (row 2196), atomically, from ONE Dum-E pr.list read.
+"""pr_merged_feed (row 2210): writes the MERGED PR list of the last 7 days for the merged-PR linker (row 2196), atomically, from ONE Dum-E pr.list read.
 
     python3 tools/pr_merged_feed.py --out FILE [--repo insyncalan/bifrost-2.0]     write the list
     python3 tools/pr_merged_feed.py --out FILE --check-fresh [--max-age 7200]      exit 0 only when written_at INSIDE FILE is at most --max-age seconds old
@@ -8,7 +8,7 @@
 Read: only Dum-E pr.list {"state": "closed", "since": window start, "max_pages": 10} (the path tools/daily_cut.py uses); no gh call, no token. The reply counts only when result_rows_cut is exactly False, complete is exactly True, `count` is a whole number equal to the entries read (a reply without them is NOT CHECKED), no more-pages marker is set, `pages` (when present) is exactly 1 and `rows_shown` (when present) equals the entries read. complete False (the REAL closed reply says complete false) is NOT CHECKED "the closed PR list is not complete (complete False)": there is no other route, so the real closed reply writes nothing until Dum-E returns complete true. An entry whose `state` (when present) is not exactly closed is dropped and named. fields_trimmed / truncated_bodies true is not refused (required keys are checked per entry, body is not written). A refusal says "closed PR list" in its own words (the shared open-list wording is not used). Anything else is `NOT CHECKED: ...` on stderr, exit 2, and NOTHING is written: the old file stays.
 Shape (ruling WO-M51602): the Dum-E STATE form of pr.list (closed). Each entry holds number, title, merged_at, merge_commit_sha, head_sha, base_ref (must be main, else the entry is dropped and named) and, if present, body (text) and head_ref (display only, text). The webhook shape (head.ref, head.sha, merge_commit) is removed from the reader and the writer. This file never parses a row number and never reads anything from the branch name: the shared loader owns that.
 File: one JSON object {"written_at": int seconds, "window_from": int seconds, "prs": [{"number", "title", "merged_at", "merge_commit_sha", "head_sha", "base_ref", ["body"], ["head_ref"]}]} sorted by number. written_at is the time of the write, inside the file; file mtime is never read.
-Window: WINDOW_DAYS = 3 (row 2248: the closed list of 14 days held 1042 PRs, over the 1000-row cut of max_pages 10 x 100, so the read was cut every run and nothing was written; result_rows_cut must still be exactly False, a cut read is never accepted). A PR merged before window_from is not in the list: merged_to_5 and pr_link_merged say NOT CHECKED for it. A closed PR with no merged_at (closed, not merged: never an error), or merged before window_from, is not in the window. Every other entry of the reply counts in the window count (the source count); an entry that is not a whole PR (number a whole number from 1 to PR_MAX 99999999, the merged_to_5 limit, title text, head_sha 40 lowercase hex, merge_commit_sha 40 lowercase hex, base_ref main, body and head_ref text when present, merged_at an ISO time not in the future, number not repeated) is DROPPED and named in the run line with the dropped count, never guessed. A repeated number is dropped for every copy. written + dropped must equal the window count.
+Window: WINDOW_DAYS = 7 since ticket 2297 (3 since ticket 2248: the closed list of 14 days held 1042 PRs, over the 1000-row cut of max_pages 10 x 100, so the read was cut every run and nothing was written; result_rows_cut must still be exactly False, a cut read is never accepted). A PR merged before window_from is not in the list: merged_to_5 and pr_link_merged say NOT CHECKED for it. A closed PR with no merged_at (closed, not merged: never an error), or merged before window_from, is not in the window. Every other entry of the reply counts in the window count (the source count); an entry that is not a whole PR (number a whole number from 1 to PR_MAX 99999999, the merged_to_5 limit, title text, head_sha 40 lowercase hex, merge_commit_sha 40 lowercase hex, base_ref main, body and head_ref text when present, merged_at an ISO time not in the future, number not repeated) is DROPPED and named in the run line with the dropped count, never guessed. A repeated number is dropped for every copy. written + dropped must equal the window count.
 Write: a unique temp file in the target's folder (O_CREAT|O_EXCL|O_NOFOLLOW|O_NONBLOCK, mode 0600), fsync, os.replace onto FILE. A symlink, folder, FIFO or any non-regular file at FILE or at the temp path is NOT CHECKED exit 2 without being opened. A regular temp file older than 10 minutes (a killed run) never blocks: it is removed; a younger one at the temp path is NOT CHECKED. Stale temps of this target in the folder are swept before the write.
 Shape note: this file is {written_at, window_from, prs:[...]}; tools/merged_to_5.py (row 2198) reads {"<pr number>": {state, head_sha, merged_at, merge_sha, repo, checks}}. Nothing here converts one to the other (open question, see the PR body).
 Exit 0 = done, 2 = NOT CHECKED.
@@ -30,8 +30,8 @@ from bifrost import gh_facts  # noqa: E402
 
 REPO = "insyncalan/bifrost-2.0"
 REQUESTER = "pr_merged_feed"
-WINDOW_DAYS = 3
-MAX_PAGES = 12                                           # 2258: the pages value of a complete read is a whole number from 1 to this (the read asks max_pages 12)
+WINDOW_DAYS = 7                                          # ticket 2297: 7 days (2248 had 3: 14 days held 1042 closed PRs, over the cut); a live 7 day read on the tower was 1075 rows, 11 pages, complete
+MAX_PAGES = 24                                           # 2258: the pages value of a complete read is a whole number from 1 to this (the read asks max_pages MAX_PAGES; 24 since 2297: about 2100 clark rows share one updated minute, 21 pages)
 MAX_AGE = 7200
 PR_MAX = 99999999                                        # the same limit as engine/bifrost/merge_event.py PR_MAX (merged_to_5)
 BASE_REF = "main"
@@ -76,7 +76,7 @@ def live_reader(wo=None, dume=None):
                 return None
         since = datetime.datetime.fromtimestamp(time.time() - WINDOW_DAYS * 86400 - 3600, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")   # an hour of margin: since filters on updated_at, merged_at is checked here
         try:
-            res = mod.send("pr.list", repo, "", {"state": "closed", "since": since, "max_pages": 12}, REQUESTER, "%s:rd:pr.list:%d" % (REQUESTER, time.time_ns() // 1000), wait=90)
+            res = mod.send("pr.list", repo, "", {"state": "closed", "since": since, "max_pages": MAX_PAGES}, REQUESTER, "%s:rd:pr.list:%d" % (REQUESTER, time.time_ns() // 1000), wait=90)
         except Exception:
             return None
         d = (res or {}).get("detail")
@@ -88,7 +88,7 @@ def live_reader(wo=None, dume=None):
     return read
 
 
-def entries_of(d, now):
+def entries_of(d, now, repo=None):
     """-> (entries sorted by number, window_from, dropped [(name, reason)], window count); raises NotChecked when the read is not whole."""
     if not isinstance(d, dict):
         raise NotChecked("the closed PR list was not read")
@@ -154,6 +154,8 @@ def entries_of(d, now):
             dropped.append((name, bad))
         else:
             e = {"number": p["number"], "title": title[:300], "merged_at": ma, "merge_commit_sha": mc, "head_sha": hs, "base_ref": base}
+            if repo:
+                e["repo"] = repo      # ticket 2297: the repo this list was read from; the mover and the gh_state step read it (no repo = bifrost, as before)
             for k in OPTIONAL:
                 if k in p:
                     e[k] = p[k]
@@ -315,7 +317,7 @@ def main(argv=None, reader=None, tmp_name=_tmp_name):
     try:
         now = int(time.time())
         d = (reader or live_reader())(a.repo)
-        out, wf, dropped, counted = entries_of(d, now)
+        out, wf, dropped, counted = entries_of(d, now, a.repo)
         text = json.dumps({"written_at": now, "window_from": wf, "prs": out}, indent=1, sort_keys=True) + "\n"
         write_whole(a.out, text, tmp_name)
     except NotChecked as e:
