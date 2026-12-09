@@ -274,6 +274,9 @@ def gather(con, ticket, head, pickup, data, kv=None, _row=False, head_reader=Non
                 else con.execute("SELECT ticket, stage FROM ticket_state WHERE stage IN (2,3,4) AND ticket != ? ORDER BY ticket", (ticket,)))
         for r in rows:
             f = _get(files, r[0])
+            if f is None and isinstance(data.get("open_prs"), dict):      # row 2131: no entry in files -> the files of its open pull request
+                o = _get(data["open_prs"], r[0])
+                f = o.get("files") if isinstance(o, dict) and isinstance(o.get("files"), list) else None
             if f is None:
                 busy = None      # a ticket in stages 2-4 whose files are unknown: the clash check cannot be done
                 break
