@@ -1,0 +1,85 @@
+diff -ruN -U1 a/dume_cli.py b/dume_cli.py
+--- a/dume_cli.py	2026-12-09 20:12:40.807734859 +0400
++++ b/dume_cli.py	2026-12-09 20:12:50.834660852 +0400
+@@ -168,6 +168,7 @@
+                 try: pl = dict(title=opt(a, "--title", ""), parts=[int(x) for x in opt(a, "--parts", "").split(",") if x != ""])
+                 except ValueError: print("--parts must be sub-ticket numbers separated by commas"); return 1
+             elif sub == "dispose": pl = dict(kind=a[0] if a else "", ref=opt(a, "--ref", ""))   # row 2263: ledger dispose ROW KIND --ref R --reason T
++            elif sub == "setpr" and "--replace-closed" in a: pl = dict(pr=int(a[0]) if a else 0, repo=Q.REPOS.get(repo, repo), replace_closed=True, **({"replace_merged": True} if "--replace-merged" in a else {}))   # row 2296: ledger setpr ROW PR --repo R --reason T --replace-closed (the validator refuses it together with --replace-merged)
+             elif sub == "setpr": pl = dict(pr=int(a[0]) if a else 0, repo=Q.REPOS.get(repo, repo), **({"replace_merged": True} if "--replace-merged" in a else {}))   # row 2264: ledger setpr ROW PR --repo insyncalan/clark|insyncalan/bifrost-2.0 --reason T (the repo default is the plan repo: the validator refuses it)
+             elif sub not in ("sizereason", "mirrorpr", "remove"): print(__doc__); return 1
+             req = Q.request("ledger." + sub, "plan", row, pl, by, reason, key, nonce=str(time.time()))   # a new act each time unless --key is given
+diff -ruN -U1 a/dume_consumer.py b/dume_consumer.py
+--- a/dume_consumer.py	2026-12-09 20:12:40.812734822 +0400
++++ b/dume_consumer.py	2026-12-09 20:12:50.836660837 +0400
+@@ -1350,6 +1350,7 @@
+     elif cmd == "correct": a.append(str(int(p["stage"])))
+     elif cmd == "epic_split": a += ["--title", p["title"], "--parts", ",".join(str(x) for x in p["parts"])]   # row 1726
+     elif cmd == "dispose": a += [str(p["kind"]), "--ref", str(p["ref"])]   # row 2263: ledger_cmds dispose ROW KIND --ref R
++    elif cmd == "setpr" and p.get("replace_closed") is True: a += [str(p["pr"]), "--repo", str(p["repo"]), "--replace-closed", "--merged-only"]   # row 2296: the old PR closed and not merged; the new one merged
+     elif cmd == "setpr": a += [str(p["pr"]), "--repo", str(p["repo"])] + (["--replace-merged", "--merged-only"] if p.get("replace_merged") is True else ["--first-only"])   # row 2264: the first PR of a row only, no --replace-merged, no body override
+     clear = cmd == "sizereason" and p.get("clear") is True   # 22-11: --clear sets size_reason to null, no reason text
+     reason = "" if clear else why if cmd == "sizereason" else (why + tag).strip()
+diff -ruN -U1 a/dume_queue.py b/dume_queue.py
+--- a/dume_queue.py	2026-12-09 20:12:40.822734748 +0400
++++ b/dume_queue.py	2026-12-09 20:12:40.876734350 +0400
+@@ -220,8 +220,10 @@
+             if not isinstance(p["ref"], str) or not p["ref"].strip() or len(p["ref"]) > 200 or "\n" in p["ref"]: raise Invalid("ledger.dispose payload.ref: one line of text, 1 to 200 characters")
+             if not str(r.get("reason") or "").strip(): raise Invalid("ledger.dispose needs a reason")
+         if r["op"] == "ledger.setpr":   # row 2264: payload exactly {pr, repo}; the first PR of a row only (no replace-merged, no body override: those flags are not carried)
+-            if not {"pr", "repo"} <= set(p) <= {"pr", "repo", "replace_merged"}: raise Invalid("ledger.setpr payload is pr and repo, and the one optional flag replace_merged")
++            if not {"pr", "repo"} <= set(p) <= {"pr", "repo", "replace_merged", "replace_closed"}: raise Invalid("ledger.setpr payload is pr and repo, and the optional flags replace_merged and replace_closed")
+             if "replace_merged" in p and not isinstance(p["replace_merged"], bool): raise Invalid("ledger.setpr payload.replace_merged: true or false")   # row 2286
++            if "replace_closed" in p and not isinstance(p["replace_closed"], bool): raise Invalid("ledger.setpr payload.replace_closed: true or false")   # row 2296
++            if p.get("replace_merged") is True and p.get("replace_closed") is True: raise Invalid("ledger.setpr: replace_merged and replace_closed cannot be used together")
+             if not isinstance(p["pr"], int) or isinstance(p["pr"], bool) or p["pr"] < 1: raise Invalid("ledger.setpr payload.pr: a PR number")
+             if p["repo"] not in SETPR_REPOS: raise Invalid("ledger.setpr needs --repo: " + " | ".join(SETPR_REPOS))
+             if not str(r.get("reason") or "").strip(): raise Invalid("ledger.setpr needs a reason")
+diff -ruN -U1 a/ledger_cmds.py b/ledger_cmds.py
+--- a/ledger_cmds.py	2026-12-09 20:12:40.829734697 +0400
++++ b/ledger_cmds.py	2026-12-09 20:12:50.836660837 +0400
+@@ -19,6 +19,7 @@
+ LEADS = {"cap", "banner", "stark", "lang", "wanda", "romanoff", "friday", "jarvis", "hill", "parker", "hawkeye"}
+ KINDS = ("superseded", "not-planned", "duplicate", "shipped")
+ STAGES = ["Not started", "Building", "PR open", "In reads", "Reads passed", "Merge ready", "Merged", "Released"]
++DONECHECK_DIR = os.path.expanduser("~/wo/state/donechecks-23-11")   # row 2296: --replace-closed reads <ROW>.md here; tests point it at a temp dir
+ PR_READER = None   # row 2264: the consumer sets a reader of its own here (it must never start dume_cli: it would wait for itself); None = ledger_pr_read.pr_data, the CLI route
+ class Refused(Exception): pass
+ def match_tag(rel, tags):
+@@ -61,7 +62,7 @@
+         if x in ("--by", "--reason", "--ref", "--repo", "--why", "--body-verified-by", "--evidence"):
+             if i + 1 >= len(a) or a[i + 1].startswith("--"): raise Refused("%s needs a value" % x)
+             o["reason" if x == "--why" else x[2:]] = a[i + 1]; i += 2; continue
+-        if x in ("--apply", "--pin", "--clear", "--replace-merged", "--first-only", "--merged-only"): o[x[2:]] = True
++        if x in ("--apply", "--pin", "--clear", "--replace-merged", "--first-only", "--merged-only", "--replace-closed"): o[x[2:]] = True
+         elif x.startswith("--"): raise Refused("unknown flag %s" % x)
+         else: pos.append(x)
+         i += 1
+@@ -129,6 +130,9 @@
+         if not x: raise Refused("PR %d was not read: NOT CHECKED" % n)
+         if n not in op and not x.get("merged_at"): raise Refused("PR %d is closed and not merged" % n)
+         if o.get("merged-only") and not x.get("merged_at"): raise Refused("PR %d is not merged: ledger.setpr with replace_merged takes a merged PR only" % n)   # row 2286
++        if o.get("replace-closed") and o.get("replace-merged"): raise Refused("--replace-closed and --replace-merged cannot be used together")   # row 2296
++        if o.get("replace-closed") and not x.get("merged_at"): raise Refused("PR %d is not merged: --replace-closed takes a merged new PR only" % n)
++        if o.get("replace-closed") and row not in pr_names_rows(x): raise Refused("PR %d does not name row %d (title: %r): --replace-closed has no body override" % (n, row, (x.get("title") or "")[:80]))
+         bv = (o.get("body-verified-by") or "").strip(); ev = (o.get("evidence") or "").strip()
+         if bool(bv) != bool(ev): raise Refused("--body-verified-by and --evidence must be given together")
+         if bv and row not in pr_names_rows(x): o = dict(o, reason="%s | title does not name row; body verified by %s: %s" % (o["reason"].strip(), bv, ev), verified_by=bv, evidence=ev)  # 23-11 override: skips ONLY the names-the-row check
+@@ -139,7 +143,16 @@
+             if cur in op: raise Refused("old PR %s is still open: not replaced" % cur)
+             c = cl.get(cur)
+             if c is None: raise Refused("old PR %s was not read: NOT CHECKED" % cur)
+-            if o.get("merged-only") and not c.get("merged_at"): raise Refused("old PR %s is not merged: ledger.setpr with replace_merged replaces a merged PR only" % cur)   # row 2286
++            if o.get("replace-closed"):   # row 2296 (Alan 09-12 ~20:11): the old PR is closed and NOT merged, the new PR is merged and names the row (checked above), and the done-check file approves
++                if c.get("merged_at"): raise Refused("old PR %s is merged: --replace-closed does not apply, use --replace-merged" % cur)
++                try:
++                    with open(os.path.join(DONECHECK_DIR, "%d.md" % row), encoding="utf-8") as fh: lines = fh.read().splitlines()
++                except (OSError, UnicodeError) as e: raise Refused("done-check file %s/%d.md not read, NOT CHECKED (%s)" % (DONECHECK_DIR, row, type(e).__name__))
++                if any(l.startswith("NOT-COMPLETE-DONECHECK") for l in lines): raise Refused("done-check file %d.md says NOT-COMPLETE-DONECHECK: old PR %s not replaced" % (row, cur))
++                if not any(l.startswith("APPROVE-DONECHECK") for l in lines): raise Refused("done-check file %d.md has no APPROVE-DONECHECK line: old PR %s not replaced" % (row, cur))
++                o = dict(o, reason="replace-closed: old PR %s (closed, not merged) -> new PR %d | %s" % (cur, n, (o.get("reason") or "").strip()))
++                d["pr_history"] = list(d.get("pr_history") or []) + [cur]
++            elif o.get("merged-only") and not c.get("merged_at"): raise Refused("old PR %s is not merged: ledger.setpr with replace_merged replaces a merged PR only" % cur)   # row 2286
+             if c.get("merged_at"):
+                 if o.get("replace-merged"):
+                     o = dict(o, reason="replace-merged: old PR %s (merged) -> new PR %d | %s" % (cur, n, (o.get("reason") or "").strip()))   # 24-11: explicit opt-in --replace-merged; logged in fix_log and the fixes log
