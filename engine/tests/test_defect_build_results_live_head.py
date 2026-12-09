@@ -1,5 +1,4 @@
-"""Row 2288: tools/build_results.py gets its head from a live head reader in the cron entry, names an unreadable head, tells an absent run folder from a missing head, and names its
-junit producer behind the load gate. Fakes only: no live KV, GitHub, Dum-E or crontab; temp dirs."""
+"""Row 2288: tools/build_results.py gets its head from a live head reader in the cron entry, names an unreadable head, and tells an absent run folder from a missing head. Fakes only: no live KV, GitHub, Dum-E or crontab; temp dirs."""
 import os
 import re
 import sys
@@ -63,19 +62,6 @@ class Live(n3a.Base):
         def boom(t, r):
             raise KeyError("x")
         self.assertEqual(self.not_checked(self.head_run(boom)[1]), ["NOT CHECKED: ticket 10: branch head not read: KeyError"])
-
-    def test_the_junit_folder_producer_is_named_and_load_gated(self):
-        cmd = build_results.producer_command("/py", "/chk", "/r/RUNS", "/clone", "10", HEAD, "/n.txt")
-        self.assertEqual(cmd[:5], ["bash", "/chk/tools/qa_server/loadgate.sh", "-p", "70", "--"])
-        self.assertIn("/chk/tools/qa_server/qa_junit.py", cmd)
-        self.assertEqual(cmd[cmd.index("--out") + 1], "/r/RUNS/row-10-%s/junit.xml" % HEAD[:8])
-        self.assertEqual(cmd[cmd.index("--ref") + 1], "row-10")
-        for bad in (("../1", HEAD), ("10", "abc"), ("10", None)):
-            with self.assertRaises(ValueError):
-                build_results.producer_command("/py", "/chk", "/r", "/c", bad[0], bad[1], "/n")
-        for name in (build_results.PRODUCER, build_results.LOADGATE):
-            self.assertTrue(os.path.isfile(os.path.join(n3a.ROOT, name)), name)
-        self.assertEqual(build_results.LOAD_PCT, 70)
 
     def test_a_row_with_head_and_junit_gets_an_entry(self):
         self.junit(n3a.junit_text(GOOD, ref="row-10"), pr="row-10")
