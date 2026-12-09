@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import qa_feed, qa_named, qa_results  # noqa: E402
 import exit_tick  # noqa: E402
-GUARDED = (".github/", "CODEOWNERS", "tools/qa_server/", "engine/bifrost/qa", "tools/qa_scope.py", "tools/qa_tick.py", "tools/qa_facts_make.py", "tools/qa_submit.py", "tools/qa_tick_run.py", "tools/exit_tick.py")
+GUARDED = (".github/", "CODEOWNERS", "tools/qa_server/", "engine/bifrost/qa", "tools/qa_scope.py", "tools/qa_tick.py", "tools/qa_facts_make.py", "tools/qa_submit.py", "tools/qa_tick_run.py", "tools/qa_facts_run.py", "tools/exit_tick.py")
 GUARDED_FILES = frozenset(g for g in GUARDED if g.endswith(".py") and g.startswith("tools/"))
 MAX_FACTS = 16 << 20
 MAX_BODY = 1 << 20
@@ -41,6 +41,7 @@ SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 HEADING = re.compile(r"##[ \t]+scope in and out[ \t]*\Z", re.I)
 STOP = ("Facts", "Out:", "Rule used")
 CUT = re.compile(r"\. (?=[A-Z])")
+OUT = re.compile(r"(?<![\w/.-])[-*\s]*\*{0,2}Out(?: of scope)?:", re.I)      # any Out marker, any case (HEADING is re.I too): Out:, **Out:**, - Out:, Out of scope:, inline "; Out:"
 class NotChecked(Exception):
     pass
 class TooLarge(NotChecked):
@@ -113,7 +114,7 @@ def body_in_text(body):
         if not ln.strip() or ln.startswith(STOP):
             break
         text.append(ln)
-    return CUT.split(" ".join(text), 1)[0]
+    return CUT.split(OUT.split(" ".join(text), 1)[0], 1)[0]
 def _clean(tok):
     return tok.strip().strip("()[]<>\"'").strip("`").rstrip(".,;:").strip()
 def in_paths(body):

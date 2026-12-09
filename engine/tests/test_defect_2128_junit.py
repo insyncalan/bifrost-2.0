@@ -90,10 +90,10 @@ class BuildResultsHostile(n3a.Base):
             self.assertFalse(os.path.exists(self.out_path), name)
 
     def test_branch_only_path(self):
-        self.run_all("row-10", {"stage": 2, "stage_numbering": 2, "pr": None, "gh_state": {}})
+        self.run_all("row-10", {"stage": 2, "stage_numbering": 2, "entered": 1, "pr": None, "gh_state": {}})
 
     def test_pr_path(self):
-        self.run_all(n3a.PR, {"stage": 2, "stage_numbering": 2, "pr": n3a.PR, "gh_state": {"head_sha": HEAD}})
+        self.run_all(n3a.PR, {"stage": 2, "stage_numbering": 2, "entered": 1, "pr": n3a.PR, "gh_state": {"head_sha": HEAD}})
 
 
 if __name__ == "__main__":

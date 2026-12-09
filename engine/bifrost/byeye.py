@@ -22,6 +22,9 @@ def _skeleton(name):
     return "".join(LOOKALIKE.get(c, c) for c in t if (c.isalnum() or c in "/") and unicodedata.category(c) != "Mn")
 
 
+BOT_SKELETONS = frozenset(_skeleton(b) for b in read_tick.BOTS)      # the one bot list (read_tick.BOTS), compared by skeleton: separators and case are dropped
+
+
 def _mixed(name):
     """PURE. True when the letters of one name come from more than one script (a Latin name with one Cyrillic letter): a person's name is not written that way."""
     scripts = {unicodedata.name(c, "?").split(" ")[0] for c in name if c.isalpha()}
@@ -59,7 +62,7 @@ def oks_of(ticket, facts, owner=read_tick._NOT_GIVEN):
             continue
         by, cid = read_tick._fold(p["by"]), c.get("id")
         at = read_record.at_value(c.get("created_at"))
-        if by in read_tick.BOTS or by in read_record.NOT_READERS:
+        if by in read_tick.BOTS or by in read_record.NOT_READERS or _skeleton(p["by"]) in BOT_SKELETONS:      # row 2195: the bot compare strips - _ and case (Dum-E, d-u-m-e, dume_), no allow-list
             notes.append("%s: REFUSED: BYEYE comment %s names the relay/bot login or a marker %s as the looker" % (t, cid, p["by"]))
         elif read_record.clean_name(p["by"]) is None:
             notes.append("%s: REFUSED: BYEYE comment %s names %r, which is not a login-shaped name (the READ name rule, clean_name)" % (t, cid, p["by"]))

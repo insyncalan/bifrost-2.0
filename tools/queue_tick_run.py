@@ -56,13 +56,13 @@ def main(argv=None, run=None, clock=None, out=print):
         a = ap.parse_args(argv)
     except SystemExit:
         return 1
+    if a.repo not in KNOWN_REPOS:      # row 2279: before --print-cron, so a cron line is never printed for a repo the run would refuse
+        out("REFUSED: --repo %r is not one of %s, nothing called" % (a.repo, ", ".join(KNOWN_REPOS)))
+        return 2
     if a.print_cron:
         for ln in cron_lines(a):
             out(ln)
         return 0
-    if a.repo not in KNOWN_REPOS:
-        out("REFUSED: --repo %r is not one of %s, nothing called" % (a.repo, ", ".join(KNOWN_REPOS)))
-        return 2
     if a.check_name is None:
         a.check_name = KNOWN_REPOS[a.repo]
     if not a.check_name.strip():

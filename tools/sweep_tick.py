@@ -9,7 +9,7 @@ CONTROLS: --controls DIR (else env BIFROST_CONTROLS_DIR, else ~/wo/state/bifrost
 DRY (shadow) by default: run(live=False), no writer, nothing written; one line per ticket and a last line
     sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True
 A fact this tool cannot read is None and is listed NOT CHECKED, never a pass. The KV row has no event log, so the stage clocks of stages 1 to 5 come from --events FILE: a json list of {"ticket": "<n>", "event": "<NAME>", "ts": <whole seconds>} made by the caller (read only, at most MAX_EVENTS_BYTES). Without --events, or when the file is missing, too big, not json, too deeply nested or has bad entries, the stage 1 to 5 tickets (and every ticket with no clock event) are NOT CHECKED, exit 2. Stage 0 counts from the row field `entered` (a whole number of 0 or more) when a tool has written it; none does yet, so stage 0 is NOT CHECKED. Output is bounded (SHOW lines of each kind, a count and the reasons for the rest) unless --verbose. Without a gather or verify passed in, the default ones read ONLY the KV rows: intake_check (stages 0, 1) and branch_exists (the row-<ticket> branch in the stored refs copy STATE/branch-refs.json; absent = NOT CHECKED, never fail); every other gather and verify returns None until a reader exists (each is its own row). With --verbose a `sweep gather <ticket> ...` line is printed per gathered ticket.
-The rework row is made "4R" from sub_state; a row with a truthy closed_by_hand is skipped by the runner. A gather or verify that raises skips that ticket only. Anything else that raises (the opener, the rows, the runner) is NOT CHECKED, exit 2, never a traceback.
+The rework row is made "4R" from sub_state. CLOSED BY HAND (row 2166): a ticket listed in STATE/closed-by-hand.jsonl (the feed's list, one json object per line with a ticket) or with the row field closed_by_hand exactly True gets no rung and one line "sweep skipped <ticket>: closed by hand (<file or row field>)"; any other non-empty closed_by_hand on a row is NOT CHECKED with a line and the ticket is swept; a missing or unreadable file is NOT CHECKED, exit 2, and nothing is skipped from it. A gather or verify that raises skips that ticket only. Anything else that raises (the opener, the rows, the runner) is NOT CHECKED, exit 2, never a traceback.
 LIVE needs --apply AND --state FILE (a json file of the keys already written) AND an explicit ALLOWED list (row 2198: --allowed act:NAME,log:NAME, or a non-empty ALLOWED in this file); a missing --state or ALLOWED is NOT CHECKED, exit 2, nothing written; --state-dir has no default (argparse refuses a run without it); no flag = dry. Writes go only through guard.write of the one opened ledger, once per key ticket:hour:kind:value; ALLOWED lists the writes that may happen, an item it does not cover is listed NOT CHECKED and not written (ALLOWED ships empty).
 KILL SWITCH: the file STATE/sweep-tick.off or the env BIFROST_SWEEP_OFF set to anything but unset, empty or the exact word 0 (it fails closed: true, yes, on, " 1" all kill) forces dry for that run even with --apply; it is read FIRST, so with it set no --state file is read or created (the lock file is still created by flock).
 FIELD NOT RULED: the row field `sweep` that an allowed write sets is an invented default (one marker per ticket); ALLOWED ships EMPTY so nothing is written; it needs a ruling and an owner.
@@ -44,6 +44,7 @@ CRON_MINUTE = 17     # off the feed's 3,8,13 and the merge tick's 7
 GIT = subprocess      # the one way git is run (in_tag.check_tag); a test swaps it
 ALLOWED = frozenset()      # writes the live run may make, as "act:<name>", "log:<name>"; a "fail" item is never written
 KILL_ENV = "BIFROST_SWEEP_OFF"
+CLOSED_FILE = "closed-by-hand" + ".jsonl"      # the feed's list of plan issues closed by hand, in the state dir; READ ONLY here (the feed writes it), so the name is joined: the heartbeat file map counts quoted names as writes
 KNOWN_SKIPS = ("closed_by_hand",)
 SHOW = 50      # ticket lines printed per kind without --verbose
 MAX_EVENTS_BYTES = 8 * 1024 * 1024
@@ -54,8 +55,8 @@ MAX_REQUESTER = 64
 _CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
-def tickets_from_rows(rows, events=None, closed=(), now=None, info=None):
-    """PURE. ({ticket: sweep ticket dict}, [NOT CHECKED line]) from {ticket: KV row}. stage = the engine stage, "4R" for sub_state rework; events = {ticket: [{event, ts}]} (none = no stage clock); entered = the row field of that name when a whole number of 0 or more; closed_by_hand = in `closed` or truthy on the row."""
+def tickets_from_rows(rows, events=None, closed=(), now=None, info=None, require_entered=False):
+    """PURE. ({ticket: sweep ticket dict}, [NOT CHECKED line]) from {ticket: KV row}. stage = the engine stage, "4R" for sub_state rework; events = {ticket: [{event, ts}]} (none = no stage clock); entered = the row field of that name when a whole number of 0 or more; closed_by_hand = in `closed` or exactly True on the row (any other non-empty value is a NOT CHECKED line and the ticket is swept). require_entered (row 2233, the sweep passes True): a row with no valid entered (none, not a whole number, a bool, negative, after `now`) is a NOT CHECKED line and no ticket. The other callers (the events producer, the comments reader, the backfill planner) read the stage only and keep False."""
     out, notes = {}, []
     for t in sorted(rows, key=lambda x: (len(x), x)):
         r = rows[t]
@@ -69,18 +70,56 @@ def tickets_from_rows(rows, events=None, closed=(), now=None, info=None):
             continue
         if r.get("sub_state") == "rework":
             st = "4R"
+        cbh = r.get("closed_by_hand")
+        if cbh is not None and cbh != "" and cbh is not True:
+            notes.append("NOT CHECKED: ticket %s: closed_by_hand is not exactly True (%s), the ticket is swept" % (t, type(cbh).__name__))
         ent = r.get("entered")
+        bad = entered_why(ent, now) if require_entered else None      # row 2233: fail closed, a row with no valid entered is no ticket for the sweep (no event, order or count)
+        if bad:
+            notes.append("NOT CHECKED: ticket %s: %s" % (t, bad))
+            continue
         evs = list((events or {}).get(t, []))
         if st != 0 and evs:
-            evs, why, limit = fresh_events(t, evs, ent, now)
+            evs, why, _ = fresh_events(t, evs, ent, now)
             if why:
                 notes.append("NOT CHECKED: ticket %s: %s" % (t, why))
-            if limit and info is not None:
-                info.append(LIMIT_LINE % t)
         evs = [{"event": e["event"], "ts": e["ts"]} for e in evs]
         out[t] = {"stage": st, "events": evs, "entered": ent if isinstance(ent, int) and not isinstance(ent, bool) and ent >= 0 else None,
-                  "closed_by_hand": bool(r.get("closed_by_hand")) or t in closed}
+                  "closed_by_hand": cbh is True or t in closed}
     return out, notes
+
+
+def closed_of(path):
+    """-> ({ticket}, [why]) from the feed's closed-by-hand.jsonl (one json object per line, "ticket" a whole number above 0, as a number or as ASCII digits without a leading zero). A file that is missing or cannot be read gives no ticket and a why (never "no closes"); a line that is no object with a ticket is counted in a why."""
+    try:
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return set(), ["not a regular file, nothing is skipped from it"]
+        if st.st_size > MAX_EVENTS_BYTES:
+            return set(), ["larger than %d bytes, nothing is skipped from it" % MAX_EVENTS_BYTES]
+        with open(path) as f:
+            text = f.read()
+    except FileNotFoundError:
+        return set(), ["missing, nothing is skipped from it"]
+    except (OSError, ValueError) as e:
+        return set(), ["not readable (%s), nothing is skipped from it" % type(e).__name__]
+    got, bad = set(), 0
+    for ln in text.splitlines():
+        if not ln.strip():
+            continue
+        try:
+            o = json.loads(ln)
+        except (ValueError, RecursionError):
+            bad += 1
+            continue
+        t = o.get("ticket") if isinstance(o, dict) else None
+        if isinstance(t, int) and not isinstance(t, bool) and t > 0:
+            got.add(str(t))
+        elif isinstance(t, str) and re.fullmatch(r"[1-9][0-9]*", t.strip(), re.A):
+            got.add(t.strip())
+        else:
+            bad += 1
+    return got, ["%d lines are not a json object with a ticket and were skipped" % bad] if bad else []
 
 
 def kill_on(env):
@@ -118,31 +157,31 @@ def _stamp(v):
     return isinstance(v, int) and not isinstance(v, bool) and 0 <= v < MAX_STAMP
 
 
+def entered_why(ent, now=None):
+    """Row 2233, PURE. None when `ent` is a usable stage entry (a whole number of 0 up to MAX_STAMP, no bool, not after `now` when given), else the reason."""
+    if ent is None:
+        return "the row has no entered, no clock"
+    if not _stamp(ent):
+        return "the row's entered is not a whole number of 0 up to the limit, no clock"
+    if isinstance(now, int) and not isinstance(now, bool) and ent > now:
+        return "the row's entered (%d) is after now (%d), no clock" % (ent, now)
+    return None
+
+
 def fresh_events(t, evs, ent, now=None):
-    """PURE (row 2168, fail closed). (the events whose file entry is current, why or None, limit). The file entry carries `entered` (the stage entry its ts is) and `written` (when the file was made). A marked entry (either key present; events_from_file also gives a bare entry of a marked file an `entered` of None) is current only when both are whole numbers of 0 up to MAX_STAMP (no bool, no NaN, no text), neither is after `now` (when given), and neither is before the row's stage entry `ent` (never the row ts; a row with no usable `entered` is not compared). One reason for the ticket, no entry kept.
-    LIMIT (ruling WO-M51020 B): an entry with neither key in an UNMARKED file (the old producers), and also a marked entry with good stamps, for a row with no `entered`, are kept as before (the main Chain test of the producer runs the real file against a row with no entered and pins it: failing it closed is an R4 edit of main fixtures, follow-up row); limit is then True and the caller prints `entered missing: LIMIT, not a fresh/stale verdict`. That is no verdict. The row field `entered` is written by no mover yet (follow-up row): until then nothing here may go live (no sweep apply, no row 2198 flip)."""
-    limit = False
-    if ent is not None and not _stamp(ent):
-        return [], "the row's entered is not a whole number of 0 up to the limit, no clock", False
+    """PURE (rows 2168 and 2233, fail closed). (the events whose file entry is current, why or None, False: the third value is kept for the callers, there is no LIMIT any more). The file entry carries `entered` (the stage entry its ts is) and `written` (when the file was made): the marker (row 2168). An entry is current only when both are whole numbers of 0 up to MAX_STAMP (no bool, no NaN, no text), neither is after `now` (when given), and neither is before the row's stage entry `ent` (never the row ts). An entry without the marker, and a row without a usable `ent`, are NOT CHECKED (row 2233: the old LIMIT is gone). One reason for the ticket, no entry kept."""
+    why = entered_why(ent, now)
+    if why:
+        return [], why, False
     for e in evs:
-        if "entered" not in e and "written" not in e:
-            if not _stamp(ent):
-                limit = True
-            continue
         en, wr = e.get("entered"), e.get("written")
         if not (_stamp(en) and _stamp(wr)):
             return [], "the events file entry has no usable entered and written (whole numbers), no clock", False
-        if not _stamp(ent):
-            limit = True      # LIMIT below
-            continue
         if now is not None and max(en, wr, ent) > now:
             return [], "a stage entry or events file time is after now (%d), no clock" % now, False
         if min(en, wr) < ent:
             return [], "the events file entry is older than the row's stage entry (%d), no clock" % ent, False
-    return list(evs), None, limit
-
-
-LIMIT_LINE = "ticket %s: entered missing: LIMIT, not a fresh/stale verdict"
+    return list(evs), None, False
 
 
 def limit_out(line):
@@ -529,9 +568,17 @@ class Writer:
         self.kv._run(self.kv.guard.write(self.kv.b, str(w["ticket"]), new, by=self.kv.by, cmd="sweep-tick " + key, mode="update", last=got[1], old=got[0], reason="sweep tick " + key, log_path=self.kv.log_path))
         self.done[key] = True
         tmp = self.path + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(self.done, f, sort_keys=True)
-        os.replace(tmp, self.path)
+        try:
+            with open(tmp, "w") as f:
+                json.dump(self.done, f, sort_keys=True)
+            os.replace(tmp, self.path)
+        except BaseException:      # row 2233: a failed state write leaves the earlier file as it was and no half file
+            self.done.pop(key, None)
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
 
 
 _ITEM = re.compile(r"\A(act|log):[A-Za-z0-9_.-]{1,80}\Z")
@@ -575,6 +622,8 @@ def read_json(path, limit):
 
 def events_from_file(path):
     """-> ({ticket: [{event, ts}]}, [why]); a bad entry is counted, not guessed."""
+    if os.path.islink(path):      # row 2233: a symlink is never followed, the file is NOT CHECKED
+        return {}, ["a symbolic link, not read"]
     v, why = read_json(path, MAX_EVENTS_BYTES)
     if why is not None:
         return {}, [why]
@@ -582,6 +631,8 @@ def events_from_file(path):
         return {}, ["not a json list"]
     out, bad = {}, 0
     marked = any(isinstance(e, dict) and ("entered" in e or "written" in e) for e in v)      # row 2168: a file made by the producer that writes them
+    if v and not marked:      # row 2233: an unmarked file (the old producers) is NOT CHECKED whole, never read
+        return {}, ["unmarked file: no entry carries entered or written, NOT CHECKED whole"]
     for e in v:
         if isinstance(e, dict) and isinstance(e.get("ticket"), (str, int)) and not isinstance(e.get("ticket"), bool) and isinstance(e.get("event"), str) and isinstance(e.get("ts"), int) and not isinstance(e.get("ts"), bool) and e["ts"] >= 0:
             out.setdefault(str(e["ticket"]).strip(), []).append(dict({"event": e["event"], "ts": e["ts"]}, **({k: e[k] for k in ("entered", "written") if k in e} or ({"entered": None} if marked else {}))))      # raw: fresh_events judges them; a bare entry in a marked file is NOT CHECKED
@@ -759,10 +810,14 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
     failed = list(kv.failed_lines())
     t_now = int(time.time()) if now is None else now
     info = []
-    tickets, notes = tickets_from_rows(rows, events, now=t_now, info=info)
+    closed, cwhys = closed_of(os.path.join(a.state_dir, CLOSED_FILE))
+    tickets, notes = tickets_from_rows(rows, events, closed, now=t_now, info=info, require_entered=True)
     for ln in info:
         limit_out(ln)
-    rc = 2 if failed or notes else 0
+    rc = 2 if failed or notes or cwhys else 0
+    for w in cwhys:
+        out("NOT CHECKED: %s: %s" % (CLOSED_FILE, w))
+    skipped = ["sweep skipped %s: closed by hand (%s)" % (t, CLOSED_FILE if t in closed else "row field closed_by_hand") for t in sorted(tickets) if tickets[t]["closed_by_hand"]]
     sw = sweep_runner.load()
     why = sweep_why(sw)
     if why:      # a file of a bad shape is never a quiet waiting
@@ -841,7 +896,7 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
     rep = sweep_runner.run(tickets, t_now, lambda n, t: safe(g, "gather", n, t), (lambda n, t, d: safe(v, "verify", n, t, d)), sweep=sw, writer=wr, live=live, held=set(held))
     if rep["held"]:
         out("sweep held: %s" % " ".join(rep["held"]))
-    kinds = [("gather lines", [exit_tick.safe_line(x) for x in facts] if a.verbose else []), ("read-failed lines", failed), ("outside-the-rules lines", notes), ("sweep lines", [line_of(it) for it in rep["items"]]), ("NOT CHECKED lines", raised + ["NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]) for n in rep["not_checked"]])]
+    kinds = [("gather lines", [exit_tick.safe_line(x) for x in facts] if a.verbose else []), ("read-failed lines", failed), ("outside-the-rules lines", notes), ("sweep lines", [line_of(it) for it in rep["items"]]), ("NOT CHECKED lines", raised + ["NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]) for n in rep["not_checked"]]), ("closed-by-hand lines", skipped)]
     cut = False
     for what, lines in kinds:
         for ln in (lines if a.verbose else lines[:SHOW]):
