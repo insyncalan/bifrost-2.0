@@ -149,6 +149,9 @@ def _bodies(a, gh_dir, read_body, out, now=None):
             bodies[t] = b
         except Exception as e:      # noqa: BLE001
             out("NOT CHECKED: %s: ticket body not read (%s)" % (t, type(e).__name__))
+    if a.apply and not bodies:      # defect 2284: no body read: the old exit-bodies.json stays untouched; caller exits 2
+        out("NOT CHECKED: exit-bodies.json not written: no ticket body was read, the old file stays")
+        return None
     if a.apply:
         tmp = path + ".tmp"      # fixed name; a stale regular file (STALE_TMP_SECONDS) is removed first; anything else already there (fresh file, link, folder, FIFO) is NOT CHECKED and left alone; our own temp is removed when the write fails
         try:      # a stale regular temp (older than STALE_TMP_SECONDS) is ours and goes; a fresh one, a link, folder or FIFO stays
