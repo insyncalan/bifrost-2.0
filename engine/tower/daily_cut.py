@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily release cut (Alan 17-11: a release every day from midnight Dubai; skip days with no user-visible item).
 
-Reads GitHub AT CUT TIME through the Dum-E READ ops release.list, commit.get, commit.list, run.list, pr.list and pr.diff (Dum-E is the only GitHub caller; no Keeper snapshot, no 15-minute rule). Any read that fails, is incomplete or is truncated = NOT CHECKED, no cut. Dry run by default; --apply creates the branch release-vX.Y.N and the tag vX.Y.N-rc1
+Reads GitHub AT CUT TIME through the Dum-E READ ops release.list, commit.get, commit.list, run.list and pr.diff (the merged PRs come from the commit messages, 2295; Dum-E is the only GitHub caller; no Keeper snapshot, no 15-minute rule). Any read that fails, is incomplete or is truncated = NOT CHECKED, no cut. Dry run by default; --apply creates the branch release-vX.Y.N and the tag vX.Y.N-rc1
 on the chosen commit. It never publishes: publishing stays Jarvis's step after the Ubuntu gate and the one macOS smoke run.
 
 Rule:
@@ -16,7 +16,7 @@ Rule:
   3b. --head-any (option D, Alan 18-11): candidate = newest main head, green not required; branch cut-vX.Y.N (the release-* name would start macOS); the Ubuntu gate runs on that branch.
   4. the version comes from state/train.json {"line":"1.3","next_patch":0}. Without that file: report only, no cut.
 """
-import argparse, json, subprocess, sys, time, datetime as dt, os
+import argparse, json, re, subprocess, sys, time, datetime as dt, os
 sys.path.insert(0, os.path.expanduser('~/wo'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -44,7 +44,7 @@ class ReadFailed(RuntimeError):
 
 
 class DumeReader:
-    """the live reader: one Dum-E READ op per call (release.list, commit.get, commit.list work for insyncalan/clark and are refused for the shield repos; the requester 'daily_cut' needs the allow rule for release.list, commit.get, commit.list, run.list, pr.list, pr.diff), asked as the cut's own requester; a fresh key each time (a read must not come from an old answer). Returns the reply's detail."""
+    """the live reader: one Dum-E READ op per call (release.list, commit.get, commit.list work for insyncalan/clark and are refused for the shield repos; the requester 'daily_cut' needs the allow rule for release.list, commit.get, commit.list, run.list, pr.diff), asked as the cut's own requester; a fresh key each time (a read must not come from an old answer). Returns the reply's detail."""
     requester = "daily_cut"
 
     def read(self, op, target, payload):
@@ -120,6 +120,24 @@ def green(runs, sha):
     return got.get("Tests") == "success" and got.get("Scan") == "success"
 
 
+def prs_of_commits(commits, shas):
+    """2295: {PR number: title} for the commits in `shas`, read from the first line of the commit message: a squash ends "(#N)", a merge commit starts "Merge pull request #N". A commit that names no PR adds none."""
+    out = {}
+    for c in commits:
+        if c.get("sha") not in shas:
+            continue
+        msg = (c.get("message") or "").split("\n")[0].strip()
+        m = re.search(r"\(#(\d+)\)\s*$", msg) or re.match(r"Merge pull request #(\d+)\b", msg)
+        if m:
+            out[int(m.group(1))] = msg
+    return out
+
+
+def commits_without_pr(commits, shas):
+    """2295: how many of the commits in `shas` name no PR in the first line of their message (counted and printed by the cut, never silent)"""
+    return sum(1 for c in commits if c.get("sha") in shas and not prs_of_commits([c], shas))
+
+
 def main(argv=None, reader=None):
     global STATE
     reader = reader or DumeReader()
@@ -182,14 +200,36 @@ def main(argv=None, reader=None):
     last_sha, since = cm.get("sha"), cm.get("committer_date") or cm.get("date")
     if not isinstance(last_sha, str) or not isinstance(since, str):
         raise NotChecked(f"NOT CHECKED: commit.get {ref} gave no sha or date: no cut")
-    out.append(f"last release {last} ({last_sha[:8]}; base from {'state/last_cut.json, a cut not yet published' if override else 'release.list'}); cutoff {cutoff}; read live from Dum-E at {time.strftime('%H:%M', time.gmtime(time.time() + 14400))} Dubai")
     cl = rd(reader, "commit.list", "", {"ref": "main", "since": since, "until": cutoff, "n": 300, "max_pages": 10})
     if cl.get("truncated") or (cl.get("complete") is not True and (cl.get("rows_shown") or 0) < (cl.get("count") or 0)):
         raise NotChecked(f"NOT CHECKED: commit.list main since {since} is incomplete (count {cl.get('count')}, shown {cl.get('rows_shown')}): no cut")
     allc = cl.get("commits") or []
     ids = [c.get("sha") for c in allc]
+    via = ""
+    if last_sha not in ids and not override:   # 2294: a release tag points at the cut branch commit, never in main: the base is its first parent, which must be in main
+        par = cm.get("parents")
+        pa = par[0] if isinstance(par, list) and par else None
+        if not isinstance(pa, str) or not re.fullmatch(r"[0-9a-f]{40}", pa, re.ASCII):
+            raise NotChecked(f"NOT CHECKED: the last release commit {last_sha[:8]} ({last}) is not in commit.list main (newest main commit {str(ids[0])[:8] if ids else 'none listed'}; a squash, a branch tag or an older date) and its first parent is missing or not a 40 character sha: no cut")
+        try:
+            pm = rd(reader, "commit.get", pa, {"ref": pa})
+        except NotChecked:
+            raise NotChecked(f"NOT CHECKED: the first parent {pa[:8]} of the last release commit {last_sha[:8]} ({last}) could not be read: no cut")
+        since = pm.get("committer_date") or pm.get("date")
+        if pm.get("sha") != pa or not isinstance(since, str):
+            raise NotChecked(f"NOT CHECKED: the first parent {pa[:8]} of the last release commit {last_sha[:8]} ({last}) gave no matching sha or date: no cut")
+        cl = rd(reader, "commit.list", "", {"ref": "main", "since": since, "until": cutoff, "n": 300, "max_pages": 10})
+        if cl.get("truncated") or (cl.get("complete") is not True and (cl.get("rows_shown") or 0) < (cl.get("count") or 0)):
+            raise NotChecked(f"NOT CHECKED: commit.list main since {since} (the first parent of {last}) is incomplete (count {cl.get('count')}, shown {cl.get('rows_shown')}): no cut")
+        allc = cl.get("commits") or []
+        ids = [c.get("sha") for c in allc]
+        if pa not in ids:
+            raise NotChecked(f"NOT CHECKED: the first parent {pa[:8]} of the last release commit {last_sha[:8]} ({last}) is not in commit.list main since {since}: no cut")
+        via = f"; tag commit {last_sha[:8]} is off main, base is its first parent {pa[:8]}"
+        last_sha = pa
     if last_sha not in ids:
         raise NotChecked(f"NOT CHECKED: the last release commit {last_sha[:8]} ({last}) is not in commit.list main since {since} (newest main commit {str(ids[0])[:8] if ids else 'none listed'}; a squash, a branch tag or an older date): no cut")
+    out.append(f"last release {last} ({cm['sha'][:8]}{via}; base from {'state/last_cut.json, a cut not yet published' if override else 'release.list'}); cutoff {cutoff}; read live from Dum-E at {time.strftime('%H:%M', time.gmtime(time.time() + 14400))} Dubai")
     commits = allc[:ids.index(last_sha)]   # newest first: the commits after the last release, at or before the cutoff
     if not commits:   # 2218: nothing on main after the base tag is a stated no cut, not a "no green commit"
         out.append(f"0 merged PRs since {last}; 0 user-visible: no commit on main after {last_sha[:8]}: no cut now.")
@@ -205,15 +245,7 @@ def main(argv=None, reader=None):
         return report(out, False, nosend=a.no_send)
     out.append(f"candidate {cand[:8]} (" + ("newest commit before the cutoff, main green NOT required: the gate runs on the cut branch" if a.head_any else "newest commit before the cutoff with Tests and Scan green on that head") + ")")
     shas = {c["sha"] for c in commits[[c["sha"] for c in commits].index(cand):]}   # the commits after the last release up to the candidate
-    pl = rd(reader, "pr.list", "", {"state": "closed", "since": since, "max_pages": 10})   # 30-11: Dum-E pr.list takes since; pages back to it, complete=true
-    prs_all = pl.get("prs") or []
-    ups = [p.get("updated_at") for p in prs_all]
-    if pl.get("complete") is not True and not (ups and all(isinstance(u, str) for u in ups) and ups == sorted(ups, reverse=True) and ups[-1] < since):
-        raise NotChecked(f"NOT CHECKED: pr.list closed does not reach back to {since} (oldest listed {ups[-1] if ups else None}, newest first not shown): no cut")
-    prs = {}
-    for p in prs_all:
-        if p.get("merged_at") and p.get("merge_commit_sha") in shas:
-            prs[p["number"]] = p.get("title")
+    prs = prs_of_commits(commits, shas)   # 2295: the merged PRs are the ones named by the commits after the base (squash "(#N)" or "Merge pull request #N"): commit.list is already checked complete above; pr.list closed ordered by updated_at cannot reach back when 1000+ closed PRs were touched in a day
     visible = {}
     for n in sorted(prs):
         d = rd(reader, "pr.diff", str(n), {})
@@ -221,7 +253,8 @@ def main(argv=None, reader=None):
             raise NotChecked(f"NOT CHECKED: pr.diff #{n} is truncated or has no file list: no cut")
         visible[n] = user_visible([x for f in d["file_list"] for x in (f.get("filename"), f.get("previous_filename")) if x])
     vis = [n for n in sorted(prs) if visible[n]]
-    out.append(f"{len(prs)} merged PRs since {last}; {len(vis)} user-visible: " + ", ".join(f"#{n}" for n in vis))
+    nopr = commits_without_pr(commits, shas)
+    out.append(f"{len(prs)} merged PRs since {last}; {len(vis)} user-visible: " + ", ".join(f"#{n}" for n in vis) + (f"; {nopr} commits name no PR" if nopr else ""))
     if not vis or len(vis) < a.min:
         out.append(f"{len(vis)} user-visible, below this run's minimum {a.min}: no cut now.")
         return report(out, False, quiet=a.min > 1, nosend=a.no_send)
