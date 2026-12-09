@@ -1,0 +1,100 @@
+--- a/tests/test_heartbeat_all_listeners.py
++++ b/tests/test_heartbeat_all_listeners.py
+@@ -1,6 +1,6 @@
+-# clark-plan #2124: heartbeat watches every lead listener (Cap, Hawkeye, Stark, Parker).
+-import ast, json, os, subprocess, time
+-SRC = os.path.expanduser("~/wo/heartbeat.py")
++# clark-plan #2124: heartbeat watches every lead listener (Cap, Hawkeye, Stark, Parker). unittest, so `python3 -m unittest` finds it (no pytest on the tower).
++import ast, json, os, subprocess, time, unittest
++SRC = os.environ.get("HEARTBEAT_SRC") or os.path.expanduser("~/wo/heartbeat.py")   # the script under test; the engine test points this at its pinned copy
+ _tree = ast.parse(open(SRC).read())
+ ns = {"json": json, "os": os, "subprocess": subprocess, "time": time, "H": os.path.expanduser("~")}
+ for n in _tree.body:
+@@ -16,42 +16,48 @@
+     return out
+ ALL_OK = {l: ("loaded", "active") for _, l, _ in LISTENERS}
+ 
+-def test_every_lead_and_reader_has_a_listener_line():
+-    got = [n for n, _, _ in lines(ALL_OK)]
+-    assert got == ["Cap listener", "Hawkeye listener", "Stark listener", "Parker listener"]
+-    assert all(wd == "ok" for _, _, wd in lines(ALL_OK))
+-    assert 'add(_n + " listener"' in open(SRC).read()   # the loop that emits them is in the script
+-
+-def test_a_stopped_listener_shows_down():
+-    p = dict(ALL_OK); p["stark"] = ("loaded", "inactive")
+-    d = {n: (s, w) for n, s, w in lines(p)}
+-    assert d["Stark listener"] == ("down", "down") and d["Cap listener"] == ("ok", "ok")
+-    assert parse_show("LoadState=loaded\nActiveState=failed\n") == ("loaded", "failed")
+-    assert listener_word("loaded", "failed")[0] == "down"
+-
+-def test_a_lead_with_no_unit_shows_no_listener():
+-    p = dict(ALL_OK); p["parker"] = ("not-found", "inactive")
+-    d = {n: (s, w) for n, s, w in lines(p)}
+-    assert d["Parker listener"][1] == "no listener" and d["Parker listener"][0] != "ok"
+-    assert sum(1 for _, s, _ in lines(p) if s == "ok") == 3          # the missing one is not counted ok
+-    for unchecked in ((None, None), ("loaded", None), (None, "active")):   # ssh failed: never ok
+-        assert listener_word(*unchecked) == ("warn", "not checked")
+-
+-def test_a_listener_down_three_minutes_escalates_once():
+-    item = [{"name": "Cap listener", "state": "down", "detail": "down"}]
+-    prev = {}; told = []
+-    for minute in range(6):
+-        prev, tell, _ = track(item, prev, 1000 + 60 * minute); told.append(len(tell))
+-    assert told == [0, 0, 1, 0, 0, 0]                                # once, after 3 runs, no repeats
+-    up = [{"name": "Cap listener", "state": "ok", "detail": "ok"}]
+-    prev, tell, _ = track(up, prev, 2000); assert tell == []
+-    told = []
+-    for minute in range(4):                                          # a new incident tells again, once
+-        prev, tell, _ = track(item, prev, 3000 + 60 * minute); told.append(len(tell))
+-    assert told == [0, 0, 1, 0]
+-
+-def test_a_unit_file_exists_for_each_lead_and_reader():
+-    # The units live on the lead boxes (wo-sub-<lead>.service), not the tower; heartbeat must ask for exactly those names.
+-    assert [(n, l) for n, l, _ in LISTENERS] == [("Cap", "cap"), ("Hawkeye", "hawkeye"), ("Stark", "stark"), ("Parker", "parker")]
+-    assert '"systemctl show -p LoadState -p ActiveState wo-sub-" + lead' in open(SRC).read()
+-    # live unit check is in the report (ssh to the four boxes), not here: a unit test must not need the network.
++
++class Listeners(unittest.TestCase):
++    def test_every_lead_and_reader_has_a_listener_line(self):
++        got = [n for n, _, _ in lines(ALL_OK)]
++        self.assertEqual(got, ["Cap listener", "Hawkeye listener", "Stark listener", "Parker listener"])
++        self.assertTrue(all(wd == "ok" for _, _, wd in lines(ALL_OK)))
++        self.assertIn('add(_n + " listener"', open(SRC).read())   # the loop that emits them is in the script
++
++    def test_a_stopped_listener_shows_down(self):
++        p = dict(ALL_OK); p["stark"] = ("loaded", "inactive")
++        d = {n: (s, w) for n, s, w in lines(p)}
++        self.assertEqual(d["Stark listener"], ("down", "down")); self.assertEqual(d["Cap listener"], ("ok", "ok"))
++        self.assertEqual(parse_show("LoadState=loaded\nActiveState=failed\n"), ("loaded", "failed"))
++        self.assertEqual(listener_word("loaded", "failed")[0], "down")
++
++    def test_a_lead_with_no_unit_shows_no_listener(self):
++        p = dict(ALL_OK); p["parker"] = ("not-found", "inactive")
++        d = {n: (s, w) for n, s, w in lines(p)}
++        self.assertEqual(d["Parker listener"][1], "no listener"); self.assertNotEqual(d["Parker listener"][0], "ok")
++        self.assertEqual(sum(1 for _, s, _ in lines(p) if s == "ok"), 3)          # the missing one is not counted ok
++        for unchecked in ((None, None), ("loaded", None), (None, "active")):   # ssh failed: never ok
++            self.assertEqual(listener_word(*unchecked), ("warn", "not checked"))
++
++    def test_a_listener_down_three_minutes_escalates_once(self):
++        item = [{"name": "Cap listener", "state": "down", "detail": "down"}]
++        prev = {}; told = []
++        for minute in range(6):
++            prev, tell, _ = track(item, prev, 1000 + 60 * minute); told.append(len(tell))
++        self.assertEqual(told, [0, 0, 1, 0, 0, 0])                                # once, after 3 runs, no repeats
++        up = [{"name": "Cap listener", "state": "ok", "detail": "ok"}]
++        prev, tell, _ = track(up, prev, 2000); self.assertEqual(tell, [])
++        told = []
++        for minute in range(4):                                          # a new incident tells again, once
++            prev, tell, _ = track(item, prev, 3000 + 60 * minute); told.append(len(tell))
++        self.assertEqual(told, [0, 0, 1, 0])
++
++    def test_a_unit_file_exists_for_each_lead_and_reader(self):
++        # The units live on the lead boxes (wo-sub-<lead>.service), not the tower; heartbeat must ask for exactly those names.
++        self.assertEqual([(n, l) for n, l, _ in LISTENERS], [("Cap", "cap"), ("Hawkeye", "hawkeye"), ("Stark", "stark"), ("Parker", "parker")])
++        self.assertIn('"systemctl show -p LoadState -p ActiveState wo-sub-" + lead', open(SRC).read())
++        # live unit check is in the report (ssh to the four boxes), not here: a unit test must not need the network.
++
++
++if __name__ == "__main__":
++    unittest.main()
