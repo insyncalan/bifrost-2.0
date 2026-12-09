@@ -64,13 +64,16 @@ def run(tickets, now, gather, verify=None, sweep=None, writer=None, live=False, 
     if live and not callable(getattr(writer, "write", None)):
         raise DriverError("live needs a writer with write(item)")      # never a report that says shadow=False and wrote nothing
     rep = {"shadow": not live, "visits": [], "items": [], "writes": [], "not_checked": [], "held": []}
-    skip = set(sweep.get("skip", []))
+    skip = sweep.get("skip", [])
+    if not isinstance(skip, (list, tuple)) or not all(isinstance(k, str) for k in skip):
+        raise DriverError("sweep.json skip is not a list of names")      # row 2190: a string would be read as a set of letters
+    skip = set(skip)
     for ticket in sorted(tickets):
         t = tickets[ticket]
         if ticket in held:
             rep["held"].append(ticket)                  # a held ticket: no visit, no gather, no write
             continue
-        if any(t.get(k) for k in skip):
+        if any(t.get(k) is True for k in skip):
             continue                                    # on the skip list: no rung at any stage
         why = entered_why(t.get("entered"), now)
         if why:
