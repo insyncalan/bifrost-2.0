@@ -133,9 +133,14 @@ def prs_of_commits(commits, shas):
     return out
 
 
+def shas_without_pr(commits, shas):
+    """2295 AP2: the 8-character short shas of the commits in `shas` that name no PR in the first line, in the order of `commits`"""
+    return [c["sha"][:8] for c in commits if c.get("sha") in shas and not prs_of_commits([c], shas)]
+
+
 def commits_without_pr(commits, shas):
     """2295: how many of the commits in `shas` name no PR in the first line of their message (counted and printed by the cut, never silent)"""
-    return sum(1 for c in commits if c.get("sha") in shas and not prs_of_commits([c], shas))
+    return len(shas_without_pr(commits, shas))
 
 
 def main(argv=None, reader=None):
@@ -253,8 +258,10 @@ def main(argv=None, reader=None):
             raise NotChecked(f"NOT CHECKED: pr.diff #{n} is truncated or has no file list: no cut")
         visible[n] = user_visible([x for f in d["file_list"] for x in (f.get("filename"), f.get("previous_filename")) if x])
     vis = [n for n in sorted(prs) if visible[n]]
-    nopr = commits_without_pr(commits, shas)
-    out.append(f"{len(prs)} merged PRs since {last}; {len(vis)} user-visible: " + ", ".join(f"#{n}" for n in vis) + (f"; {nopr} commits name no PR" if nopr else ""))
+    nopr_shas = shas_without_pr(commits, shas)
+    nopr = len(nopr_shas)
+    nopr_txt = f"; {nopr} commits name no PR ({', '.join(nopr_shas[:5])}" + (", ..." if nopr > 5 else "") + ")"   # 2295 AP2: at most 5 short shas, one bounded line
+    out.append(f"{len(prs)} merged PRs since {last}; {len(vis)} user-visible: " + ", ".join(f"#{n}" for n in vis) + (nopr_txt if nopr else ""))
     if not vis or len(vis) < a.min:
         out.append(f"{len(vis)} user-visible, below this run's minimum {a.min}: no cut now.")
         return report(out, False, quiet=a.min > 1, nosend=a.no_send)
