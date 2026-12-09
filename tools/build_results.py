@@ -13,7 +13,9 @@ Dry is the default: nothing is written. --write (needs --out and --history) writ
 Output: one `NOT CHECKED: ticket <t>: <why>` line per ticket left out, then `build_results tickets=<n> entries=<n> not_checked=<n> written=<path or ->`.
 Exit 0 = every entry made (or no ticket at stage 2), 2 = anything NOT CHECKED, a bad argument, an unreadable input or REFUSED.
 A row with a row-N branch and no pr (pr null, no head on the row) takes its head from the injected head_reader(ticket, row) (main(head_reader=...)); the KV row is never the source. The default is None: such a row is NOT CHECKED
-("no pr or head on the row"); an unreadable head is NOT CHECKED "branch head not read: <why>". No live head source is wired here (NOT CHECKED); it is tracked in clark-plan #2143. Its results come from RUNS/row-<t>-<head8>/junit.xml (root ref row-<t>); no folder = every named test missing.
+("branch head not read: no head reader wired"); an unreadable head is NOT CHECKED "branch head not read: <why>" (row 2288). The cron entry (the __main__ block) wires the live head source: tools/head_source.live_reader over the Dum-E commit.get READ op through engine/bifrost/head_source.as_head_reader (clark-plan #2143); no gh call. Its results come from RUNS/row-<t>-<head8>/junit.xml (root ref row-<t>); no folder = every named test missing.
+A PR row whose run folder is absent is NOT CHECKED "no run started on that head" (row 2288, NoRunFolder), told apart from a head that was not read.
+Producer of the run folders (row 2288, AP3): producer_command() names it: tools/qa_server/qa_junit.py behind tools/qa_server/loadgate.sh -p 70; the trigger is the NoRunFolder line above, installed by Jarvis (nothing here starts it).
 If the row carries a branch field it must be row-<t>, else NOT CHECKED; a row with no branch field is read through the head_reader alone.
 --write also makes the --runs folder when absent.
 LIMIT: not run against the live KV, GitHub, Dum-E or the tower crontab (NOT CHECKED)."""
@@ -48,9 +50,17 @@ SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 PR_TEXT = re.compile(r"[0-9]{1,10}\Z")
 MODULE = re.compile(r"test_[A-Za-z0-9_]+\Z")
 BAD_CHILD = ("failure", "error", "skipped")
+NO_HEAD = "branch head not read: "
+NO_RUN = "no run started on that head"
+PRODUCER = "tools/qa_server/qa_junit.py"      # row 2288 AP3: the named producer of RUNS/<ref>-<head8>/junit.xml
+LOADGATE = "tools/qa_server/loadgate.sh"
+LOAD_PCT = 70      # RULES 29: no producer run starts over this box load
 
 class Cannot(Exception):
     """this ticket is left out; the text is the why of its NOT CHECKED line"""
+
+class HeadNotRead(Exception):
+    """a head_reader raises this with the reason; the NOT CHECKED line names it (row 2288 AP2)"""
 
 class NoRunFolder(Cannot):
     """the run folder itself is absent (no run started on that head); a folder that exists without junit.xml is a plain Cannot"""
@@ -72,7 +82,7 @@ def read_junit(runs, pr, head, name=None):
     except FileNotFoundError:
         if not os.path.isdir(runs):      # a wrong or absent --runs is NOT CHECKED, never "no test ran" (Hawkeye, #995)
             raise Cannot("the QA runs folder %s does not exist" % runs) from None
-        raise NoRunFolder("no junit.xml in the QA run folder %s" % name) from None
+        raise NoRunFolder("%s: no junit.xml in the QA run folder %s" % (NO_RUN, name)) from None
     except OSError as e:
         raise Cannot("junit file %s: the run folder cannot be read (%s)" % (JUNIT, type(e).__name__)) from None
     if not stat.S_ISDIR(st.st_mode):
@@ -140,13 +150,15 @@ def clock_of(sweep, events, now):
 def branch_head(head_reader, t, row):
     """the head of the row-N branch from the injected head_reader(ticket, row) -> 40-hex; None, a raise or anything else is Cannot (NOT CHECKED, never a pass). The KV row is not a source."""
     if head_reader is None:
-        raise Cannot("no pr or head on the row")
+        raise Cannot(NO_HEAD + "no head reader wired")
     try:
         head = head_reader(t, row)
+    except HeadNotRead as e:
+        raise Cannot(NO_HEAD + str(e)[:200]) from None
     except Exception as e:      # noqa: BLE001
-        raise Cannot("branch head not read: %s" % type(e).__name__) from None
+        raise Cannot(NO_HEAD + type(e).__name__) from None
     if not isinstance(head, str) or not SHA40.match(head):
-        raise Cannot("branch head not read: the reader gave no 40-hex head")
+        raise Cannot(NO_HEAD + "the reader gave no 40-hex head")
     return head
 
 def one_ticket(t, row, sweep, events, bodies, runs, now, head_reader=None):
@@ -256,6 +268,33 @@ def cron_lines(a):
     cmd = "%s %s --events %s --bodies %s --runs %s --history %s --out %s" % (q(a.python), q(tool), j("sweep-events.json"), j("bodies.json"), q(a.runs or DEFAULT_RUNS), j("build-history.json"), j("build-results.json"))
     return ["# once, by hand, before installing the line below: mkdir -p %s" % q(logs),
             "2-57/5 * * * * flock -n %s timeout -k 10 120 %s >> %s 2>&1" % (j("build-results.cron.lock"), cmd, q(os.path.join(logs, "build-results.out")))]
+
+
+def live_head_reader(wo=None):
+    """Row 2288 AP1: head_reader(ticket, row) over Dum-E commit.get (READ only, no gh). A head that cannot be read raises HeadNotRead with the reason (never a bare None)."""
+    import head_source as tool
+    from bifrost import head_source as hs
+    reader = tool.live_reader(wo)
+
+    def head_reader(ticket, row=None):
+        if isinstance(row, dict) and row.get("branch") is not None and row["branch"] != hs.branch_of(ticket):
+            raise HeadNotRead("the row's branch is not %s" % hs.branch_of(ticket))
+        r = hs.read_head(str(ticket), reader, tool.DEFAULT_REPO)
+        if r["sha"] is None:
+            raise HeadNotRead(str(r["note"]).replace(hs.NC, "", 1)[:200])
+        return r["sha"]
+    return head_reader
+
+
+def producer_command(python, checkout, runs, clone, ticket, head, named_file):
+    """Row 2288 AP3: the ONE command that writes RUNS/row-<t>-<head8>/junit.xml for a branch-only row: qa_junit.py (the named tests of the clone at `head`) behind the load gate at LOAD_PCT.
+    PURE: returns the argv list, starts nothing. `clone` is a checkout of the head made by the installer's trigger (not made here); the trigger is the NoRunFolder line of this tool."""
+    if not (isinstance(ticket, str) and ticket.isascii() and ticket.isdigit() and SHA40.match(head or "")):
+        raise ValueError("bad ticket or head")
+    ref = "row-%s" % ticket
+    out = os.path.join(runs, "%s-%s" % (ref, head[:8]), JUNIT)
+    return ["bash", os.path.join(checkout, LOADGATE), "-p", str(LOAD_PCT), "--", python, os.path.join(checkout, PRODUCER),
+            "--named", named_file, "--head", head, "--ref", ref, "--ticket", ticket, "--out", out, "--tests-dir", os.path.join(clone, "engine", "tests")]
 
 
 def main(argv=None, reader=None, clock=None, out=print, head_reader=None):
@@ -379,5 +418,7 @@ def _main(argv, reader, clock, out, head_reader=None):
 
 
 if __name__ == "__main__":
+    import functools
     from bifrost import heartbeat
+    main = functools.partial(main, head_reader=live_head_reader())      # row 2288 AP1: the cron entry reads heads through Dum-E
     sys.exit(heartbeat.run("build_results", main, os.environ.get("BIFROST_HEARTBEATS")))
