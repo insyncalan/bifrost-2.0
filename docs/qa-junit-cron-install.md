@@ -12,7 +12,7 @@
 6. `bash loadgate.sh -p 70 -w 300 -- timeout -k 10 900 bash qa_run.sh --repo DIR --head SHA --base SHA`, with an environment of PATH and HOME only (`QA_RUNS` is added only when `--runs` is not the default folder). Load over the gate: `NOT STARTED` line, next tick tries again.
 7. Removes the clone, also after a failed or timed-out run. A run with no `junit.xml`, or a timeout, removes any half file and prints `NOT CHECKED: ticket N: <reason>`.
 
-Exit 0: a junit.xml exists, nothing to do, or NOT STARTED. Exit 2: NOT CHECKED or REFUSED.
+Exit 0: a junit.xml exists, nothing to run, or NOT STARTED; a refused or no-head row is printed and skipped. Exit 2: a run failed or timed out, head not in the mirror, or a row unreadable (NOT CHECKED).
 
 ## Dry first
 
