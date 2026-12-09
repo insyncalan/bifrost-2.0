@@ -204,7 +204,7 @@ class AP5(Base):
                                  "--history", os.path.join(self.sd, "h.json"), "--out", os.path.join(self.sd, "r.json"), "--write"],
                                 reader=lambda: ({"10": self.ticket_row()}, []), clock=lambda: SINCE + 2 * H, out=out.append)
         self.assertEqual(rc, 2)
-        self.assertIn("NOT CHECKED: ticket 10: no junit.xml in the QA run folder %s-%s" % (PR, H8), out)
+        self.assertIn("NOT CHECKED: ticket 10: no run started on that head: no junit.xml in the QA run folder %s-%s" % (PR, H8), out)
         self.assertIn("entries=0 not_checked=1 written=-", out[-1])
         self.assertFalse(os.path.exists(os.path.join(self.sd, "r.json")))
         # a QA row whose qa source cannot be read (no head, or a qa field of the wrong shape) is not checked, never a pass
