@@ -626,7 +626,7 @@ class KVLedger:
             raise NotChecked("NOT CHECKED: the clock gave %r, a time in the future, nothing written" % (t,))
         return t
 
-    def move(self, ticket, step, cmd, reason, apply=False, sub_state=None, fields=None, if_rev=UNSET):
+    def move(self, ticket, step, cmd, reason, apply=False, sub_state=None, fields=None, if_rev=UNSET, drop=()):
         """I/O: read the row, decide with the pure plan_move, write through guard.write when apply. -> dict(ticket, frm, to, sub, applied, rev).
         A move that changes the KV stage also sets the row field `entered` to the move's time (self.clock, whole seconds) in the same write (row 2207); a bad clock is NotChecked, nothing written.
         fields: optional {name: value} set on the row in the SAME write as the move (one compare-and-set); it never makes a write by itself (an unchanged stage and sub_state stays 0 writes).
@@ -639,6 +639,8 @@ class KVLedger:
         p = plan_move(got[0] if got else None, ticket, step, sub_state)
         if p["changed"] and fields:
             p["new"] = dict(p["new"], **fields)
+        if p["changed"] and drop:      # row 2204: field names removed from the row in the same write
+            p["new"] = {k: v for k, v in p["new"].items() if k not in drop}
         if p["changed"] and apply and p["frm"] != p["to"]:
             # row 2207: every applied move that CHANGES the KV stage also writes `entered` (the move's time) in the same write; a same-stage write (sub_state only) leaves it alone; a dry run never reads the clock (same plan as main)
             p["new"] = dict(p["new"], entered=self._entry_time())
@@ -647,6 +649,9 @@ class KVLedger:
             sent = dict(fields) if fields else {}
             if "entered" in p["new"] and p["new"].get("entered") != got[0].get("entered"):
                 sent["entered"] = p["new"]["entered"]      # the move's time travels in the same request (row 2207)
+            for k in drop:
+                if k in got[0] and k not in p["new"]:
+                    sent[k] = None      # row 2204: a field gone from the new row travels as None, the stage_queue.diff_fields form
             eid = self._event_before(ticket, p["new"], got, cmd, requested=True)      # row 2221: logged at REQUEST time, before the request leaves; a failed append sends nothing
             try:
                 self.send_stage(ticket, p["new"]["stage"], p["new"].get("sub_state"), sent or None, got[1], cmd, reason)
