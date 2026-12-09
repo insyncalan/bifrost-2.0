@@ -19,6 +19,11 @@ mkdir -p "$D" || { echo "NOT CHECKED: cannot make $D"; exit 2; }
 # a failed feed keeps the old list; the check below (written_at inside the file) decides whether it may still be used
 "$PY" "$FEEDER" --out "$LIST"; F=$?
 "$PY" "$FRESH" --out "$LIST" --check-fresh --max-age 7200; A=$?
+SUMMARY=${PR_MERGED_SUMMARY:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pr_merged_summary.py}
+T=$(mktemp -d "$D/.run.XXXXXX") || { echo "NOT CHECKED: cannot make a temp folder in $D"; exit 2; }
+trap 'rm -rf "$T"' EXIT
+# row 2285: a step's output is kept in $T so the log line can say what it did, then shown as before (stdout to stdout, stderr to stderr)
+step() { local n=$1; shift; "$@" >"$T/$n.out" 2>"$T/$n.err"; local r=$?; cat "$T/$n.out"; cat "$T/$n.err" >&2; return $r; }
 MODE=dry; MMODE=dry; L=skipped; M=skipped; G=skipped; NC=0
 if [ "$A" -eq 0 ]; then
   APPLYL=(); APPLYM=(); APPLYG=()
@@ -29,17 +34,17 @@ if [ "$A" -eq 0 ]; then
   if [ ! -f "$TOOL" ]; then
     L=absent; NC=1; echo "NOT CHECKED: linker $TOOL is absent"
   else
-    "$PY" "$TOOL" --prs "$LIST" "${APPLYL[@]}"; L=$?
+    step link "$PY" "$TOOL" --prs "$LIST" "${APPLYL[@]}"; L=$?
   fi
   if [ ! -f "$GSTATE" ]; then
     G=absent; NC=1; echo "NOT CHECKED: gh_state writer $GSTATE is absent"
   else
-    "$PY" "$GSTATE" --kv --prs "$LIST" "${APPLYG[@]}"; G=$?
+    step gstate "$PY" "$GSTATE" --kv --prs "$LIST" "${APPLYG[@]}"; G=$?
   fi
   if [ ! -f "$MOVER" ]; then
     M=absent; NC=1; echo "NOT CHECKED: mover $MOVER is absent"
   else
-    "$PY" "$MOVER" --kv --prs "$LIST" "${APPLYM[@]}"; M=$?
+    step mover "$PY" "$MOVER" --kv --prs "$LIST" "${APPLYM[@]}"; M=$?
   fi
 else
   echo "NOT CHECKED: the merged list $LIST is missing or older than 2 h (age check rc=$A); no linker run, mover=skipped"
@@ -53,6 +58,18 @@ case "$M" in skipped|absent) ;; 0) ;; *) RC=2 ;; esac
 # by design a failed feed (F not 0) with a list still under 2 h old (A=0) gives rc 0: the line says so plainly
 NOTE=""
 [ "$F" -ne 0 ] && [ "$A" -eq 0 ] && NOTE=" note=feed-failed-old-list-kept-under-2h"
+# row 2285: per step how many rows were written and how many are NOT CHECKED (with the reasons), and the feed's age and size. Words only: RC above is not touched here.
+WORDS=""
+for N in link gstate mover; do
+  case "$N" in link) V=$L;; gstate) V=$G;; mover) V=$M;; esac
+  if [ "$V" = skipped ] || [ "$V" = absent ]; then
+    WORDS="$WORDS ${N}_written=$V ${N}_not_checked=$V ${N}_reasons=\"\""
+  else
+    FR=$("$PY" "$SUMMARY" step "$N" "$T/$N.out" "$T/$N.err" 2>/dev/null) || FR="${N}_written=NOT_CHECKED ${N}_not_checked=NOT_CHECKED ${N}_reasons=\"\""
+    WORDS="$WORDS $FR"
+  fi
+done
+FEEDWORDS=$("$PY" "$SUMMARY" feed "$LIST" 2>/dev/null) || FEEDWORDS="feed_age=NOT_CHECKED feed_prs=NOT_CHECKED"
 # exactly one line per run
-echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) mode=$MODE mover_mode=$MMODE feed=$F fresh=$A link=$L mover=$M gstate=$G rc=$RC$NOTE" >> "$LOG"
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) mode=$MODE mover_mode=$MMODE feed=$F fresh=$A link=$L mover=$M gstate=$G rc=$RC$NOTE $FEEDWORDS$WORDS" >> "$LOG"
 exit $RC

@@ -58,6 +58,11 @@ def _merged_at_ok(t):
         return False
 
 
+CLARK_REPO = "insyncalan/clark"      # row 2292
+KNOWN_REPOS = (gh_state_writer.BIFROST_REPO, CLARK_REPO)
+CLARK_TESTS = "Tests passed"
+
+
 def _last_ok(runs, name):
     """every run of the name at the latest ts is success (two runs at one ts with different conclusions: the order is not known)"""
     r = [x for x in runs if x[0] == name]
@@ -109,6 +114,18 @@ def feed_to_prs(doc):
     return prs, doc["window_from"]
 
 
+def row_old_why(row, window_from):
+    """row 2285. "merged before the feed window (YYYY-MM-DD)" when the row's OWN merge date (gh_state.merged_at, else merge_event.merged_at) is before the feed window start, else None (a row with no usable date cannot be told: the caller keeps "not in the feed")"""
+    if window_from is None or not isinstance(row, dict):
+        return None
+    for k in ("gh_state", "merge_event"):
+        m = row.get(k)
+        at = m.get("merged_at") if isinstance(m, dict) else None
+        if isinstance(at, str) and _merged_at_ok(at) and me._epoch(at) < window_from:
+            return "merged before the feed window (%s)" % time.strftime("%Y-%m-%d", time.gmtime(window_from))
+    return None
+
+
 def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None):
     """PURE. -> ("candidate", env, line) | ("refused", None, line) | ("not_checked", None, line) | ("skip", None, None) for one KV row. claims {pr: [tickets at stage 2]}, held {pr numbers of rows at 5 or 6} and others {pr: [tickets at stage 0, 1, 3, 4]} come from run()."""
     if not isinstance(row, dict):
@@ -136,6 +153,9 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s claimed by rows %s" % (t, pr, ", ".join(claims[pr]))
     rec = prs.get(str(pr))
     if not isinstance(rec, dict) or rec.get("state") != "MERGED":
+        old = row_old_why(row, window_from) if not isinstance(rec, dict) else None
+        if old:
+            return "not_checked", None, "NOT CHECKED: ticket %s: PR %s %s: not provable from this feed, never MERGED" % (t, pr, old)
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s is not in the merged feed (open, closed, or merged before window_from %s: the feed cannot say which), never MERGED" % (t, pr, window_from)
     tr, why = rec.get("title_row", (None, "no title read"))
     if tr is None:
@@ -160,8 +180,8 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
     if rowhead != prhead:
         return "refused", None, "ticket %s: refused: PR %s merged on head %s, the row head is %s" % (t, pr, prhead, rowhead)
     repo = rec.get("repo")
-    if repo != gh_state_writer.BIFROST_REPO or ("repo" in g and g["repo"] != repo):
-        return "not_checked", None, "NOT CHECKED: ticket %s: the repo of PR %s (%r) is not %s or not the row repo (%r)" % (t, pr, repo, gh_state_writer.BIFROST_REPO, g.get("repo"))
+    if repo not in KNOWN_REPOS or ("repo" in g and g["repo"] != repo):      # row 2292: the clark repo is known too; a record and a row of two repos stay NOT CHECKED
+        return "not_checked", None, "NOT CHECKED: ticket %s: the repo of PR %s (%r) is not one of %s or not the row repo (%r)" % (t, pr, repo, " and ".join(KNOWN_REPOS), g.get("repo"))
     ts = me._epoch(rec.get("merged_at")) if isinstance(rec.get("merged_at"), str) and _merged_at_ok(rec["merged_at"]) else None
     sha = me._sha40(rec.get("merge_sha"))
     ck = rec.get("checks")
@@ -169,8 +189,9 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
         return "not_checked", None, "NOT CHECKED: ticket %s: the MERGED record of PR %s is partial or not usable (merged_at with a timezone, merge_sha, or checks [name, conclusion, ts] when the entry carries them, not read)" % (t, pr)
     if ck is not None:      # an entry MAY carry checks; the #1032 feed has none and the guard reads Tests and Scan itself
         runs, _why = gh_state_writer._ordered_checks(ck)
-        if runs is None or not _last_ok(runs, gh_state_writer.BIFROST_CHECK) or not _last_ok(runs, "Scan"):
-            return "not_checked", None, "NOT CHECKED: ticket %s: PR %s needs the last '%s' and the last 'Scan' run to be success" % (t, pr, gh_state_writer.BIFROST_CHECK)
+        tests_name = gh_state_writer.BIFROST_CHECK if repo == gh_state_writer.BIFROST_REPO else CLARK_TESTS      # row 2292: clark's Tests run is 'Tests passed'
+        if runs is None or not _last_ok(runs, tests_name) or not _last_ok(runs, "Scan"):
+            return "not_checked", None, "NOT CHECKED: ticket %s: PR %s needs the last '%s' and the last 'Scan' run to be success" % (t, pr, tests_name)
     why = _row_gate(g, rowhead)
     if why is not None:
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s: %s; Tests and Scan must both be success on the row head before the move" % (t, pr, why)

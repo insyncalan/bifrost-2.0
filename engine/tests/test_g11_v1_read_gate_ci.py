@@ -274,14 +274,34 @@ def _runs(job):
     return [m.group(1) for m in re.finditer(r"(?ms)^\s+run:\s*(.*?)(?=^      - |\Z)", job)]
 
 
+BYPASS_COMMENT = "    # Bypass guard: a branch name alone is spoofable, so also require the Mergify bot as author.\n"
+BYPASS_IF = "    if: ${{ !(startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.user.login == 'mergify[bot]') }}\n"
+
+
+def _without_bypass(job):
+    """The job text minus the one allowed merge-queue bot condition (its exact comment line and exact if line); anything else stays."""
+    return job.replace(BYPASS_COMMENT + BYPASS_IF, "", 1)
+
+
 class Workflow(unittest.TestCase):
+    def test_the_only_allowed_if_is_the_exact_merge_queue_bot_condition(self):
+        job = _job(_text(), "read-gate")
+        self.assertEqual(job.count(BYPASS_IF), 1)
+        self.assertEqual(job.count(BYPASS_COMMENT + BYPASS_IF), 1)
+        self.assertNotIn("if:", _without_bypass(job))
+        self.assertNotIn("merge", _without_bypass(job))
+        loose = job.replace(BYPASS_IF, "    if: ${{ !startsWith(github.head_ref, 'mergify/merge-queue/') }}\n")      # branch name only, no author check
+        self.assertNotEqual(loose, job)
+        self.assertIn("if:", _without_bypass(loose))                                                                  # the matcher does not accept it
+        self.assertIn("merge", _without_bypass(loose))
+
     def test_the_job_runs_on_pull_request_with_read_permission(self):
         t = _text()
         top = t.split("\njobs:\n", 1)[0]
         self.assertRegex(top, r"(?m)^on:\n  pull_request:\n(?!  )")                                                  # exactly pull_request, nothing else
         self.assertNotIn("issue_comment", t)
         self.assertRegex(top, r"(?m)^permissions:\n  contents: read\n  pull-requests: read\n(?!  )")               # exactly these two, both read
-        job = _job(t, "read-gate")
+        job = _without_bypass(_job(t, "read-gate"))
         self.assertTrue(job, "no job read-gate")
         self.assertNotRegex(job, r"(?m)^    permissions:")                                                         # no job block widening the top one
         self.assertNotRegex(t, r"(?i):\s*write\b")
@@ -294,7 +314,7 @@ class Workflow(unittest.TestCase):
 
     def test_read_gate_yml_runs_the_tool_from_the_base_checkout(self):
         t = _text()
-        job = _job(t, "read-gate")
+        job = _without_bypass(_job(t, "read-gate"))
         co = re.findall(r"(?m)^      - uses: actions/checkout@\S+", job)
         self.assertEqual(len(co), 1, "exactly one checkout: the PR head is never checked out")
         self.assertRegex(job, r"(?m)^          path: base\n")
