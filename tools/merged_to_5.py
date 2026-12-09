@@ -58,6 +58,11 @@ def _merged_at_ok(t):
         return False
 
 
+CLARK_REPO = "insyncalan/clark"      # row 2292
+KNOWN_REPOS = (gh_state_writer.BIFROST_REPO, CLARK_REPO)
+CLARK_TESTS = "Tests passed"
+
+
 def _last_ok(runs, name):
     """every run of the name at the latest ts is success (two runs at one ts with different conclusions: the order is not known)"""
     r = [x for x in runs if x[0] == name]
@@ -160,8 +165,8 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
     if rowhead != prhead:
         return "refused", None, "ticket %s: refused: PR %s merged on head %s, the row head is %s" % (t, pr, prhead, rowhead)
     repo = rec.get("repo")
-    if repo != gh_state_writer.BIFROST_REPO or ("repo" in g and g["repo"] != repo):
-        return "not_checked", None, "NOT CHECKED: ticket %s: the repo of PR %s (%r) is not %s or not the row repo (%r)" % (t, pr, repo, gh_state_writer.BIFROST_REPO, g.get("repo"))
+    if repo not in KNOWN_REPOS or ("repo" in g and g["repo"] != repo):      # row 2292: the clark repo is known too; a record and a row of two repos stay NOT CHECKED
+        return "not_checked", None, "NOT CHECKED: ticket %s: the repo of PR %s (%r) is not one of %s or not the row repo (%r)" % (t, pr, repo, " and ".join(KNOWN_REPOS), g.get("repo"))
     ts = me._epoch(rec.get("merged_at")) if isinstance(rec.get("merged_at"), str) and _merged_at_ok(rec["merged_at"]) else None
     sha = me._sha40(rec.get("merge_sha"))
     ck = rec.get("checks")
@@ -169,8 +174,9 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
         return "not_checked", None, "NOT CHECKED: ticket %s: the MERGED record of PR %s is partial or not usable (merged_at with a timezone, merge_sha, or checks [name, conclusion, ts] when the entry carries them, not read)" % (t, pr)
     if ck is not None:      # an entry MAY carry checks; the #1032 feed has none and the guard reads Tests and Scan itself
         runs, _why = gh_state_writer._ordered_checks(ck)
-        if runs is None or not _last_ok(runs, gh_state_writer.BIFROST_CHECK) or not _last_ok(runs, "Scan"):
-            return "not_checked", None, "NOT CHECKED: ticket %s: PR %s needs the last '%s' and the last 'Scan' run to be success" % (t, pr, gh_state_writer.BIFROST_CHECK)
+        tests_name = gh_state_writer.BIFROST_CHECK if repo == gh_state_writer.BIFROST_REPO else CLARK_TESTS      # row 2292: clark's Tests run is 'Tests passed'
+        if runs is None or not _last_ok(runs, tests_name) or not _last_ok(runs, "Scan"):
+            return "not_checked", None, "NOT CHECKED: ticket %s: PR %s needs the last '%s' and the last 'Scan' run to be success" % (t, pr, tests_name)
     why = _row_gate(g, rowhead)
     if why is not None:
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s: %s; Tests and Scan must both be success on the row head before the move" % (t, pr, why)
