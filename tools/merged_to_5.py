@@ -114,6 +114,18 @@ def feed_to_prs(doc):
     return prs, doc["window_from"]
 
 
+def row_old_why(row, window_from):
+    """row 2285. "merged before the feed window (YYYY-MM-DD)" when the row's OWN merge date (gh_state.merged_at, else merge_event.merged_at) is before the feed window start, else None (a row with no usable date cannot be told: the caller keeps "not in the feed")"""
+    if window_from is None or not isinstance(row, dict):
+        return None
+    for k in ("gh_state", "merge_event"):
+        m = row.get(k)
+        at = m.get("merged_at") if isinstance(m, dict) else None
+        if isinstance(at, str) and _merged_at_ok(at) and me._epoch(at) < window_from:
+            return "merged before the feed window (%s)" % time.strftime("%Y-%m-%d", time.gmtime(window_from))
+    return None
+
+
 def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None):
     """PURE. -> ("candidate", env, line) | ("refused", None, line) | ("not_checked", None, line) | ("skip", None, None) for one KV row. claims {pr: [tickets at stage 2]}, held {pr numbers of rows at 5 or 6} and others {pr: [tickets at stage 0, 1, 3, 4]} come from run()."""
     if not isinstance(row, dict):
@@ -141,6 +153,9 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s claimed by rows %s" % (t, pr, ", ".join(claims[pr]))
     rec = prs.get(str(pr))
     if not isinstance(rec, dict) or rec.get("state") != "MERGED":
+        old = row_old_why(row, window_from) if not isinstance(rec, dict) else None
+        if old:
+            return "not_checked", None, "NOT CHECKED: ticket %s: PR %s %s: not provable from this feed, never MERGED" % (t, pr, old)
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s is not in the merged feed (open, closed, or merged before window_from %s: the feed cannot say which), never MERGED" % (t, pr, window_from)
     tr, why = rec.get("title_row", (None, "no title read"))
     if tr is None:
