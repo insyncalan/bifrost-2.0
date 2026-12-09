@@ -15,7 +15,7 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 DAY = 86400
-NEW_DAYS = 3        # the builder's pick (ruling WO row 2248 Q2): 3 days of closed PRs is about 220 rows against the 1000-row cut; the tests below name the number, never the module constant
+NEW_DAYS = 7        # ticket 2297: 7 days of closed PRs (a live read was 1075 updated rows, 11 pages, complete, under the 12 page ask); the tests below name the number, never the module constant
 
 
 def feed():
@@ -78,10 +78,10 @@ class Dume:
 class AP1(Base):
     def test_the_new_window_writes_the_list(self):
         t0 = int(time.time())
-        rc, o, e = self.run_feed(lambda repo: reply(pr(9, 0.5), pr(5, 2.5), pr(4, 3.5), pr(6, merged_at=None)))
+        rc, o, e = self.run_feed(lambda repo: reply(pr(9, 0.5), pr(5, 6.5), pr(4, 7.5), pr(6, merged_at=None)))
         self.assertEqual(rc, 0, e)
         d = self.data()
-        self.assertEqual([p["number"] for p in d["prs"]], [5, 9])                       # 2.5 days in, 3.5 days out, the unmerged close out
+        self.assertEqual([p["number"] for p in d["prs"]], [5, 9])                       # 6.5 days in, 7.5 days out, the unmerged close out
         self.assertTrue(t0 - NEW_DAYS * DAY - 5 <= d["window_from"] <= int(time.time()) - NEW_DAYS * DAY + 5)
         self.assertEqual(sorted(os.listdir(os.path.dirname(self.out))), ["merged.json"])
 
@@ -142,10 +142,10 @@ class AP5(Base):
     def test_an_older_pr_is_not_checked_in_the_mover(self):
         import merged_to_5 as m5
         import pr_merged_feed as F
-        rc, o, e = self.run_feed(lambda repo: reply(pr(702, 5.0, title="Row 1908: x"), pr(9, 0.5, title="Row 7: y")))
+        rc, o, e = self.run_feed(lambda repo: reply(pr(702, 9.0, title="Row 1908: x"), pr(9, 0.5, title="Row 7: y")))
         self.assertEqual(rc, 0, e)
         prs, wf = m5.feed_to_prs(F.read_list(self.out))
-        self.assertEqual(sorted(prs), ["9"])                                             # PR 702 (merged 5 days ago) is not in the feed
+        self.assertEqual(sorted(prs), ["9"])                                             # PR 702 (merged 9 days ago) is not in the feed
         row = {"stage": 2, "stage_numbering": 2, "sub_state": None, "pr": 702}
         kind, env, line = m5.plan_row("1908", row, prs, window_from=wf)
         self.assertEqual(kind, "not_checked")
@@ -154,7 +154,7 @@ class AP5(Base):
         self.assertIn("702", line)
         self.assertIn("window_from %d" % wf, line)
         # a PR that IS in the feed but merged before its window_from (a hand-made feed) is NOT CHECKED too, never moved
-        feedpr = {"state": "MERGED", "pr": 702, "head_sha": sha(703), "merged_at": iso(time.time() - 5 * DAY), "merge_sha": sha(702),
+        feedpr = {"state": "MERGED", "pr": 702, "head_sha": sha(703), "merged_at": iso(time.time() - 9 * DAY), "merge_sha": sha(702),
                   "repo": "insyncalan/bifrost-2.0", "checks": None, "title_row": ("1908", None)}
         kind, env, line = m5.plan_row("1908", row, {"702": feedpr}, window_from=wf)
         self.assertEqual((kind, env), ("not_checked", None))

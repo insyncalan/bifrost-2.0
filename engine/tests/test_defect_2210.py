@@ -97,9 +97,9 @@ class AP1(Base):
         d = self.data()
         self.assertEqual([p["number"] for p in d["prs"]], [5, 9])
         self.assertIsInstance(d["window_from"], int)
-        self.assertTrue(t0 - 3 * DAY - 5 <= d["window_from"] <= int(time.time()) - 3 * DAY + 5)
+        self.assertTrue(t0 - 7 * DAY - 5 <= d["window_from"] <= int(time.time()) - 7 * DAY + 5)
         self.assertEqual(d["prs"][0], {"number": 5, "title": "Row 5: t", "head_sha": sha(6), "base_ref": "main",
-                                       "merged_at": res["prs"][1]["merged_at"], "merge_commit_sha": sha(5)})
+                                       "merged_at": res["prs"][1]["merged_at"], "merge_commit_sha": sha(5), "repo": "insyncalan/bifrost-2.0"})
         self.assertEqual(sorted(os.listdir(self.d)), ["merged.json"])      # no temp left behind
 
 
@@ -528,9 +528,9 @@ class Fix2210StateForm(Base):
         rc, o, e = self.run_feed(lambda repo: good(full, pr(52)))
         self.assertEqual(rc, 0, e)
         a, b = self.data()["prs"]
-        self.assertEqual(sorted(a), ["base_ref", "body", "head_ref", "head_sha", "merge_commit_sha", "merged_at", "number", "title"])
+        self.assertEqual(sorted(a), ["base_ref", "body", "head_ref", "head_sha", "merge_commit_sha", "merged_at", "number", "repo", "title"])
         self.assertEqual((a["body"], a["head_ref"], a["base_ref"]), ("Row 51: body text", "lead-51x", "main"))
-        self.assertEqual(sorted(b), ["base_ref", "head_sha", "merge_commit_sha", "merged_at", "number", "title"])   # optional keys absent stay absent
+        self.assertEqual(sorted(b), ["base_ref", "head_sha", "merge_commit_sha", "merged_at", "number", "repo", "title"])   # optional keys absent stay absent
         for k in ("head", "merge_commit", "extra", "state"):
             self.assertNotIn(k, a)
 
@@ -573,7 +573,7 @@ class Fix2210StateForm(Base):
         self.assertNotRegex(src.split('"""', 2)[2], r"(?i)\brow\b|branch")      # the code after the docstring has no row parsing and never reads a branch
         rc, o, e = self.run_feed(lambda repo: good(pr(71, title="no row here", head_ref="team-t6-everyday")))
         self.assertEqual(rc, 0, e)
-        self.assertEqual(sorted(self.data()["prs"][0]), ["base_ref", "head_ref", "head_sha", "merge_commit_sha", "merged_at", "number", "title"])
+        self.assertEqual(sorted(self.data()["prs"][0]), ["base_ref", "head_ref", "head_sha", "merge_commit_sha", "merged_at", "number", "repo", "title"])
 
 
 def real_entry(n, title, merged_age_days, **over):
