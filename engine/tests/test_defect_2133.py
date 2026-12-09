@@ -93,6 +93,15 @@ class Producer(unittest.TestCase):
         self.assertEqual(entries, [{"ticket": "9", "event": "MERGED", "ts": TS + 10}])
         self.assertEqual(lines, ["NOT CHECKED: ticket 10: no stage event"])
 
+    def test_producer_writes_one_merged_each_for_rows_2099_and_2119(self):
+        """AP4 exact value: two stage 5 rows (2099, 2119), each with a recorded stage 5 event, get 2 MERGED entries, one each."""
+        row5 = {"stage": 5, "stage_numbering": 2, "ts": TS, "release": "", "owner": "", "pr": None, "hold": ""}
+        rows = {"2099": dict(row5, row=2099), "2119": dict(row5, row=2119)}
+        evs = [{"ticket": "2099", "to": 5, "ts": TS + 10, "actor": "x"}, {"ticket": "2119", "to": 5, "ts": TS + 20, "actor": "x"}]
+        entries, lines, _ = sweep_events.build(rows, evs, SWEEP)
+        self.assertEqual(sorted(entries, key=lambda e: e["ticket"]), [{"ticket": "2099", "event": "MERGED", "ts": TS + 10}, {"ticket": "2119", "event": "MERGED", "ts": TS + 20}])
+        self.assertEqual(lines, [])
+
 
 class Backfill(unittest.TestCase):
     def mod(self):
@@ -103,6 +112,15 @@ class Backfill(unittest.TestCase):
         planned, nc = self.mod().plan(rows)
         self.assertEqual(sorted(planned, key=lambda p: p["ticket"]), [{"ticket": "7", "entered": TS}, {"ticket": "8", "entered": TS + 60}])
         self.assertEqual(nc, [])
+
+    def test_backfill_plans_19_rows_and_writes_nothing(self):
+        """AP3 exact value: 19 stage 0 rows with a recorded ts give 19 planned, 0 not checked, 0 writes."""
+        kvl = Kvl({str(100 + i): row0(row=100 + i, ts=TS + i) for i in range(19)}, raises=True)
+        planned, nc = self.mod().plan(kvl.rows())
+        self.assertEqual(len(planned), 19)
+        self.assertEqual(sorted(p["entered"] for p in planned), [TS + i for i in range(19)])
+        self.assertEqual(nc, [])
+        self.assertEqual(kvl.guard.calls, [])
 
     def test_no_recorded_entry_is_not_checked(self):
         bad = {"1": row0(), "2": row0(), "3": row0(), "4": row0()}
