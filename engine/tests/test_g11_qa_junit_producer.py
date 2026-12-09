@@ -229,5 +229,76 @@ class Producer(unittest.TestCase):
         self.assertFalse([c for c in fake2.calls if c[0][0] in ("bash", "dume")])
 
 
+    def test_a_fetch_that_works_but_leaves_the_head_absent_is_not_checked_and_runs_nothing(self):
+        fake = Fake(self.runs, have_head=False)
+        self.assertEqual(self.tick({"1": row(5, H1)}, fake), 2)
+        self.assertEqual(len([x for x in self.out if x.startswith(q.NOT_IN_MIRROR)]), 1, self.out)
+        self.assertEqual(len([c for c in fake.calls if c[0][0] == "dume"]), 1)
+        self.assertFalse([c for c in fake.calls if c[0][0] == "bash"])
+        self.assertFalse([c for c in fake.calls if "rev-parse" in c[0]], "no base is read for a head that is not there")
+        self.assertEqual(self.leftovers(), [])
+        self.assertFalse(os.path.exists(os.path.join(self.runs, "facts")))
+
+    def test_a_branch_only_row_runs_without_a_fetch_and_is_named_row_n(self):
+        fake = Fake(self.runs, gate=writes_junit(self.runs, "row-77", H2))
+        self.assertEqual(self.tick({"77": row(None, H2, branch="row-77")}, fake), 0)
+        self.assertFalse([c for c in fake.calls if c[0][0] == "dume"], "a branch-only row has no pull request to fetch")
+        self.assertTrue(os.path.isfile(os.path.join(self.runs, "facts", "row-77-" + H2[:8], "junit.xml")))
+        self.assertTrue(os.path.isfile(os.path.join(self.runs, "named", "row-77.txt")))
+        a = [c[0] for c in fake.calls if c[0][0] == "bash"][0]
+        self.assertEqual(a[a.index("--head") + 1], H2)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_second_tick_on_the_same_state_runs_nothing(self):
+        rows = {"1": row(5, H1)}
+        first = Fake(self.runs, gate=writes_junit(self.runs, "5", H1))
+        self.assertEqual(self.tick(rows, first), 0)
+        self.assertEqual(len([c for c in first.calls if c[0][0] == "bash"]), 1)
+        named = Path(self.runs, "named", "5.txt").read_text()
+        second = Fake(self.runs, gate=writes_junit(self.runs, "5", H1))
+        self.out.clear()
+        self.assertEqual(self.tick(rows, second), 0)
+        self.assertEqual(second.calls, [])
+        self.assertIn("junit-producer-cron: nothing to run", self.out)
+        self.assertEqual(Path(self.runs, "named", "5.txt").read_text(), named)
+
+    def test_a_pr_that_is_not_a_plain_number_is_refused_so_no_path_leaves_the_runs_folder(self):
+        for bad in ("../x", "5/../../x", "05", "", "5 6", "-1"):
+            with self.assertRaises(q.Refused, msg=repr(bad)):
+                q.ref_of("1", row(bad, H1))
+        fake = Fake(self.runs)
+        self.assertEqual(self.tick({"1": row("../x", H1)}, fake), 0)
+        self.assertEqual(fake.calls, [])
+        self.assertFalse(os.path.exists(os.path.join(self.runs, "named")))
+
+    def test_the_real_run_command_has_the_gate_the_timeout_and_a_clean_environment(self):
+        saved = dict(os.environ)
+        os.environ.update({"GITHUB_TOKEN": "x", "MY_SECRET": "z"})
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        fake = Fake(self.runs, gate=writes_junit(self.runs, "5", H1))
+        self.tick({"1": row(5, H1)}, fake)
+        argv = [c[0] for c in fake.calls if c[0][0] == "bash"][0]
+        i = argv.index("--")
+        self.assertEqual(argv[1:i], [argv[1], "-p", "70", "-w", "300"])
+        self.assertEqual(argv[i + 1:i + 5], ["timeout", "-k", "10", "900"])
+        self.assertTrue(argv[1].endswith("tools/qa_server/loadgate.sh") and os.path.isfile(argv[1]))
+        self.assertTrue(argv[i + 6].endswith("tools/qa_server/qa_run.sh") and os.path.isfile(argv[i + 6]))
+        # the environment the child really gets: run `env` through the real runner
+        rc, text = q.real_run(["env"], 10, q.child_env(self.runs))
+        keys = {ln.split("=", 1)[0] for ln in text.splitlines() if "=" in ln}
+        self.assertEqual(rc, 0)
+        self.assertTrue(keys <= {"PATH", "HOME", "QA_RUNS", "PWD", "SHLVL", "_", "OLDPWD"}, sorted(keys))
+        self.assertNotIn("GITHUB_TOKEN", keys)
+        self.assertNotIn("MY_SECRET", keys)
+        # the real runner answers 124 for a child that outlives its timeout
+        self.assertEqual(q.real_run(["sleep", "5"], 1)[0], 124)
+        # the cron line: one flock -n and an outer timeout longer than the run
+        class A:
+            state_dir, python, checkout, logs_dir, bodies, runs, mirror = "/s", "python3", "/c", None, "/s/b.json", None, None
+        line = [x for x in q.cron_line(A) if not x.startswith("#")][0]
+        self.assertIn(" flock -n /s/junit-producer-cron.lock timeout -k 10 2400 ", line)
+        self.assertGreater(2400, q.RUN_TIMEOUT + 60)
+
+
 if __name__ == "__main__":
     unittest.main()
