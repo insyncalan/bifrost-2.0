@@ -32,7 +32,7 @@ class TheProof(unittest.TestCase):
         return p
 
     def args(self, **kw):
-        return types.SimpleNamespace(**dict(dict(movements=None, mode_file=None, movements_old=None), **kw))
+        return types.SimpleNamespace(**dict(dict(movements=None, mode_file=None, movements_old=None, swap=T0 + 1), **kw))
 
     def run_it(self, a, events, why=None):
         out = io.StringIO()

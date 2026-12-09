@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Row 1879 AP4, AP7, AP10: READ-ONLY live proof of the stage event log. Run it on the tower; it writes nothing (no append, no file, no flag).
 
-    python3 tools/stage_events_live_proof.py --movements FILE [--mode-file FILE] [--movements-old FILE] [--json]
+    python3 tools/stage_events_live_proof.py --movements FILE --swap TS [--mode-file FILE] [--movements-old FILE] [--json]
 
 AP4  every stored stage event has the 9 keys, and ticket + source_rev is unique (one event per KV revision, never two). Counts events and duplicate keys.
-AP7  every line of --movements (the tower's ST/movements.jsonl) is looked up in the log by its import key (stage_events.import_event): a line whose key is already in the log would be a duplicate on import. Prints lines in, already in the log, missing from the log, bad lines. A second import adds 0 exactly when missing = 0. Nothing is imported here.
+AP7  the lines the import selects (stage_events_import.select with --swap TS, the guard swap time; --swap is required, a missing or bad value = NOT CHECKED, nothing read) are looked up in the log by their import key (stage_events.import_event): a line whose key is already in the log would be a duplicate on import. Lines the import skips (paired with a guard event, or later than swap + 1200 s) are counted apart as paired and later, never missing. Prints lines in (chosen), already in the log, missing from the log, bad lines, paired, later. A second import adds 0 exactly when missing = 0. Nothing is imported here.
 AP10 --mode-file (the feed's stage_events.mode): prints mode_of(text) and source(flag) and, with --movements-old, that the old file is still there with its lines (kept 14 days after the cut). The rollback itself (writing 'file') is NOT done here.
 Output: one line per check, then `stage_events_live_proof ap4=<OK|FAIL|NOT CHECKED> ap7=<..> ap10=<..>`. Exit 0 only when all three are OK, 1 when one FAILS, 2 when one is NOT CHECKED (log unreadable, file unreadable). A log that cannot be read is NOT CHECKED, never an empty pass.
 LIMIT: needs the tower python with nats-py and the real stream; not run on the build box. The rollback (flag 'file' then one feed run reading movements.jsonl) is a tower step for Jarvis."""
@@ -16,6 +16,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 from bifrost import stage_events as se  # noqa: E402
+from bifrost import stage_events_import as imp  # noqa: E402
 
 
 def ap4(events):
@@ -52,10 +53,17 @@ def read_lines(path):
     return out, None
 
 
-def ap7(events, lines):
+def ap7(events, lines, swap_ts=None):
+    """With swap_ts: only the lines the import selects (stage_events_import.select) are looked up; paired and later lines are counted apart, never missing. Without it (old call): every line."""
     have = {se.key_of(e) for e in events}
+    paired = later = 0
+    if swap_ts is None:
+        chosen = lines
+    else:
+        chosen, c = imp.select(lines, swap_ts, events)
+        paired, later = c["paired"], c["later"]
     n_in = already = missing = bad = 0
-    for ln in lines:
+    for ln in chosen:
         n_in += 1
         ev = se.import_event(ln)
         if ev is None:
@@ -65,7 +73,17 @@ def ap7(events, lines):
         else:
             missing += 1
     ok = missing == 0 and n_in > 0
-    return ("OK" if ok else "FAIL"), "lines_in=%d already_in_log=%d missing=%d bad=%d (second import adds %d)" % (n_in, already, missing, bad, missing)
+    extra = "" if swap_ts is None else " paired=%d later=%d (not imported, not missing)" % (paired, later)
+    return ("OK" if ok else "FAIL"), "lines_in=%d already_in_log=%d missing=%d bad=%d%s (second import adds %d)" % (n_in, already, missing, bad, extra, missing)
+
+
+def parse_swap(text):
+    """-> epoch seconds (int) or None for a missing / non-numeric / not positive value"""
+    try:
+        v = int(str(text).strip())
+    except Exception:
+        return None
+    return v if v > 0 else None
 
 
 def ap10(mode_path, old_path):
@@ -91,6 +109,7 @@ def ap10(mode_path, old_path):
 def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("--movements")
+    p.add_argument("--swap", help="epoch seconds when the guard began to publish (required for AP7)")
     p.add_argument("--mode-file")
     p.add_argument("--movements-old")
     p.add_argument("--json", action="store_true")
@@ -109,9 +128,11 @@ def run(a, events, why, res):
         res["ap4"] = res["ap7"] = ("NOT CHECKED", why)
     else:
         res["ap4"] = ap4(events)
-        if a.movements:
+        if a.movements and parse_swap(getattr(a, "swap", None)) is None:
+            res["ap7"] = ("NOT CHECKED", "--swap (epoch seconds of the guard swap) is missing or not a number: nothing read")
+        elif a.movements:
             lines, w = read_lines(a.movements)
-            res["ap7"] = ("NOT CHECKED", w) if lines is None else ap7(events, lines)
+            res["ap7"] = ("NOT CHECKED", w) if lines is None else ap7(events, lines, parse_swap(a.swap))
         else:
             res["ap7"] = ("NOT CHECKED", "no --movements file given")
     res["ap10"] = ap10(a.mode_file, a.movements_old) if a.mode_file else ("NOT CHECKED", "no --mode-file given")
