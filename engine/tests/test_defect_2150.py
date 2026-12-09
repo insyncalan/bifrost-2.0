@@ -108,8 +108,7 @@ class Guards(unittest.TestCase):
         rc, lines = self.go()
         self.assertEqual(len(self.store_calls()), 1)
         self.assertTrue(any(l.startswith("NOT CHECKED: 2150") for l in lines), lines)
-        with bodies_only(os.path.join(self.d, "exit-bodies.json")) as f:
-            self.assertEqual(json.load(f), {})
+        self.assertFalse(os.path.exists(os.path.join(self.d, "exit-bodies.json")))      # row 2284: no body read, no file written
 
     def test_a_blank_body_is_not_written(self):      # AP4
         self.facts("2150", "2151")
@@ -117,8 +116,7 @@ class Guards(unittest.TestCase):
             self._env("STORE_BODY", body)
             rc, lines = self.go()
             self.assertEqual(len([l for l in lines if l.startswith("NOT CHECKED: 215")]), 2, lines)
-            with bodies_only(os.path.join(self.d, "exit-bodies.json")) as f:
-                self.assertEqual(json.load(f), {})
+            self.assertFalse(os.path.exists(os.path.join(self.d, "exit-bodies.json")))      # row 2284: no body read, no file written
 
     def test_a_non_digit_ticket_is_not_checked_and_argv_has_dashdash(self):      # AP5
         bad = ["-x", "--help", "..", "12.5", "row-12"]
@@ -199,8 +197,7 @@ class Guards(unittest.TestCase):
             self._env("STORE_BODY", body)
             rc, lines = self.go()
             self.assertTrue(any(l.startswith("NOT CHECKED: 2150") for l in lines), lines)
-            with bodies_only(os.path.join(self.d, "exit-bodies.json")) as f:
-                self.assertEqual(json.load(f), {})
+            self.assertFalse(os.path.exists(os.path.join(self.d, "exit-bodies.json")))      # row 2284: no body read, no file written
 
 
 if __name__ == "__main__":

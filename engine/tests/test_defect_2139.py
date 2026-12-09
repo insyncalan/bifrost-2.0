@@ -195,8 +195,8 @@ class Bodies(unittest.TestCase):
         text = "\n".join(lines)
         self.assertEqual(rc, 2)
         self.assertIn("NOT CHECKED: 2139: ticket body not read (OSError)", text)
-        self.assertEqual(self.load("exit-bodies.json"), {})
-        self.assertEqual(self.load("exit-facts.json"), {})
+        self.assertFalse(os.path.exists(os.path.join(self.d, "exit-bodies.json")))      # row 2284: no body read, no file written
+        self.assertFalse(os.path.exists(os.path.join(self.d, "exit-facts.json")))      # row 2284: exit_facts not run
 
     def test_bodies_file_given_means_no_read_and_nothing_written(self):
         given = os.path.join(self.d, "mine.json")
