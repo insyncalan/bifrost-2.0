@@ -86,7 +86,7 @@ def ev(ticket, frm, to, ts, actor="lead", **kw):
 
 
 def row(stage, **kw):
-    r = {"stage": stage, "stage_numbering": 2}
+    r = {"stage": stage, "stage_numbering": 2, "entered": 1}
     r.update(kw)
     return r
 
@@ -319,7 +319,7 @@ class Chain(Base):
     def test_sweep_tick_reads_the_file_and_a_stale_file_is_safe(self):
         now = 1_000_000
         rows = {"10": row(2)}
-        self.assertEqual(self.run_tool(rows, [ev(10, 1, 2, now - 2 * H - 5)]), 0)
+        self.assertEqual(self.run_tool(rows, [ev(10, 1, 2, now - 2 * H - 5)], clock=lambda: now - 1), 0)      # row 2233: the file time is not after the sweep time
         got, bad = sweep_tick.events_from_file(self.out_path)
         self.assertEqual((bad, len(got["10"])), ([], 1))
 
@@ -340,6 +340,7 @@ class Chain(Base):
             lines = []
             sd = os.path.join(self.dir, "state")
             os.makedirs(sd, exist_ok=True)
+            open(os.path.join(sd, "closed-by-hand.jsonl"), "w").close()      # the feed's list (row 2166): a missing one is NOT CHECKED
             rc = sweep_tick.main(["--state-dir", sd, "--events", self.out_path], opener=lambda by: SKV(r), gather=lambda n, t: {"x": 1}, verify=lambda n, t, d: True, now=now, out=lines.append, env={})
             return rc, lines
         rc, lines = sweep({"10": row(2)})

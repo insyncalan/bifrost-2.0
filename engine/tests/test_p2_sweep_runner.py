@@ -12,7 +12,7 @@ SW = sweep_runner.load()
 
 
 def tk(stage=2, hours_ago=0, event="BUILD_ENTRY_CHECKED", **kw):
-    return {"stage": stage, "events": [{"event": event, "ts": 1000000 - hours_ago * H}], "entered": None, **kw}
+    return {"stage": stage, "events": [{"event": event, "ts": 1000000 - hours_ago * H}], "entered": 0, **kw}
 
 
 NOW = 1000000

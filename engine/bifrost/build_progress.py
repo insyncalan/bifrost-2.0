@@ -63,10 +63,15 @@ def red_flag(hour, got):
 PROGRESS_CLASSES = ("fresh", "stale", "no_branch", "duplicate_branch", "changes_requested", "not_checked")
 
 
-def build_progress_data(rows, previous=None):
-    """P2 R7 (ticket 1807): class every Build ticket from the Build data row. rows: one dict per ticket {"ticket", "branch", "pr", "build_started", "plus", "minus", "files", "last_commit", "status", "review"}, handed in by the caller.
+def _entered_ok(ent, now):
+    """Row 2233: a whole number of 0 up to 10**11 (no bool), not after `now` when given."""
+    return isinstance(ent, int) and not isinstance(ent, bool) and 0 <= ent < 10 ** 11 and not (isinstance(now, int) and not isinstance(now, bool) and ent > now)
+
+
+def build_progress_data(rows, previous=None, now=None):
+    """P2 R7 (ticket 1807): class every Build ticket from the Build data row. rows: one dict per ticket {"ticket", "branch", "pr", "entered", "build_started", "plus", "minus", "files", "last_commit", "status", "review"}, handed in by the caller.
     previous: {ticket: lines written at the previous Build rung} (sweep.json rungs 0, 2, 4, 5), or None. Lines written = plus + minus. -> {ticket: class}, one class per ticket; None when rows was not read.
-    Order: a row with no branch key (not read) = not_checked, a row that is not a dict is skipped; no branch = no_branch; a branch named by 2 or more tickets = duplicate_branch; review CHANGES_REQUESTED = changes_requested;
+    Order: a row with no branch key (not read), or with no valid entered (row 2233: a whole number of 0 up to 10**11, not after `now` when given) = not_checked, a row that is not a dict is skipped; no branch = no_branch; a branch named by 2 or more tickets = duplicate_branch; review CHANGES_REQUESTED = changes_requested;
     lines equal to the previous rung's (or none written) = stale (Romanoff 30-11 02:55: no other threshold; last_commit is never an input); else fresh.
     Pure: nothing here reads git, a clock or the ledger, and nothing is written."""
     if not isinstance(rows, list):
@@ -81,7 +86,7 @@ def build_progress_data(rows, previous=None):
             continue
         t = r["ticket"]
         plus, minus = r.get("plus"), r.get("minus")
-        if "branch" not in r:
+        if "branch" not in r or not _entered_ok(r.get("entered"), now):      # row 2233: no valid entered = not_checked, never a class
             out[t] = "not_checked"
         elif not r.get("branch"):
             out[t] = "no_branch"

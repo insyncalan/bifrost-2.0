@@ -397,13 +397,16 @@ def build(queue, cmap, src, checkouts):
             continue
         stamps[t] = stamp_of(body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)])
         mo = cmap.get(t)
-        if isinstance(mo, str) and mo.strip():
-            claims[t] = [kv_plan.owner_name(mo)]      # the hand-made map wins (row 2131); text that is not one name is [None] (pickup_path says "not a single name")
+        if isinstance(mo, str) and not mo.strip() and t in cmap:      # row 2188: a blank value is refused with one note and is never a lead (it does not fall back to the KV owner)
+            notes.append("NOT CHECKED: ticket %s: the claims map owner is blank, no claim lead" % t)
+            claims[t] = [""]
+        elif isinstance(mo, str) and mo.strip():
+            claims[t] = [kv_plan.roster_name(kv_plan.owner_name(mo))]      # the hand-made map wins (row 2131); text that is not one name is [None] (pickup_path says "not a single name")
         elif (isinstance(mo, (list, dict)) and mo) or (mo is not None and not isinstance(mo, (str, list, dict))):
             claims[t] = [None]      # a list, record, number or bool in the map is not a name and is not replaced by the KV owner
         else:      # a blank map owner: the KV row owner; a row with none is read as [] ("no owner" in the entry check), never left out (that reads "claim not read" and holds the queue)
             own = (rows.get(t) or {}).get("owner") if isinstance(rows.get(t), dict) else None
-            claims[t] = [own.strip()] if isinstance(own, str) and kv_plan.owner_name(own) else []
+            claims[t] = [kv_plan.roster_name(own.strip())] if isinstance(own, str) and kv_plan.owner_name(own) else []
         repo, why = repo_of(d)
         if repo is None:      # row 2169: no default repo; nothing is read or ordered for this row
             notes.append("NOT CHECKED: ticket %s: no known rule tells the repo (%s): no repos entry, no ref, no order" % (t, why))
