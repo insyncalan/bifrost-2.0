@@ -219,6 +219,15 @@ def hash_state(row, override, now):
     return "match" if ready == now else "mismatch"
 
 
+def head_unchecked(ticket, row_head, entry_head):
+    """Row 2236. None when the row head equals the entry_head (both already full 40-lowercase-hex text), else the one NOT CHECKED line naming the ticket and both heads (or which side is unreadable). Nothing is guessed from the other side; a newer row head is a mismatch too."""
+    if not (isinstance(row_head, str) and re.fullmatch(r"[0-9a-f]{40}", row_head)):
+        return "NOT CHECKED: ticket %s: the KV row field head is missing or not a full 40-hex lowercase sha (head %r, entry_head %r), not picked" % (ticket, row_head, entry_head)
+    if row_head != entry_head:
+        return "NOT CHECKED: ticket %s: the KV row field head %s differs from the field entry_head %s, not picked" % (ticket, row_head, entry_head)
+    return None
+
+
 def plan_row(ticket, row, check, hashes_ok_note=None):
     """The plan of one ticket: {ticket, stage, action, reason?, not_checked?}. action: 'pick' (stage 1 and the entry check passed), 'resume' (stage 2 with an entry_head: branch order only), 'skip'."""
     out = {"ticket": ticket}
@@ -234,6 +243,8 @@ def plan_row(ticket, row, check, hashes_ok_note=None):
             out.update(action="skip", reason="stage 2, the entry check head: " + NC_HEAD, not_checked=[NC_HEAD])
         elif not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head)):      # row 2154: this row only, no branch order
             out.update(action="skip", reason="stage 2, the entry check head: " + NC_BAD_HEAD, not_checked=[NC_BAD_HEAD])
+        elif isinstance(row, dict) and "head" in row and (nc := head_unchecked(ticket, row["head"], head)):      # row 2236: the row head is compared with the entry_head of the same row
+            out.update(action="skip", reason="stage 2, the entry check head: " + nc, not_checked=[nc])
         else:
             out.update(action="resume", head=head, reason="branch order only: the pickup and the entry check are already recorded")
         return out
