@@ -192,7 +192,7 @@ def main(argv=None, reader=None):
         par = cm.get("parents")
         pa = par[0] if isinstance(par, list) and par else None
         if not isinstance(pa, str) or not re.fullmatch(r"[0-9a-f]{40}", pa, re.ASCII):
-            raise NotChecked(f"NOT CHECKED: the last release commit {last_sha[:8]} ({last}) is not in commit.list main and its first parent is missing or not a 40 character sha: no cut")
+            raise NotChecked(f"NOT CHECKED: the last release commit {last_sha[:8]} ({last}) is not in commit.list main (newest main commit {str(ids[0])[:8] if ids else 'none listed'}; a squash, a branch tag or an older date) and its first parent is missing or not a 40 character sha: no cut")
         try:
             pm = rd(reader, "commit.get", pa, {"ref": pa})
         except NotChecked:
