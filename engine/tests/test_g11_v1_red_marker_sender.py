@@ -107,6 +107,18 @@ def row(stage):
     return {"stage": stage, "stage_numbering": 2, "entered": 1, "title": "t"}
 
 
+def outbox_open(orig):
+    """Row 2190 (ruled): --board-outbox only makes or opens its file with --apply. These tests are about the outbox file itself, so the gate is held open for the marker step only; the KV stays the stub. The dry rule has its own test (test_defect_2190)."""
+    def run(a, *rest):
+        was = a.apply
+        a.apply = True
+        try:
+            return orig(a, *rest)
+        finally:
+            a.apply = was
+    return run
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         td = tempfile.TemporaryDirectory()
@@ -122,7 +134,8 @@ class Base(unittest.TestCase):
         self.lines = []
         self.kv = Fake(rows)
         ev = events if events is not None else {t: [{"event": SWEEP["clocks"][str(r["stage"])][0], "ts": CLOCK, "entered": CLOCK, "written": CLOCK}] for t, r in rows.items() if SWEEP["clocks"].get(str(r["stage"]))}
-        return sweep_tick.main(["--state-dir", self.sub, *extra], opener=lambda by: self.kv, out=self.lines.append, gather=lambda n, t: {"x": 1}, verify=lambda n, t, d: False if n == "movement" else True, now=now, env=env if env is not None else {}, events=ev)
+        with mock.patch.object(sweep_tick, "_markers", outbox_open(sweep_tick._markers)):
+            return sweep_tick.main(["--state-dir", self.sub, *extra], opener=lambda by: self.kv, out=self.lines.append, gather=lambda n, t: {"x": 1}, verify=lambda n, t, d: False if n == "movement" else True, now=now, env=env if env is not None else {}, events=ev)
 
     def keys(self, path=None):
         con = sqlite3.connect(path or self.box)

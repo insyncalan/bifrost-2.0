@@ -81,7 +81,7 @@ def checks_data(row):
     lines = _lines_of(row, head)
     if lines is None:
         return None
-    mine = [r for r in lines if isinstance(r, dict) and r.get("head") == head and isinstance(r.get("check"), str) and isinstance(r.get("result"), str)]
+    mine = [dict(r, result=NOT_CHECKED_RESULT) if r["result"].strip().lower() == NOT_CHECKED_RESULT else r for r in lines if isinstance(r, dict) and r.get("head") == head and isinstance(r.get("check"), str) and isinstance(r.get("result"), str)]      # row 2190: "NOT CHECKED" or "Not checked" is the same word as "not checked", never a real result
     if any(r["result"] not in qa_record.RESULTS for r in mine):      # row 2153: only the words the producer writes (pass, fail, not checked) are a result; "" or "PASS" = NOT CHECKED, never counted
         return None
     try:
@@ -97,7 +97,7 @@ def blocking_verdict(data):
         return None
     for c in qa.ALWAYS:
         r = results.get(c)
-        if not isinstance(r, str) or r == NOT_CHECKED_RESULT:
+        if not isinstance(r, str) or r.strip().lower() == NOT_CHECKED_RESULT:      # row 2190: case-insensitive
             return False
     return None
 
@@ -182,12 +182,30 @@ def cut_tag(cut):
     return tag if isinstance(tag, str) and _TAG.fullmatch(tag) else None
 
 
+def cut_when(cut):
+    """PURE (row 2190). The `when` of a cut file (tools/cut_run.py writes ISO text with an offset, or whole seconds) as whole seconds, or None (missing, not text, no offset, not a time)."""
+    v = cut.get("when") if isinstance(cut, dict) else None
+    if isinstance(v, int) and not isinstance(v, bool):
+        return v if 0 <= v < 10 ** 11 else None      # whole seconds
+    if not isinstance(v, str):
+        return None
+    try:
+        d = datetime.datetime.fromisoformat(v.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return int(d.timestamp()) if d.tzinfo is not None else None
+
+
 def cut_data(cut, ticket, row, repo, check):
-    """-> {tag, in_tag: True|False} for the sweep's gather cut, or None (NOT CHECKED). Needs a stage 5 row with a 40-hex gh_state.merge_sha, a cut that counts (cut_tag), a repo, and ONE answer of `check(rows, tag, repo)` (in_tag.check_tag with an injected run): `released` = True, `not_in_tag` = False, `not_checked`, a malformed answer or an Exception = None. KeyboardInterrupt and SystemExit propagate."""
+    """-> {tag, in_tag: True|False} for the sweep's gather cut, or None (NOT CHECKED). Row 2190: a cut with no readable `when`, or made before the row's `entered` (the ticket was merged after it), is None for that ticket. Needs a stage 5 row with a 40-hex gh_state.merge_sha, a cut that counts (cut_tag), a repo, and ONE answer of `check(rows, tag, repo)` (in_tag.check_tag with an injected run): `released` = True, `not_in_tag` = False, `not_checked`, a malformed answer or an Exception = None. KeyboardInterrupt and SystemExit propagate."""
     tag = cut_tag(cut)
     gh = kv_ledger.field_of(row, "gh_state")
     sha = gh.get("merge_sha") if isinstance(gh, dict) else None
     if tag is None or not repo or not isinstance(sha, str) or not _SHA.fullmatch(sha):
+        return None
+    when = cut_when(cut)
+    ent = row.get("entered") if isinstance(row, dict) else None
+    if when is None or not isinstance(ent, int) or isinstance(ent, bool) or when < ent:
         return None
     try:
         if kv_ledger.row_engine_stage(row)[0] != 5:
@@ -274,12 +292,17 @@ def _comment_time(v):
     return None
 
 
-def donecheck_data(ticket, comments):
+def _comment_seconds(at):
+    return int(datetime.datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp())
+
+
+def donecheck_data(ticket, comments, entered=None):
     """PURE (rows 2134, 2157). -> {"verdict": "pass" | "fail" | None} for the sweep's gather donecheck, or None (NOT CHECKED) when the comments of `ticket` are not readable.
     `comments` = {"version": 2, "comments": {ticket: [{"author", "created_at", "body"}, ...]}} oldest first (tools/sweep_comments.py writes it); a file of any other version, including the old {ticket: [body, ...]} form, is None. No gh call is made here.
     `ticket` is stripped and must be ASCII digits, else None. Only a comment whose author is in engine/rules/donecheck.json counts; the rules file unreadable = None.
     A verdict line starts at the START of a line (at most 3 spaces of indent, no other whitespace), outside a fenced code block, and reads exactly: APPROVE-DONECHECK or NOT-COMPLETE-DONECHECK, one or more spaces, the bare ticket id, an optional commit sha (7 to 40 lowercase hex), `by <name from the rules file>`, an optional (parenthesised note with no nested parentheses). Anything else on the line, any non-ASCII whitespace outside the note, and a line without `by <name>` does not count.
     A comment with no readable created_at (the UTC text YYYY-MM-DDTHH:MM:SSZ) is not counted; comments are read oldest first by created_at (stable), not by list position.
+    Row 2190: when `entered` (the row's stage entry, whole seconds) is given, a comment made before it is stale and does not count (a ticket merged again is not passed by an old comment): the verdict is then None, NOT CHECKED.
     The NEWEST counted line wins (the last comment, then the last line of it): APPROVE = "pass", NOT-COMPLETE = "fail". No counted line = verdict None."""
     if not isinstance(ticket, str):
         return None
@@ -304,7 +327,7 @@ def donecheck_data(ticket, comments):
         if not isinstance(c, dict) or not isinstance(c.get("body"), str) or c.get("author") not in authors:
             continue
         at = _comment_time(c.get("created_at"))
-        if at is not None:      # no readable created_at: the comment does not count (a stale one cannot pass)
+        if at is not None and not (isinstance(entered, int) and not isinstance(entered, bool) and _comment_seconds(at) < entered):      # no readable created_at, or made before the stage entry: the comment does not count (a stale one cannot pass)
             timed.append((at, i, c))
     timed.sort(key=lambda x: (x[0], x[1]))      # the stored order is not trusted: oldest first by created_at, stable
     for _, _, c in timed:
