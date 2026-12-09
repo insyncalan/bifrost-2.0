@@ -114,6 +114,23 @@ class Alert(Base):
         self.assertIn("no active cron line", out)
         self.assertEqual(len(self.sent), 1)
 
+    def test_a_job_name_inside_a_longer_word_does_not_count_as_a_cron_line(self):      # Hawkeye+Cap CHANGES 15:19Z: the name is a whole token, never a substring
+        self.clean_job("a")
+        man = self.manifest({"jobs": [job_entry("a")]})
+        for cron in ("*/5 * * * * /usr/bin/backup-all\n", "*/5 * * * * /usr/bin/a-b\n", "*/5 * * * * run a_b\n", "*/5 * * * * run xa\n", "*/5 * * * * run 1a\n"):
+            rc, out = self.send(man, cron=cron)
+            self.assertEqual(rc, 1, cron)
+            self.assertIn("no active cron line", out, cron)
+        self.assertEqual(len(self.sent), 1)      # one note per flagged job per Dubai day: the first flag sent it, the next runs the same day send none
+
+    def test_a_job_name_as_a_whole_token_is_a_cron_line(self):
+        self.clean_job("a")
+        man = self.manifest({"jobs": [job_entry("a")]})
+        for cron in ("*/5 * * * * run a\n", "*/5 * * * * run a", "*/5 * * * * /opt/bin/a --x\n", "*/5 * * * * run --job=a\n", "*/5 * * * * run 'a'\n", "# c\n*/5 * * * * run a\n"):
+            rc, out = self.send(man, cron=cron)
+            self.assertEqual(rc, 0, cron)
+            self.assertNotIn("no active cron line", out, cron)
+
     def test_unreadable_crontab_is_not_checked(self):
         self.clean_job("a")
         out = io.StringIO()

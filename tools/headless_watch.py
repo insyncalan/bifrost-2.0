@@ -14,7 +14,7 @@ RULES, per job (all reasons are listed on its one line):
 REPLAY (AP8): the tests replay SYNTHETIC qa_tick_run fixtures, not the plan-line-287 *.out logs (not read, NOT CHECKED); the plan's 8 jobs need later rows.
 NOT IN SLICE 1: stage age and manifest drift (no stage clock is written by any tool, and what a switch file must hold is not ruled), the alerting slice (a later row), the watcher-dead heartbeat.
 Exit 0 = all clear, 1 = a rule fired, 2 = anything NOT CHECKED (2 wins over 1). A report that cannot be written (a folder, a symlink, a folder not writable) is NOT CHECKED, rc 2, and the old report is left as it was (written to a temp file next to it, then renamed).
-ALERT SLICE (N2, tick 45), all off unless asked: --crontab FILE (the text of `crontab -l`) adds one rule, "silent: no active cron line" (the job name is not on an uncommented line; an unreadable file is NOT CHECKED for every job). --send --state FILE --send-cmd JSON sends ONE note per flagged job per Dubai day to jarvis and wanda: --send-cmd is a JSON argv list, never a shell string; it gets one JSON line {key, text, to} on stdin and exit 0 = sent. Without --send the notes are only printed ("would send"). The day's sent keys live in --state (a state file that cannot be read or written is NOT CHECKED, rc 2, nothing sent). A failed send is NOT CHECKED, rc 2, and is not recorded, so the next run tries again. A NOT CHECKED job is never sent as a flag. The only files written are --report and --state.
+ALERT SLICE (N2, tick 45), all off unless asked: --crontab FILE (the text of `crontab -l`) adds one rule, "silent: no active cron line" (the job name is not a whole token of an uncommented line: a name inside a longer word such as backup-all or a_b does not count; an unreadable file is NOT CHECKED for every job). --send --state FILE --send-cmd JSON sends ONE note per flagged job per Dubai day to jarvis and wanda: --send-cmd is a JSON argv list, never a shell string; it gets one JSON line {key, text, to} on stdin and exit 0 = sent. Without --send the notes are only printed ("would send"). The day's sent keys live in --state (a state file that cannot be read or written is NOT CHECKED, rc 2, nothing sent). A failed send is NOT CHECKED, rc 2, and is not recorded, so the next run tries again. A NOT CHECKED job is never sent as a flag. The only files written are --report and --state.
 LIMIT: not run against the real ~/wo/state, the live KV, the crontab or the tower page (NOT CHECKED)."""
 import argparse
 import datetime
@@ -309,8 +309,20 @@ def write_report(path, text):
         return type(e).__name__
 
 
+def _has_token(line, name):
+    """the job name as a WHOLE token of the line: the character before and after it is not a name character (letters, digits, _ or -), so 'a' is not found in 'backup-all' or 'a_b'"""
+    i = line.find(name)
+    while i != -1:
+        before = line[i - 1] if i else ""
+        after = line[i + len(name):i + len(name) + 1]
+        if before not in NAME_OK and after not in NAME_OK:
+            return True
+        i = line.find(name, i + 1)
+    return False
+
+
 def cron_missing(text, name):
-    return not any(name in ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
+    return not any(_has_token(ln, name) for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
 
 
 def load_sent(path, day):
