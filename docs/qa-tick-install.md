@@ -41,7 +41,7 @@ Hostile files: the lock, the stop file and the log are opened with `lstat` + `O_
 
     python3 tools/qa_tick_run.py --print-cron --job qa_tick --state-dir STATE [--python ~/wo/venv/bin/python] [--checkout DIR] [--logs-dir DIR]
 
-It prints two lines per job and writes nothing: the `mkdir -p LOGS` comment (run it once) and the hourly line. Minutes: `qa_tick` 31, `read_tick` 37, `reentry_tick` 43 (the minutes of the `heartbeat.JOBS` schedule texts; not 7, 11, 14, 17, 20). The line runs under `timeout -k 10 600`, so a hung run cannot pile up (the tool's own timeout is 540 s):
+It prints two lines per job and writes nothing: the `mkdir -p LOGS` comment (run it once) and the hourly line. Minutes: `qa_tick` 31, `read_tick` 33, `reentry_tick` 43 (the minutes of the `heartbeat.JOBS` schedule texts; not 7, 11, 14, 17, 20). The line runs under `timeout -k 10 600`, so a hung run cannot pile up (the tool's own timeout is 540 s):
 
     31 * * * * timeout -k 10 600 flock -n STATE/qa_tick.cron.lock PYTHON CHECKOUT/tools/qa_tick_run.py --job qa_tick --state-dir STATE >> LOGS/qa_tick.out 2>&1
 

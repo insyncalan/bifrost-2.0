@@ -152,7 +152,7 @@ class Cron(Base):
             self.assertIn("/nonexistent-state/logs/%s.out" % job, out[1])
             self.assertEqual("\n".join(out).count("--apply"), 0)
             seen.append(minute)
-        self.assertEqual(seen, [31, 37, 43])
+        self.assertEqual(seen, [31, 33, 43])
         self.assertFalse(os.path.exists("/nonexistent-state"))
         out = []
         self.assertEqual(qa_tick_run.main(["--print-cron", "--apply", "--job", "qa_tick", "--state-dir", "/x"], out=out.append), 2)
@@ -161,7 +161,8 @@ class Cron(Base):
     def test_minutes_do_not_clash_with_the_other_hourly_ticks(self):
         mine = [int(self.cron(j)[1].split()[0]) for j in JOBS]
         self.assertEqual(len(set(mine)), 3)
-        self.assertFalse(set(mine) & {7, 11, 14, 17, 20})
+        self.assertFalse(set(mine) & {11, 14, 17, 20})
+        self.assertFalse(set(mine) & {2, 7, 12, 17, 22, 27, 32, 37, 42, 47, 52, 57})      # the merge tick runs at 2-57/5
         others = set()
         for f in glob.glob(os.path.join(ROOT, "docs", "*.md")):
             if os.path.basename(f) == "qa-tick-install.md":
@@ -170,7 +171,7 @@ class Cron(Base):
                 m = re.match(r"^\s+(\d+) \* \* \* \* ", ln)
                 if m:
                     others.add(int(m.group(1)))
-        self.assertTrue({7, 11, 14, 17, 20} <= others, others)
+        self.assertTrue({11, 14, 17, 20} <= others, others)
         self.assertFalse(set(mine) & others, others)
 
 

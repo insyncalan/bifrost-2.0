@@ -21,7 +21,7 @@ OLD8 = {
     "drift_daily": dict(interval=86400, at="58 23", tz="UTC", schedule="daily"),
     "ledger_recompute_daily": dict(interval=86400, at="57 23", tz="UTC", schedule="daily"),
     "board_apply": dict(interval=86400, at="15 0", tz="UTC", schedule="daily"),
-    "merge_tick_run": dict(interval=3600, at="7 *", tz="UTC", schedule="hourly at minute 7"),
+    "merge_tick_run": dict(interval=300, at="2-57/5 *", tz="UTC", schedule="every 5 minutes"),
     "cut_run": dict(interval=43200, at="0 8,20", tz="UTC", schedule="08:00 and 20:00 UTC"),
     "rework_tick": dict(interval=600, at="1-51/10 *", tz="UTC", schedule="every 10 minutes"),
 }
