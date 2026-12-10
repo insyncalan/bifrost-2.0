@@ -216,6 +216,16 @@ def pr_row_of(p):
     return m.group(1) if m else None
 
 
+QUEUE_PREFIX = "mergify/merge-queue/"      # row 2310: the head branch of a Mergify merge-queue temp PR
+
+
+def is_queue_pr(p):
+    """row 2310: True only when the head branch STARTS exactly `mergify/merge-queue/` AND pr_row_of gives None (a row-N branch or a `Row N` title still wins). pr.list carries no PR author, so the branch rule stands alone."""
+    head = p.get("head")
+    ref = head.get("ref") if isinstance(head, dict) else (p.get("head_ref") or p.get("branch"))
+    return isinstance(ref, str) and ref.startswith(QUEUE_PREFIX) and pr_row_of(p) is None
+
+
 def lead_zero_key(p):
     """row 2187: the key (as written, e.g. 02182) when the branch is row-0N or the title starts `Row 0N`, else None."""
     head = p.get("head")
@@ -229,7 +239,7 @@ def lead_zero_key(p):
 def open_prs(src, notes, branch_prs=None):
     """-> {row: {"pr", "files"}} for the open PRs of both repos, or None (one NOT CHECKED line in notes) when any read is partial.
     branch_prs (a dict, clark-plan #2125): filled with {row: PR number} for each open PR whose head branch is exactly row-<row> (the highest PR number when two)."""
-    out, untold = {}, 0
+    out, untold, queued = {}, 0, 0
     for repo in (CLARK_REPO, BIFROST_REPO):
         pl = src.pr_list(repo)
         if not isinstance(pl, dict) or not isinstance(pl.get("prs"), list) or pl.get("complete") is not True:
@@ -244,6 +254,9 @@ def open_prs(src, notes, branch_prs=None):
                 bm = BRANCH_ROW.match(ref) if isinstance(ref, str) else None
                 if bm and isinstance(p.get("number"), int):
                     branch_prs[bm.group(1)] = max(branch_prs.get(bm.group(1)) or 0, p["number"])
+            if is_queue_pr(p):
+                queued += 1      # row 2310: skipped, counted in one note below; its files are those of the PRs it carries
+                continue
             row = pr_row_of(p)
             if row is None:
                 row = "unknown:%s#%s" % (repo, str(p.get("number"))[:12])      # row 2163: a PR whose row cannot be told touches its files for EVERY ticket (its key is no ticket; short)
@@ -269,6 +282,8 @@ def open_prs(src, notes, branch_prs=None):
             cur["files"] = sorted(set(cur["files"]) | {n for n in names if isinstance(n, str)})
     if untold:      # row 2187 AP3: the count line is always printed (the per-PR notes stay capped at MAX_NOTES)
         notes.append("NOT CHECKED: %d open PR(s) name no row%s: each counted as a clash for every ticket" % (untold, (" (%d more than the %d named above)" % (untold - MAX_NOTES, MAX_NOTES)) if untold > MAX_NOTES else ""))
+    if queued:      # row 2310: never silent; not a NOT CHECKED line
+        notes.append("skipped %d Mergify merge-queue PR(s)" % queued)
     return out
 
 
@@ -498,7 +513,7 @@ def main(argv=None):
     print("pickup-inputs queue=%d written=%s notes=%d" % (len(queue), ",".join(sorted(files)) or "-", len(notes)))
     for n in notes:
         print(n)
-    return 2 if notes else 0
+    return 2 if any(not n.startswith("skipped ") for n in notes) else 0      # row 2310: a skip note alone is no refusal
 
 
 if __name__ == "__main__":

@@ -250,5 +250,67 @@ class Cron(Tmp):
         self.assertEqual((last["mode"], last["rc"], last["clean"], last["picked"], last["skipped"]), ("dry", 0, True, "2", "0"))
 
 
+def queue_pr(n, ref, title="x", files=("tools/q.py",)):
+    return {"number": n, "title": title, "head": {"ref": ref}, "files": [{"filename": f} for f in files]}
+
+
+class MergifyQueue(unittest.TestCase):
+    """row 2310: Mergify merge-queue temp PRs are skipped, counted in one note; every other row-less PR stays a clash"""
+
+    def run_open(self, prs):
+        src = Src(prs={pi.CLARK_REPO: {"complete": True, "prs": []}, pi.BIFROST_REPO: {"complete": True, "prs": prs}})
+        notes = []
+        return pi.open_prs(src, notes), notes
+
+    def test_a_mergify_merge_queue_pr_is_skipped(self):
+        out, notes = self.run_open([queue_pr(5, "mergify/merge-queue/abc123")])
+        self.assertEqual([k for k in out if k.startswith("unknown:")], [])
+        self.assertEqual(out, {})
+        self.assertFalse(any(n.startswith("NOT CHECKED") for n in notes), notes)
+
+    def test_skipped_queue_prs_are_counted_in_one_note(self):
+        out, notes = self.run_open([queue_pr(n, "mergify/merge-queue/id%d" % n) for n in (5, 6, 7)])
+        self.assertEqual(notes, ["skipped 3 Mergify merge-queue PR(s)"])
+        self.assertEqual(out, {})
+
+    def test_only_the_exact_queue_prefix_is_skipped(self):
+        out, notes = self.run_open([queue_pr(1, "mergify/other"), queue_pr(2, "mergify/merge-queue"), queue_pr(3, "x-mergify/merge-queue/1")])
+        self.assertEqual(sorted(out), sorted("unknown:%s#%d" % (pi.BIFROST_REPO, n) for n in (1, 2, 3)))
+        self.assertFalse(any(n.startswith("skipped") for n in notes), notes)
+        self.assertTrue(any(n.startswith("NOT CHECKED") for n in notes), notes)
+
+    def test_a_queue_branch_with_a_row_title_keeps_its_row(self):
+        out, notes = self.run_open([queue_pr(8, "mergify/merge-queue/zz", title="Row 42 thing")])
+        self.assertEqual(sorted(out), ["42"])
+        self.assertEqual(out["42"]["pr"], 8)
+        self.assertEqual(notes, [])
+
+    def test_the_existing_row_2163_rules_are_unchanged(self):
+        out, notes = self.run_open([queue_pr(1, "row-7"), queue_pr(2, "other", title="Row 9 x"), queue_pr(3, "other", title="nothing")])
+        self.assertEqual(sorted(out), ["7", "9", "unknown:%s#3" % pi.BIFROST_REPO])
+        self.assertEqual(len([n for n in notes if n.startswith("NOT CHECKED")]), 2)
+        self.assertFalse(any(n.startswith("skipped") for n in notes), notes)
+        bad = Src(prs={pi.CLARK_REPO: {"complete": False, "prs": []}, pi.BIFROST_REPO: {"complete": True, "prs": []}})
+        n2 = []
+        self.assertIsNone(pi.open_prs(bad, n2))
+        self.assertTrue(n2[0].startswith("NOT CHECKED"), n2)
+
+    def test_only_a_skipped_note_exits_0_and_a_not_checked_note_exits_2(self):
+        """row 2310: main() returns 0 when the only note starts 'skipped ' and 2 when a note is a NOT CHECKED line"""
+        def only_queue():
+            return Src(prs={pi.CLARK_REPO: {"complete": True, "prs": []}, pi.BIFROST_REPO: {"complete": True, "prs": [queue_pr(5, "mergify/merge-queue/abc")]}})
+
+        def queue_and_unnamed():
+            return Src(prs={pi.CLARK_REPO: {"complete": True, "prs": []}, pi.BIFROST_REPO: {"complete": True, "prs": [queue_pr(5, "mergify/merge-queue/abc"), queue_pr(6, "other", title="nothing")]}})
+        for factory_name, want_rc, want_line in (("only_queue", 0, "skipped 1 Mergify merge-queue PR(s)"), ("queue_and_unnamed", 2, "NOT CHECKED")):
+            with self.subTest(factory=factory_name), tempfile.TemporaryDirectory() as d:
+                globals()["_f2310_" + factory_name] = locals()[factory_name]
+                with mock.patch("builtins.print") as pr:
+                    rc = run_main("%s:_f2310_%s" % (__name__, factory_name), d, queue=("10",))
+                said = [c.args[0] for c in pr.call_args_list]
+                self.assertEqual(rc, want_rc, said)
+                self.assertTrue(any(s.startswith(want_line) for s in said), said)
+
+
 if __name__ == "__main__":
     unittest.main()
