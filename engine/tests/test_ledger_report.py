@@ -93,7 +93,7 @@ class Report(unittest.TestCase):
         return open(self.log).read().splitlines() if os.path.exists(self.log) else []
 
     # AP1
-    def test_report_is_the_seventh_ledger_op_and_listed_in_ops(self):
+    def test_report_is_the_tenth_ledger_op_and_listed_in_ops(self):
         Q = self.Q
         self.assertEqual((Q.LEDGER_OPS[-1], len(Q.LEDGER_OPS)), ("ledger.report", 10))   # the ticket said the 7th of 7: rows 2263 and 2264 added 3 ops since
         self.assertEqual((Q.OPS.count("ledger.report"), len(Q.OPS)), (1, 68))
