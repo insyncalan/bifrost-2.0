@@ -220,7 +220,7 @@ def run(argv):
             raise NotChecked("missing flag --" + f)
     if not re.fullmatch(r"[0-9a-f]{40}", a.head):
         raise NotChecked("bad --head")
-    if not re.fullmatch(r"[0-9]+|local", a.ref):
+    if not re.fullmatch(r"[0-9]+|row-[0-9]+|local", a.ref):
         raise NotChecked("bad --ref")
     if a.ticket is not None and not re.fullmatch(r"[0-9]+", a.ticket):
         raise NotChecked("bad --ticket")

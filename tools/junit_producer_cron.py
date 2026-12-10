@@ -204,7 +204,7 @@ def run_one(t, ref, head, base, gd, work, runs, gate, qa, out, run):
             out("NOT CHECKED: ticket %s: the shallow clone failed" % t)
             return 2
     fd = facts_dir(runs, ref, head)
-    argv = ["bash", gate, "-p", GATE_PERCENT, "-w", GATE_WAIT, "--", "timeout", "-k", "10", str(RUN_TIMEOUT), "bash", qa, "--repo", work, "--head", head, "--base", base]
+    argv = ["bash", gate, "-p", GATE_PERCENT, "-w", GATE_WAIT, "--", "timeout", "-k", "10", str(RUN_TIMEOUT), "bash", qa, "--repo", work, "--head", head, "--base", base, "--ref", ref]
     rc, text = run(argv, RUN_TIMEOUT + 60, child_env(runs))
     if rc == 75:
         out("NOT STARTED: ticket %s: over the load gate (-p %s), next tick tries again" % (t, GATE_PERCENT))
