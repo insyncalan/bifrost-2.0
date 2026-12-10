@@ -144,5 +144,31 @@ class HandOff(unittest.TestCase):
         self.assertEqual(ex.calls, [])
 
 
+    def test_release_driver_hands_the_request_to_the_executor_on_green_gates(self):
+        """Row 2315 AP6, stub executor only: the real publish op (release_exec, row 2314 part 3) does not exist yet, so this pins what the driver does with an injected stub:
+        green gates (Ubuntu pass, in-tag check gathered with a released ticket, not yet published) = 1 hand-off of {"tag": TAG}; any gate not green = 0 hand-offs.
+        A macOS failure or not-run shard never blocks (it is filed), so it still hands off 1."""
+        ex = Executor()
+        drive(True, executor=ex)
+        self.assertEqual(ex.calls, [{"tag": TAG}])
+        for macos in ("fail", None):
+            ex = Executor()
+            drive(True, cut=dict(CUT, macos=macos), executor=ex)
+            self.assertEqual(len(ex.calls), 1, "macos=%r never blocks" % (macos,))
+        tickets = {"1": {"stage": 5, "merge_sha": SHA}}
+        red = [
+            ("ubuntu fail", dict(CUT, ubuntu="fail"), CHK),
+            ("ubuntu not read", {k: v for k, v in CUT.items() if k != "ubuntu"}, CHK),
+            ("no cut result", None, CHK),
+            ("in-tag check not gathered", CUT, None),
+            ("ticket not in the tag", CUT, dict(CHK, released=[], not_in_tag=[{"ticket": "1"}])),
+            ("already published", dict(CUT, published=True), CHK),
+        ]
+        for name, cut, chk in red:
+            ex = Executor()
+            release_driver.drive_release(tickets, cut, chk, live=True, write=lambda item: None, executor=ex)
+            self.assertEqual(ex.calls, [], name)
+
+
 if __name__ == "__main__":
     unittest.main()
