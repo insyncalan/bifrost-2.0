@@ -224,4 +224,5 @@ def main(argv=None, out=print, opener=None, reader=None, now=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("sweep_comments", main, os.environ.get("BIFROST_HEARTBEATS")))      # row 2315: the beat of its JOBS entry
