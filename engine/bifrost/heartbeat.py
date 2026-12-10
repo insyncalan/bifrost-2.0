@@ -49,6 +49,8 @@ JOBS = {
     "board_read": dict(interval=300, at="4-59/5 *", tz="UTC", schedule="every 5 minutes"),
     "rework_notify_run": dict(interval=600, at="8-58/10 *", tz="UTC", schedule="every 10 minutes"),
     "byeye_tick": dict(interval=3600, at="40 *", tz="UTC", schedule="hourly at minute 40"),
+    "exit_facts_run": dict(interval=3600, at="9 *", tz="UTC", schedule="hourly at minute 9"),      # row 2315: docs/exit-tick-install.md:41 names "hourly at minute 9"
+    "sweep_comments": dict(interval=3600, at="41 *", tz="UTC", schedule="hourly at minute 41"),      # row 2315: the tool's CRON_MINUTE is 41, hourly (docs/sweep-tick-install.md:57)
 }
 def print_cron_if_asked(job, argv, checkout, out=print):
     """Row 2033: the whole of `--print-cron [--python P] [--checkout C]` for a tool of JOBS, read from argv BEFORE the tool's own parser (the tool adds no flag). Returns None when argv has no --print-cron (the tool goes on), 0 after printing the one line, 2 (one REFUSED line, nothing printed) when argv holds anything else with it. Writes nothing, installs nothing."""

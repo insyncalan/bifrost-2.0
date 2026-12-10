@@ -58,6 +58,11 @@ def real_run(argv, timeout, env):
 
 
 def main(argv=None, run=None, out=print, home=None, read_body=None, now=None):
+    sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+    from bifrost import heartbeat  # noqa: E402
+    rc = heartbeat.print_cron_if_asked("exit_facts_run", argv, os.path.dirname(HERE), out)      # row 2315
+    if rc is not None:
+        return rc
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--runlog", required=True)
@@ -227,4 +232,6 @@ def _run(a, run, out, home, read_body=None, now=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("exit_facts_run", main, os.environ.get("BIFROST_HEARTBEATS")))
