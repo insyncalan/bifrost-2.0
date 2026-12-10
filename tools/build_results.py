@@ -16,6 +16,7 @@ A row with a row-N branch and no pr (pr null, no head on the row) takes its head
 ("branch head not read: no head reader wired"); an unreadable head is NOT CHECKED "branch head not read: <why>" (row 2288). The cron entry (the __main__ block) wires the live head source: tools/head_source.live_reader over the Dum-E commit.get READ op through engine/bifrost/head_source.as_head_reader (clark-plan #2143); no gh call. With --head-source (row 2128 part 2) the same live head source is wired for a run by hand; --repo (default insyncalan/bifrost-2.0) names its repo and, when given, replaces the reader the cron entry pre-wires. Called as a function with no --head-source, no --repo and no injected head_reader no live source is wired (NOT CHECKED); the cron entry and the command line always wire one. Its results come from RUNS/row-<t>-<head8>/junit.xml (root ref row-<t>); no folder = NOT CHECKED "no run started on that head" (no entry, never count 0).
 A PR row or a branch-only row whose run folder is absent is NOT CHECKED "no run started on that head" (row 2288, NoRunFolder), told apart from a head that was not read.
 If the row carries a branch field it must be row-<t>, else NOT CHECKED; a row with no branch field is read through the head_reader alone.
+--repos FILE (row 2312, with --head-source): the repos.json of tools/pickup_inputs.py; each branch-only row is read from the repo it names ("code" = insyncalan/clark); a row with no entry or an unknown name is NOT CHECKED "branch head not read: repo not told" and nothing is read; --repo wins for every row. The cron line is unchanged (one default repo).
 --write also makes the --runs folder when absent.
 LIMIT: not run against the live KV, GitHub, Dum-E or the tower crontab (NOT CHECKED)."""
 import argparse
@@ -271,18 +272,44 @@ def cron_lines(a):
             "2-57/5 * * * * flock -n %s timeout -k 10 120 %s >> %s 2>&1" % (j("build-results.cron.lock"), cmd, q(os.path.join(logs, "build-results.out")))]
 
 
-def live_head_reader(repo=None, source=None, wo=None):
+def repo_of_row(repos, ticket):
+    """row 2312: -> the Dum-E repo name of the ticket from repos.json ({ticket: name}, written by tools/pickup_inputs.py, whose ALLOWED_REPOS and CLARK_REPO are the one rule), or None = not told. "code" is the clark repo, read as insyncalan/clark."""
+    import pickup_inputs as pi
+    name = repos.get(str(ticket)) if isinstance(repos, dict) else None
+    if not isinstance(name, str) or name not in pi.ALLOWED_REPOS:
+        return None
+    return "insyncalan/clark" if name == pi.CLARK_REPO else name
+
+
+def load_repos(path):
+    """row 2312: the repos.json file -> dict, or {} (every row then says "repo not told") when it cannot be read or is not a JSON object"""
+    try:
+        with open(path) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def live_head_reader(repo=None, source=None, wo=None, repos=None):
     """Row 2288 AP1 + row 2128 part 2: head_reader(ticket, row) over Dum-E commit.get (READ only, no gh). source = a reader(repo, branch) for tests, none = the tower's Dum-E (tools/head_source.live_reader(wo)); repo default insyncalan/bifrost-2.0.
+    Row 2312: repos = {ticket: Dum-E repo name} (pickup_inputs repos.json) reads each row from its own repo; a row it does not tell raises HeadNotRead("repo not told") and nothing is read; an explicit repo wins for every row.
     A head that cannot be read raises HeadNotRead with the reason (never a bare None, never a sha)."""
     import head_source as tool
     from bifrost import head_source as hs
     reader = source or tool.live_reader(wo)
-    repo = repo or tool.DEFAULT_REPO
+    if repos is None:
+        repo = repo or tool.DEFAULT_REPO
 
     def head_reader(ticket, row=None):
         if isinstance(row, dict) and row.get("branch") is not None and row["branch"] != hs.branch_of(ticket):
             raise HeadNotRead("the row's branch is not %s" % hs.branch_of(ticket))
-        r = hs.read_head(str(ticket), reader, repo)
+        rrepo = repo
+        if repos is not None and repo is None:      # row 2312: no default repo for a row the repos input does not tell
+            rrepo = repo_of_row(repos, ticket)
+            if rrepo is None:
+                raise HeadNotRead("repo not told")
+        r = hs.read_head(str(ticket), reader, rrepo)
         if r["sha"] is None and r.get("missing"):
             raise NoBranch(str(r["note"]).replace(hs.NC, "", 1)[:200])
         if r["sha"] is None:
@@ -309,6 +336,7 @@ def _main(argv, reader, clock, out, head_reader=None):
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--head-source", action="store_true", help="read the head of row-<ticket> for a branch-only row through Dum-E commit.get (tools/head_source.py, read only); without it such a row is NOT CHECKED")
+    ap.add_argument("--repos", default=None, help="row 2312: the repos.json of tools/pickup_inputs.py ({ticket: repo}): with --head-source each row is read from its own repo, a row it does not tell is NOT CHECKED; --repo wins when given")
     ap.add_argument("--repo", default=None, help="the repo of --head-source (default insyncalan/bifrost-2.0)")
     try:
         a = ap.parse_args(argv)
@@ -326,8 +354,8 @@ def _main(argv, reader, clock, out, head_reader=None):
         for ln in cron_lines(a):
             out(ln)
         return 0
-    if a.repo or (a.head_source and head_reader is None):      # --repo always wins over the reader the cron entry pre-wires (row 2288): it names the repo of the head source
-        head_reader = live_head_reader(a.repo)
+    if a.repo or a.repos or (a.head_source and head_reader is None):      # --repo always wins over the reader the cron entry pre-wires (row 2288): it names the repo of the head source; --repos (row 2312) gives one repo per row
+        head_reader = live_head_reader(a.repo, repos=load_repos(a.repos) if a.repos and not a.repo else None)
     runs = a.runs or DEFAULT_RUNS
     now = int((clock or time.time)())
 
