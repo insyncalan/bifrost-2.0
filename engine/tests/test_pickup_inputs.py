@@ -295,6 +295,22 @@ class MergifyQueue(unittest.TestCase):
         self.assertIsNone(pi.open_prs(bad, n2))
         self.assertTrue(n2[0].startswith("NOT CHECKED"), n2)
 
+    def test_only_a_skipped_note_exits_0_and_a_not_checked_note_exits_2(self):
+        """row 2310: main() returns 0 when the only note starts 'skipped ' and 2 when a note is a NOT CHECKED line"""
+        def only_queue():
+            return Src(prs={pi.CLARK_REPO: {"complete": True, "prs": []}, pi.BIFROST_REPO: {"complete": True, "prs": [queue_pr(5, "mergify/merge-queue/abc")]}})
+
+        def queue_and_unnamed():
+            return Src(prs={pi.CLARK_REPO: {"complete": True, "prs": []}, pi.BIFROST_REPO: {"complete": True, "prs": [queue_pr(5, "mergify/merge-queue/abc"), queue_pr(6, "other", title="nothing")]}})
+        for factory_name, want_rc, want_line in (("only_queue", 0, "skipped 1 Mergify merge-queue PR(s)"), ("queue_and_unnamed", 2, "NOT CHECKED")):
+            with self.subTest(factory=factory_name), tempfile.TemporaryDirectory() as d:
+                globals()["_f2310_" + factory_name] = locals()[factory_name]
+                with mock.patch("builtins.print") as pr:
+                    rc = run_main("%s:_f2310_%s" % (__name__, factory_name), d, queue=("10",))
+                said = [c.args[0] for c in pr.call_args_list]
+                self.assertEqual(rc, want_rc, said)
+                self.assertTrue(any(s.startswith(want_line) for s in said), said)
+
 
 if __name__ == "__main__":
     unittest.main()
