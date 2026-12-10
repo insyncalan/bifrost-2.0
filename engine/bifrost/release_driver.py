@@ -25,7 +25,7 @@ class DriverError(RuntimeError):
     pass
 
 
-def drive_release(tickets, cut, checked, live=False, write=None, done=(), skipped=False, decided=()):
+def drive_release(tickets, cut, checked, live=False, write=None, done=(), skipped=False, decided=(), executor=None):
     if live is True and not callable(write):
         raise DriverError("live needs a writer (write)")
     rep = {"shadow": live is not True, "writes": 0, "events": [], "listed": [], "publish": None, "filings": [], "alerts": [], "checked": [], "not_checked": [], "skipped": False, "requests": [], "decided": []}
@@ -79,7 +79,21 @@ def drive_release(tickets, cut, checked, live=False, write=None, done=(), skippe
         elif ("alert", tag) not in dec:
             rep["alerts"].append({"to": TO, "kind": "cut_failed", "tag": tag, "text": "the cut %s has no passing Ubuntu gate (%s), publish not asked" % (tag, cut.get("ubuntu") or "not read")})
             items.append(_alert_item(rep["alerts"][0]))
-    return _write_all(rep, items, live, write)
+    return _hand_off(_write_all(rep, items, live, write), live, executor)
+
+
+def _hand_off(rep, live, executor):
+    """Row 2315 (AP7): the publish request goes to the injected executor(request) ONLY when live is exactly True, an executor was given and the publish request was asked and written (gates green). Dry (anything else) calls nothing. No executor given: the report is unchanged. rep["handoff"] = 1 handed, 0 not. The real executor (release_exec) is not wired here (AP6 waits)."""
+    if executor is None:
+        return rep
+    rep["handoff"] = 0
+    if live is True and rep["publish"]:
+        try:
+            executor(dict(rep["publish"]))
+            rep["handoff"] = 1
+        except Exception as e:
+            rep["not_checked"].append({"ticket": None, "why": "the hand-off was not made: %s: %s" % (type(e).__name__, e)})
+    return rep
 
 
 def _verdict(tickets, checked, released, missing):
