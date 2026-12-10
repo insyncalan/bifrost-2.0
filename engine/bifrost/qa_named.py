@@ -11,21 +11,38 @@ LIMIT: a Class segment is dropped, so two classes holding one test name in a fil
 import re
 
 NC = "not checked"
+MARKER = "NOT CHECKABLE HERE"      # a DoD line whose id column STARTS with this (upper case; words after it are allowed) cannot be checked in this repo: UNCHECKED, never passed
+MAX_ID = 300                       # a DoD id longer than this is skipped: UNCHECKED, never passed
 ID = re.compile(r"(?:engine/)?tests/(test_[A-Za-z0-9_]+)\.py::(?:[A-Za-z_][A-Za-z0-9_]*::)?(test[A-Za-z0-9_]*)\Z")
+
+
+def is_marked(col):
+    return col.startswith(MARKER)
 
 
 class DriverError(RuntimeError):
     pass
 
 
-def dod_ids(body):
+def dod_scan(body):
+    """-> (ids, skipped): ids from the last column of each "DoD-" line; skipped = [{id (cut to 80), why}] for a line marked NOT CHECKABLE HERE or an id longer than MAX_ID. A skipped line is UNCHECKED."""
     if not isinstance(body, str):
-        return []
-    out = []
+        return [], []
+    out, skipped = [], []
     for line in body.splitlines():
         if line.startswith("DoD-") and "|" in line:
-            out.append(line.rsplit("|", 1)[1].strip())
-    return out
+            i = line.rsplit("|", 1)[1].strip()
+            if is_marked(i):
+                skipped.append({"id": " ".join(line.split())[:80], "why": "marked %s" % MARKER})
+            elif len(i) > MAX_ID:
+                skipped.append({"id": " ".join(i.split())[:80], "why": "the DoD id is longer than %d characters" % MAX_ID})
+            else:
+                out.append(i)
+    return out, skipped
+
+
+def dod_ids(body):
+    return dod_scan(body)[0]
 
 
 def named_tests(ids, added):
@@ -62,13 +79,17 @@ def drive_named(tickets, facts_of, live=False, write=None):
         if not isinstance(f, dict) or not isinstance(f.get("body"), str) or not isinstance(f.get("added"), list):
             nc(t, "no ticket body or no added-tests list was read")
             continue
-        ids = dod_ids(f["body"])
+        ids, skipped = dod_scan(f["body"])
         if not ids:
-            nc(t, "the ticket body has no DoD test ids")
+            nc(t, "the ticket body has no DoD test ids" + ("; UNCHECKED: %d line(s) skipped (%s)" % (len(skipped), skipped[0]["why"]) if skipped else ""))
             continue
         r = named_tests(ids, f["added"])
         bad = bool(r["missing"] or r["refused"])
-        item = {"ticket": t, "result": "fail" if bad else "pass", "lines": r["lines"], "missing": r["missing"], "refused": r["refused"], "why": ""}
+        res = "fail" if bad else (NC if skipped else "pass")      # a skipped line is unchecked: never a pass
+        item = {"ticket": t, "result": res, "lines": r["lines"], "missing": r["missing"], "refused": r["refused"], "why": ""}
+        if skipped:
+            item["unchecked"] = skipped
+            item["why"] = "UNCHECKED: %d DoD line(s) skipped (%s)" % (len(skipped), skipped[0]["why"])
         rep["items"].append(item)
         if live and r["lines"]:
             try:
