@@ -33,7 +33,7 @@ from bifrost import kv_ledger, stage_events, stage_events_store, sweep_runner  #
 import exit_tick  # noqa: E402
 import sweep_tick  # noqa: E402
 
-CRON_MINUTE = 12      # before the sweep at 17, off the feed's 3,8,13 and the merge tick's 7, the exit tick's 14
+CRON_MINUTE = 12      # before the sweep at 17, off the feed's 3,8,13 and the merge tick's 2-57/5 (every 5 minutes), the exit tick's 14
 CRON_TIMEOUT = "timeout -k 10 300"
 RENUMBER_ACTOR = "stage-renumber"
 MAX_TS = 10 ** 11      # the same bound as stage_events._stamp: a larger number is no time

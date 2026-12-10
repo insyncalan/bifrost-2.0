@@ -28,7 +28,7 @@ import exit_tick  # noqa: E402  (open_regular, safe_line: the one copy)
 import shadow_daily  # noqa: E402  (open_ledger: the read-only opener of a ledger file)
 from bifrost import db, event_writers, kv_ledger, stage_events  # noqa: E402
 
-CRON_MINUTE = 49      # not 7, 11, 14, 17, 20, 31, 37, 43
+CRON_MINUTE = 49      # not 7, 11, 14, 17, 20, 31, 33, 43
 CRON_TIMEOUT = "timeout -k 10 600"
 REFUSED_APPLY_DB = "REFUSED: --db --apply writes no sqlite ledger; use --kv"
 REFUSED_BOTH = "REFUSED: --kv and --db together"

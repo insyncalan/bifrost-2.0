@@ -37,6 +37,6 @@ prints two lines and installs nothing: the `mkdir -p LOGS` comment (do it once b
 
     49 * * * * timeout -k 10 600 flock -n LEDGER_FOLDER/event-writers-tick.cron.lock PYTHON CHECKOUT/tools/event_writers_tick.py --db LEDGER >> LOGS/event-writers-tick.out 2>&1
 
-It runs at minute 49 (the used minutes are 7, 11, 14, 17, 20, 31, 37, 43), matching `heartbeat.JOBS["event_writers_tick"]` ("hourly at minute 49"). The tool beats under that name through `heartbeat.run` (set `BIFROST_HEARTBEATS` in the cron environment; unset writes nothing, NOT CHECKED).
+It runs at minute 49 (the used minutes are 7, 11, 14, 17, 20, 31, 33, 43), matching `heartbeat.JOBS["event_writers_tick"]` ("hourly at minute 49"). The tool beats under that name through `heartbeat.run` (set `BIFROST_HEARTBEATS` in the cron environment; unset writes nothing, NOT CHECKED).
 
 NOT CHECKED: the tower python (the tool needs no nats, so any python 3 is expected to do) and the tower ledger path; the tower owner gives both at install.

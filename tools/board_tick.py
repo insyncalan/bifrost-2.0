@@ -20,7 +20,7 @@ NAME = "board-tick"
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 FUTURE_SLACK_S = 300      # row 2183: a file more than this ahead of now is from the future, not fresh
 SQLITE_MAGIC = b"SQLite format 3\x00"
-CRON_MINUTE = 11      # not 7 (merge tick) and not a feed minute (3,8,13,...)
+CRON_MINUTE = 11      # not 2-57/5 (merge tick, every 5 minutes) and not a feed minute (3,8,13,...)
 
 
 def logs_dir(a):
