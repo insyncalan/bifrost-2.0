@@ -130,9 +130,13 @@ def has_commit(gd, sha, run):
     return rc == 0
 
 
-def write_named(runs, ref, body):
+def write_named(runs, ref, body, out=None):
     """RUNS/named/<ref>.txt: the DoD tests of the body, one per line, once each (exit_facts._named). Atomic."""
-    tests = exit_facts._named(body)
+    un = []
+    tests = exit_facts._named(body, un)
+    for u in un:      # a skipped DoD line is UNCHECKED: logged, never written as a named test
+        if out:
+            out("UNCHECKED: ref %s: DoD line skipped (%s): %s" % (ref, u["why"], u["id"]))
     d = os.path.join(runs, "named")
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, ref + ".txt")
@@ -195,7 +199,7 @@ def tick(a, rows, out, run=real_run):
         chosen = None
         for c in cands:         # a row that ends NOT CHECKED (no body, no named tests) is logged and skipped; the next row is taken in the same tick
             try:
-                write_named(runs, c[1], body_of(a, c[0]))
+                write_named(runs, c[1], body_of(a, c[0]), out)
             except (KeyError, exit_facts.NotChecked, NotChecked) as e:
                 out("NOT CHECKED: ticket %s: no named tests (%s), skipped" % (c[0], e if isinstance(e, (exit_facts.NotChecked, NotChecked)) else "no body"))
                 continue
