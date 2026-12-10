@@ -58,6 +58,10 @@ class Cannot(Exception):
 class HeadNotRead(Exception):
     """a head_reader raises this with the reason; the NOT CHECKED line names it (row 2288 AP2)"""
 
+
+class NoBranch(HeadNotRead):
+    """row 2311: the reason is 'no branch row-N (Dum-E answered <code>)'; the line carries it as it is, without the 'branch head not read' words"""
+
 class NoRunFolder(Cannot):
     """the run folder itself is absent (no run started on that head); a folder that exists without junit.xml is a plain Cannot"""
 
@@ -149,6 +153,8 @@ def branch_head(head_reader, t, row):
         raise Cannot(NO_HEAD + "no head reader wired")
     try:
         head = head_reader(t, row)
+    except NoBranch as e:
+        raise Cannot(str(e)[:200]) from None
     except HeadNotRead as e:
         raise Cannot(NO_HEAD + str(e)[:200]) from None
     except Exception as e:      # noqa: BLE001
@@ -277,6 +283,8 @@ def live_head_reader(repo=None, source=None, wo=None):
         if isinstance(row, dict) and row.get("branch") is not None and row["branch"] != hs.branch_of(ticket):
             raise HeadNotRead("the row's branch is not %s" % hs.branch_of(ticket))
         r = hs.read_head(str(ticket), reader, repo)
+        if r["sha"] is None and r.get("missing"):
+            raise NoBranch(str(r["note"]).replace(hs.NC, "", 1)[:200])
         if r["sha"] is None:
             raise HeadNotRead(str(r["note"]).replace(hs.NC, "", 1)[:200])
         return r["sha"]
