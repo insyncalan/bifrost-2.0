@@ -25,7 +25,7 @@ It prints a comment with `mkdir -p <LOGS>` (run it once) and one line, and write
 # once, by hand, before installing the line below: mkdir -p /var/lib/bifrost/state/logs
 25 * * * * BIFROST_HEARTBEATS=/var/lib/bifrost/state/heartbeats.jsonl flock -n /var/lib/bifrost/state/drift-hourly.cron.lock timeout -k 10 120 /usr/bin/python3 /opt/bifrost-2.0/tools/drift_hourly.py --kv --stale-declared-not-read >> /var/lib/bifrost/state/logs/drift-hourly.out 2>&1
 
-The beat file: `BIFROST_HEARTBEATS` names it. Without it the tool prints nothing to the beat file and writes no beat. The run writes a beat as job `drift_hourly` (ok for exit 0, fail for any other code; exit 1 stays a fail beat, a fail beat is still a beat). The line never carries `--db`, `--board-json` or any write flag. Minute 25 is not one of the minutes in use on main (7, 11, 14, 17, 20, 31, 37, 43).
+The beat file: `BIFROST_HEARTBEATS` names it. Without it the tool prints nothing to the beat file and writes no beat. The run writes a beat as job `drift_hourly` (ok for exit 0, fail for any other code; exit 1 stays a fail beat, a fail beat is still a beat). The line never carries `--db`, `--board-json` or any write flag. Minute 25 is not one of the minutes in use on main (7, 11, 14, 17, 20, 31, 33, 43).
 
 ### NOT CHECKED
 

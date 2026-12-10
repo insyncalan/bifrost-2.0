@@ -77,7 +77,7 @@ def entries_of(d):
     out, seen = [], set()
     for i, p in enumerate(prs):
         hd = p.get("head") if isinstance(p, dict) else None
-        ref = hd.get("ref") if isinstance(hd, dict) else None
+        ref = hd.get("ref") if isinstance(hd, dict) else (p.get("head_ref") if isinstance(p, dict) else None)      # row 2297: Dum-E's pr.list state form is flat (head_ref), the webhook form is head.ref; both are read
         if not (isinstance(p, dict) and _pr_number(p.get("number")) and isinstance(ref, str) and isinstance(p.get("title", ""), str)):
             raise NotChecked("entry %d of the open PR list is not a PR with a whole number 1..%d (number %s), a title and a head branch" % (i, MAX_NUMBER, repr(p.get("number") if isinstance(p, dict) else None)[:40]))
         if p["number"] in seen or p.get("state", "open") != "open":

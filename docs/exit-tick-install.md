@@ -20,6 +20,8 @@ The writer is named: `tools/exit_tick.py --runlog FEED_RUN_LOG --db LEDGER` (row
 Dry is still the default. With no writer named (no `--db`, none injected) `--apply` writes nothing and exits 2 with
 `REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named`.
 
+The run log file must exist first: a missing --runlog stops exit_facts with the named line 'NOT CHECKED: the run log file <path> does not exist, nothing written' (exit 2); any other unreadable source keeps the generic 'a source could not be read (<error name>)' line. A dry run needs DIR/exit-bodies.json from an earlier --apply run (or --bodies FILE): without it the run says 'NOT CHECKED: <path> does not exist: a dry run never writes it, make it once with --apply (typed by a person) or give --bodies FILE'. A ticket body that cannot be read says why when the reader's own ValueError text is the reason (dume_store exit N, no body in the stored document, blank body).
+
 The wrapper `exit_tick_run.py` passes no `--db` and no `--runlog` unless you give the mode flags (see Three modes below), and the line it builds never carries `--apply`, so a wrapper `--apply` is still REFUSED, exit 2.
 
 The delivery of the job to the lead is NOT CHECKED: no sender is read here.
@@ -36,7 +38,7 @@ With `--runlog` the tool makes its own tickets from the feed run log, so no `exi
 
 `--kv` needs the tower python (`~/wo/venv/bin/python`, which has nats-py): give it with `--python`. The path of the feed run log on the tower is NOT CHECKED: the tower owner names it at install.
 
-The chain: `exit_facts` writes `STATE/exit-facts.json` (hourly at minute 9, see `docs/exit-facts-install.md`), then `exit_tick_run` reads it (hourly at minute 14). Until the bodies file for `exit_facts --bodies` has a producer, every ticket stays NOT CHECKED and no pass is possible.
+The chain: `exit_facts` writes `STATE/exit-facts.json` (hourly at minute 9, see `docs/exit-facts-install.md`), then `exit_tick_run` reads it (hourly at minute 14). `tools/exit_facts_run.py` (row 2139) makes the bodies file `STATE/exit-bodies.json` for `exit_facts --bodies`, and the feed run log with the READY_FOR_QA lines is written by `tools/feed_events.py --run-log FILE`. A ticket with no signal, no body or no actor and time stays NOT CHECKED and no pass is possible.
 
 The `--apply` rule: the wrapper never turns anything live. `--apply` is REFUSED until the run log ends with 3 clean dry runs, only a person types `--apply` into a crontab, and `--print-cron` never prints it.
 

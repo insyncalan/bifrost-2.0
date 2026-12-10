@@ -1,5 +1,6 @@
 """Defect 2150: tools/exit_facts_run.py guards (symlink, directory, failed or blank body, unsafe ticket names, empty flags).
 Fixtures only: temp folders, an injected runner, a stub dume_store.py. No ~/wo/state, no network, no KV, no Dum-E."""
+import io
 import json
 import os
 import sys
@@ -19,6 +20,12 @@ with open(os.environ["STORE_LOG"], "a") as f:
 print(json.dumps({"body": os.environ.get("STORE_BODY", "Row body")}))
 sys.exit(int(os.environ.get("STORE_RC", "0")))
 '''
+
+
+def bodies_only(path):
+    """row 2208: the bodies file is {"version", "written", "bodies"}; a file object over the "bodies" part, the shape these tests always read"""
+    with open(path) as fh:
+        return io.StringIO(json.dumps(json.load(fh)["bodies"]))
 
 
 def ok_run(argv, timeout, env):
@@ -101,8 +108,7 @@ class Guards(unittest.TestCase):
         rc, lines = self.go()
         self.assertEqual(len(self.store_calls()), 1)
         self.assertTrue(any(l.startswith("NOT CHECKED: 2150") for l in lines), lines)
-        with open(os.path.join(self.d, "exit-bodies.json")) as f:
-            self.assertEqual(json.load(f), {})
+        self.assertFalse(os.path.exists(os.path.join(self.d, "exit-bodies.json")))      # row 2284: no body read, no file written
 
     def test_a_blank_body_is_not_written(self):      # AP4
         self.facts("2150", "2151")
@@ -110,8 +116,7 @@ class Guards(unittest.TestCase):
             self._env("STORE_BODY", body)
             rc, lines = self.go()
             self.assertEqual(len([l for l in lines if l.startswith("NOT CHECKED: 215")]), 2, lines)
-            with open(os.path.join(self.d, "exit-bodies.json")) as f:
-                self.assertEqual(json.load(f), {})
+            self.assertFalse(os.path.exists(os.path.join(self.d, "exit-bodies.json")))      # row 2284: no body read, no file written
 
     def test_a_non_digit_ticket_is_not_checked_and_argv_has_dashdash(self):      # AP5
         bad = ["-x", "--help", "..", "12.5", "row-12"]
@@ -120,7 +125,7 @@ class Guards(unittest.TestCase):
         self.assertEqual(self.store_calls(), [["get", "--", "2150"]])
         for t in bad:
             self.assertTrue(any(l.startswith("NOT CHECKED: %s:" % t) for l in lines), (t, lines))
-        with open(os.path.join(self.d, "exit-bodies.json")) as f:
+        with bodies_only(os.path.join(self.d, "exit-bodies.json")) as f:
             self.assertEqual(json.load(f), {"2150": "Row body"})
 
     def test_an_empty_bodies_or_mirror_is_refused(self):      # AP6
@@ -169,7 +174,7 @@ class Guards(unittest.TestCase):
         os.utime(tmp, (old, old))
         rc, lines = self.go()
         self.assertFalse(os.path.exists(tmp))
-        with open(os.path.join(self.d, "exit-bodies.json")) as f:
+        with bodies_only(os.path.join(self.d, "exit-bodies.json")) as f:
             self.assertEqual(json.load(f), {"2150": "Row body"})
         os.unlink(os.path.join(self.d, "exit-bodies.json"))
         with open(tmp, "w") as f:
@@ -192,8 +197,7 @@ class Guards(unittest.TestCase):
             self._env("STORE_BODY", body)
             rc, lines = self.go()
             self.assertTrue(any(l.startswith("NOT CHECKED: 2150") for l in lines), lines)
-            with open(os.path.join(self.d, "exit-bodies.json")) as f:
-                self.assertEqual(json.load(f), {})
+            self.assertFalse(os.path.exists(os.path.join(self.d, "exit-bodies.json")))      # row 2284: no body read, no file written
 
 
 if __name__ == "__main__":

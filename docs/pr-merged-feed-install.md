@@ -11,6 +11,13 @@
 
 The feeder asks Dum-E as requester `pr_merged_feed`. No allow rule is needed: the READ op `pr.list` is in `OPEN_READS` (`~/wo/dume_queue.py:61`), open to any requester. Do not add a `pr.list` key to the allow file: an entry there would refuse every other requester. The repo is `insyncalan/bifrost-2.0` (the long repo name, as tools/pickup_inputs.py). The call is `pr.list {"state": "closed", "since": <window start minus 1 h>, "max_pages": 10}`; no gh call, no token. A refusal (not allowed) is `NOT CHECKED`, rc 2, with the refusal text, and the old file is kept. A refusal is therefore a Dum-E fault, not a missing rule.
 
+## The window (row 2303)
+
+`--window-days N` (a whole number from 1 to 30, refused otherwise before any read) sets the window of ONE run; without it the window is 7 days, so the bifrost pass is unchanged. `tools/pr_merged_cron.sh` gives the clark pass `--window-days "$CLARK_WINDOW_DAYS"` (default 3, set with the variable `PR_MERGED_CLARK_WINDOW_DAYS` in the cron environment), because the 7 day clark read was cut every run. The page cap (24) is not raised and a cut read is still NOT CHECKED with nothing written.
+
+### merged_since (ticket 2305)
+The clark read (any `--repo` other than `insyncalan/bifrost-2.0`) also sends `merged_since` (ISO `YYYY-MM-DDTHH:MM:SSZ`, now minus the window) besides `since`; a Dum-E with the matching patch keeps only rows with `merged_at >= merged_since` before its cut, so a bulk touch of old closed PRs no longer hides the merged ones. The bifrost read sends no `merged_since`. A Dum-E that ignores it behaves as before: a cut read stays NOT CHECKED, rc 2, nothing written. Membership in the file is by `merged_at`, never by update time.
+
 ## What one run does
 
 1. Feeder: ONE Dum-E read. A read that is refused, failed, cut (`result_rows_cut` not exactly false), or whose `count` is not the number of entries is `NOT CHECKED`, exit 2, nothing written. The reply is accepted only with `complete` exactly true. `complete` false is `NOT CHECKED: the closed PR list is not complete (complete False)`, with no other route; any other `complete` value is `NOT CHECKED` too. Fact for the mover chain: the real closed reply says `complete` false, so it writes nothing until Dum-E returns `complete` true. When present in the reply, `pages` must be exactly 1 and `rows_shown` must equal the entries read, else `NOT CHECKED`; an entry whose `state` is not exactly `closed` is dropped and named. `fields_trimmed` or `truncated_bodies` true is not refused: the required keys are checked per entry and `body` is not written. An all-dropped window (entries existed but every one was dropped) is `NOT CHECKED` too (the old file is kept); an empty file is written only when the source had no PR in the window.

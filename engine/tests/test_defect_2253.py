@@ -110,7 +110,7 @@ class Modes(Base):
         self.assertEqual(rc, 0, o + e)
         lines = self.log_lines()
         self.assertEqual(len(lines), 1)
-        self.assertRegex(lines[0], r"^\S+ mode=dry mover_mode=dry feed=2 fresh=0 link=0 mover=0 gstate=0 rc=0 note=feed-failed-old-list-kept-under-2h( feed_age=\S+ feed_prs=\S+( \w+_(written|not_checked|reasons)=\S*)*)?$")
+        self.assertRegex(lines[0], r"^\S+ mode=dry mover_mode=dry feed=2 fresh=0 link=0 mover=0 gstate=0 rc=0 note=feed-failed-old-list-kept-under-2h( feed_age=\S+ feed_prs=\S+( \w+_(written|not_checked|reasons)=\S*)*)?( clark=\S+ clark_feed=\S+ clark_gstate=\S+)?$")
         os.remove(self.log)
         self.run_wrapper()
         self.assertEqual(len(self.log_lines()), 1)

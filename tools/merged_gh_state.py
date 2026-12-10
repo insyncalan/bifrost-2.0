@@ -83,6 +83,8 @@ def plan_row(t, row, prs, reader=None, repo=REPO, window_from=None):
     if st != 2 or not me._pr(pr):
         return "skip", None, None
     rec = prs.get(str(pr))
+    if repo != REPO and (not isinstance(rec, dict) or rec.get("title_row", (None,))[0] != str(t)):
+        return "skip", None, None      # row 2297: a pass for the clark feed only speaks of the rows its own feed names by title; every other row is the bifrost pass's to report
     if not isinstance(rec, dict):
         old = m5.row_old_why(row, window_from)      # row 2285: a row whose own merge date is before the feed window says so
         if old:

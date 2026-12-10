@@ -30,7 +30,7 @@ import exit_tick_run  # noqa: E402  (the one copy of open_regular, clean_dry_run
 from exit_tick import safe_line  # noqa: E402
 from exit_tick_run import append_log, clean_dry_runs, open_regular  # noqa: E402
 DUBAI = exit_tick_run.DUBAI
-CRON_MINUTES = {"qa_tick": 31, "read_tick": 37, "reentry_tick": 43}      # = the minute in each heartbeat.JOBS schedule text; not 7, 11, 14, 17, 20
+CRON_MINUTES = {"qa_tick": 31, "read_tick": 33, "reentry_tick": 43}      # = the minute in each heartbeat.JOBS schedule text; not 7, 11, 14, 17, 20
 JOBS = tuple(CRON_MINUTES)
 OK_CODES = (0, 1, 2)
 DEFAULT_TIMEOUT = 540         # inside the cron line's `timeout -k 10 600`

@@ -1,5 +1,7 @@
 """Row 1890 piece A (goal G11): the cut runner tools/cut_run.py and its install doc. Nothing here runs the real cut, calls GitHub or sends a message: the cut command, the Dum-E reader and the message sender are fakes."""
+import contextlib
 import datetime
+import io
 import json
 import os
 import re
@@ -1037,6 +1039,67 @@ class Runner(unittest.TestCase):
         self.assertEqual([x for x in sent if x[0] == "held" and x[1] == slot], [("held", slot)])
         go(NOW.replace(hour=12, minute=20))
         self.assertEqual([x for x in sent if x[0] == "held" and x[1] == slot], [("held", slot)])
+
+
+class DryCutPrints(unittest.TestCase):
+    """Row 2295 DoD-5: what the dry daily cut PRINTS (stub readers, no GitHub read)."""
+    LAST = ("%x" % 0xa1).ljust(40, "0")
+    SINCE = "2026-12-05T20:00:00Z"
+
+    def dry_output(self, messages):
+        shas = [("%x" % (0xb0 + i)).ljust(40, "0") for i in range(len(messages))]
+        rows = [{"sha": s, "message": m} for s, m in zip(shas, messages)] + [{"sha": self.LAST}]
+        runs = [{"id": i, "name": n, "conclusion": "success", "status": "completed", "head_sha": s, "created_at": "2026-12-06T08:%02d:00Z" % (59 - i), "event": "push", "head_branch": "main"}
+                for i, (s, n) in enumerate((s, n) for s in shas for n in ("Tests", "Scan"))]
+        table = {("release.list", ""): {"complete": True, "count": 1, "releases": [{"tag_name": "v1.5.4", "draft": False}]},
+                 ("commit.get", "v1.5.4"): {"ref": "v1.5.4", "sha": self.LAST, "date": self.SINCE, "committer_date": self.SINCE},
+                 ("commit.list", ""): {"commits": rows, "count": len(rows), "rows_shown": len(rows), "complete": True, "truncated": False, "ref": "main"},
+                 ("run.list", ""): {"runs": runs, "status": "done", "total": len(runs)},
+                 ("pr.list", ""): {"complete": False, "count": 1000, "pages": 10, "rows_shown": 300, "prs": []}}   # the live shape: pr.list does not reach back
+        calls = []
+
+        def read(op, target, payload):
+            calls.append(op)
+            hit = table.get((op, "") if op in ("commit.list", "release.list", "run.list", "pr.list") else (op, target))
+            if hit is None and op == "pr.diff":
+                return {"pr": int(target), "truncated": False, "file_list": [{"filename": "src/clark/f%s.py" % target}]}
+            if hit is None:
+                raise daily_cut.ReadFailed(op, {"status": "failed", "detail": {"error": "HTTP 422 No commit found for SHA: %s" % target, "kind": "bad_payload"}})
+            return hit
+        reader = type("R", (), {"read": staticmethod(read)})()
+        with tempfile.TemporaryDirectory() as st:
+            with open(os.path.join(st, "train.json"), "w") as fh:
+                json.dump({"line": "1.5", "next_patch": 0}, fh)
+            old = daily_cut.STATE, daily_cut.DUME
+            daily_cut.STATE, daily_cut.DUME = st, False
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    daily_cut.cli(["--no-send", "--cutoff", "2026-12-07T04:00:00Z"], reader)
+            finally:
+                daily_cut.STATE, daily_cut.DUME = old
+        return buf.getvalue(), calls
+
+    def test_dry_run_prints_a_cut_or_a_stated_no_cut(self):
+        out, calls = self.dry_output(["Row 31: t (#31)", "Row 30: t (#30)"])      # commits that name PRs: a cut, naming them
+        line = [x for x in out.splitlines() if x.startswith("DAILY CUT")]
+        self.assertEqual(len(line), 1, out)
+        self.assertTrue(line[0].startswith("DAILY CUT (cut possible)"), line[0])
+        self.assertIn("2 merged PRs since v1.5.4; 2 user-visible: #30, #31", line[0])
+        self.assertIn("would cut v1.5.5", line[0])
+        self.assertIn("dry run: nothing created.", line[0])
+        for bad in ("pr.list", "NOT CHECKED", "does not reach back"):
+            self.assertNotIn(bad, out)
+        self.assertNotIn("pr.list", calls)
+        out, calls = self.dry_output([])                                           # nothing new on main: a stated no-cut
+        line = [x for x in out.splitlines() if x.startswith("DAILY CUT")]
+        self.assertEqual(len(line), 1, out)
+        self.assertTrue(line[0].startswith("DAILY CUT (no cut)"), line[0])
+        self.assertIn("0 merged PRs since v1.5.4; 0 user-visible: no commit on main after", line[0])
+        self.assertIn("no cut now.", line[0])
+        for bad in ("pr.list", "NOT CHECKED", "does not reach back"):
+            self.assertNotIn(bad, out)
+        self.assertNotIn("pr.list", calls)
 
 
 if __name__ == "__main__":
