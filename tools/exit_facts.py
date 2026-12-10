@@ -113,9 +113,10 @@ def _named(body, unchecked=None):
         if "|" not in line:
             raise NotChecked("a DoD line has no | column: %s" % _line(line)[:60])
         i = line.rsplit("|", 1)[1].strip()
-        if i == qa_named.MARKER or len(i) > MAX_ID:
+        marked = qa_named.is_marked(i)
+        if marked or len(i) > MAX_ID:
             if unchecked is not None:
-                unchecked.append({"id": _line(line if i == qa_named.MARKER else i)[:80], "why": "marked %s" % qa_named.MARKER if i == qa_named.MARKER else "the DoD id is longer than %d characters" % MAX_ID})
+                unchecked.append({"id": _line(line if marked else i)[:80], "why": "marked %s" % qa_named.MARKER if marked else "the DoD id is longer than %d characters" % MAX_ID})
             continue
         m = qa_named.ID.match(i)
         if not m:

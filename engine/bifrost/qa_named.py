@@ -11,9 +11,13 @@ LIMIT: a Class segment is dropped, so two classes holding one test name in a fil
 import re
 
 NC = "not checked"
-MARKER = "NOT CHECKABLE HERE"      # a DoD line whose id column is exactly this (upper case) cannot be checked in this repo: UNCHECKED, never passed
+MARKER = "NOT CHECKABLE HERE"      # a DoD line whose id column STARTS with this (upper case; words after it are allowed) cannot be checked in this repo: UNCHECKED, never passed
 MAX_ID = 300                       # a DoD id longer than this is skipped: UNCHECKED, never passed
 ID = re.compile(r"(?:engine/)?tests/(test_[A-Za-z0-9_]+)\.py::(?:[A-Za-z_][A-Za-z0-9_]*::)?(test[A-Za-z0-9_]*)\Z")
+
+
+def is_marked(col):
+    return col.startswith(MARKER)
 
 
 class DriverError(RuntimeError):
@@ -28,7 +32,7 @@ def dod_scan(body):
     for line in body.splitlines():
         if line.startswith("DoD-") and "|" in line:
             i = line.rsplit("|", 1)[1].strip()
-            if i == MARKER:
+            if is_marked(i):
                 skipped.append({"id": " ".join(line.split())[:80], "why": "marked %s" % MARKER})
             elif len(i) > MAX_ID:
                 skipped.append({"id": " ".join(i.split())[:80], "why": "the DoD id is longer than %d characters" % MAX_ID})
