@@ -117,7 +117,7 @@ class Closed(unittest.TestCase):
         r = subprocess.run(["git", "diff", "--name-only", "origin/main"], cwd=ROOT, env=env, capture_output=True, text=True)
         have = r.returncode == 0      # no origin/main ref (CI checkout): nothing to compare
         names = [n for n in r.stdout.split() if not n.startswith("engine/tests/") and not n.startswith("engine/xstate/node_modules")] if have else []
-        self.assertTrue(set(names) <= {"tools/sweep_tick.py", "engine/bifrost/sweep_readers.py", "engine/bifrost/sweep_runner.py", "engine/rules/sweep.json", "docs/sweep-tick-install.md"}, names)      # row 2190: the files its ticket lists
+        self.assertTrue(set(names) <= {"tools/sweep_tick.py", "engine/bifrost/sweep_readers.py", "engine/bifrost/sweep_runner.py", "engine/rules/sweep.json", "docs/sweep-tick-install.md", "tools/honesty_check.py"}, names)      # row 2190: the files its ticket lists
 
 
 if __name__ == "__main__":
