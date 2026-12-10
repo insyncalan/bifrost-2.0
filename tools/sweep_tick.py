@@ -40,7 +40,7 @@ import exit_tick  # noqa: E402  (the one copy of _load and safe_line)
 from bifrost import controls, file_age, intake_check, kv_ledger, notifier, red_marker, sweep_flags, sweep_readers, sweep_runner  # noqa: E402
 from release import in_tag  # noqa: E402
 
-CRON_MINUTE = 17     # off the feed's 3,8,13 and the merge tick's 7
+CRON_MINUTE = 17     # off the feed's 3,8,13 and the merge tick's 2-57/5 (every 5 minutes)
 GIT = subprocess      # the one way git is run (in_tag.check_tag); a test swaps it
 ALLOWED = frozenset()      # writes the live run may make, as "act:<name>", "log:<name>"; a "fail" item is never written
 KILL_ENV = "BIFROST_SWEEP_OFF"

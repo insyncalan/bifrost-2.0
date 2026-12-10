@@ -34,7 +34,7 @@ JOBS = {
     "release_tick": dict(interval=3600, at="20 *", tz="UTC", schedule="hourly at minute 20"),
     "drift_hourly": dict(interval=3600, at="53 *", tz="UTC", schedule="hourly"),
     "qa_tick": dict(interval=3600, at="31 *", tz="UTC", schedule="hourly at minute 31"),
-    "read_tick": dict(interval=3600, at="37 *", tz="UTC", schedule="hourly at minute 37"),
+    "read_tick": dict(interval=3600, at="33 *", tz="UTC", schedule="hourly at minute 33"),
     "reentry_tick": dict(interval=3600, at="43 *", tz="UTC", schedule="hourly at minute 43"),
     "sweep_tick": dict(interval=3600, at="17 *", tz="UTC", schedule="hourly at minute 17"),
     "sweep_events": dict(interval=3600, at="12 *", tz="UTC", schedule="hourly at minute 12"),

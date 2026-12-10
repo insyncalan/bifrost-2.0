@@ -24,7 +24,7 @@ class Beats(unittest.TestCase):
     def test_jobs_lists_pickup_and_exit_hourly(self):
         for job, cfg in WANT.items():
             self.assertEqual(heartbeat.JOBS.get(job), cfg, job)
-        self.assertEqual(heartbeat.JOBS["merge_tick_run"]["interval"], 3600)
+        self.assertEqual(heartbeat.JOBS["merge_tick_run"]["interval"], 300)
 
     def test_each_wrapper_main_is_wrapped_in_heartbeat_run(self):
         for name in WANT:

@@ -110,7 +110,7 @@ Box time is UTC. One line per job in `heartbeat.JOBS`; the first two fields are 
 20 * * * * python3 CHECKOUT/tools/release_tick.py # release_tick
 53 * * * * python3 CHECKOUT/tools/drift_hourly.py # drift_hourly
 31 * * * * python3 CHECKOUT/tools/qa_tick.py # qa_tick
-37 * * * * python3 CHECKOUT/tools/read_tick.py # read_tick
+33 * * * * python3 CHECKOUT/tools/read_tick.py # read_tick
 43 * * * * python3 CHECKOUT/tools/reentry_tick.py # reentry_tick
 17 * * * * python3 CHECKOUT/tools/sweep_tick.py # sweep_tick
 12 * * * * python3 CHECKOUT/tools/sweep_events.py # sweep_events
