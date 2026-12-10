@@ -28,7 +28,7 @@ sys.path.insert(0, HERE)
 import exit_tick  # noqa: E402  (the one copy of open_regular and safe_line)
 from exit_tick import safe_line  # noqa: E402
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
-CRON_MINUTE = 14      # not the feed's 3,8,13,18,23,...; not 7, 11, 17, 20
+CRON_MINUTE = 14      # not the feed's 3,8,13,18,23,...; not 2-57/5 (merge tick), 11, 17, 20
 TOOL = "tools/exit_tick.py"
 SUMMARY = re.compile(r"^exit_tick tickets=([0-9]+|-) checked=([0-9]+|-) jobs=([0-9]+|-) written=([0-9]+|-) not_checked=([0-9]+|-)\Z")
 SUMMARY_MAX = 500

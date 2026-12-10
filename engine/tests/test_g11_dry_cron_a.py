@@ -61,7 +61,7 @@ class CronA(unittest.TestCase):
         self.printed("qa_tick_run.py", ["--job", "qa_tick"], "qa_tick", 31, "qa_tick.cron.lock", "qa_tick.out")
 
     def test_read_tick_line(self):
-        self.printed("qa_tick_run.py", ["--job", "read_tick"], "read_tick", 37, "read_tick.cron.lock", "read_tick.out")
+        self.printed("qa_tick_run.py", ["--job", "read_tick"], "read_tick", 33, "read_tick.cron.lock", "read_tick.out")
 
     def test_reentry_tick_line(self):
         self.printed("qa_tick_run.py", ["--job", "reentry_tick"], "reentry_tick", 43, "reentry_tick.cron.lock", "reentry_tick.out")
