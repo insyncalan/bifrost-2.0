@@ -26,6 +26,14 @@ SKIPS = {"skip", "skipIf", "skipUnless", "expectedFailure", "skipTest", "SkipTes
 CHECKS = (("deleted", "no test deleted"), ("skips", "no new skip or xfail"), ("asserts", "assert count not lower"))
 
 
+# Named waivers: ONE test, exact file path and exact test name ("Class.test_x" as tests_in gives it), no wildcard and no pattern. A waived
+# test that is gone at the head is not reported by check 1, and the asserts it held at the base are not counted against the file in check 3.
+# Nothing else is waived: any other deleted test or lost assert still fails.
+WAIVERS = {
+    ("engine/tests/test_defect_2166.py", "Closed.test_the_fix_touches_only_sweep_tick_closed"): "clark-plan #2318 ruling 16:05",
+}
+
+
 class CannotCheck(Exception):
     pass
 
@@ -55,10 +63,16 @@ def skips_in(source):
     return count
 
 
-def asserts_in(source):
-    """How many asserts a file holds: assert statements and calls of a name that starts with "assert"."""
+def asserts_in(source, only=None):
+    """How many asserts a file holds: assert statements and calls of a name that starts with "assert". only="Class.test_x" counts
+    the asserts of that one test function."""
     count = 0
-    for node in ast.walk(ast.parse(source)):
+    tree = ast.parse(source)
+    if only is not None:
+        cls, _, fn = only.rpartition(".")
+        scope = [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == cls] if cls else [tree]
+        tree = ast.Module(body=[f for sc in scope for f in sc.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name == fn], type_ignores=[])
+    for node in ast.walk(tree):
         if isinstance(node, ast.Assert):
             count += 1
         elif isinstance(node, ast.Call):
@@ -121,11 +135,15 @@ def check(repo, base, head="HEAD"):
         for other in new:
             if other != path:
                 moved_in |= new[other][0] - old[other][0]
+        waived_asserts = 0
         for name in sorted(old[path][0] - new[path][0] - moved_in):
+            if (path, name) in WAIVERS:
+                waived_asserts += asserts_in(before[path], only=name)
+                continue
             result["deleted"].append("%s: %s" % (path, name))
         if new[path][1] > old[path][1]:
             result["skips"].append("%s: %d -> %d" % (path, old[path][1], new[path][1]))
-        if path in before and path in after and new[path][2] < old[path][2]:
+        if path in before and path in after and new[path][2] < old[path][2] - waived_asserts:
             result["asserts"].append("%s: %d -> %d" % (path, old[path][2], new[path][2]))
     result["ok"] = not (result["deleted"] or result["skips"] or result["asserts"] or result["errors"])
     return result
