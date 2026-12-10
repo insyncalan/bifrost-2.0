@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """junit_producer_cron: the producer of FACTS/<ref>-<head8>/junit.xml for stage 2 heads (row 2290). One run per tick, dry by default.
   junit_producer_cron.py --print-cron --state-dir DIR [--python P] [--checkout C] [--bodies F] [--logs-dir D]     print the one cron line, install nothing
-  junit_producer_cron.py --bodies FILE [--runs DIR] [--mirror DIR] [--apply]                                      pick ONE stage 2 row, print what it would run (--apply: run it)
+  junit_producer_cron.py [--bodies FILE] [--runs DIR] [--mirror DIR] [--apply]                                    pick ONE stage 2 row, print what it would run (--apply: run it)
+--bodies absent: the body of the picked ticket is read from the Dum-E store (pickup_inputs.Live.doc, needs ~/wo or $BIFROST_WO). --bodies FILE: a plain {ticket: body} map or a v2 file {"version": 2, "bodies": {...}} (unwrapped). A body not read, not text or blank: NOT CHECKED, exit 2, nothing runs.
 Per tick: the stage 2 rows (KV, the same reader as build_results) in ticket order; a row whose FACTS/<ref>-<head8>/junit.xml exists is skipped; the first other row is taken.
 It fetches the head into the Dum-E mirror (`dume git fetch pull/<N>/head --sha <head>`, waits at most 120 s, no gh call), writes RUNS/named/<ref>.txt from the DoD lines of the ticket body,
 clones the head shallowly from the mirror to RUNS/work/<ref>-<head8>, runs tools/qa_server/qa_run.sh through `loadgate.sh -p 70` and a 900 s timeout with a clean environment, and removes the clone.
@@ -142,6 +143,41 @@ def write_named(runs, ref, body):
     return path
 
 
+def body_of(a, t):
+    """the body of ticket t: from the --bodies map (a.bodies_map, a dict), else from the Dum-E store (a.store.doc(t), the reader of pickup_inputs). Not text or blank: NotChecked."""
+    m = getattr(a, "bodies_map", None)
+    if m is not None:
+        if getattr(a, "bodies_why", None):
+            raise NotChecked(a.bodies_why)
+        body = m[t]
+    else:
+        try:
+            doc = a.store.doc(t)
+        except Exception as e:      # noqa: BLE001
+            raise NotChecked("the store read failed (%s)" % type(e).__name__)
+        if not isinstance(doc, dict):
+            raise NotChecked("no store copy")
+        body = doc.get("body")
+    if not isinstance(body, str) or not body.strip():
+        raise NotChecked("the body is not text or is blank")
+    return body
+
+
+def unwrap(data):
+    """the --bodies json -> (map, why). A v2 file {"version": 2, "bodies": {...}} gives its bodies; a plain {ticket: body} map is returned as is. why = text when a v2 file holds no bodies object."""
+    if "version" in data:
+        b = data.get("bodies")
+        if data.get("version") == 2 and isinstance(b, dict):
+            return b, None
+        return {}, "the bodies file is not a v2 file with a bodies object"
+    return data, None
+
+
+def live_store():
+    import pickup_inputs
+    return pickup_inputs.Live()
+
+
 def tick(a, rows, out, run=real_run):
     """one tick over rows {ticket: KV row} and bodies a.bodies_map. -> exit code."""
     from build_progress_tick import stage_2
@@ -165,10 +201,10 @@ def tick(a, rows, out, run=real_run):
             % (pr, head, work, gate, GATE_PERCENT, RUN_TIMEOUT, qa, work, head))
         return 0
     try:
-        body = a.bodies_map[t]
+        body = body_of(a, t)
         write_named(runs, ref, body)
-    except (KeyError, exit_facts.NotChecked) as e:
-        out("NOT CHECKED: ticket %s: no named tests (%s)" % (t, e if isinstance(e, exit_facts.NotChecked) else "no body"))
+    except (KeyError, exit_facts.NotChecked, NotChecked) as e:
+        out("NOT CHECKED: ticket %s: no named tests (%s)" % (t, e if isinstance(e, (exit_facts.NotChecked, NotChecked)) else "no body"))
         return 2
     if pr is not None:
         rc, _ = run(["dume", "git", "fetch", "pull/%s/head" % pr, "--sha", head], FETCH_TIMEOUT)
@@ -226,7 +262,7 @@ def run_one(t, ref, head, base, gd, work, runs, gate, qa, out, run):
     return 2
 
 
-def main(argv=None, reader=None, out=print, run=real_run):
+def main(argv=None, reader=None, out=print, run=real_run, store=None):
     raw, out = out, (lambda x: raw(safe_line(x)))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     for f in ("bodies", "runs", "mirror", "state-dir", "python", "checkout", "logs-dir"):
@@ -237,8 +273,6 @@ def main(argv=None, reader=None, out=print, run=real_run):
         a = ap.parse_args(argv)
         if a.print_cron and not a.state_dir:
             ap.error("--print-cron needs --state-dir")
-        if not a.print_cron and not a.bodies:
-            ap.error("--bodies is needed")
     except SystemExit as e:
         return 0 if e.code in (None, 0) else 2
     if a.print_cron:
@@ -246,10 +280,14 @@ def main(argv=None, reader=None, out=print, run=real_run):
             out(ln)
         return 0
     try:
-        bodies = exit_tick._load(a.bodies)
-        if not isinstance(bodies, dict):
-            raise ValueError("the bodies file must hold a json object")
-        a.bodies_map = bodies
+        a.bodies_map, a.bodies_why, a.store = None, None, store
+        if a.bodies:
+            bodies = exit_tick._load(a.bodies)
+            if not isinstance(bodies, dict):
+                raise ValueError("the bodies file must hold a json object")
+            a.bodies_map, a.bodies_why = unwrap(bodies)
+        elif a.store is None and a.apply:
+            a.store = live_store()
         got = (reader or build_progress_tick.live_reader)()
         if not (isinstance(got, (tuple, list)) and len(got) == 2 and isinstance(got[0], dict)):
             raise ValueError("KV answered a wrong shape")
