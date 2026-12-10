@@ -3,7 +3,7 @@
   junit_producer_cron.py --print-cron --state-dir DIR [--python P] [--checkout C] [--bodies F] [--logs-dir D]     print the one cron line, install nothing
   junit_producer_cron.py [--bodies FILE] [--runs DIR] [--mirror DIR] [--apply]                                    pick ONE stage 2 row, print what it would run (--apply: run it)
 --bodies absent: the body of the picked ticket is read from the Dum-E store (pickup_inputs.Live.doc, needs ~/wo or $BIFROST_WO). --bodies FILE: a plain {ticket: body} map or a v2 file {"version": 2, "bodies": {...}} (unwrapped). A body not read, not text or blank: NOT CHECKED, exit 2, nothing runs.
-Per tick: the stage 2 rows (KV, the same reader as build_results) in ticket order; a row whose FACTS/<ref>-<head8>/junit.xml exists is skipped; the first other row is taken.
+Per tick: the stage 2 rows (KV, the same reader as build_results) in ticket order; a row whose FACTS/<ref>-<head8>/junit.xml exists is skipped; the first other row is taken.  A row whose body gives no named tests ends NOT CHECKED: it is logged, skipped, and the next row is taken in the same tick (exit 2 only when no row is left).
 It fetches the head into the Dum-E mirror (`dume git fetch pull/<N>/head --sha <head>`, waits at most 120 s, no gh call), writes RUNS/named/<ref>.txt from the DoD lines of the ticket body,
 clones the head shallowly from the mirror to RUNS/work/<ref>-<head8>, runs tools/qa_server/qa_run.sh through `loadgate.sh -p 70` and a 900 s timeout with a clean environment, and removes the clone.
 Output words: NOT STARTED (the load gate), NOT CHECKED (head not in the mirror, run failed, timed out), REFUSED (a row with a bad branch or head). Exit 0: a junit.xml exists, nothing to run, or NOT STARTED; a refused or no-head row is printed and skipped. Exit 2: a run failed or timed out, the head is not in the mirror, or a row is unreadable and no other row is left to run."""
@@ -105,7 +105,7 @@ def facts_dir(runs, ref, head):
 
 
 def pick(tickets, rows, runs, out):
-    """-> the first (t, ref, pr, head) with no junit.xml yet, or None. Prints one line per refused or unusable row; counts the rest."""
+    """-> the list of (t, ref, pr, head) with no junit.xml yet, in ticket order (empty: none). Prints one line per refused or unusable row; counts the rest."""
     cands = []
     for t in tickets:
         try:
@@ -118,7 +118,7 @@ def pick(tickets, rows, runs, out):
         cands.append((t, ref, pr, head))
     if cands:
         out("candidates=%d run=1 left=%d" % (len(cands), len(cands) - 1))
-    return cands[0] if cands else None
+    return cands
 
 
 def mirror_git(mirror):
@@ -186,10 +186,23 @@ def tick(a, rows, out, run=real_run):
     tickets = stage_2(rows, nc)
     for n in nc:
         out(n)
-    chosen = pick(tickets, rows, runs, out)
-    if chosen is None:
+    cands = pick(tickets, rows, runs, out)
+    if not cands:
         out("junit-producer-cron: nothing to run")
         return 2 if nc else 0
+    chosen = cands[0]
+    if a.apply:
+        chosen = None
+        for c in cands:         # a row that ends NOT CHECKED (no body, no named tests) is logged and skipped; the next row is taken in the same tick
+            try:
+                write_named(runs, c[1], body_of(a, c[0]))
+            except (KeyError, exit_facts.NotChecked, NotChecked) as e:
+                out("NOT CHECKED: ticket %s: no named tests (%s), skipped" % (c[0], e if isinstance(e, (exit_facts.NotChecked, NotChecked)) else "no body"))
+                continue
+            chosen = c
+            break
+        if chosen is None:
+            return 2
     t, ref, pr, head = chosen
     name = "%s-%s" % (ref, head[:8])
     gd = mirror_git(a.mirror)
@@ -200,12 +213,6 @@ def tick(a, rows, out, run=real_run):
         out("dry: would fetch pull/%s/head --sha %s, clone it to %s, run bash %s -p %s -- timeout %d bash %s --repo %s --head %s --base <mirror main>; nothing run"
             % (pr, head, work, gate, GATE_PERCENT, RUN_TIMEOUT, qa, work, head))
         return 0
-    try:
-        body = body_of(a, t)
-        write_named(runs, ref, body)
-    except (KeyError, exit_facts.NotChecked, NotChecked) as e:
-        out("NOT CHECKED: ticket %s: no named tests (%s)" % (t, e if isinstance(e, (exit_facts.NotChecked, NotChecked)) else "no body"))
-        return 2
     if pr is not None:
         rc, _ = run(["dume", "git", "fetch", "pull/%s/head" % pr, "--sha", head], FETCH_TIMEOUT)
         if rc != 0:
