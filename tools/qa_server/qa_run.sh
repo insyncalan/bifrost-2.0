@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # QA on the QA Server, ONE command (W5-5).
 #   qa_run.sh <pr-number>                          fresh clone of the PR head, QA checks, one verdict line
-#   qa_run.sh --repo DIR --head SHA --base SHA     the same on a clone you already have (fixtures)
+#   qa_run.sh --repo DIR --head SHA --base SHA [--ref REF]   the same on a clone you already have (fixtures); REF = digits (a PR), row-<digits> (a branch-only row) or local (default): names the output folder FACTS/REF-head8, the named file and the junit root (row 2290)
 #   qa_run.sh --clark <pr> | --clark --repo DIR --head SHA --base SHA   CLARK mode (also automatic when the base has dev/run_tests.py and no engine/tests): see the clark block below
 # Checks (each alone, never from the PR's own copy of the checker: the script is taken from the BASE):
 #   test_honesty  tools/honesty_check.py at the base (HONESTY=path overrides), exit 0 pass, 1 fail, 2 not checked
@@ -12,10 +12,16 @@ set -u
 REPO_SLUG=${BIFROST_REPO:-insyncalan/bifrost-2.0}
 RUNS=${QA_RUNS:-/home/creaite/bifrost2/qa-runs}
 FACTS=${FACTS:-$RUNS/facts}
-PR="" DIR="" HEAD="" BASE="" CLARK=0
+PR="" DIR="" HEAD="" BASE="" CLARK=0 REFARG="" HAVEREF=0
 while [ $# -gt 0 ]; do case "$1" in
+  --ref) [ $# -ge 2 ] || { echo "REFUSED: --ref needs a value (NOT CHECKED, nothing run)"; exit 2; }; REFARG=$2; HAVEREF=1; shift 2;;
   --clark) CLARK=1; shift;; --repo) DIR=$2; shift 2;; --head) HEAD=$2; shift 2;; --base) BASE=$2; shift 2;;
   [0123456789]*) case "$1" in *[!0123456789]*) echo "usage: qa_run.sh <pr> | --repo DIR --head SHA --base SHA" >&2; exit 2;; esac; PR=$1; shift;; *) echo "usage: qa_run.sh <pr> | --repo DIR --head SHA --base SHA" >&2; exit 2;; esac; done
+# row 2290: --ref is for --repo runs only and must be digits, row-<digits> or local (the same set qa_junit.py and tools/build_results.py read); checked before any work
+if [ "$HAVEREF" = 1 ]; then
+  [ -z "$PR" ] || { echo "REFUSED: --ref is for --repo runs, not a PR number (NOT CHECKED, nothing run)"; exit 2; }
+  [[ "$REFARG" =~ ^([0-9]+|row-[0-9]+|local)$ ]] && [ ${#REFARG} -le 40 ] || { echo "REFUSED: bad --ref (digits, row-<digits> or local, up to 40 characters; NOT CHECKED, nothing run)"; exit 2; }
+fi
 [ "$CLARK" = 1 ] && REPO_SLUG=${CLARK_REPO:-insyncalan/clark}
 if [ -n "$PR" ]; then
   DIR=$RUNS/pr-$PR; rm -rf "$DIR"; mkdir -p "$RUNS"
@@ -25,7 +31,7 @@ if [ -n "$PR" ]; then
 else
   [ -n "$DIR" ] && [ -n "$HEAD" ] && [ -n "$BASE" ] || { echo "usage: qa_run.sh <pr> | --repo DIR --head SHA --base SHA" >&2; exit 2; }
   HEAD=$(git -C "$DIR" rev-parse "$HEAD") && BASE=$(git -C "$DIR" rev-parse "$BASE") || { echo "QA local NOT_CHECKED bad sha"; exit 2; }
-  REF=local
+  REF=${REFARG:-local}
 fi
 H8=${HEAD:0:8}; mkdir -p "$FACTS"; OUT=$FACTS/$REF-$H8; rm -rf -- "$OUT"; if [ -e "$OUT" ] || [ -L "$OUT" ]; then echo "REFUSED: output folder $OUT could not be emptied"; exit 2; fi; mkdir -p "$OUT"      # row 2052: every run starts with an empty output folder
 # row 2181: every diff is against the MERGE-BASE (a test main added after the PR branched is not the PR's change) with core.quotePath=false (a non-ASCII name stays whole); no merge-base = NOT_CHECKED

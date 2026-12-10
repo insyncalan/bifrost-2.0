@@ -31,3 +31,5 @@ It prints a `mkdir -p LOGS` comment (run it once) and one crontab line:
 The printed line carries no `--apply`; going live is typing `--apply` into the crontab line by hand. Needs: `dume` on the cron user's PATH and allowed for `git.fetch`; `~/bifrost2/qa-runs` writable; something that keeps BODIES.json current (another row; not checked here).
 
 NOT CHECKED: the allow rule for `git.fetch` on the bifrost repo, the exact `dume git fetch` repo option for bifrost, the cron identity, the real load at :17.
+
+Row 2306: the producer runs `qa_run.sh --repo ... --ref <pr>` (or `--ref row-<t>` for a branch-only row), so the output is `FACTS/<ref>-<head8>/junit.xml`, the folder `tools/build_results.py` reads; without `--ref` qa_run.sh still writes `local-<head8>`.
