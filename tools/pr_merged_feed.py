@@ -76,8 +76,11 @@ def live_reader(wo=None, dume=None, window_days=WINDOW_DAYS):
             except Exception:
                 return None
         since = datetime.datetime.fromtimestamp(time.time() - window_days * 86400 - 3600, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")   # an hour of margin: since filters on updated_at, merged_at is checked here
+        payload = {"state": "closed", "since": since, "max_pages": MAX_PAGES}
+        if repo != REPO:      # ticket 2305: the clark read also asks for the merge-date lower bound (Dum-E keeps rows merged_at >= merged_since before its cut); the bifrost read is unchanged
+            payload["merged_since"] = datetime.datetime.fromtimestamp(time.time() - window_days * 86400, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
-            res = mod.send("pr.list", repo, "", {"state": "closed", "since": since, "max_pages": MAX_PAGES}, REQUESTER, "%s:rd:pr.list:%d" % (REQUESTER, time.time_ns() // 1000), wait=90)
+            res = mod.send("pr.list", repo, "", payload, REQUESTER, "%s:rd:pr.list:%d" % (REQUESTER, time.time_ns() // 1000), wait=90)
         except Exception:
             return None
         d = (res or {}).get("detail")
