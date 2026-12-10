@@ -26,6 +26,9 @@ from exit_tick import safe_line  # noqa: E402
 
 DEFAULT_RUNS = "/home/creaite/bifrost2/qa-runs"
 MIRROR_REPO = "insyncalan__bifrost-2.0.git"
+REPO_MIRRORS = {"insyncalan/bifrost-2.0": MIRROR_REPO, "insyncalan/clark": "insyncalan__clark.git"}
+BIFROST = "insyncalan/bifrost-2.0"
+CLARK = "insyncalan/clark"      # gh_state_writer pops gh_state.repo for a clark row, so on the live cron a row with no repo is a clark row: cron_line passes --default-repo CLARK
 MAIN_REF = "refs/mirror/heads/main"
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 PR_TEXT = re.compile(r"[1-9][0-9]{0,9}\Z")
@@ -72,7 +75,9 @@ def cron_line(a):
     co = a.checkout or CHECKOUT
     st = a.state_dir
     logs = a.logs_dir or os.path.join(st, "logs")
-    args = ["--bodies", a.bodies] if a.bodies else []
+    args = ["--default-repo", CLARK]
+    if a.bodies:
+        args += ["--bodies", a.bodies]
     if a.runs:
         args += ["--runs", a.runs]
     if a.mirror:
@@ -100,16 +105,26 @@ def ref_of(t, row):
     return (pr if pr else "row-%s" % t), pr, head
 
 
+def repo_of(t, row, default=BIFROST):
+    """the repo of a row: gh_state.repo, absent = `default` (the cron line passes --default-repo clark: gh_state_writer drops the key for a clark row; a caller that passes nothing keeps the old bifrost behaviour). A value that is not a known repo: NotChecked."""
+    gs = row.get("gh_state") if isinstance(row, dict) else None
+    repo = gs.get("repo", default) if isinstance(gs, dict) else default
+    if not isinstance(repo, str) or repo not in REPO_MIRRORS:
+        raise NotChecked("NOT CHECKED: ticket %s: the row's repo is not one of %s (%s), skipped" % (t, " or ".join(REPO_MIRRORS), safe_line(repr(repo))))
+    return repo
+
+
 def facts_dir(runs, ref, head):
     return os.path.join(runs, "facts", "%s-%s" % (ref, head[:8]))
 
 
-def pick(tickets, rows, runs, out):
+def pick(tickets, rows, runs, out, default_repo=BIFROST):
     """-> the list of (t, ref, pr, head) with no junit.xml yet, in ticket order (empty: none). Prints one line per refused or unusable row; counts the rest."""
     cands = []
     for t in tickets:
         try:
             ref, pr, head = ref_of(t, rows[t])
+            repo_of(t, rows[t], default_repo)
         except (Refused, NotChecked) as e:
             out(str(e))
             continue
@@ -121,8 +136,8 @@ def pick(tickets, rows, runs, out):
     return cands
 
 
-def mirror_git(mirror):
-    return os.path.join(mirror or os.environ.get("DUME_MIRROR") or os.path.expanduser("~/wo/mirror"), MIRROR_REPO)
+def mirror_git(mirror, repo=BIFROST):
+    return os.path.join(mirror or os.environ.get("DUME_MIRROR") or os.path.expanduser("~/wo/mirror"), REPO_MIRRORS[repo])
 
 
 def has_commit(gd, sha, run):
@@ -190,7 +205,8 @@ def tick(a, rows, out, run=real_run):
     tickets = stage_2(rows, nc)
     for n in nc:
         out(n)
-    cands = pick(tickets, rows, runs, out)
+    default_repo = getattr(a, "default_repo", BIFROST)
+    cands = pick(tickets, rows, runs, out, default_repo)
     if not cands:
         out("junit-producer-cron: nothing to run")
         return 2 if nc else 0
@@ -209,16 +225,20 @@ def tick(a, rows, out, run=real_run):
             return 2
     t, ref, pr, head = chosen
     name = "%s-%s" % (ref, head[:8])
-    gd = mirror_git(a.mirror)
+    repo = repo_of(t, rows[t], default_repo)
+    gd = mirror_git(a.mirror, repo)
     gate = os.path.join(HERE, "qa_server", "loadgate.sh")
     qa = os.path.join(HERE, "qa_server", "qa_run.sh")
     work = os.path.join(runs, "work", name)
     if not a.apply:
-        out("dry: would fetch pull/%s/head --sha %s, clone it to %s, run bash %s -p %s -- timeout %d bash %s --repo %s --head %s --base <mirror main>; nothing run"
-            % (pr, head, work, gate, GATE_PERCENT, RUN_TIMEOUT, qa, work, head))
+        out("dry: would fetch pull/%s/head --sha %s from %s, clone it to %s, run bash %s -p %s -- timeout %d bash %s --repo %s --head %s --base <mirror main>; nothing run"
+            % (pr, head, repo, work, gate, GATE_PERCENT, RUN_TIMEOUT, qa, work, head))
         return 0
     if pr is not None:
-        rc, _ = run(["dume", "git", "fetch", "pull/%s/head" % pr, "--sha", head], FETCH_TIMEOUT)
+        argv = ["dume", "git", "fetch", "pull/%s/head" % pr, "--sha", head]
+        if repo == "insyncalan/clark":      # Dum-E takes only its own repos (dume_queue.REPOS); a bifrost fetch stays as it was
+            argv += ["--repo", "code"]
+        rc, _ = run(argv, FETCH_TIMEOUT)
         if rc != 0:
             out("%s (ticket %s)" % (NOT_IN_MIRROR, t))
             return 2
@@ -278,6 +298,7 @@ def main(argv=None, reader=None, out=print, run=real_run, store=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     for f in ("bodies", "runs", "mirror", "state-dir", "python", "checkout", "logs-dir"):
         ap.add_argument("--" + f)
+    ap.add_argument("--default-repo", default=BIFROST, choices=sorted(REPO_MIRRORS))      # the repo of a row whose gh_state has no repo key
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--print-cron", action="store_true")
     try:
