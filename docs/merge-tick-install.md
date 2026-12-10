@@ -1,6 +1,6 @@
 # Merge tick: install and operate (G11 R1, row 1886)
 
-`tools/merge_tick_run.py` is the hourly entry that records merges that already happened. It does not decide which PR merges (the queue label and the merge queue do that).
+`tools/merge_tick_run.py` is the 5-minute entry (row 2314; it was hourly) that records merges that already happened. It does not decide which PR merges (the queue label and the merge queue do that).
 
 ## What one run does
 
@@ -41,11 +41,11 @@ Once, by hand:
 
     python3 tools/merge_tick_run.py --print-cron --repo OWNER/NAME --state-dir STATE [--python PATH] [--checkout DIR] [--logs-dir DIR]
 
-It prints two lines and writes nothing: a comment with `mkdir -p <LOGS>` (run that once; the default is `STATE/logs`) and the hourly line:
+It prints two lines and writes nothing: a comment with `mkdir -p <LOGS>` (run that once; the default is `STATE/logs`) and the 5-minute line:
 
-    7 * * * * flock -n STATE/merge-tick.cron.lock timeout -k 10 600 python3 CHECKOUT/tools/merge_tick_run.py --repo OWNER/NAME --state-dir STATE >> LOGS/merge-tick.out 2>&1 || echo "NOT CHECKED: merge-tick did not run or did not finish (lock held, timeout or error)" >> LOGS/merge-tick.out
+    2-57/5 * * * * flock -n STATE/merge-tick.cron.lock timeout -k 10 600 python3 CHECKOUT/tools/merge_tick_run.py --repo OWNER/NAME --state-dir STATE >> LOGS/merge-tick.out 2>&1 || echo "NOT CHECKED: merge-tick did not run or did not finish (lock held, timeout or error)" >> LOGS/merge-tick.out
 
-The line never carries `--send`. Minute 7 is off the feed's minutes.
+The line never carries `--send`. Every 5 minutes (minutes 2, 7, 12 ... 57; `*/5` is `ready_fix_tick`'s and both name `items.json`, so the clash test of `heartbeat.writes()` would fail), the same as `heartbeat.JOBS["merge_tick_run"]` (`at "2-57/5 *"`); a hand merge reaches stage 5 within 5 minutes plus the run time. The `flock -n` lock keeps a slow run from overlapping the next.
 
 ## The board sweep and `--send`
 

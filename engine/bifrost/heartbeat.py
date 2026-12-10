@@ -21,7 +21,7 @@ JOBS = {
     "drift_daily": dict(interval=86400, at="58 23", tz="UTC", schedule="daily"),
     "ledger_recompute_daily": dict(interval=86400, at="57 23", tz="UTC", schedule="daily"),
     "board_apply": dict(interval=86400, at="15 0", tz="UTC", schedule="daily"),
-    "merge_tick_run": dict(interval=3600, at="7 *", tz="UTC", schedule="hourly at minute 7"),
+    "merge_tick_run": dict(interval=300, at="2-57/5 *", tz="UTC", schedule="every 5 minutes"),
     "pickup_tick_run": dict(interval=300, at="3-58/5 *", tz="UTC", schedule="every 5 minutes"),
     "pickup_queue_run": dict(interval=300, at="4-59/5 *", tz="UTC", schedule="every 5 minutes"),
     "exit_tick_run": dict(interval=3600, at="14 *", tz="UTC", schedule="hourly at minute 14"),
