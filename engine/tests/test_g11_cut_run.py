@@ -254,6 +254,48 @@ class Runner(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("alert=failed (RuntimeError)", self.lines[-2])
 
+    def alert_files(self):
+        return sorted(n for n in os.listdir(self.state) if n.startswith(("cutpending.", "cutfail-")) or n.endswith(".held") or ".held." in n)
+
+    def test_a_dry_run_sends_no_alert(self):
+        for text, rc in (("Traceback", 3), ("no cut line at all", 0), ("DAILY CUT (no cut) NOT CHECKED: one", 0)):
+            rc_out, _, alerts = self.go(rc=rc, text=text)
+            self.assertEqual(rc_out, 1, text)
+            self.assertEqual((alerts, self.slot_sent), ([], []), text)
+            self.assertIn("alert=none (dry run)", self.lines[0], text)
+            self.lines.clear()
+
+    def test_a_dry_run_writes_no_alert_files(self):
+        self.go(rc=3, text="Traceback")
+        self.go(text="DAILY CUT (no cut) NOT CHECKED: one")
+        self.assertEqual(self.alert_files(), [])
+
+    def test_a_hostile_dry_run_sends_nothing_without_a_crash(self):
+        os.mkdir(os.path.join(self.state, "cut.apply"))                      # case 1: cut.apply is a directory
+        rc, run, alerts = self.go(rc=3, text="Traceback")
+        self.assertEqual((rc, run.calls, alerts, self.slot_sent, self.alert_files()), (2, [], [], [], []))
+        os.rmdir(os.path.join(self.state, "cut.apply"))
+        self.lines.clear()
+        long_slot = "s" * 230                                                # case 2: a long slot name (started.<slot> still fits the 255 byte file name limit, cutpending.<slot>.<cause> does not; 100000 characters already fails at started.<slot>, outside this row)
+        with mock.patch.object(cut_run, "slot_of", return_value=long_slot):
+            rc, _, alerts = self.go(rc=3, text="Traceback")
+        self.assertEqual((rc, alerts, self.slot_sent), (1, [], []))
+        self.assertIn("alert=none (dry run)", self.lines[-2] if len(self.lines) > 1 else self.lines[-1])
+        self.assertEqual(self.alert_files(), [])
+
+    def test_a_dry_run_that_finds_the_lock_held_sends_nothing(self):
+        first = cut_run.take_lock(self.state)
+        self.assertIsNotNone(first)
+        self.addCleanup(first.close)
+        run = run_of(0, CUT_TXT)
+        alerts = []
+        rc = cut_run.main(["--state", self.state], run=run, reader=Reader([wf("Tests")]), alert=lambda why: alerts.append(why) or {"status": "sent"}, now=NOW, out=self.lines.append,
+                          sleep=self.clock.sleep, clock=self.clock.now, slot_alert=self.slot_alert)
+        self.assertEqual((rc, run.calls, alerts, self.slot_sent), (0, [], [], []))
+        self.assertEqual(self.alert_files(), [])
+        self.assertTrue(self.lines[0].startswith("CUT RUN held"))
+        self.assertIn("alert=none (dry run)", self.lines[0])
+
     def test_cron_line_runs_python3_explicitly_and_the_file_is_executable_in_git(self):
         line = cut_run.cron_line("/r", "/s", "/l")
         self.assertIn("python3 /r/tools/cut_run.py", line)
