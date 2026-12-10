@@ -102,7 +102,8 @@ def _record(value, good, what):
     raise NotChecked("%s was not read on this head (%s)" % (what, _line(value)))
 
 
-def _named(body):
+def _named(body, unchecked=None):
+    """the tests named by the DoD lines. A line marked NOT CHECKABLE HERE or an id over MAX_ID is skipped and appended to `unchecked` ({id, why}): UNCHECKED, never a pass."""
     if not isinstance(body, str):
         raise NotChecked("the ticket body is not text")
     out, seen = [], set()
@@ -112,8 +113,11 @@ def _named(body):
         if "|" not in line:
             raise NotChecked("a DoD line has no | column: %s" % _line(line)[:60])
         i = line.rsplit("|", 1)[1].strip()
-        if len(i) > MAX_ID:
-            raise NotChecked("a DoD id is longer than %d characters" % MAX_ID)
+        marked = qa_named.is_marked(i)
+        if marked or len(i) > MAX_ID:
+            if unchecked is not None:
+                unchecked.append({"id": _line(line if marked else i)[:80], "why": "marked %s" % qa_named.MARKER if marked else "the DoD id is longer than %d characters" % MAX_ID})
+            continue
         m = qa_named.ID.match(i)
         if not m:
             raise NotChecked("a DoD id is not of the form tests/<file>.py::<name>: %s" % _line(i)[:80])
@@ -124,7 +128,7 @@ def _named(body):
             if len(out) > MAX_TESTS:
                 raise NotChecked("the ticket names more than %d tests" % MAX_TESTS)
     if not out:
-        raise NotChecked("the ticket has no DoD line naming a test")
+        raise NotChecked("the ticket has no DoD line naming a test" + ("; UNCHECKED: all %d DoD line(s) skipped (%s)" % (len(unchecked), unchecked[0]["why"]) if unchecked else ""))
     return out
 
 
@@ -146,7 +150,10 @@ def entry(ticket, signal, facts, body, changed):
         raise NotChecked("the approvals of the facts are not of this head")
     pre_ci = _record(ap.get("tests"), "pass", "the tests run")
     scan = _record(ap.get("scan"), "clean", "the scan")
-    named = _named(body)
+    unchecked = []
+    named = _named(body, unchecked)
+    if unchecked:      # a skipped DoD line is unchecked: the ticket is never green on the rest
+        raise NotChecked("UNCHECKED: %d DoD line(s) skipped (%s): %s" % (len(unchecked), unchecked[0]["why"], unchecked[0]["id"]))
     try:
         got = changed(s["head"])
     except NotChecked:
