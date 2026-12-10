@@ -111,6 +111,10 @@ class Report(unittest.TestCase):
             self.CLI.Q.request, self.CLI.Q.connect = real, realc
         self.assertEqual(seen, [("ledger.report", "plan", "2244", dict(branch=BR, head=H1, tests="fail", waiting_on="Cap"), "parker")])
 
+
+    # AP1, named as DoD-1 of row 2275 names it: the same assertions as the seventh-named test above (kept, an old test id must not go)
+    def test_report_is_the_tenth_ledger_op_and_listed_in_ops(self):
+        self.test_report_is_the_seventh_ledger_op_and_listed_in_ops()
     # AP2
     def test_bad_report_requests_are_refused_with_no_write(self):
         Q = self.Q; kv = CKV({2244: ROW(stage=3)})
