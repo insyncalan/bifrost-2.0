@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 HOPS = ("feed_events", "board_read", "ready_fix_tick")      # the order a Backlog ticket passes: the feed sees it, the board read stores it, the fixer moves it to Ready
-LIMIT = 300      # PM ruling 10-12: at most 5 minutes
+LIMIT = 420      # PM ruling (Romanoff 15:40, WO-M60740): at most 7 minutes = 420 s
 
 
 def minutes_of(field):
@@ -58,7 +58,7 @@ class Chain(unittest.TestCase):
         jobs = {"a": {"at": "* *"}, "b": {"at": "0-55/5 *"}, "c": {"at": "1-56/5 *"}}
         self.assertEqual(worst_case(jobs, ("a", "b", "c")), 60 + 300 + 60)
 
-    def test_backlog_to_ready_worst_case_is_5_minutes_from_jobs(self):
+    def test_backlog_to_ready_worst_case_is_7_minutes_from_jobs(self):
         got = worst_case()
         naive = sum(heartbeat.JOBS[h]["interval"] for h in HOPS)
         self.assertLessEqual(got, LIMIT, "computed worst case Backlog to Ready from JOBS %s: %d s (sum of the hop intervals: %d s); the target is %d s"
