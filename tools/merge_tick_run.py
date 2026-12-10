@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""merge_tick_run: the one hourly entry that turns a poll into KV merge records and a board sweep (G11 row R1, plan row 1886). It decides nothing about WHICH pr merges (the queue label and the merge queue do that); it records merges that already happened.
+"""merge_tick_run: the one 5-minute entry that turns a poll into KV merge records and a board sweep (G11 row R1, plan row 1886). It decides nothing about WHICH pr merges (the queue label and the merge queue do that); it records merges that already happened.
 
     python3 tools/merge_tick_run.py --repo OWNER/NAME --state-dir DIR [--plan-repo OWNER/NAME] [--requester NAME] [--board-json FILE] [--options FILE] [--status-field ID] [--send] [--max-board-age-min N] [--first-run]
     python3 tools/merge_tick_run.py --print-cron --repo OWNER/NAME --state-dir DIR [--python PATH] [--logs-dir DIR] [--checkout DIR]
@@ -10,7 +10,7 @@ One run: (1) lock (a held lock = one line, exit 0, nothing done); (2) tools/poll
 The board sweep is DRY unless --send is given. The field id and the option ids are never in this file: --status-field and --options (default DIR/board-options.json); the items list is DIR/items.json (--board-json), filled by whoever reads the board (this tool never calls the board).
 There is no way to send except the explicit --send flag; the printed cron line never carries --send (sending is a decision typed into the crontab by a person). A send problem (--send with no --status-field, an options file that is missing, empty or not a json object) NEVER stops the merge recording: the run still polls and records merges, skips only the board sweep, prints "REFUSED: sweep not sent ..." and exits 2.
 With --send the items file must be fresh: its mtime older than --max-board-age-min (default 90) skips the sweep (merges still recorded), prints "NOT CHECKED: board items file is <n> min old (max <m>): sweep skipped, merges still recorded" and exits 2. A dry sweep (no --send) still reads an old file and prints "board items file is <n> min old (dry sweep, no max applied)".
---print-cron only PRINTS two lines, a comment line with the `mkdir -p LOGS` to run once by hand and the hourly crontab line (logs default DIR/logs); it installs nothing, opens nothing, writes nothing. A normal run creates DIR/logs (os.makedirs, exist_ok) and nothing else outside DIR; --logs-dir is never created by the runner.
+--print-cron only PRINTS two lines, a comment line with the `mkdir -p LOGS` to run once by hand and the 5-minute crontab line (logs default DIR/logs); it installs nothing, opens nothing, writes nothing. A normal run creates DIR/logs (os.makedirs, exist_ok) and nothing else outside DIR; --logs-dir is never created by the runner.
 Row 2183: a poll.json that is missing or empty is NOT CHECKED (exit 2, no poll, no priming, nothing dropped): a first poll that primes would silently drop every merge since the last poll. --first-run, given by hand once, lets a really new state file prime. A last_id that is not a whole number from 0 to 2**53-1 is NOT CHECKED with or without the flag.
 An empty first poll writes no event and never touches an existing pending file; it says "poll returned no events" and records 0.
 Exit 0 = ok (or lock held), 1 = REFUSED before anything is polled or written (bad arguments, --state-dir not a folder), 2 = anything NOT CHECKED (poll failed or gap, board items not read, the KV not reachable, a merge refused). A part that fails is NOT CHECKED for that part only; the others still run.
@@ -39,7 +39,7 @@ import shadow_daily  # noqa: E402
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 KEEP = 500          # newest events kept in the pending file
 FUTURE_SLACK_S = 300   # row 2183: more than this ahead of now = in the future
-CRON_MINUTE = 7     # the feed uses 3,8,13,...: this one is off its minutes
+CRON_MINUTE = "2-57/5"     # row 2314: every 5 minutes (minutes 2,7,...,57), the same as heartbeat.JOBS["merge_tick_run"]["at"]; "*/5" is ready_fix_tick's and both name items.json
 
 
 def atomic_write(path, data):
@@ -374,7 +374,7 @@ def cron_line(a):
     logs = logs_dir(a)
     tool = os.path.join(a.checkout or os.path.dirname(HERE), "tools", "merge_tick_run.py")
     cmd = "%s %s --repo %s --state-dir %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.repo), shlex.quote(a.state_dir))
-    return "%d * * * * flock -n %s timeout -k 10 600 %s >> %s 2>&1 || echo \"NOT CHECKED: merge-tick did not run or did not finish (lock held, timeout or error)\" >> %s" % (CRON_MINUTE, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs, "merge-tick.out")), shlex.quote(os.path.join(logs, "merge-tick.out")))
+    return "%s * * * * flock -n %s timeout -k 10 600 %s >> %s 2>&1 || echo \"NOT CHECKED: merge-tick did not run or did not finish (lock held, timeout or error)\" >> %s" % (CRON_MINUTE, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs, "merge-tick.out")), shlex.quote(os.path.join(logs, "merge-tick.out")))
 
 
 def counters(text):

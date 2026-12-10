@@ -17,7 +17,7 @@ import heartbeat_tick  # noqa: E402
 from tests import derived_pins as dp  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-SCHEDULED = {"merge_tick_run": 3600, "cut_run": 43200, "rework_tick": 600, "feed_events": 60}
+SCHEDULED = {"merge_tick_run": 300, "cut_run": 43200, "rework_tick": 600, "feed_events": 60}
 OLD = ("feed_events", "shadow_daily", "drift_daily", "ledger_recompute_daily", "board_apply")
 UNSCHEDULED = ()
 T0 = 1_000_000

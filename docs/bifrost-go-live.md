@@ -43,7 +43,7 @@ Every row: the tool, its install doc (`none` if no docs/*-install.md matches the
 | `drift_daily` | `tools/drift_daily.py` | docs/drift-install.md | yes | --apply (see install doc) | Wanda | dry / not installed |
 | `ledger_recompute_daily` | `tools/ledger_recompute_daily.py` | none | yes | none (read-only) | owner to confirm | dry / not installed |
 | `board_apply` | `tools/board_apply.py` | docs/board-apply-install.md | yes | --apply (see install doc) | Wanda | dry / not installed |
-| `merge_tick_run` | `tools/merge_tick_run.py` | docs/merge-tick-install.md | yes | --send typed by a person | Jarvis | LIVE line: minute 7 (apply flag not checked) |
+| `merge_tick_run` | `tools/merge_tick_run.py` | docs/merge-tick-install.md | yes | --send typed by a person | Jarvis | LIVE line: minute 7 until Jarvis installs the 5-minute line of row 2314 (2-57/5; the tower crontab is NOT CHECKED) |
 | `pickup_tick_run` | `tools/pickup_tick_run.py` | docs/pickup-tick-install.md | yes | --apply (see install doc) | Parker | dry / not installed |
 | `pickup_queue_run` | `tools/pickup_queue_run.py` | none | yes | none found | Parker | dry / not installed |
 | `exit_tick_run` | `tools/exit_tick_run.py` | docs/exit-tick-install.md | yes | --apply (see install doc) | Jarvis | LIVE line: minute 14 (apply flag not checked) |
@@ -100,7 +100,7 @@ Box time is UTC. One line per job in `heartbeat.JOBS`; the first two fields are 
 58 23 * * * python3 CHECKOUT/tools/drift_daily.py # drift_daily
 57 23 * * * python3 CHECKOUT/tools/ledger_recompute_daily.py # ledger_recompute_daily
 15 0 * * * python3 CHECKOUT/tools/board_apply.py # board_apply
-7 * * * * python3 CHECKOUT/tools/merge_tick_run.py # merge_tick_run
+2-57/5 * * * * python3 CHECKOUT/tools/merge_tick_run.py # merge_tick_run
 3-58/5 * * * * python3 CHECKOUT/tools/pickup_tick_run.py # pickup_tick_run
 4-59/5 * * * * python3 CHECKOUT/tools/pickup_queue_run.py # pickup_queue_run
 14 * * * * python3 CHECKOUT/tools/exit_tick_run.py # exit_tick_run
@@ -113,7 +113,7 @@ Box time is UTC. One line per job in `heartbeat.JOBS`; the first two fields are 
 20 * * * * python3 CHECKOUT/tools/release_tick.py # release_tick
 53 * * * * python3 CHECKOUT/tools/drift_hourly.py # drift_hourly
 31 * * * * python3 CHECKOUT/tools/qa_tick.py # qa_tick
-37 * * * * python3 CHECKOUT/tools/read_tick.py # read_tick
+33 * * * * python3 CHECKOUT/tools/read_tick.py # read_tick
 43 * * * * python3 CHECKOUT/tools/reentry_tick.py # reentry_tick
 17 * * * * python3 CHECKOUT/tools/sweep_tick.py # sweep_tick
 12 * * * * python3 CHECKOUT/tools/sweep_events.py # sweep_events
