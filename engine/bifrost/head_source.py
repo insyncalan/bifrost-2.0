@@ -18,6 +18,28 @@ def _row(ticket, sha, note):
     return {"ticket": str(ticket), "branch": branch_of(ticket), "sha": sha, "note": note}
 
 
+NOT_FOUND = re.compile(r"HTTP (404\b|422 No commit found for SHA)")      # live read-only commit.get of a missing branch, 10-12: status 'failed', error 'HTTP 422 No commit found for SHA: row-1423'
+
+
+def _error(res):
+    d = res.get("detail") if isinstance(res, dict) else None
+    e = d.get("error") if isinstance(d, dict) else None
+    return e if isinstance(e, str) and e.strip() else None
+
+
+def not_found_code(res):
+    """'422' or '404' when the failed answer says the branch is not found, else None (rate limit, transport, any other text)."""
+    e = _error(res)
+    m = NOT_FOUND.match(e.strip()) if e and isinstance(res, dict) and res.get("status") == "failed" else None
+    return m.group(1)[:3] if m else None
+
+
+def _why(res):
+    """the real reason of a failed read: the answer's own error text cut to 200 characters, or the plain words that it gave none."""
+    e = _error(res)
+    return " ".join(e.split())[:200] if e else "no reason in the answer"
+
+
 def read_head(ticket, reader, repo):
     """-> {ticket, branch, sha, note}: sha is 40 hex and note None, or sha None and note the one NOT CHECKED line."""
     if not (isinstance(ticket, str) and TICKET.match(ticket)):
@@ -28,7 +50,12 @@ def read_head(ticket, reader, repo):
         return _row(ticket, None, NC + "the read of %s raised %s" % (branch_of(ticket), type(e).__name__))
     if not isinstance(res, dict) or res.get("status") != "done":
         st = res.get("status") if isinstance(res, dict) else None
-        return _row(ticket, None, NC + "Dum-E did not read %s (answer %r): the branch may not exist" % (branch_of(ticket), st))
+        code = not_found_code(res)
+        if code:      # row 2311: Dum-E said the branch is not there (a live 422 'No commit found for SHA: row-N' or a 404), not a read that broke
+            r = _row(ticket, None, NC + "no branch %s in %s (Dum-E answered %s)" % (branch_of(ticket), repo, code))
+            r["missing"] = code
+            return r
+        return _row(ticket, None, NC + "Dum-E did not read %s (answer %r): %s" % (branch_of(ticket), st, _why(res)))
     d = res.get("detail")
     for k in ("ref", "branch"):      # Row 2156: a reply that names another branch than the one asked is not this row's head (a key the reply does not carry is not checked)
         if isinstance(d, dict) and k in d and d[k] != branch_of(ticket):

@@ -14,9 +14,9 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "tools" / "drift_hourly.py"
 HONESTY = ROOT / "tools" / "honesty_check.py"
 METHODS = {"test_drift_hourly_is_3600", "test_honesty_check_passes_on_the_branch", "test_qa_read_reentry_are_hourly_at_their_minutes", "test_a_silent_job_is_late_after_two_intervals_once", "test_unscheduled_is_empty"}
-WANT = {      # Wanda WO-M41811 intervals: every hour, at minutes 31, 37, 43
+WANT = {      # Wanda WO-M41811 intervals: every hour, at minutes 31, 33, 43
     "qa_tick": "hourly at minute 31",
-    "read_tick": "hourly at minute 37",
+    "read_tick": "hourly at minute 33",
     "reentry_tick": "hourly at minute 43",
 }
 
@@ -42,7 +42,7 @@ class Jobs(unittest.TestCase):
 
     def test_qa_read_reentry_are_hourly_at_their_minutes(self):
         for job, schedule in WANT.items():
-            self.assertEqual(heartbeat.JOBS[job], dict(interval=3600, at={"qa_tick": "31 *", "read_tick": "37 *", "reentry_tick": "43 *"}[job], tz="UTC", schedule=schedule), job)
+            self.assertEqual(heartbeat.JOBS[job], dict(interval=3600, at={"qa_tick": "31 *", "read_tick": "33 *", "reentry_tick": "43 *"}[job], tz="UTC", schedule=schedule), job)
 
     def test_a_silent_job_is_late_after_two_intervals_once(self):
         for job in list(WANT) + ["drift_hourly"]:
