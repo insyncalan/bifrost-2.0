@@ -1,6 +1,6 @@
 """Row 2311: a branch row-<ticket> that Dum-E answers "not found" is told apart from a real read failure. Live read-only commit.get of a branch that does not exist (row-1423, 10-12, via
 ~/wo/dume_cli.py): status 'failed', detail {"error": "HTTP 422 No commit found for SHA: row-1423", "kind": "bad_payload", "call": "GET repos/insyncalan/clark/commits/row-1423"}.
-Not found (422 'No commit found' or 404) -> "NOT CHECKED: ticket N: no branch row-N (Dum-E answered <code>)"; any other failure -> "branch head not read: <the real reason>".
+Not found (422 'No commit found' or 404) -> "NOT CHECKED: ticket N: no branch row-N in <the repo asked> (Dum-E answered <code>)" (the live 422 came from insyncalan/clark: a not-found in one repo says nothing about another); any other failure -> "branch head not read: <the real reason>".
 Both stay NOT CHECKED, never a sha, rc 2. A row with a PR or head is not read by branch. Fake readers only: no live Dum-E, GitHub or KV."""
 import os
 import sys
@@ -55,11 +55,11 @@ class HeadSource422(Sweep):
         for reply, code in ((LIVE_422, "422"), (NOT_FOUND_404, "404")):      # 2 codes, 2 notes
             got = hs.read_head("1423", reader_of(reply), REPO)
             self.assertIsNone(got["sha"])
-            self.assertEqual(got["note"], "NOT CHECKED: no branch row-1423 (Dum-E answered %s)" % code)
+            self.assertEqual(got["note"], "NOT CHECKED: no branch row-1423 in %s (Dum-E answered %s)" % (REPO, code))
         rows = {"10": branch_row(), "11": branch_row()}
         rc, lines = self.go({"row-10": {"status": "done", "detail": {"sha": HEAD}}, "row-11": LIVE_422}, rows)
         self.assertEqual(rc, 2, lines)
-        self.assertEqual([l for l in lines if l.startswith("NOT CHECKED: ticket 11:")], ["NOT CHECKED: ticket 11: no branch row-11 (Dum-E answered 422)"])
+        self.assertEqual([l for l in lines if l.startswith("NOT CHECKED: ticket 11:")], ["NOT CHECKED: ticket 11: no branch row-11 in %s (Dum-E answered 422)" % REPO])
         self.assertEqual(sorted(self.made()), ["10"])      # the row with a branch is still built
 
     def test_another_failure_keeps_its_real_reason(self):      # AP2
@@ -100,6 +100,15 @@ class HeadSource422(Sweep):
         self.assertEqual(calls, [], lines)      # 0 branch reads for that row
         self.assertEqual(rc, 0, lines)
         self.assertEqual(sorted(self.made()), ["10"])
+
+    def test_the_not_found_line_names_the_repo_that_was_asked(self):
+        for repo in ("insyncalan/clark", "insyncalan/bifrost-2.0"):
+            got = hs.read_head("1423", reader_of(LIVE_422), repo)
+            self.assertEqual(got["note"], "NOT CHECKED: no branch row-1423 in %s (Dum-E answered 422)" % repo)
+        calls = []
+        rc, lines = self.go({"row-10": LIVE_422}, {"10": branch_row()}, calls)
+        self.assertEqual(calls, [(REPO, "row-10")])      # the sweep asks bifrost, and says so
+        self.assertIn("in %s" % REPO, [l for l in lines if l.startswith("NOT CHECKED: ticket 10:")][0])
 
     def test_the_existing_head_source_rules_are_unchanged(self):
         self.assertEqual(hs.read_head("2082", reader_of({"status": "done", "detail": {"ref": "row-2082", "sha": HEAD}}), REPO), {"ticket": "2082", "branch": "row-2082", "sha": HEAD, "note": None})

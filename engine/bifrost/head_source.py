@@ -52,7 +52,7 @@ def read_head(ticket, reader, repo):
         st = res.get("status") if isinstance(res, dict) else None
         code = not_found_code(res)
         if code:      # row 2311: Dum-E said the branch is not there (a live 422 'No commit found for SHA: row-N' or a 404), not a read that broke
-            r = _row(ticket, None, NC + "no branch %s (Dum-E answered %s)" % (branch_of(ticket), code))
+            r = _row(ticket, None, NC + "no branch %s in %s (Dum-E answered %s)" % (branch_of(ticket), repo, code))
             r["missing"] = code
             return r
         return _row(ticket, None, NC + "Dum-E did not read %s (answer %r): %s" % (branch_of(ticket), st, _why(res)))
