@@ -28,6 +28,8 @@ It prints a `mkdir -p LOGS` comment (run it once) and one crontab line:
 
     17,47 * * * * flock -n STATE/junit-producer-cron.lock timeout -k 10 2400 PYTHON CHECKOUT/tools/junit_producer_cron.py --default-repo insyncalan/clark >> LOGS/junit-producer-cron.out 2>&1
 
+Row 2323: a run that ends NOT CHECKED (no `junit.xml`, a timeout, a failed shallow clone) writes `FACTS/<ref>-<head8>/qa-failed`, one line `<UTC time> exit <code>`. The next ticks skip that row for 6 hours (`RETRY_AFTER` in `tools/junit_producer_cron.py`) with `NOT CHECKED: ticket N: qa_run failed at <time>, retry after <time>` and take the next row. A new head has a new folder and is tried at once; a `junit.xml` ends the row. The load gate (exit 75) and the dry path write no marker. A person may delete the marker file to retry sooner.
+
 The printed line carries no `--apply`; going live is typing `--apply` into the crontab line by hand. Needs: `dume` on the cron user's PATH and allowed for `git.fetch`; `~/bifrost2/qa-runs` writable; the Dum-E store (`~/wo`) readable by the cron user (not checked here). The cron stays DRY until row 2308 is merged and Jarvis installs it.
 
 NOT CHECKED: the allow rule for `git.fetch` on the bifrost repo, the exact `dume git fetch` repo option for bifrost, the cron identity, the real load at :17.
