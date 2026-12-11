@@ -1,4 +1,4 @@
-"""Row 2315 AP6 / DoD-6 (reading (a), Jarvis WO-M63731, Romanoff confirms): the publish request the release driver hands off, written by the REAL send-file writer
+"""Row 2315 AP6 / DoD-6 (reading (a), per WO-M63731): the publish request the release driver hands off, written by the REAL send-file writer
 (release_tick.append_send) and read back by the REAL release_exec (parse_send, plan, then tools/release_exec.py main), arrives as ONE publish request for the tag:
 steps 1..5 are planned and step 6 `publish` is HELD, never done; no publish op exists (REFUSED by design, row N10b). Nothing here publishes, signs or uses a token."""
 import json
