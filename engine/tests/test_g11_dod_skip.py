@@ -16,7 +16,7 @@ DoD-4 | AP4: skipped lines are listed and never counted as passed. | engine/test
 DoD-5 | AP5: any other bad shape still fails. | engine/tests/test_g11_dod_skip_unchecked.py::test_lower_case_marker_and_marker_in_id_are_not_skipped
 DoD-6 | AP6: only skipped lines is still no named tests. | engine/tests/test_g11_dod_skip_unchecked.py::test_only_skipped_lines_is_not_checked
 DoD-7 | AP7: a real mixed body keeps its ids. | engine/tests/test_g11_dod_skip.py::test_a_real_mixed_body_keeps_its_ids
-DoD-8 | AP8: a live dry junit tick no longer refuses those rows. | NOT CHECKABLE HERE (live dry tick on the tower, shown by Jarvis)"""
+DoD-8 | AP8: a live dry junit tick no longer refuses those rows. | NOT CHECKABLE HERE (live dry tick on the tower, shown by the lead)"""
 IDS = [
     "engine/tests/test_g11_dod_skip_unchecked.py::test_named_skips_and_reports",
     "engine/tests/test_g11_dod_skip_unchecked.py::test_marked_line_is_skipped_and_unchecked",
