@@ -179,9 +179,12 @@ def one_ticket(t, row, sweep, events, bodies, runs, now, head_reader=None):
     try:
         if t not in bodies:
             raise exit_facts.NotChecked("no body")
-        named = exit_facts._named(bodies[t])
+        unchecked = []
+        named = exit_facts._named(bodies[t], unchecked)
     except exit_facts.NotChecked:
         raise Cannot("the ticket body names no test") from None
+    if unchecked:      # a skipped DoD line (NOT CHECKABLE HERE, id over 300) is UNCHECKED: never a green row on the rest
+        raise Cannot("UNCHECKED: %d DoD line(s) skipped (%s)" % (len(unchecked), unchecked[0]["why"]))
     if branch_only:
         # no pr, so no run folder is named by a pr: row-<t>-<head8> with ref row-<t>
         ref = "row-%s" % t

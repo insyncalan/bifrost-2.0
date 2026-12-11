@@ -3,7 +3,7 @@
   junit_producer_cron.py --print-cron --state-dir DIR [--python P] [--checkout C] [--bodies F] [--logs-dir D]     print the one cron line, install nothing
   junit_producer_cron.py [--bodies FILE] [--runs DIR] [--mirror DIR] [--apply]                                    pick ONE stage 2 row, print what it would run (--apply: run it)
 --bodies absent: the body of the picked ticket is read from the Dum-E store (pickup_inputs.Live.doc, needs ~/wo or $BIFROST_WO). --bodies FILE: a plain {ticket: body} map or a v2 file {"version": 2, "bodies": {...}} (unwrapped). A body not read, not text or blank: NOT CHECKED, exit 2, nothing runs.
-Per tick: the stage 2 rows (KV, the same reader as build_results) in ticket order; a row whose FACTS/<ref>-<head8>/junit.xml exists is skipped; the first other row is taken.
+Per tick: the stage 2 rows (KV, the same reader as build_results) in ticket order; a row whose FACTS/<ref>-<head8>/junit.xml exists is skipped; the first other row is taken.  A row whose body gives no named tests ends NOT CHECKED: it is logged, skipped, and the next row is taken in the same tick (exit 2 only when no row is left).
 It fetches the head into the Dum-E mirror (`dume git fetch pull/<N>/head --sha <head>`, waits at most 120 s, no gh call), writes RUNS/named/<ref>.txt from the DoD lines of the ticket body,
 clones the head shallowly from the mirror to RUNS/work/<ref>-<head8>, runs tools/qa_server/qa_run.sh through `loadgate.sh -p 70` and a 900 s timeout with a clean environment, and removes the clone.
 Output words: NOT STARTED (the load gate), NOT CHECKED (head not in the mirror, run failed, timed out), REFUSED (a row with a bad branch or head). Exit 0: a junit.xml exists, nothing to run, or NOT STARTED; a refused or no-head row is printed and skipped. Exit 2: a run failed or timed out, the head is not in the mirror, or a row is unreadable and no other row is left to run."""
@@ -26,6 +26,9 @@ from exit_tick import safe_line  # noqa: E402
 
 DEFAULT_RUNS = "/home/creaite/bifrost2/qa-runs"
 MIRROR_REPO = "insyncalan__bifrost-2.0.git"
+REPO_MIRRORS = {"insyncalan/bifrost-2.0": MIRROR_REPO, "insyncalan/clark": "insyncalan__clark.git"}
+BIFROST = "insyncalan/bifrost-2.0"
+CLARK = "insyncalan/clark"      # gh_state_writer pops gh_state.repo for a clark row, so on the live cron a row with no repo is a clark row: cron_line passes --default-repo CLARK
 MAIN_REF = "refs/mirror/heads/main"
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 PR_TEXT = re.compile(r"[1-9][0-9]{0,9}\Z")
@@ -35,6 +38,8 @@ RUN_TIMEOUT = 900
 FETCH_TIMEOUT = 120
 GIT_TIMEOUT = 120
 NOT_IN_MIRROR = "NOT CHECKED: head not in the mirror"
+NO_CHANGED_TESTS = "NOT_CHECKED no changed tests"      # the qa_run.sh word (tools/qa_server/qa_run.sh)
+SKIPPED = object()
 CRON_TIME = "17,47 * * * *"
 CLEAN_KEEP = ("PATH", "HOME")      # the whole child environment; QA_RUNS is added only when --runs is not the default folder
 
@@ -72,7 +77,9 @@ def cron_line(a):
     co = a.checkout or CHECKOUT
     st = a.state_dir
     logs = a.logs_dir or os.path.join(st, "logs")
-    args = ["--bodies", a.bodies] if a.bodies else []
+    args = ["--default-repo", CLARK]
+    if a.bodies:
+        args += ["--bodies", a.bodies]
     if a.runs:
         args += ["--runs", a.runs]
     if a.mirror:
@@ -100,16 +107,26 @@ def ref_of(t, row):
     return (pr if pr else "row-%s" % t), pr, head
 
 
+def repo_of(t, row, default=BIFROST):
+    """the repo of a row: gh_state.repo, absent = `default` (the cron line passes --default-repo clark: gh_state_writer drops the key for a clark row; a caller that passes nothing keeps the old bifrost behaviour). A value that is not a known repo: NotChecked."""
+    gs = row.get("gh_state") if isinstance(row, dict) else None
+    repo = gs.get("repo", default) if isinstance(gs, dict) else default
+    if not isinstance(repo, str) or repo not in REPO_MIRRORS:
+        raise NotChecked("NOT CHECKED: ticket %s: the row's repo is not one of %s (%s), skipped" % (t, " or ".join(REPO_MIRRORS), safe_line(repr(repo))))
+    return repo
+
+
 def facts_dir(runs, ref, head):
     return os.path.join(runs, "facts", "%s-%s" % (ref, head[:8]))
 
 
-def pick(tickets, rows, runs, out):
-    """-> the first (t, ref, pr, head) with no junit.xml yet, or None. Prints one line per refused or unusable row; counts the rest."""
+def pick(tickets, rows, runs, out, default_repo=BIFROST):
+    """-> the list of (t, ref, pr, head) with no junit.xml yet, in ticket order (empty: none). Prints one line per refused or unusable row; counts the rest."""
     cands = []
     for t in tickets:
         try:
             ref, pr, head = ref_of(t, rows[t])
+            repo_of(t, rows[t], default_repo)
         except (Refused, NotChecked) as e:
             out(str(e))
             continue
@@ -118,11 +135,11 @@ def pick(tickets, rows, runs, out):
         cands.append((t, ref, pr, head))
     if cands:
         out("candidates=%d run=1 left=%d" % (len(cands), len(cands) - 1))
-    return cands[0] if cands else None
+    return cands
 
 
-def mirror_git(mirror):
-    return os.path.join(mirror or os.environ.get("DUME_MIRROR") or os.path.expanduser("~/wo/mirror"), MIRROR_REPO)
+def mirror_git(mirror, repo=BIFROST):
+    return os.path.join(mirror or os.environ.get("DUME_MIRROR") or os.path.expanduser("~/wo/mirror"), REPO_MIRRORS[repo])
 
 
 def has_commit(gd, sha, run):
@@ -130,9 +147,13 @@ def has_commit(gd, sha, run):
     return rc == 0
 
 
-def write_named(runs, ref, body):
+def write_named(runs, ref, body, out=None):
     """RUNS/named/<ref>.txt: the DoD tests of the body, one per line, once each (exit_facts._named). Atomic."""
-    tests = exit_facts._named(body)
+    un = []
+    tests = exit_facts._named(body, un)
+    for u in un:      # a skipped DoD line is UNCHECKED: logged, never written as a named test
+        if out:
+            out("UNCHECKED: ref %s: DoD line skipped (%s): %s" % (ref, u["why"], u["id"]))
     d = os.path.join(runs, "named")
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, ref + ".txt")
@@ -186,28 +207,46 @@ def tick(a, rows, out, run=real_run):
     tickets = stage_2(rows, nc)
     for n in nc:
         out(n)
-    chosen = pick(tickets, rows, runs, out)
-    if chosen is None:
+    default_repo = getattr(a, "default_repo", BIFROST)
+    cands = pick(tickets, rows, runs, out, default_repo)
+    if not cands:
         out("junit-producer-cron: nothing to run")
         return 2 if nc else 0
-    t, ref, pr, head = chosen
+    if not a.apply:
+        t, ref, pr, head = cands[0]
+        repo = repo_of(t, rows[t], default_repo)
+        work = os.path.join(runs, "work", "%s-%s" % (ref, head[:8]))
+        gate = os.path.join(HERE, "qa_server", "loadgate.sh")
+        qa = os.path.join(HERE, "qa_server", "qa_run.sh")
+        out("dry: would fetch pull/%s/head --sha %s from %s, clone it to %s, run bash %s -p %s -- timeout %d bash %s --repo %s --head %s --base <mirror main>; nothing run"
+            % (pr, head, repo, work, gate, GATE_PERCENT, RUN_TIMEOUT, qa, work, head))
+        return 0
+    for c in cands:         # a row that ends NOT CHECKED (no body, no named tests; or qa_run: no changed tests) is logged and skipped; the next row is taken in the same tick
+        try:
+            write_named(runs, c[1], body_of(a, c[0]), out)
+        except (KeyError, exit_facts.NotChecked, NotChecked) as e:
+            out("NOT CHECKED: ticket %s: no named tests (%s), skipped" % (c[0], e if isinstance(e, (exit_facts.NotChecked, NotChecked)) else "no body"))
+            continue
+        rc = run_row(a, c, rows, runs, default_repo, out, run)
+        if rc is not SKIPPED:
+            return rc
+    return 2
+
+
+def run_row(a, c, rows, runs, default_repo, out, run):
+    """fetch, check the mirror and run the chosen row. -> the exit code, or SKIPPED when qa_run says the head has no changed test."""
+    t, ref, pr, head = c
     name = "%s-%s" % (ref, head[:8])
-    gd = mirror_git(a.mirror)
+    repo = repo_of(t, rows[t], default_repo)
+    gd = mirror_git(a.mirror, repo)
     gate = os.path.join(HERE, "qa_server", "loadgate.sh")
     qa = os.path.join(HERE, "qa_server", "qa_run.sh")
     work = os.path.join(runs, "work", name)
-    if not a.apply:
-        out("dry: would fetch pull/%s/head --sha %s, clone it to %s, run bash %s -p %s -- timeout %d bash %s --repo %s --head %s --base <mirror main>; nothing run"
-            % (pr, head, work, gate, GATE_PERCENT, RUN_TIMEOUT, qa, work, head))
-        return 0
-    try:
-        body = body_of(a, t)
-        write_named(runs, ref, body)
-    except (KeyError, exit_facts.NotChecked, NotChecked) as e:
-        out("NOT CHECKED: ticket %s: no named tests (%s)" % (t, e if isinstance(e, (exit_facts.NotChecked, NotChecked)) else "no body"))
-        return 2
     if pr is not None:
-        rc, _ = run(["dume", "git", "fetch", "pull/%s/head" % pr, "--sha", head], FETCH_TIMEOUT)
+        argv = ["dume", "git", "fetch", "pull/%s/head" % pr, "--sha", head]
+        if repo == "insyncalan/clark":      # Dum-E takes only its own repos (dume_queue.REPOS); a bifrost fetch stays as it was
+            argv += ["--repo", "code"]
+        rc, _ = run(argv, FETCH_TIMEOUT)
         if rc != 0:
             out("%s (ticket %s)" % (NOT_IN_MIRROR, t))
             return 2
@@ -246,6 +285,9 @@ def run_one(t, ref, head, base, gd, work, runs, gate, qa, out, run):
         out("NOT STARTED: ticket %s: over the load gate (-p %s), next tick tries again" % (t, GATE_PERCENT))
         return 0
     j = os.path.join(fd, "junit.xml")
+    if rc == 2 and NO_CHANGED_TESTS in text and not os.path.lexists(j):      # a head already in main adds no test: skip the row, never stall the tick
+        out("NOT CHECKED: ticket %s: no changed tests (qa_run: nothing to run for this head), skipped" % t)
+        return SKIPPED
     if rc in (124, 137):
         for f in (j, j + ".tmp"):
             if os.path.lexists(f):
@@ -267,6 +309,7 @@ def main(argv=None, reader=None, out=print, run=real_run, store=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     for f in ("bodies", "runs", "mirror", "state-dir", "python", "checkout", "logs-dir"):
         ap.add_argument("--" + f)
+    ap.add_argument("--default-repo", default=BIFROST, choices=sorted(REPO_MIRRORS))      # the repo of a row whose gh_state has no repo key
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--print-cron", action="store_true")
     try:
