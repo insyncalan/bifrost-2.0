@@ -1,6 +1,7 @@
 """Row 2290 (AP1-AP6): tools/junit_producer_cron.py, the producer of FACTS/<ref>-<head8>/junit.xml for stage 2 heads.
 No network, no gh, no crontab: the dume and gate calls are a recording fake; the clone test uses a real local git repo as the mirror."""
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -170,6 +171,7 @@ class Producer(unittest.TestCase):
         order = []
         for name, rc in (("pass", 0), ("fail", 1), ("timeout", 124)):
             seen["rc"] = rc
+            shutil.rmtree(Path(self.runs, "facts"), ignore_errors=True)      # row 2323: a failed run now leaves a qa-failed marker; each case starts without one
             self.out.clear()
             self.assertIn(self.tick({"1": row(9, head)}, real), (0, 2), name)
             self.assertEqual(seen["fetch"], ["dume", "git", "fetch", "pull/9/head", "--sha", head], name)
@@ -179,6 +181,7 @@ class Producer(unittest.TestCase):
         self.assertNotIn("gh", [c[0] for c in order])
         # a failed fetch: head not in the mirror, nothing runs, no clone
         bad = Fake(self.runs, fetch_rc=1)
+        shutil.rmtree(Path(self.runs, "facts"), ignore_errors=True)
         self.out.clear()
         self.assertEqual(self.tick({"1": row(9, head)}, bad), 2)
         self.assertEqual(len([x for x in self.out if x.startswith(q.NOT_IN_MIRROR)]), 1, self.out)
@@ -202,7 +205,7 @@ class Producer(unittest.TestCase):
             self.assertEqual(self.tick({ticket: row(pr, head)}, Fake(self.runs, gate=gate)), 2)
             self.assertTrue(any(x.startswith("NOT CHECKED") and why in x for x in self.out), self.out)
             d = Path(self.runs, "facts", "%d-%s" % (pr, head[:8]))
-            self.assertEqual(sorted(p.name for p in d.iterdir()) if d.exists() else [], [])
+            self.assertEqual(sorted(p.name for p in d.iterdir()) if d.exists() else [], ["qa-failed"])      # row 2323: no junit.xml and no half file; only the marker
 
     def test_the_test_code_runs_with_a_clean_environment_and_a_bad_row_is_refused(self):
         saved = dict(os.environ)
