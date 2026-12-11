@@ -174,7 +174,7 @@ class Producer(unittest.TestCase):
             shutil.rmtree(Path(self.runs, "facts"), ignore_errors=True)      # row 2323: a failed run now leaves a qa-failed marker; each case starts without one
             self.out.clear()
             self.assertIn(self.tick({"1": row(9, head)}, real), (0, 2), name)
-            self.assertEqual(seen["fetch"], ["dume", "git", "fetch", "pull/9/head", "--sha", head], name)
+            self.assertEqual(seen["fetch"], ["dume", "git", "fetch", "pull/9/head", "--sha", head, "--repo", "insyncalan/bifrost-2.0"], name)
             self.assertEqual(seen["head"], head, name)
             self.assertEqual(seen["depth1"], "1", name)
             self.assertEqual(self.leftovers(), [], name)
