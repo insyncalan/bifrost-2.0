@@ -50,7 +50,7 @@ class RepoMirror(unittest.TestCase):
         self.assertEqual(self.tick({"1": repo_row(5, H1, BF)}, bf), 0, self.out)
         self.assertEqual(self.git_dirs(bf), [os.path.join(self.mirror, BF_DIR)])
         self.assertEqual(self.clones(bf), ["file://" + os.path.join(self.mirror, BF_DIR)])
-        self.assertEqual(self.fetches(bf), [["dume", "git", "fetch", "pull/5/head", "--sha", H1]])   # a bifrost fetch is as before
+        self.assertEqual(self.fetches(bf), [["dume", "git", "fetch", "pull/5/head", "--sha", H1, "--repo", BF]])   # row 2324: a bifrost fetch names the full repo
         self.out.clear()
         ck = Fake(self.runs, gate=writes_junit(self.runs, "7", H2))
         self.assertEqual(self.tick({"2": repo_row(7, H2, CK)}, ck), 0, self.out)
@@ -106,7 +106,7 @@ class RepoMirror(unittest.TestCase):
         fake = Fake(self.runs, gate=writes_junit(self.runs, "5", H1))
         self.assertEqual(self.tick({"1": row(5, H1)}, fake), 0, self.out)
         self.assertEqual(self.git_dirs(fake), [os.path.join(self.mirror, BF_DIR)])
-        self.assertEqual(self.fetches(fake), [["dume", "git", "fetch", "pull/5/head", "--sha", H1]])
+        self.assertEqual(self.fetches(fake), [["dume", "git", "fetch", "pull/5/head", "--sha", H1, "--repo", BF]])
 
 
 if __name__ == "__main__":

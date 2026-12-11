@@ -286,8 +286,10 @@ def run_row(a, c, rows, runs, default_repo, out, run):
     work = os.path.join(runs, "work", name)
     if pr is not None:
         argv = ["dume", "git", "fetch", "pull/%s/head" % pr, "--sha", head]
-        if repo == "insyncalan/clark":      # Dum-E takes only its own repos (dume_queue.REPOS); a bifrost fetch stays as it was
+        if repo == CLARK:      # Dum-E takes only its own repos (dume_queue.REPOS): clark is its word "code"
             argv += ["--repo", "code"]
+        else:      # row 2324: a bifrost head goes to the bifrost mirror only when the fetch names the repo; Dum-E refuses the short word "bifrost", it takes the full name (dume_queue.READ_ONLY_REPOS)
+            argv += ["--repo", BIFROST]
         rc, _ = run(argv, FETCH_TIMEOUT)
         if rc != 0:
             out("%s (ticket %s)" % (NOT_IN_MIRROR, t))
