@@ -8,6 +8,7 @@ It fetches the head into the Dum-E mirror (`dume git fetch pull/<N>/head --sha <
 clones the head shallowly from the mirror to RUNS/work/<ref>-<head8>, runs tools/qa_server/qa_run.sh through `loadgate.sh -p 70` and a 900 s timeout with a clean environment, and removes the clone.
 Output words: NOT STARTED (the load gate), NOT CHECKED (head not in the mirror, run failed, timed out), REFUSED (a row with a bad branch or head). Exit 0: a junit.xml exists, nothing to run, or NOT STARTED; a refused or no-head row is printed and skipped. Exit 2: a run failed or timed out, the head is not in the mirror, or a row is unreadable and no other row is left to run."""
 import argparse
+import datetime
 import os
 import re
 import shlex
@@ -40,6 +41,10 @@ GIT_TIMEOUT = 120
 NOT_IN_MIRROR = "NOT CHECKED: head not in the mirror"
 NO_CHANGED_TESTS = "NOT_CHECKED no changed tests"      # the qa_run.sh word (tools/qa_server/qa_run.sh)
 SKIPPED = object()
+RETRY_AFTER = 6 * 3600      # row 2323: seconds a row whose qa_run failed waits before it is tried again (one place, one line to change)
+MARKER = "qa-failed"
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+MARKER_LINE = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) exit \S+$")
 CRON_TIME = "17,47 * * * *"
 CLEAN_KEEP = ("PATH", "HOME")      # the whole child environment; QA_RUNS is added only when --runs is not the default folder
 
@@ -120,6 +125,37 @@ def facts_dir(runs, ref, head):
     return os.path.join(runs, "facts", "%s-%s" % (ref, head[:8]))
 
 
+def utcnow():
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+
+
+def marker_failed_at(fd):
+    """row 2323: -> (None, None) when the facts folder has no qa-failed marker; (time, None) for a readable marker; (None, "unreadable") for one with no readable UTC time on its first line."""
+    m = os.path.join(fd, MARKER)
+    if not os.path.lexists(m):
+        return None, None
+    try:
+        with open(m, encoding="utf-8", errors="replace") as f:
+            first = f.readline().rstrip("\n")
+        hit = MARKER_LINE.match(first)
+        t = datetime.datetime.strptime(hit.group(1), TIME_FORMAT).replace(tzinfo=datetime.timezone.utc)
+    except (OSError, ValueError, AttributeError):
+        return None, "unreadable"
+    return t, None
+
+
+def write_marker(fd, code, out):
+    """row 2323: the qa-failed marker, ONE line `<UTC time> exit <code>`, written whole to a temp name and renamed. A write that fails is a NOT CHECKED line, never a crash."""
+    try:
+        os.makedirs(fd, exist_ok=True)
+        tmp = os.path.join(fd, MARKER + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("%s exit %s\n" % (utcnow().strftime(TIME_FORMAT), code))
+        os.replace(tmp, os.path.join(fd, MARKER))
+    except OSError as e:
+        out("NOT CHECKED: qa-failed marker not written (%s)" % safe_line(str(e)))
+
+
 def pick(tickets, rows, runs, out, default_repo=BIFROST):
     """-> the list of (t, ref, pr, head) with no junit.xml yet, in ticket order (empty: none). Prints one line per refused or unusable row; counts the rest."""
     cands = []
@@ -131,6 +167,12 @@ def pick(tickets, rows, runs, out, default_repo=BIFROST):
             out(str(e))
             continue
         if os.path.lexists(os.path.join(facts_dir(runs, ref, head), "junit.xml")):
+            continue
+        failed, bad = marker_failed_at(facts_dir(runs, ref, head))
+        if bad:
+            out("NOT CHECKED: ticket %s: qa-failed marker unreadable, the row is tried again" % t)
+        elif failed is not None and (utcnow() - failed).total_seconds() < RETRY_AFTER and failed <= utcnow():
+            out("NOT CHECKED: ticket %s: qa_run failed at %s, retry after %s" % (t, failed.strftime(TIME_FORMAT), (failed + datetime.timedelta(seconds=RETRY_AFTER)).strftime(TIME_FORMAT)))
             continue
         cands.append((t, ref, pr, head))
     if cands:
@@ -277,6 +319,7 @@ def run_one(t, ref, head, base, gd, work, runs, gate, qa, out, run):
         rc, _ = run(s, GIT_TIMEOUT)
         if rc != 0:
             out("NOT CHECKED: ticket %s: the shallow clone failed" % t)
+            write_marker(facts_dir(runs, ref, head), "clone", out)
             return 2
     fd = facts_dir(runs, ref, head)
     argv = ["bash", gate, "-p", GATE_PERCENT, "-w", GATE_WAIT, "--", "timeout", "-k", "10", str(RUN_TIMEOUT), "bash", qa, "--repo", work, "--head", head, "--base", base, "--ref", ref]
@@ -293,6 +336,7 @@ def run_one(t, ref, head, base, gd, work, runs, gate, qa, out, run):
             if os.path.lexists(f):
                 os.remove(f)
         out("NOT CHECKED: ticket %s: the run timed out after %d s, no junit.xml" % (t, RUN_TIMEOUT))
+        write_marker(fd, "timeout", out)
         return 2
     if os.path.isfile(j) and not os.path.lexists(j + ".tmp"):
         out("junit-producer-cron: ticket %s %s junit.xml written" % (t, os.path.basename(fd)))
@@ -301,6 +345,7 @@ def run_one(t, ref, head, base, gd, work, runs, gate, qa, out, run):
         if os.path.lexists(f):
             os.remove(f)
     out("NOT CHECKED: ticket %s: no junit.xml (qa_run exit %s)" % (t, rc))
+    write_marker(fd, rc, out)
     return 2
 
 
