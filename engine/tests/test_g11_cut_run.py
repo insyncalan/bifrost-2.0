@@ -228,6 +228,7 @@ class Runner(unittest.TestCase):
             self.assertEqual(json.load(f)["skipped"], True)
 
     def test_a_failed_cut_alerts_once(self):
+        self.touch("cut.apply")                                           # row 2299: a dry run sends no alert, so the alert tests run as an apply run
         rc, _, alerts = self.go(rc=3, text="Traceback")
         self.assertEqual((rc, len(alerts)), (1, 1))
         self.assertIn("exited 3", alerts[0])
@@ -245,7 +246,7 @@ class Runner(unittest.TestCase):
                 mock.patch.object(daily_cut.subprocess, "run", side_effect=sub):
             for text in ("DAILY CUT (no cut) NOT CHECKED: one", "DAILY CUT (no cut) NO GREEN COMMIT: two"):
                 run = run_of(0, text)
-                with mock.patch.object(cut_run.os.path, "exists", side_effect=lambda p: False if p.endswith(("cut.apply", ".claim")) or "cutfail-" in p else True):
+                with mock.patch.object(cut_run.os.path, "exists", side_effect=lambda p: False if p.endswith(".claim") or "cutfail-" in p else True):
                     self.assertEqual(cut_run.main(["--state", self.state], run=run, reader=Reader(), now=NOW, out=self.lines.append), 1)
         self.assertEqual(len(sent), 2)                                                                     # one message per slot AND cause (two causes, one slot)
         self.assertIn("alert=", self.lines[-2])
@@ -255,6 +256,48 @@ class Runner(unittest.TestCase):
         rc, _, _ = self.go(text="DAILY CUT (no cut) NOT CHECKED", alert=boom)
         self.assertEqual(rc, 1)
         self.assertIn("alert=failed (RuntimeError)", self.lines[-2])
+
+    def alert_files(self):
+        return sorted(n for n in os.listdir(self.state) if n.startswith(("cutpending.", "cutfail-")) or n.endswith(".held") or ".held." in n)
+
+    def test_a_dry_run_sends_no_alert(self):
+        for text, rc in (("Traceback", 3), ("no cut line at all", 0), ("DAILY CUT (no cut) NOT CHECKED: one", 0)):
+            rc_out, _, alerts = self.go(rc=rc, text=text)
+            self.assertEqual(rc_out, 1, text)
+            self.assertEqual((alerts, self.slot_sent), ([], []), text)
+            self.assertIn("alert=none (dry run)", self.lines[0], text)
+            self.lines.clear()
+
+    def test_a_dry_run_writes_no_alert_files(self):
+        self.go(rc=3, text="Traceback")
+        self.go(text="DAILY CUT (no cut) NOT CHECKED: one")
+        self.assertEqual(self.alert_files(), [])
+
+    def test_a_hostile_dry_run_sends_nothing_without_a_crash(self):
+        os.mkdir(os.path.join(self.state, "cut.apply"))                      # case 1: cut.apply is a directory
+        rc, run, alerts = self.go(rc=3, text="Traceback")
+        self.assertEqual((rc, run.calls, alerts, self.slot_sent, self.alert_files()), (2, [], [], [], []))
+        os.rmdir(os.path.join(self.state, "cut.apply"))
+        self.lines.clear()
+        long_slot = "s" * 230                                                # case 2: a long slot name (started.<slot> still fits the 255 byte file name limit, cutpending.<slot>.<cause> does not; 100000 characters already fails at started.<slot>, outside this row)
+        with mock.patch.object(cut_run, "slot_of", return_value=long_slot):
+            rc, _, alerts = self.go(rc=3, text="Traceback")
+        self.assertEqual((rc, alerts, self.slot_sent), (1, [], []))
+        self.assertIn("alert=none (dry run)", self.lines[-2] if len(self.lines) > 1 else self.lines[-1])
+        self.assertEqual(self.alert_files(), [])
+
+    def test_a_dry_run_that_finds_the_lock_held_sends_nothing(self):
+        first = cut_run.take_lock(self.state)
+        self.assertIsNotNone(first)
+        self.addCleanup(first.close)
+        run = run_of(0, CUT_TXT)
+        alerts = []
+        rc = cut_run.main(["--state", self.state], run=run, reader=Reader([wf("Tests")]), alert=lambda why: alerts.append(why) or {"status": "sent"}, now=NOW, out=self.lines.append,
+                          sleep=self.clock.sleep, clock=self.clock.now, slot_alert=self.slot_alert)
+        self.assertEqual((rc, run.calls, alerts, self.slot_sent), (0, [], [], []))
+        self.assertEqual(self.alert_files(), [])
+        self.assertTrue(self.lines[0].startswith("CUT RUN held"))
+        self.assertIn("alert=none (dry run)", self.lines[0])
 
     def test_cron_line_runs_python3_explicitly_and_the_file_is_executable_in_git(self):
         line = cut_run.cron_line("/r", "/s", "/l")
@@ -466,6 +509,7 @@ class Runner(unittest.TestCase):
         self.assertEqual(cut_run.read_gates(NoJobs([[run]]), "v1.3.5")["ubuntu"], cut_run.PENDING)
 
     def test_a_second_start_never_uses_the_days_alert_and_a_never_started_slot_alerts(self):
+        self.touch("cut.apply")                                           # row 2299: a dry run sends no alert, so the alert tests run as an apply run
         # (a) the held alert has its own kind and key; a failure the same day is still sent
         first = cut_run.take_lock(self.state)
         alerts = []
@@ -553,6 +597,7 @@ class Runner(unittest.TestCase):
             self.assertEqual(g, {"ubuntu": "pass", "macos": "fail"}, status)
 
     def test_a_failed_slot_alert_writes_no_marker_and_is_retried(self):
+        self.touch("cut.apply")                                           # row 2299: a dry run sends no alert, so the alert tests run as an apply run
         marker = os.path.join(self.state, "held.2026-12-02-00")
         for answer in ({"status": "failed"}, {"status": "invalid"}, RuntimeError("down")):
             def bad(why, slot, kind, a=answer):
@@ -679,6 +724,7 @@ class Runner(unittest.TestCase):
                             alert=lambda why: {"status": "failed"}, slot_alert=lambda w, s, k: (sent.append((k, s, w)) if sent is not None else None) or {"status": "sent"})
 
     def test_a_failed_cut_alert_is_sent_again_by_the_next_run_once(self):
+        self.touch("cut.apply")                                           # row 2299: a dry run sends no alert, so the alert tests run as an apply run
         self.failing_start()
         self.assertEqual(len([n for n in os.listdir(self.state) if n.startswith("cutpending.")]), 1)      # the failed alert stays pending
         sent = []
@@ -693,6 +739,7 @@ class Runner(unittest.TestCase):
         self.assertEqual(len(sent), 1)                                                                   # once only
 
     def test_a_failed_cut_alert_is_sent_again_by_the_next_check_and_a_down_sender_keeps_it_pending(self):
+        self.touch("cut.apply")                                           # row 2299: a dry run sends no alert, so the alert tests run as an apply run
         self.failing_start()
         out = []
         cut_run.main(["--check-slot", "--state", self.state], now=NOW.replace(minute=10), out=out.append, slot_alert=lambda w, s, k: {"status": "failed"})
@@ -766,6 +813,7 @@ class Runner(unittest.TestCase):
         self.assertEqual(sent, [("killed", "2026-12-02-00")])                                            # once, for the dead run only
 
     def test_a_failed_held_alert_is_sent_again_once_by_the_next_start_or_check(self):
+        self.touch("cut.apply")                                           # row 2299: a dry run sends no alert, so the alert tests run as an apply run
         lock = cut_run.take_lock(self.state)
         self.addCleanup(lock.close)
         cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), reader=Reader(), now=NOW, out=self.lines.append, slot_alert=lambda w, s, k: {"status": "failed"})
@@ -779,6 +827,7 @@ class Runner(unittest.TestCase):
         self.assertEqual([n for n in os.listdir(self.state) if n.startswith("cutpending.")], [])
 
     def test_a_check_during_the_send_of_an_alert_does_not_send_it_twice_and_nothing_dies(self):
+        self.touch("cut.apply")                                           # row 2299: a dry run sends no alert, so the alert tests run as an apply run
         checked = []
         mine = []
 
@@ -950,6 +999,7 @@ class Runner(unittest.TestCase):
             return []
 
     def test_a_kill_after_the_first_cut_failure_send_sends_once(self):
+        self.touch("cut.apply")                                           # row 2299: a dry run sends no alert, so the alert tests run as an apply run
         log = self.stub_sender()
         text = "DAILY CUT (no cut) NOT CHECKED: one"
         # run 1: the default sender sends the message, then the run is killed before the marker is written
@@ -984,6 +1034,7 @@ class Runner(unittest.TestCase):
         self.assertEqual([x for x in sent if x[1] == slot], [("missed", slot)])
 
     def test_a_held_alert_survives_a_kill_during_the_send(self):
+        self.touch("cut.apply")                                           # row 2299: a dry run sends no alert, so the alert tests run as an apply run
         slot = "2026-12-02-00"
         lock = cut_run.take_lock(self.state)
         self.addCleanup(lock.close)

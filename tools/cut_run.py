@@ -570,6 +570,9 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
     slot = slot_of(now or datetime.datetime.now(DUBAI))
     if lock is None:
         retry_pending(a.state, slot_alert, out)
+        if not apply:                                                       # row 2299: a dry run sends no alert and writes no marker, held or not
+            out("CUT RUN held: another cut start holds %s; nothing read, nothing written; alert=none (dry run)" % os.path.join(a.state, LOCK_NAME))
+            return 0
         why_held = "a second start found the cut lock %s held (a cut is running; this is not a failed cut)" % os.path.join(a.state, LOCK_NAME)
         pend = os.path.join(a.state, "cutpending.%s.held" % slot)
         with open(pend, "w") as f:                                          # written before the send, kept until a send works: every later start and check sends it again
@@ -652,7 +655,9 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
         else:
             would = json.dumps(skip, sort_keys=True)
     alerted = "no"
-    if why is not None:
+    if why is not None and not apply:                                       # row 2299: a dry run (no cut.apply) sends no alert and writes no cutpending or cutfail marker
+        alerted = "none (dry run)"
+    elif why is not None:
         reason = "the daily cut did not make a cut: " + why
         cause = cause_of(reason)
         pend = os.path.join(a.state, "cutpending.%s.%s" % (slot, cause))
