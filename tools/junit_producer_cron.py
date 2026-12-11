@@ -38,6 +38,8 @@ RUN_TIMEOUT = 900
 FETCH_TIMEOUT = 120
 GIT_TIMEOUT = 120
 NOT_IN_MIRROR = "NOT CHECKED: head not in the mirror"
+NO_CHANGED_TESTS = "NOT_CHECKED no changed tests"      # the qa_run.sh word (tools/qa_server/qa_run.sh)
+SKIPPED = object()
 CRON_TIME = "17,47 * * * *"
 CLEAN_KEEP = ("PATH", "HOME")      # the whole child environment; QA_RUNS is added only when --runs is not the default folder
 
@@ -210,30 +212,36 @@ def tick(a, rows, out, run=real_run):
     if not cands:
         out("junit-producer-cron: nothing to run")
         return 2 if nc else 0
-    chosen = cands[0]
-    if a.apply:
-        chosen = None
-        for c in cands:         # a row that ends NOT CHECKED (no body, no named tests) is logged and skipped; the next row is taken in the same tick
-            try:
-                write_named(runs, c[1], body_of(a, c[0]), out)
-            except (KeyError, exit_facts.NotChecked, NotChecked) as e:
-                out("NOT CHECKED: ticket %s: no named tests (%s), skipped" % (c[0], e if isinstance(e, (exit_facts.NotChecked, NotChecked)) else "no body"))
-                continue
-            chosen = c
-            break
-        if chosen is None:
-            return 2
-    t, ref, pr, head = chosen
+    if not a.apply:
+        t, ref, pr, head = cands[0]
+        repo = repo_of(t, rows[t], default_repo)
+        work = os.path.join(runs, "work", "%s-%s" % (ref, head[:8]))
+        gate = os.path.join(HERE, "qa_server", "loadgate.sh")
+        qa = os.path.join(HERE, "qa_server", "qa_run.sh")
+        out("dry: would fetch pull/%s/head --sha %s from %s, clone it to %s, run bash %s -p %s -- timeout %d bash %s --repo %s --head %s --base <mirror main>; nothing run"
+            % (pr, head, repo, work, gate, GATE_PERCENT, RUN_TIMEOUT, qa, work, head))
+        return 0
+    for c in cands:         # a row that ends NOT CHECKED (no body, no named tests; or qa_run: no changed tests) is logged and skipped; the next row is taken in the same tick
+        try:
+            write_named(runs, c[1], body_of(a, c[0]), out)
+        except (KeyError, exit_facts.NotChecked, NotChecked) as e:
+            out("NOT CHECKED: ticket %s: no named tests (%s), skipped" % (c[0], e if isinstance(e, (exit_facts.NotChecked, NotChecked)) else "no body"))
+            continue
+        rc = run_row(a, c, rows, runs, default_repo, out, run)
+        if rc is not SKIPPED:
+            return rc
+    return 2
+
+
+def run_row(a, c, rows, runs, default_repo, out, run):
+    """fetch, check the mirror and run the chosen row. -> the exit code, or SKIPPED when qa_run says the head has no changed test."""
+    t, ref, pr, head = c
     name = "%s-%s" % (ref, head[:8])
     repo = repo_of(t, rows[t], default_repo)
     gd = mirror_git(a.mirror, repo)
     gate = os.path.join(HERE, "qa_server", "loadgate.sh")
     qa = os.path.join(HERE, "qa_server", "qa_run.sh")
     work = os.path.join(runs, "work", name)
-    if not a.apply:
-        out("dry: would fetch pull/%s/head --sha %s from %s, clone it to %s, run bash %s -p %s -- timeout %d bash %s --repo %s --head %s --base <mirror main>; nothing run"
-            % (pr, head, repo, work, gate, GATE_PERCENT, RUN_TIMEOUT, qa, work, head))
-        return 0
     if pr is not None:
         argv = ["dume", "git", "fetch", "pull/%s/head" % pr, "--sha", head]
         if repo == "insyncalan/clark":      # Dum-E takes only its own repos (dume_queue.REPOS); a bifrost fetch stays as it was
@@ -277,6 +285,9 @@ def run_one(t, ref, head, base, gd, work, runs, gate, qa, out, run):
         out("NOT STARTED: ticket %s: over the load gate (-p %s), next tick tries again" % (t, GATE_PERCENT))
         return 0
     j = os.path.join(fd, "junit.xml")
+    if rc == 2 and NO_CHANGED_TESTS in text and not os.path.lexists(j):      # a head already in main adds no test: skip the row, never stall the tick
+        out("NOT CHECKED: ticket %s: no changed tests (qa_run: nothing to run for this head), skipped" % t)
+        return SKIPPED
     if rc in (124, 137):
         for f in (j, j + ".tmp"):
             if os.path.lexists(f):
