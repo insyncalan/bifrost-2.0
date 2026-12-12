@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Row 1884, piece d: the tower call site of the ready fixer. ONE sweep of ready_driver.drive over the tickets at engine stage 0-1, for the tower cron.
 
-    python3 tools/ready_fix_tick.py --kv [--state FILE] --requester ID (needed by --apply) [--outbox FILE] [--wait SECONDS] [--board-json FILE] [--status-field ID] [--options FILE] [--apply] [--json]      (tower python: ~/wo/venv/bin/python)
+    python3 tools/ready_fix_tick.py --kv [--state FILE] --requester ID (needed by --apply) [--outbox FILE] [--wait SECONDS] [--row TICKET ...] [--board-json FILE] [--status-field ID] [--options FILE] [--apply] [--json]      (tower python: ~/wo/venv/bin/python)
 
 Store: the live KV only. ITEMS (the ticket rows: stage, owner, ready_hash) and ISSUEBODY (Dum-E's copy of each issue: body and comments; the fixer's history.* and wrote.* keys) are opened through kv_ledger (open_live / open_issuebody; tower modules in env BIFROST_WO, default ~/wo). --kv is required; --db is REFUSED (exit 2, nothing opened).
+--row TICKET (row 2317, repeatable): the sweep reads and fixes ONLY the named tickets, so a live test on one row cannot touch another; a name that is not digits is refused (exit 2, nothing opened); a named ticket the KV has no row for is NOT CHECKED. Without --row every ticket at stage 0-1 is swept as before.
 DRY is the default: live=False, nothing is written, nothing is sent to Dum-E or to anyone. The bodies are the ISSUEBODY copies as they are stored (no issue.get is asked); the report says what drive would do.
 --apply (needs --state and --requester, no default: the edits and messages go out under that id): live=True. Each ticket is read fresh as Dum-E `issue.get` (repo plan, target the ticket). The real consumer POPS `_data` from the reply and stores the issue in ISSUEBODY (key = ticket: body, comments, body_sha = sha1 of the body, fetched_at; NO request id), so the reply is read for its `rows[0]` (row, comments, body_sha[:12]) and the stored doc counts ONLY IF its body hashes to that body_sha, its comment count equals the reply's and its fetched_at is not before this request was sent: the strictest rule the store allows (a time window alone is never enough; an older copy never counts); a reply that carries `_data` (older Dum-E) is read directly; anything else = None = NOT CHECKED, nothing edited. The requester is --requester (also the --from of the wo.py sender). The fixer is ready_fix_live.Live with those handles, its call is
 ready_driver.drive(tickets, now, live=True, send=send, move=move, open_jobs=(), fix=live.fix). Live(notify=notify): the escalation note goes to each of notifier.ESCALATE_TO through notifier.escalate_ready_fix (con, sender, now bound in a closure, row 1884 AP7, PR 656). send(job) (kill switch off, or a ticket the fixer does not take) = the job to the owner of the row through bifrost.notifier.notify (outbox file --outbox) with the wo.py sender of engine/tower/daily_cut.alert_jarvis; the move to Ready is ONE Dum-E project.field.set per ticket (row 1969): the card's Status = the option id of \"1 Ready for Build\"; needs --board-json, --status-field and --options (no hard-coded id), else the move is NOT CHECKED, listed, not made. Under --apply only; dry lists it.
@@ -282,6 +283,10 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
     """One sweep. -> (report, nc lines, Live or None). items / hist = KVLedger-like handles, dume = send callable, a = parsed args."""
     rows = items.rows()
     nc = list(items.failed_lines())
+    if getattr(a, "row", None):      # row 2317: only the named tickets; one that has no KV row is said, never skipped silently
+        want = {str(x) for x in a.row}
+        nc += ["NOT CHECKED: ticket %s: --row named it and the KV has no row for it" % t for t in sorted(want - {str(k) for k in rows})]
+        rows = {t: r for t, r in rows.items() if str(t) in want}
     if not a.apply:
         def stored(t):
             got = hist.get(str(t))
@@ -338,6 +343,7 @@ def main(argv=None, out=print, opener=None, dume_loader=None, sender=None, now=N
     ap.add_argument("--status-field", type=int, help="the board Status field id (none hard-coded); needed by the move")
     ap.add_argument("--options", help='json {"status": {"1 Ready for Build": option id}} (default: next to --state, board-options.json)')
     ap.add_argument("--wait", type=int, default=90)
+    ap.add_argument("--row", action="append", default=None, help="row 2317: sweep only this ticket (digits; repeat the flag for more); default every ticket at stage 0-1")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
@@ -346,6 +352,9 @@ def main(argv=None, out=print, opener=None, dume_loader=None, sender=None, now=N
         return rc
     if not a.kv:
         ap.error("--kv is required (the live KV is the only store)")
+    for x in a.row or ():
+        if not (x.isascii() and x.isdigit()):
+            ap.error("--row takes a ticket number, got %r" % x[:20])
     if a.apply and not a.state:
         ap.error("--apply needs --state")
     if a.apply and not (a.requester and a.requester.strip()):

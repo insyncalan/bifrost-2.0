@@ -356,5 +356,43 @@ class ReadyHashPin(unittest.TestCase):
         self.assertNotEqual(tl.review_status(body, [])[0], "CURRENT")          # a stamp made from ready_hash is not a current board stamp
 
 
+
+class RowFilter(unittest.TestCase):
+    """row 2317: --row sweeps only the named tickets (a live test on one row must not touch another)."""
+    def two(self):
+        r = Rig(STAMPED)
+        r.items.b.d["8"] = ({"stage": 1, "stage_numbering": 2, "owner": "owner-b", "ready_hash": "old"}, 1)
+        r.hist.b.d["8"] = ({"body": STAMPED, "comments": [], "state": "open", "fetched_at": 1}, 1)
+        return r
+
+    def test_dry_run_with_row_reports_only_that_ticket_and_without_it_both(self):
+        r = self.two()
+        with clean_env():
+            rc, out = r.run(["--kv", "--row", "8"])
+            self.assertTrue(any(" 8" in x and x.startswith("WOULD") for x in out) and not any(x.startswith("WOULD") and " 7" in x for x in out), out)
+            rc, out = self.two().run(["--kv"])
+            self.assertTrue(any(x.startswith("WOULD") and " 7" in x for x in out) and any(x.startswith("WOULD") and " 8" in x for x in out), out)      # no --row: both, unchanged
+
+    def test_apply_with_row_writes_only_that_ticket(self):
+        r = self.two()
+        with clean_env():
+            rc, out = r.run(["--kv", "--apply", "--state", r.state_file(), "--row", "8"])
+        self.assertEqual({c[1] for c in r.dume.gets}, {"plan"})
+        self.assertEqual({str(c[2]) for c in r.dume.gets}, {"8"})                 # issue.get asked for 8 only
+        self.assertEqual(r.items.b.d["7"][0]["ready_hash"], "old")                # row 7 untouched
+        self.assertNotEqual(r.items.b.d["8"][0]["ready_hash"], "old")             # row 8 fixed
+
+    def test_a_bad_row_is_refused_and_an_unknown_row_is_not_checked(self):
+        r = self.two()
+        with clean_env():
+            opened = []
+            with self.assertRaises(SystemExit) as cm:
+                r.run(["--kv", "--row", "7x"], opener=lambda: opened.append(1))
+            self.assertEqual((cm.exception.code, opened), (2, []))
+            rc, out = r.run(["--kv", "--row", "99"])
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("ticket 99" in x and "NOT CHECKED" in x for x in out), out)
+
+
 if __name__ == "__main__":
     unittest.main()
