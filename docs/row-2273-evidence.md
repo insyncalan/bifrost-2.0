@@ -24,7 +24,7 @@ Result: NOT CHECKED (paste the output here).
     cd ~/wo/packages
     for f in *.txt.bak-0920; do b=${f%.bak-0920}; echo "$b: lines $(wc -l < $b), backup $(wc -l < $f), diff $(diff $f $b | wc -l)"; done
 
-Expect, when nothing was added since the backup: each file has one line fewer than its `.bak-0920` copy and the diff prints 0 lines. If a package changed after 08-12 09:20 the diff is not 0 for that reason; then compare against the pre-removal file minus the one line (the pre-removal copies are made before the edit with `cp -p` into /tmp):
+Expect, when nothing was added since the backup: each file has one line fewer than its `.bak-0920` copy and `diff` prints exactly 2 lines (a `Nd(N-1)` header and `< ` plus the removed REPORT LOCAL WORK line). A diff of 0 would mean the line was never removed. If a package changed after 08-12 09:20 the diff is not 0 for that reason; then compare against the pre-removal file minus the one line (the pre-removal copies are made before the edit with `cp -p` into /tmp):
 
     for f in /tmp/pre-2273-*.txt; do b=${f#/tmp/pre-2273-}; grep -v 'REPORT LOCAL WORK' $f | diff - ~/wo/packages/$b | wc -l; done
 
