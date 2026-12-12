@@ -162,7 +162,7 @@ class Producer(unittest.TestCase):
                 return 0, ""
             if argv[0] == "bash":
                 work = argv[argv.index("--repo") + 1]
-                seen["depth1"] = git("rev-list", "--count", "HEAD", cwd=work)
+                seen["mb"] = git("merge-base", main, "HEAD", cwd=work)      # row 2127: qa_run needs the merge-base of the base and the head (the clone was depth 1: none)
                 seen["head"] = git("rev-parse", "HEAD", cwd=work)
                 seen["order"] = [c for c in order]
                 return seen["rc"], ""
@@ -176,7 +176,7 @@ class Producer(unittest.TestCase):
             self.assertIn(self.tick({"1": row(9, head)}, real), (0, 2), name)
             self.assertEqual(seen["fetch"], ["dume", "git", "fetch", "pull/9/head", "--sha", head, "--repo", "insyncalan/bifrost-2.0"], name)
             self.assertEqual(seen["head"], head, name)
-            self.assertEqual(seen["depth1"], "1", name)
+            self.assertEqual(seen["mb"], head, name)
             self.assertEqual(self.leftovers(), [], name)
         self.assertNotIn("gh", [c[0] for c in order])
         # a failed fetch: head not in the mirror, nothing runs, no clone
