@@ -843,6 +843,8 @@ def main_kv(a):
         print(ln, file=sys.stderr if verdict == "run" else sys.stdout)
     if verdict != "run":      # a paused pickup (or a pause that cannot be read): nothing is opened, moved or ordered
         return 0 if verdict == "paused" else 2
+    from build_results import live_head_reader, load_repos      # row 2333: the one live reader (read only, Dum-E commit.get), imported here as kv_ledger is
+    head_reader = live_head_reader(repos=load_repos(a.repos)) if a.repos else live_head_reader()
     try:
         kvl = kv_ledger.open_live(by="pickup-path")
     except kv_ledger.NotChecked as e:
@@ -850,7 +852,7 @@ def main_kv(a):
         return 2
     try:
         head = a.head or subprocess.run(["git", "-C", a.repo, "rev-parse", "origin/main"], capture_output=True, text=True, check=True).stdout.strip()
-        out = run_kv(kvl, a.tickets, head, a.quote, {k: getattr(a, k) for k in INPUTS}, actor=a.actor, when=a.when, apply=a.apply, client=_dume_client() if a.apply else None, controls=ctl,
+        out = run_kv(kvl, a.tickets, head, a.quote, {k: getattr(a, k) for k in INPUTS}, actor=a.actor, when=a.when, apply=a.apply, client=_dume_client() if a.apply else None, controls=ctl, head_reader=head_reader,
                      **dict(zip(("commit_reader", "ancestor_reader"), _dume_readers() if a.apply else (None, None))))
     except (OSError, ValueError, kv_ledger.NotChecked, EngineError, subprocess.CalledProcessError) as e:
         print("not checked: %s" % e, file=sys.stderr)
