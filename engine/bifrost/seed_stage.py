@@ -210,7 +210,7 @@ def run_kv(kvl, items, prs=None, bodies=None, skip=(), lint=None, apply=False, o
             got = kvl.get(t)      # row 2191 AP4: the write is made on the revision of a read that still shows the row the plan was made on
             if got is None or got[0] != kv_rows.get(t):
                 raise kv_ledger.NotChecked("NOT CHECKED: ticket %s changed since the read (revision), nothing written" % t)
-            m = kvl.move(t, stage, "seed_stage", reason, apply=True, if_rev=got[1])
+            m = kvl.move(t, stage, "seed_stage", reason, apply=True, if_rev=got[1], allow_hashless=True)      # row 2316: the seed writes stage 1 rows whose hash is an event, not in the KV
         except kv_ledger.QueueUnreachable as e:      # row 2276: one entry, the loop stops, no direct write
             out["moves"].remove(by_t[t])
             out["not_checked"].append((t, str(e)))

@@ -58,7 +58,7 @@ def row(stage, **kw):
 
 # ---- the 12 sites: each driver runs ONE stage change of its tool on a real KVLedger with the given sender; returns (ledger, lines, raised) ----
 def site_pickup(sender):
-    k = led({"1": row(0)}, sender)
+    k = led({"1": row(0, ready_hash=HEAD40)}, sender)
     with mock.patch.object(pp, "kv_run", side_effect=lambda *a, **kw: a[12]("1", 1, "pickup-path", "why")):      # the default mover lambda of pickup_path.run_kv
         r = pp.run_kv(k, ["1"], HEAD40, "q", {}, gate_writer=None)
     return k, [], r
@@ -339,7 +339,7 @@ class StageViaDume(unittest.TestCase):
                     raise Refused("empty by")
                 return 99
         g = RefusingGuard()
-        base = fk.kvl({cm.KEY: row(2)})
+        base = fk.kvl({cm.KEY: row(2, ready_hash=HEAD40)})
         base.guard = g
         k0 = kv_ledger.KVLedger(base.b, g, by=" ", loop=base.loop, stage_sender=cm.guard_sender(base, g))
         with self.assertRaises(Refused):      # the check still passes: the guard is reached 1 time and refuses
