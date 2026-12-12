@@ -314,9 +314,9 @@ def run_one(t, ref, head, base, gd, work, runs, gate, qa, out, run):
     up = "git -c uploadpack.allowAnySHA1InWant=true upload-pack"
     url = "file://" + gd
     steps = [["git", "-C", work, "init", "-q"],
-             ["git", "-C", work, "fetch", "-q", "--depth", "1", "--upload-pack", up, url, head],
+             ["git", "-C", work, "fetch", "-q", "--upload-pack", up, url, head],
              ["git", "-C", work, "checkout", "-q", "--detach", head],
-             ["git", "-C", work, "fetch", "-q", "--depth", "1", "--upload-pack", up, url, base]]
+             ["git", "-C", work, "fetch", "-q", "--upload-pack", up, url, base]]      # row 2127: history kept (it was --depth 1): qa_run needs the merge-base of head and base, two shallow tips have none and it ended exit 2 with no junit.xml
     for s in steps:
         rc, _ = run(s, GIT_TIMEOUT)
         if rc != 0:
