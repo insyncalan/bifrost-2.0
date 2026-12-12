@@ -59,7 +59,7 @@ def kvl_of(stored, clock=T1, guard=None):
 class T(unittest.TestCase):
     def test_every_stage_move_writes_the_stage_entry_time(self):
         for frm, to, when in ((1, "2", T0), (2, "1", T1), (2, "5", T2)):
-            k, g = kvl_of(row(frm), clock=when)
+            k, g = kvl_of(row(frm, ready_hash="a" * 64), clock=when)
             r = k.move("1", to, "t", "why", apply=True)
             self.assertTrue(r["applied"])
             self.assertEqual(len(g.writes), 1, (frm, to))
