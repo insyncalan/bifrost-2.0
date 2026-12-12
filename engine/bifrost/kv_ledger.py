@@ -234,6 +234,7 @@ class Refused(Exception):
     """A bad p or rank: str() is the one REFUSED line (row 2045). Nothing was written."""
 
 
+HASHLESS_READY = "REFUSED: READY_CHECK_PASSED needs a ready_hash (the five-item hash of the stored body): not checked, no body, no hash, nothing written"      # row 2316: the words of ledger.py (the sqlite door) with the KV field name
 RANK_MAX = 10 ** 18      # a rank above this is refused (a huge int must never be turned into text)
 
 
@@ -626,12 +627,13 @@ class KVLedger:
             raise NotChecked("NOT CHECKED: the clock gave %r, a time in the future, nothing written" % (t,))
         return t
 
-    def move(self, ticket, step, cmd, reason, apply=False, sub_state=None, fields=None, if_rev=UNSET, drop=()):
+    def move(self, ticket, step, cmd, reason, apply=False, sub_state=None, fields=None, if_rev=UNSET, drop=(), allow_hashless=False):
         """I/O: read the row, decide with the pure plan_move, write through guard.write when apply. -> dict(ticket, frm, to, sub, applied, rev).
         A move that changes the KV stage also sets the row field `entered` to the move's time (self.clock, whole seconds) in the same write (row 2207); a bad clock is NotChecked, nothing written.
         fields: optional {name: value} set on the row in the SAME write as the move (one compare-and-set); it never makes a write by itself (an unchanged stage and sub_state stays 0 writes).
         if_rev: when given, a real int (not None, float or bool; else Refused) and the revision the read must still be at; another revision raises NotChecked and nothing is written (the guard's `last` then holds the same revision for the write). Left out = no revision check, as before.
-        Row 2186: cmd and reason must be non-blank one-line text and fields keys must be in MOVE_FIELDS (else Refused, before the read and before any write)."""
+        Row 2186: cmd and reason must be non-blank one-line text and fields keys must be in MOVE_FIELDS (else Refused, before the read and before any write).
+        Row 2316: a move that lands the row on stage 1 (Ready for Build) needs a non-empty text ready_hash on the new row (the row's own; fields cannot carry one, row 2186 key list), else Refused, nothing written or sent. allow_hashless=True is passed only by seed_stage and back_move."""
         check_move_args(cmd, reason, fields, if_rev)
         got = self.get(ticket)
         if if_rev is not UNSET and (got is None or got[1] != if_rev):
@@ -644,6 +646,10 @@ class KVLedger:
         if p["changed"] and apply and p["frm"] != p["to"]:
             # row 2207: every applied move that CHANGES the KV stage also writes `entered` (the move's time) in the same write; a same-stage write (sub_state only) leaves it alone; a dry run never reads the clock (same plan as main)
             p["new"] = dict(p["new"], entered=self._entry_time())
+        if p["changed"] and p["to"] == 1 and not allow_hashless:
+            h = p["new"].get("ready_hash")
+            if not isinstance(h, str) or not h.strip():
+                raise Refused(HASHLESS_READY)
         res = dict(ticket=p["ticket"], frm=p["frm"], to=p["to"], sub=p["sub"], applied=False, rev=None)
         if p["changed"] and apply:
             sent = dict(fields) if fields else {}

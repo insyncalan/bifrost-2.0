@@ -87,7 +87,7 @@ class Defect2186(Base):
         # the four real callers' dicts still pass (pickup_path.py, merge_failed_tick.py, reentry_tick.py, back_move.py)
         callers = [("2", {"entry_head": "a" * 40}), ("4R", {"rework_job": {"lead": "x"}}), ("4R", {"merge_failed_seen": {"at": "t"}}), ("1", {"stopped": None}), ("1", {"back_move_key": "k1"})]
         for step, fields in callers:
-            b = FakeBucket({"12": dict(ROW, stage=3 if step == "4R" else (1 if step == "2" else 2), **({"stopped": {"at": 1}} if "stopped" in fields else {}))})
+            b = FakeBucket({"12": dict(ROW, ready_hash="a" * 64, stage=3 if step == "4R" else (1 if step == "2" else 2), **({"stopped": {"at": 1}} if "stopped" in fields else {}))})
             k = with_fake_sender(kv_ledger.KVLedger(b, self.guard, by="tester", log_path=self.log, loop=self.k.loop))
             r = k.move(12, step, cmd="c", reason="caller reason", apply=True, fields=fields, if_rev=5)
             self.assertTrue(r["applied"], (step, fields))

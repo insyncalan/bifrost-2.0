@@ -60,7 +60,7 @@ class FakeKV:
         self.r[t] = row
         self.rev[t] += 1
 
-    def move(self, ticket, step, cmd, reason, apply=False, sub_state=None, fields=None, if_rev=None):
+    def move(self, ticket, step, cmd, reason, apply=False, sub_state=None, fields=None, if_rev=None, allow_hashless=False):
         self.calls.append(dict(ticket=ticket, step=step, if_rev=if_rev, fields=fields))
         if if_rev is not None and self.rev[ticket] != if_rev:
             raise kv_ledger.NotChecked("NOT CHECKED: ticket %s changed since the read (revision), nothing written" % ticket)

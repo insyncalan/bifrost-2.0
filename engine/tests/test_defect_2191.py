@@ -138,7 +138,7 @@ class FakeKv:
     def get(self, t):
         return (dict(self.r[t], title="changed") if self.change else dict(self.r[t])), self.revs[t]
 
-    def move(self, t, step, cmd, reason, apply=False, sub_state=None, fields=None, if_rev=None):
+    def move(self, t, step, cmd, reason, apply=False, sub_state=None, fields=None, if_rev=None, allow_hashless=False):
         self.moves.append((t, step, if_rev))
         return dict(ticket=t, frm=0, to=step, sub=None, applied=True, rev=9)
 
