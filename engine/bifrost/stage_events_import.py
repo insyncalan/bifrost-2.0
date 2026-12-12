@@ -1,6 +1,6 @@
 """stage_events_import: the AP7 runner of row 1879: the one-time import of the feed's movements.jsonl into the engine event log, with a store that is AWAITED (import_lines of stage_events calls a sync append: with the JetStream appenders it reports 'written' and stores nothing).
   python3 stage_events_import.py --movements FILE --swap TS (--dry | --apply) [--window-s 1200]
-Which lines go in (ruling 01-12): every line with t BEFORE the guard swap (TS, epoch seconds: when ledger_guard began to publish), plus the lines from TS to TS + 1200 s that have NO pair among the log's own events (a pair = same row, same to, feed t from 60 s before to 1200 s after the event's ts, imported events not counted): the feed saw them at most 20 minutes after the guard did, so a paired one is already in the log. A later line is not imported.
+Which lines go in (ruling 01-12; row 1879 AP7 pairing fix 12-12): every line with t BEFORE the guard swap (TS, epoch seconds: when ledger_guard began to publish) that has NO pair among the log's own events (same rule as below: a move already in the log under a revision key is not imported again), plus the lines from TS to TS + 1200 s that have NO pair among the log's own events (a pair = same row, same to, feed t from 60 s before to 1200 s after the event's ts, imported events not counted): the feed saw them at most 20 minutes after the guard did, so a paired one is already in the log. A later line is not imported.
 Steps, one after the other, any failure stops with exit 1 and the reason: (1) the appender must be a coroutine function (a sync one is refused: it would store nothing); (2) the log is read (a read failure = NOT CHECKED, exit 2); (3) --dry reports the counts and writes nothing; (4) --apply writes, reads the log back and checks that every imported key is in it, then runs the SAME lines again and checks 0 written, all duplicate; (5) 'bad' lines (not an object with t, row, from, to, or not JSON) must be 0, else exit 1 before any write; a publish that failed is exit 1.
 Exit: 0 done, 1 refused or failed, 2 not checked. LIMIT: tested with a fake JetStream only; the real stream is NOT CHECKED. The swap time is the caller's word (the tower, from the guard patch install)."""
 import asyncio
@@ -19,6 +19,11 @@ except ImportError:
 WINDOW_S = 1200
 
 
+def _paired(ln, own):
+    """a feed line and a log event of its own (not imported) are ONE move: same row, same to, feed t from 60 s before to 1200 s after the event's ts (as stage_events.compare)"""
+    return any(e["ticket"] == str(ln["row"]) and e["to"] == ln["to"] and e["ts"] - se.FEED_BEFORE_S <= ln["t"] <= e["ts"] + se.FEED_AFTER_S for e in own)
+
+
 def select(lines, swap_ts, events, window_s=WINDOW_S):
     """PURE. -> (chosen lines, {'before': n, 'unpaired': n, 'paired': n, 'later': n, 'bad': n}). lines = parsed movements.jsonl objects (or None for a line that was not JSON)."""
     own = [e for e in events if e.get("basis") != se.IMPORT_BASIS]
@@ -27,10 +32,13 @@ def select(lines, swap_ts, events, window_s=WINDOW_S):
         if se.import_event(ln) is None:
             c["bad"] += 1
         elif ln["t"] < swap_ts:
-            c["before"] += 1
-            chosen.append(ln)
+            if _paired(ln, own):      # row 1879 AP7: a line whose move is already in the log under a revision key is not imported again
+                c["paired"] += 1
+            else:
+                c["before"] += 1
+                chosen.append(ln)
         elif ln["t"] <= swap_ts + window_s:
-            if any(e["ticket"] == str(ln["row"]) and e["to"] == ln["to"] and e["ts"] - se.FEED_BEFORE_S <= ln["t"] <= e["ts"] + se.FEED_AFTER_S for e in own):
+            if _paired(ln, own):
                 c["paired"] += 1
             else:
                 c["unpaired"] += 1

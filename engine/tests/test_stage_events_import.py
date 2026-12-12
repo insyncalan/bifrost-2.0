@@ -117,6 +117,21 @@ class TheRunner(unittest.TestCase):
         evs, _ = se.read_events(s)
         self.assertEqual(sorted((e["ticket"], e["to"]) for e in evs if e["basis"] == se.IMPORT_BASIS), [("5", 1), ("7", 3), ("8", 2)])
 
+    def test_a_line_before_the_swap_already_in_the_log_under_a_revision_key_is_not_chosen(self):
+        s = Stream()
+        run(s, se.event_of("7", {"stage": 1}, {"stage": 2}, 5, "w", None, SWAP - 500))      # the log holds row 7 to 2 under revision 5 (not an imp: key)
+        lines = [line(7, 1, 2, SWAP - 470),           # same row, same to, feed 30 s after: the same move, NOT chosen
+                 line(7, 1, 2, SWAP - 530),           # 30 s before the log ts: inside the 60 s lead, the same move, NOT chosen
+                 line(7, 2, 3, SWAP - 470),           # another to: chosen
+                 line(8, 1, 2, SWAP - 470),           # another row: chosen
+                 line(7, 1, 2, SWAP - 5000)]          # same move shape but far outside the window: chosen
+        code, rep = go(s, lines, apply=False)
+        self.assertEqual((code, rep["before"], rep["paired"], rep["chosen"]), (0, 3, 2, 3))
+        code, rep = go(s, lines)
+        self.assertEqual((code, rep["written"], rep["second_written"]), (0, 3, 0))
+        evs, _ = se.read_events(s)
+        self.assertEqual(sorted((e["ticket"], e["to"]) for e in evs if e["basis"] == se.IMPORT_BASIS), [("7", 2), ("7", 3), ("8", 2)])
+
     def test_an_imported_event_is_never_a_pair_for_a_later_run(self):
         s = Stream()
         l = [line(8, 1, 2, SWAP + 130)]
