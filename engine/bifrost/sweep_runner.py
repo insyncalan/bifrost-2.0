@@ -58,7 +58,7 @@ def rungs_for(sweep, stage, hour):
     return [r for r in sweep["rungs"] if r["stage"] == stage and applies(r["hour"], hour)]
 
 
-def run(tickets, now, gather, verify=None, sweep=None, writer=None, live=False, held=()):
+def run(tickets, now, gather, verify=None, sweep=None, writer=None, live=False, held=(), reason_of=None):
     sweep = sweep if sweep is not None else load()
     live = live is True
     if live and not callable(getattr(writer, "write", None)):
@@ -93,7 +93,11 @@ def run(tickets, now, gather, verify=None, sweep=None, writer=None, live=False, 
             item = {"ticket": ticket, "stage": t.get("stage"), "hour": hour, "rung": r, "log": None, "result": "not checked", "would": []}
             ok = None if data is None else (True if r["verify"] == "always" else (verify(r["verify"], ticket, data) if verify else None))
             if data is None or ok is None:
-                rep["not_checked"].append({"ticket": ticket, "why": "gather %s was not read" % r["gather"] if data is None else "no verdict for %s" % r["verify"]})
+                kind, name = ("gather", r["gather"]) if data is None else ("verify", r["verify"])
+                text = "gather %s was not read" % name if data is None else "no verdict for %s" % name
+                if callable(reason_of):      # row 2326: the reason after the old text (the old text stays the prefix); no reason given = said so
+                    text += ": " + (reason_of(kind, name, ticket) or "reason not known")
+                rep["not_checked"].append({"ticket": ticket, "why": text})
             else:
                 item["result"] = "pass" if ok else "fail"
                 act = r["action"]

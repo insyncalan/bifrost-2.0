@@ -169,7 +169,7 @@ class Queue(Base):
         # a failed second read is not read, never a pass
         self.go(rows, events=t(("QA_PASSED", 2)), fresh={"1": row(99)})
         self.assertIn("sweep 1 stage 4 hour 2 rung merge_queue not checked", self.lines)
-        self.assertIn("NOT CHECKED: ticket 1: gather merge_queue was not read", self.lines)
+        self.assertIn("NOT CHECKED: ticket 1: gather merge_queue was not read: reason not known", self.lines)
 
 
 class Cut(Base):
@@ -215,7 +215,7 @@ class Cut(Base):
         self.assertIn("sweep 1 stage 5 hour 1 rung cut pass", self.lines)
         # no --cut: not read, as before
         self.go({"1": merged()}, events=ev)
-        self.assertIn("NOT CHECKED: ticket 1: gather cut was not read", self.lines)
+        self.assertIn("NOT CHECKED: ticket 1: gather cut was not read: the cut has no tag", self.lines)
 
     def test_one_git_call_per_ticket_and_linear_cost(self):
         n = 5000

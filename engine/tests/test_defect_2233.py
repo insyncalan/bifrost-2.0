@@ -252,6 +252,9 @@ class Migration(unittest.TestCase):
                 if "assert" in o and self.norm(o) in self.ROW_2288_HUNKS:
                     self.assertTrue(any("no run started on that head" in n for n in new), "%s: the row 2288 assert was not replaced by one that names the new words" % f)
                     continue
+                if "assert" in o and ("was not read" in o or "no verdict for" in o):      # row 2326: an unread-line assert keeps its words and gains the reason after them; its replacement must still carry them
+                    self.assertTrue(any("was not read" in n or "no verdict for" in n for n in new), "%s: the row 2326 assert was not replaced by one that names the unread line: %s" % (f, o.strip()))
+                    continue
                 if "assert" in o:
                     self.assertIn(self.norm(o), self.LISTING_HUNKS, "%s: an assert was removed that is not one of the state-dir listing asserts of row 2166: %s" % (f, o.strip()))
                     self.assertTrue(any("closed-by-hand.jsonl" in n and "listdir" in n for n in new), "%s: the listing assert was not replaced by one that names closed-by-hand.jsonl: %s" % (f, o.strip()))
