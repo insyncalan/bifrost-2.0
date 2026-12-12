@@ -20,7 +20,9 @@ WINDOW_S = 1200
 
 
 def _paired(ln, own):
-    """a feed line and a log event of its own (not imported) are ONE move: same row, same to, feed t from 60 s before to 1200 s after the event's ts (as stage_events.compare)"""
+    """a feed line and a log event of its own (not imported) are ONE move: same row and same to, and for a line with a from, the feed t from 60 s before to 1200 s after the event's ts (as stage_events.compare). Row 1879 (PM ruling): a first-seen line (from None) pairs with any own event of the same row and to, NO time window: the feed stamped it when it first saw the row, not when the row moved."""
+    if ln["from"] is None:
+        return any(e["ticket"] == str(ln["row"]) and e["to"] == ln["to"] for e in own)
     return any(e["ticket"] == str(ln["row"]) and e["to"] == ln["to"] and e["ts"] - se.FEED_BEFORE_S <= ln["t"] <= e["ts"] + se.FEED_AFTER_S for e in own)
 
 
