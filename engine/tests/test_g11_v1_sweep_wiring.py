@@ -134,14 +134,14 @@ class Wiring(unittest.TestCase):
         self.assertIn("sweep 1 stage 2 hour 1 rung branch_exists pass", self.lines)
         self.assertIn("sweep 2 stage 2 hour 1 rung branch_exists not checked", self.lines)
         self.assertNotIn("sweep 2 stage 2 hour 1 rung branch_exists fail", self.lines)
-        self.assertIn("NOT CHECKED: ticket 2: gather branch_exists was not read", self.lines)
+        self.assertIn("NOT CHECKED: ticket 2: gather branch_exists was not read: reason not known", self.lines)
 
     def test_a_rung_whose_fact_no_code_can_gather_is_not_read_never_a_pass(self):
         ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW, "entered": NOW, "written": NOW}], "2": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW, "entered": NOW, "written": NOW}], "3": [{"event": "QA_PASSED", "ts": NOW, "entered": NOW, "written": NOW}], "4": [{"event": "MERGED", "ts": NOW - H, "entered": NOW - H, "written": NOW - H}]}
         rc = self.go({"1": row(2), "2": row(3), "3": row(4), "4": row(5)}, events=ev)
         self.assertEqual(rc, 2)
         for t, g in (("1", "build_progress"), ("2", "checks"), ("4", "cut")):
-            self.assertIn("NOT CHECKED: ticket %s: gather %s was not read" % (t, g), self.lines)
+            self.assertIn("NOT CHECKED: ticket %s: gather %s was not read: %s" % (t, g, "the cut has no tag" if g == "cut" else "reason not known"), self.lines)
         self.assertIn("pass=1 ", self.lines[-1])
 
     def branch_line(self, rw):

@@ -70,7 +70,7 @@ class Defect2129(unittest.TestCase):
             self.assertEqual(rc, 2, bad)
             self.assertIn(NC, self.lines, bad)
             self.assertNotIn(PASS, self.lines, bad)
-            self.assertIn("NOT CHECKED: ticket 1: gather branch_exists was not read", self.lines, bad)
+            self.assertIn("NOT CHECKED: ticket 1: gather branch_exists was not read: reason not known", self.lines, bad)
         os.remove(os.path.join(self.sd, "branch-refs.json"))      # no copy at all
         self.assertEqual(self.go(row(2, pr=88)), 2)
         self.assertIn(NC, self.lines)

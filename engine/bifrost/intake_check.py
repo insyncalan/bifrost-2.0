@@ -148,6 +148,16 @@ def clean(data):
     return None if data.get("not_checked") else True
 
 
+def unclean_why(data):
+    """Row 2326: the words for a None from clean(): which fact was not read or checked (at most two, then a count)."""
+    if not isinstance(data, dict):
+        return "the intake data was not read"
+    nc = [str(x).replace("not checked: ", "", 1)[:110] for x in (data.get("not_checked") or [])]
+    if not nc:
+        return "no flag and nothing listed as not checked"
+    return "; ".join(nc[:2]) + (" (and %d more)" % (len(nc) - 2) if len(nc) > 2 else "")
+
+
 def _load(path, what):
     data = json.loads(regfile.read_regular_text(path))
     if not isinstance(data, dict):

@@ -179,10 +179,10 @@ class Defect2190(Base):
             with mock.patch.object(sweep_tick, "GIT", mock.Mock(run=git)):
                 self.go({"7": r5}, "--cut", p, "--repo", self.sd, events=ev, gather=None, verify=None)
             out[name] = [x for x in self.lines if "rung cut" in x or "gather cut was not read" in x]
-        nc = ["sweep 7 stage 5 hour 2 rung cut not checked", "NOT CHECKED: ticket 7: gather cut was not read"]
-        self.assertEqual(out["old"], nc, out)
-        self.assertEqual(out["none"], nc, out)
-        self.assertNotIn("NOT CHECKED: ticket 7: gather cut was not read", out["new"])
+        nc = ["sweep 7 stage 5 hour 2 rung cut not checked", "NOT CHECKED: ticket 7: gather cut was not read: %s"]
+        self.assertEqual(out["old"], [nc[0], nc[1] % "the row entered after the cut was made"], out)
+        self.assertEqual(out["none"], [nc[0], nc[1] % "the cut has no readable when"], out)
+        self.assertFalse([x for x in out["new"] if x.startswith("NOT CHECKED: ticket 7: gather cut was not read")], out)
 
     def test_a_dry_run_creates_no_file_not_even_the_outbox(self):
         # defect 11 (ruled, #2190 comment 04:08): no --apply = only the lock is new; --board-outbox with no --apply prints the plan and makes no sqlite file
