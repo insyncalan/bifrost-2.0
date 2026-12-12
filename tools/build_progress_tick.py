@@ -10,6 +10,7 @@ Stage 2 = bifrost.kv_ledger.engine_view(row)[0] == 2 (no second rule here). The 
 A ticket with no entry in the file, a results map that is not a map, or a bad hour or history is NOT CHECKED, never "no movement". A results file that cannot be read makes every stage 2 ticket NOT CHECKED.
 The file must be a regular file (exit_tick.open_regular: lstat, O_NONBLOCK|O_NOFOLLOW, fstat), at most exit_tick.MAX_INPUT bytes; every printed line is escaped (exit_tick.safe_line). Never a traceback.
 Row 2314: `--kv --apply --switch FILE --bundle-dir DIR` (no --db) writes BUILD_STOPPED to the KV ledger ONLY: the one existing guarded path back_move.run_kv moves the stage 2 row to 1 and carries the key <t>:BUILD_STOPPED:<since> in the row (Dum-E, no new write path); one write per stopped row, the once-record makes a rerun write nothing, and no sqlite event and no red order are made (add --db for those, as before). Without --apply, --kv is dry; with --apply and no switch file it is REFUSED (exit 2, nothing written).
+Row 2328: the default write handle of --kv --apply is kv_ledger.open_live with a Dum-E stage_sender (open_kv_for_write, requester tower, op ledger.correct), so the BUILD_STOPPED move 2 -> 1 leaves the tick as ONE queue request; the tower client not loadable = NOT CHECKED, exit 2, before the bundle. An injected kv_open is used as before.
 Dry is the default: nothing is written; a ticket the step says to stop gets a `would write` line. --apply alone is REFUSED (exit 2): no writer is named.
 --apply --db LEDGER --switch FILE (row NEW-N3b) writes BUILD_STOPPED for each stage 2 ticket whose step is "stop", through bifrost.red_marker.send_back (red and its BOARD_SET order at hour 5 only),
 with ts = the entry's `since` (the window start, a whole number: never the wall clock), so a second run is a duplicate and writes nothing. It is REFUSED unless the switch is a regular file a person made
@@ -51,6 +52,9 @@ from bifrost import back_move, db, gate_fail_orders, kv_ledger, ledger, red_mark
 WRITER = None          # no callable writer: --apply alone writes nothing; the named writers are --db (ledger-event) and --kv (the KV through back_move.run_kv)
 STAGE = 2
 KV_USER = "build-progress"
+REQUESTER = "tower"      # row 2328: the Dum-E requester of the stage change (it must be on the queue's allow list for ledger.correct; dume_queue.TEAM holds it)
+DUME_REPO = "plan"      # the word of the ledger repo (engine/tower/dume_client.py maps it to the plan repo); a ledger op's target is the row
+DUME_DONE = ("done", "noop")
 REFUSED_APPLY = "REFUSED: --apply writes nothing: no writer is named"
 REFUSED_SWITCH = "REFUSED: --apply needs the stop switch file (a person makes it): %s"
 REFUSED_BUNDLE = "REFUSED: --apply needs --bundle-dir, a folder that exists or can be made and that is writable and enterable (NOT CHECKED, nothing written)"
@@ -141,6 +145,29 @@ def move_row(t, plan, pinned, runner, bundle_dir, since, out, repo=None, write_e
     except OSError as e:
         raise ValueError("the row moved and the bundle is at %s, but the once-record cannot be written (%s)" % (plan["path"], type(e).__name__))
     return True
+
+
+def dume_stage_sender(send, requester=REQUESTER, wait=90):
+    """Row 2328. -> the stage_sender of kv_ledger.KVLedger: stage_sender(op, row, payload, key, by, reason) = ONE send of the tower Dum-E client, send(op, repo, target, payload, requester, key, reason, wait)
+    (the call dume_queue.py accepts for ledger.correct: payload.stage, a reason, an allowed requester; the key and if_rev are the ones the move read). Only done or noop is a stage change; anything else
+    (queued, failed, conflict, no answer) is NOT CHECKED and nothing is recorded, so a rerun sends the same key again."""
+    def stage_sender(op, row, payload, key, by, reason):
+        res = send(op, DUME_REPO, str(row), payload, requester, key, reason, wait=wait)
+        status = res.get("status") if isinstance(res, dict) else None
+        if status in DUME_DONE:
+            return res
+        if status in (None, "queued", "error"):
+            raise kv_ledger.QueueUnreachable()
+        raise kv_ledger.NotChecked("NOT CHECKED: Dum-E answered %s for the stage change of ticket %s, nothing recorded" % (str(status)[:30], row))
+    return stage_sender
+
+
+def open_kv_for_write():
+    """Row 2328: the default write handle of --kv --apply = kv_ledger.open_live with the Dum-E stage_sender. The tower client is the one ready_fix_tick loads (engine/tower/dume_client.send);
+    when it cannot be loaded this raises kv_ledger.NotChecked BEFORE the bundle, the move or any record (exit 2). The read-only reader (live_reader) is not changed."""
+    import ready_fix_tick      # one loader of the tower client, no second copy
+    send = ready_fix_tick.load_dume()
+    return kv_ledger.open_live(by=KV_USER, stage_sender=dume_stage_sender(send))
 
 
 def live_reader():
@@ -353,7 +380,7 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None):
                     continue
                 plan = plan_stop(t, ent, since, a.bundle_dir)      # every refusal comes BEFORE the ledger write
                 if kv is None:
-                    kv = (kv_open or (lambda: kv_ledger.open_live(by=KV_USER)))()
+                    kv = (kv_open or open_kv_for_write)()
                 stage, first = kv_stage(kv, t)      # the ONE read the move is pinned to, taken before the event is written
                 if stage != STAGE:
                     if con is not None and isinstance(stage, int) and stage > STAGE and has_stop_event(con, t, since):      # row 2155: sqlite already holds BUILD_STOPPED (the old order wrote it before the move): a split, named, never repaired here
