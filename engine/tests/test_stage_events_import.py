@@ -132,6 +132,18 @@ class TheRunner(unittest.TestCase):
         evs, _ = se.read_events(s)
         self.assertEqual(sorted((e["ticket"], e["to"]) for e in evs if e["basis"] == se.IMPORT_BASIS), [("7", 2), ("7", 3), ("8", 2)])
 
+    def test_a_first_seen_line_pairs_with_an_own_event_of_the_same_row_and_to_with_no_time_window(self):
+        own = [se.event_of("7", {"stage": 1}, {"stage": 2}, 5, "w", None, SWAP + 5000)]       # the log: row 7 to 2 at SWAP+5000
+        W = 100_000
+        lines = [line(7, None, 2, SWAP + 90_000),     # from None, same row and to, 85000 s later: paired (no window), not chosen
+                 line(7, None, 2, SWAP - 90_000),     # from None before the swap, same row and to: paired
+                 line(8, None, 2, SWAP + 90_000),     # from None, no own event of row 8: chosen
+                 line(7, None, 3, SWAP + 90_000),     # from None, another to: chosen
+                 line(7, 1, 2, SWAP + 90_000)]        # a line WITH a from keeps the window: far outside it, chosen
+        chosen, c = im.select(lines, SWAP, own, W)
+        self.assertEqual([(m["row"], m["to"], m["from"]) for m in chosen], [(8, 2, None), (7, 3, None), (7, 2, 1)])
+        self.assertEqual((c["paired"], c["unpaired"], c["before"], c["later"]), (2, 3, 0, 0))
+
     def test_an_imported_event_is_never_a_pair_for_a_later_run(self):
         s = Stream()
         l = [line(8, 1, 2, SWAP + 130)]
