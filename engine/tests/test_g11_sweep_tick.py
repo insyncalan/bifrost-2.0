@@ -166,7 +166,7 @@ class Volume(Base):
         self.assertLess(len(self.lines), 120)
         self.assertIn("and 450 more sweep lines not shown (--verbose prints them)", self.lines)
         self.assertIn("and 450 more NOT CHECKED lines not shown (--verbose prints them)", self.lines)
-        self.assertIn("500 x NOT CHECKED: ticket T: no verdict for intake_clean", self.lines)
+        self.assertIn("500 x NOT CHECKED: ticket T: no verdict for intake_clean: no --bodies file, so (b) the live five-item hash is not compared; no --board-json file, so (c) the stage is not compared with the board (and 1 more)", self.lines)
         self.assertTrue(self.lines[-1].startswith("sweep tick visits=500 "))
 
 

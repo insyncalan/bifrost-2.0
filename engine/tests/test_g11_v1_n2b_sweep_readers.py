@@ -138,7 +138,7 @@ class Build(Base):
         self.assertIn("sweep 1 stage 2 hour 5 rung build_progress fail", self.lines)
         self.assertIn("sweep 2 stage 2 hour 5 rung build_progress pass", self.lines)
         self.assertIn("sweep 3 stage 2 hour 5 rung build_progress not checked", self.lines)
-        self.assertIn("NOT CHECKED: ticket 3: gather build_progress was not read", self.lines)
+        self.assertIn("NOT CHECKED: ticket 3: gather build_progress was not read: reason not known", self.lines)
         self.assertIn("shadow=True", self.lines[-1])      # dry: would_write counts what the runner would do; the Guard raises on any real write
         self.assertEqual(os.listdir(self.sd).count("sweep-tick.lock"), 1)
         # an `always` rung (hour 4) passes with data, is not checked without it
@@ -160,7 +160,7 @@ class Fixes(Base):
         ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 5 * H, "entered": NOW - 5 * H, "written": NOW - 5 * H}]}
         self.go({"1": row(2)}, "--build-results", path, events=ev)
         self.assertNotIn("sweep 1 stage 2 hour 5 rung build_progress fail", self.lines)
-        self.assertIn("NOT CHECKED: ticket 1: gather build_progress was not read", self.lines)      # row 2153: a stale entry is not read at all
+        self.assertIn("NOT CHECKED: ticket 1: gather build_progress was not read: reason not known", self.lines)      # row 2153: a stale entry is not read at all
 
     def test_a_folder_in_place_of_the_results_file_is_rc_2_even_with_no_build_ticket(self):
         d = os.path.join(self.sd, "res")
@@ -219,7 +219,7 @@ class Checks(Base):
         lines.append(line("ci", "pass"))
         self.go({"1": qa_row(lines)}, events=ev)
         self.assertIn("sweep 1 stage 3 hour 2 rung checks not checked", self.lines)
-        self.assertIn("NOT CHECKED: ticket 1: no verdict for blocking_checks_have_result", self.lines)
+        self.assertIn("NOT CHECKED: ticket 1: no verdict for blocking_checks_have_result: reason not known", self.lines)
 
 
 class Hostile(Base):
@@ -287,7 +287,7 @@ class Hostile(Base):
         rc = self.go({"1": row(2)}, "--build-results", os.path.join(self.sd, "bad.json"), events=BUILD_EV)
         self.assertEqual(rc, 2)
         self.assertTrue(any(ln.startswith("NOT CHECKED: --build-results ") for ln in self.lines), self.lines)
-        self.assertIn("NOT CHECKED: ticket 1: gather build_progress was not read", self.lines)
+        self.assertIn("NOT CHECKED: ticket 1: gather build_progress was not read: reason not known", self.lines)
 
 
 class Regress(Base):
@@ -296,8 +296,8 @@ class Regress(Base):
         rc = self.go({"1": row(2), "2": row(3)}, events=ev)
         self.assertEqual(rc, 2)
         self.go({"1": row(2), "2": row(3)}, events={"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW, "entered": NOW, "written": NOW}], "2": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW, "entered": NOW, "written": NOW}]})
-        self.assertIn("NOT CHECKED: ticket 1: gather build_progress was not read", self.lines)
-        self.assertIn("NOT CHECKED: ticket 2: gather checks was not read", self.lines)
+        self.assertIn("NOT CHECKED: ticket 1: gather build_progress was not read: reason not known", self.lines)
+        self.assertIn("NOT CHECKED: ticket 2: gather checks was not read: reason not known", self.lines)
         self.assertIn("would_write=0 shadow=True", self.lines[-1])
         self.assertEqual(sorted(os.listdir(self.sd)), ["closed-by-hand.jsonl", "sweep-tick.lock"])
         self.assertEqual(sweep_tick.ALLOWED, frozenset())

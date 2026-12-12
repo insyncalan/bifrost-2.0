@@ -36,7 +36,7 @@ class Defect2135(n2c.Base):
     def test_no_green_commit_is_the_reported_reason(self):
         # no green commit means no cut file: nothing is passed, the row is NOT CHECKED and the reason is printed
         self.read(1, "--repo", self.sd)
-        self.assertIn("NOT CHECKED: ticket 2116: gather cut was not read", self.lines)
+        self.assertIn("NOT CHECKED: ticket 2116: gather cut was not read: the cut has no tag", self.lines)
         self.assertFalse([l for l in self.lines if "rung cut pass" in l])
         self.assertFalse([l for l in self.lines if "rung cut fail" in l])
 

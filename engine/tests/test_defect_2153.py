@@ -16,7 +16,7 @@ from bifrost import build_progress, qa, sweep_readers, sweep_runner  # noqa: E40
 from tests.test_sweep_readers_live import BODY, H8, PR, Base, HEAD, NAMED, SINCE, junit  # noqa: E402
 
 STOPPED = "sweep 10 stage 2 hour 5 rung build_progress fail"
-UNREAD = "NOT CHECKED: ticket 10: gather build_progress was not read"
+UNREAD = "NOT CHECKED: ticket 10: gather build_progress was not read: reason not known"
 
 
 def entry(count, hour=5, since=SINCE, history=(1, 1), **kw):
@@ -64,7 +64,7 @@ class Defect2153(Sweep):
         for bad in ("", "PASS"):
             self.assertIsNone(sweep_readers.checks_data(row(bad)), repr(bad))
             self.sweep({"1": row(bad)}, "1", "BUILD_EXIT_CHECKED", 2)
-            self.assertIn("NOT CHECKED: ticket 1: gather checks was not read", self.lines, repr(bad))
+            self.assertIn("NOT CHECKED: ticket 1: gather checks was not read: reason not known", self.lines, repr(bad))
             self.assertFalse(any(l.startswith("sweep 1 stage 3") and (l.endswith(" pass") or l.endswith(" fail")) for l in self.lines), (bad, self.lines))
         # the producer words are read as before
         for word in ("pass", "fail", "not checked"):

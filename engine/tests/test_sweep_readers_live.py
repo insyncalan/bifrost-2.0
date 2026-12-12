@@ -212,7 +212,7 @@ class AP5(Base):
                         ("bad qa", {"row": 1, "stage": 3, "stage_numbering": 2, "entered": 1, "title": "t", "gh_state": {"head_sha": HEAD}, "qa": [1]})):
             self.sweep({"1": r}, "1", "BUILD_EXIT_CHECKED", 2)
             self.assertTrue(any("rung checks not checked" in l for l in self.lines), (name, self.lines))
-            self.assertIn("NOT CHECKED: ticket 1: gather checks was not read", self.lines, name)
+            self.assertIn("NOT CHECKED: ticket 1: gather checks was not read: reason not known", self.lines, name)
             self.assertFalse(any(l.startswith("sweep 1 stage 3") and l.endswith(" pass") for l in self.lines), name)
 
 

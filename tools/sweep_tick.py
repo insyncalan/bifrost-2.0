@@ -242,7 +242,7 @@ def _head_of(row):
     return h if isinstance(h, str) else None
 
 
-def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None, run=None, queue_read=None, refs=None, comments=None, clocks=None):
+def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None, run=None, queue_read=None, refs=None, comments=None, clocks=None, reasons=None):
     """The real gather of a shadow run: -> gather(name, ticket) reading ONLY the KV rows (no GitHub, no file, no write). Returns exactly the facts the existing rungs read that a row holds:
     intake_check = intake_check.kv_decide for the ticket (flags, not_checked); branch_exists = sweep_readers.branch_data of `refs` (the stored Dum-E copy of the repo refs, read once by the caller: a json object whose keys are branch names; PROPOSED shape, row 2129) for the branch "row-<ticket>": there = True; not there = None = NOT CHECKED, never False (ticket AP3, PM ruling Q2); no copy, one that is not an object, or an empty one (an empty copy is not a read) = None too. A row that names its PR twice with two numbers, or with a malformed value, is None too (contradictory row). No gh call.
     build_progress = sweep_readers.build_data of the entry of `build_results` ({ticket: entry}, read once by the caller; None = no file) for the ticket, with the sweep clock `clocks` ({ticket: (hour, since)}, row 2153; a ticket with none, or no `clocks`, is judged as before) and the row's head; checks = sweep_readers.checks_data of the row (gh_state.head_sha and row["qa"]).
@@ -299,7 +299,10 @@ def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None
             return data
         if name == "cut":
             if t not in seen:
-                seen[t] = sweep_readers.cut_data(cut, t, rows.get(t), repo, lambda r, tag, rp: in_tag.check_tag(r, tag, rp, run=run or GIT))
+                w = []
+                seen[t] = sweep_readers.cut_data(cut, t, rows.get(t), repo, lambda r, tag, rp: in_tag.check_tag(r, tag, rp, run=run or GIT), why=w)
+                if w and isinstance(reasons, dict):
+                    reasons[("gather", "cut", t)] = w[0]      # row 2326
                 if seen[t] is not None:
                     facts.append("sweep gather %s cut tag=%s in_tag=%s" % (t, seen[t]["tag"], "yes" if seen[t]["in_tag"] else "no"))
             return seen[t]
@@ -848,6 +851,7 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
             raised.append("NOT CHECKED: ticket %s: %s raised %s" % (args[1], what, type(e).__name__))
             return None
     facts = []
+    reasons = {}      # row 2326: (kind, name, ticket) -> why an input was not read, filled by the gather and verify below
     bres = None
     if gather is None:      # the results file is read once per run, only for the default gather
         bres, why = build_results_of(a.build_results or os.path.join(a.state_dir, "build-results.json"))
@@ -898,11 +902,13 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
         ts = [e["ts"] for e in d.get("events") or [] if isinstance(e, dict) and e.get("event") in sw["clocks"].get(str(d.get("stage")), []) and isinstance(e.get("ts"), int)]
         if h is not None and ts:
             clocks[t] = (h, max(ts))
-    g = recording(gather or default_gather(rows, facts, bres, kv=kv, cut=cutobj, repo=a.repo, refs=refs, comments=cmts, clocks=clocks), recorded)
+    g = recording(gather or default_gather(rows, facts, bres, kv=kv, cut=cutobj, repo=a.repo, refs=refs, comments=cmts, clocks=clocks, reasons=reasons), recorded)
     v0 = verify or default_verify
 
     def v(n, t, d):
         r = v0(n, t, d)
+        if r is None and n == "intake_clean":
+            reasons[("verify", n, t)] = intake_check.unclean_why(d)      # row 2326
         if r is None or isinstance(r, bool):
             return r
         raised.append("NOT CHECKED: ticket %s: verify %s returned %s, not True, False or None" % (t, n, type(r).__name__))
@@ -914,7 +920,7 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
     held, hlines = controls.hold_view(a.controls, rows, sorted(tickets))      # live: a held ticket gets no rung; shadow: only the WOULD HOLD lines
     for ln in hlines:
         out(ln)
-    rep = sweep_runner.run(tickets, t_now, lambda n, t: safe(g, "gather", n, t), (lambda n, t, d: safe(v, "verify", n, t, d)), sweep=sw, writer=wr, live=live, held=set(held))
+    rep = sweep_runner.run(tickets, t_now, lambda n, t: safe(g, "gather", n, t), (lambda n, t, d: safe(v, "verify", n, t, d)), sweep=sw, writer=wr, live=live, held=set(held), reason_of=lambda kind, n, t: reasons.get((kind, n, t)))
     if rep["held"]:
         out("sweep held: %s" % " ".join(rep["held"]))
     kinds = [("gather lines", [exit_tick.safe_line(x) for x in facts] if a.verbose else []), ("read-failed lines", failed), ("outside-the-rules lines", notes), ("sweep lines", [line_of(it) for it in rep["items"]]), ("NOT CHECKED lines", raised + ["NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]) for n in rep["not_checked"]]), ("closed-by-hand lines", skipped)]

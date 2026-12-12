@@ -196,31 +196,43 @@ def cut_when(cut):
     return int(d.timestamp()) if d.tzinfo is not None else None
 
 
-def cut_data(cut, ticket, row, repo, check):
-    """-> {tag, in_tag: True|False} for the sweep's gather cut, or None (NOT CHECKED). Row 2190: a cut with no readable `when`, or made before the row's `entered` (the ticket was merged after it), is None for that ticket. Needs a stage 5 row with a 40-hex gh_state.merge_sha, a cut that counts (cut_tag), a repo, and ONE answer of `check(rows, tag, repo)` (in_tag.check_tag with an injected run): `released` = True, `not_in_tag` = False, `not_checked`, a malformed answer or an Exception = None. KeyboardInterrupt and SystemExit propagate."""
+def cut_data(cut, ticket, row, repo, check, why=None):
+    """-> {tag, in_tag: True|False} for the sweep's gather cut, or None (NOT CHECKED). Row 2190: a cut with no readable `when`, or made before the row's `entered` (the ticket was merged after it), is None for that ticket. Needs a stage 5 row with a 40-hex gh_state.merge_sha, a cut that counts (cut_tag), a repo, and ONE answer of `check(rows, tag, repo)` (in_tag.check_tag with an injected run): `released` = True, `not_in_tag` = False, `not_checked`, a malformed answer or an Exception = None. KeyboardInterrupt and SystemExit propagate. Row 2326: `why`, when a list, gets ONE reason text appended whenever the answer is None (which input was not read); the answer itself is unchanged."""
+    def no(text):
+        if isinstance(why, list):
+            why.append(text)
+        return None
     tag = cut_tag(cut)
     gh = kv_ledger.field_of(row, "gh_state")
     sha = gh.get("merge_sha") if isinstance(gh, dict) else None
-    if tag is None or not repo or not isinstance(sha, str) or not _SHA.fullmatch(sha):
-        return None
+    if tag is None:
+        return no("the cut has no tag")
+    if not repo:
+        return no("no --repo")
+    if not isinstance(sha, str) or not _SHA.fullmatch(sha):
+        return no("no merge_sha" if sha is None else "merge_sha is not a git sha")
     when = cut_when(cut)
     ent = row.get("entered") if isinstance(row, dict) else None
-    if when is None or not isinstance(ent, int) or isinstance(ent, bool) or when < ent:
-        return None
+    if when is None:
+        return no("the cut has no readable when")
+    if not isinstance(ent, int) or isinstance(ent, bool):
+        return no("the row has no entered")
+    if when < ent:
+        return no("the row entered after the cut was made")
     try:
         if kv_ledger.row_engine_stage(row)[0] != 5:
-            return None
+            return no("the row is not at stage 5")
         res = check([{"ticket": ticket, "merge_sha": sha}], tag, repo)
-    except Exception:      # noqa: BLE001  (git or a bad row: NOT CHECKED, never a traceback)
-        return None
+    except Exception as e:      # noqa: BLE001  (git or a bad row: NOT CHECKED, never a traceback)
+        return no("the tag check raised %s" % type(e).__name__)
     if not isinstance(res, dict):
-        return None
+        return no("the tag check gave no answer")
     if res.get("released") == [ticket]:
         return {"tag": tag, "in_tag": True}
     nit = res.get("not_in_tag")
     if isinstance(nit, list) and len(nit) == 1 and isinstance(nit[0], dict) and nit[0].get("ticket") == ticket:
         return {"tag": tag, "in_tag": False}
-    return None
+    return no("the tag check named the ticket in neither list")
 
 
 def not_left_out_of_a_cut(data):
