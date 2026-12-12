@@ -263,7 +263,7 @@ def tick(a, rows, out, run=real_run):
         out("dry: would fetch pull/%s/head --sha %s from %s, clone it to %s, run bash %s -p %s -- timeout %d bash %s --repo %s --head %s --base <mirror main>; nothing run"
             % (pr, head, repo, work, gate, GATE_PERCENT, RUN_TIMEOUT, qa, work, head))
         return 0
-    for c in cands:         # a row that ends NOT CHECKED (no body, no named tests; or qa_run: no changed tests) is logged and skipped; the next row is taken in the same tick
+    for c in cands:         # a row that ends NOT CHECKED (no body, no named tests; head not in the mirror; or qa_run: no changed tests) is logged and skipped; the next row is taken in the same tick
         try:
             write_named(runs, c[1], body_of(a, c[0]), out)
         except (KeyError, exit_facts.NotChecked, NotChecked) as e:
@@ -276,7 +276,7 @@ def tick(a, rows, out, run=real_run):
 
 
 def run_row(a, c, rows, runs, default_repo, out, run):
-    """fetch, check the mirror and run the chosen row. -> the exit code, or SKIPPED when qa_run says the head has no changed test."""
+    """fetch, check the mirror and run the chosen row. -> the exit code, or SKIPPED when the head is not in the mirror (row 2330) or qa_run says it has no changed test."""
     t, ref, pr, head = c
     name = "%s-%s" % (ref, head[:8])
     repo = repo_of(t, rows[t], default_repo)
@@ -293,10 +293,10 @@ def run_row(a, c, rows, runs, default_repo, out, run):
         rc, _ = run(argv, FETCH_TIMEOUT)
         if rc != 0:
             out("%s (ticket %s)" % (NOT_IN_MIRROR, t))
-            return 2
+            return SKIPPED      # row 2330: one row whose head cannot be fetched must not stall the tick; the next row is taken, this one is taken again next tick
     if not os.path.isdir(gd) or not has_commit(gd, head, run):
         out("%s (ticket %s)" % (NOT_IN_MIRROR, t))
-        return 2
+        return SKIPPED
     rc, base = run(["git", "--git-dir", gd, "rev-parse", "--verify", MAIN_REF + "^{commit}"], GIT_TIMEOUT)
     base = base.strip()
     if rc != 0 or not SHA40.match(base):
