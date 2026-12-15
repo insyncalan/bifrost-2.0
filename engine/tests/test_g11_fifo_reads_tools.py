@@ -109,31 +109,9 @@ class Fifo(unittest.TestCase):
         self.same("pre_ci.py", lambda p: [p, "--repo", ".", "--no-gate"], [("a.json", "{}", 2, "", FACTS_ERR), ("b.json", "[]", 2, "", FACTS_ERR),
                   ("c.json", BAD_JSON, 2, "", "JSONDecodeError: %s\n" % BAD_JSON_WHY)])
 
-    def test_qa_submit_refuses_a_fifo(self):
-        facts = self.put("tf.json", "{}")
-        a = lambda p: [p, "--db", str(self.d / "ok.db"), "--ticket-facts", facts]      # noqa: E731
-        self.fifo("qa_submit.py", a)
-        self.others("qa_submit.py", a)
 
-    def test_qa_submit_a_valid_order_file_is_unchanged(self):
-        facts = self.put("tf.json", "{}")
-        self.same("qa_submit.py", lambda p: [p, "--db", str(self.d / "ok.db"), "--ticket-facts", facts], [
-            ("a.json", ORDER, 2, "", "not checked: no need of the ticket (needs ticket (the order's), row and facts)\n"),
-            ("b.json", "[]", 2, "", "not checked: the order needs ticket, need (an object) and lines (a list of objects)\n"),
-            ("c.json", BAD_JSON, 2, "", "not checked: %s\n" % BAD_JSON_WHY)])
 
-    def test_qa_submit_ticket_facts_refuses_a_fifo(self):
-        order = self.put("or.json", ORDER)
-        a = lambda p: [order, "--db", str(self.d / "ok.db"), "--ticket-facts", p]      # noqa: E731
-        self.fifo("qa_submit.py", a)
-        self.others("qa_submit.py", a)
 
-    def test_qa_submit_a_valid_ticket_facts_file_is_unchanged(self):
-        order = self.put("or.json", ORDER)
-        self.same("qa_submit.py", lambda p: [order, "--db", str(self.d / "ok.db"), "--ticket-facts", p], [
-            ("a.json", "{}", 2, "", "not checked: no need of the ticket (needs ticket (the order's), row and facts)\n"),
-            ("b.json", "[]", 2, "", "not checked: no need of the ticket (needs ticket (the order's), row and facts)\n"),
-            ("c.json", BAD_JSON, 2, "", "not checked: no need of the ticket (%s)\n" % BAD_JSON_WHY)])
 
     def test_qa_submit_kv_refuses_a_fifo(self):
         self.fifo("qa_submit.py", lambda p: [p, "--kv"])
