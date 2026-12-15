@@ -5,7 +5,7 @@
 
 --prs FILE is the merged-PR feed of row 2210 (tools/pr_merged_feed.py): ONE json object {"written_at": int, "window_from": int, "prs": [...]}, read ONLY through the shared reader pr_merged_feed.read_list (imported, not copied). read_list refuses (NOT CHECKED rc 2, nothing written) a non-regular file or symlink, an unreadable file, a bare array, a missing or non-integer written_at / window_from, a written_at in the future or more than 2 hours old. "-" (stdin) is NOT CHECKED. Each entry is the Dum-E STATE form: {number, title, merged_at, merge_commit_sha, head_sha, base_ref (main), [body], [head_ref]}. The webhook keys (head.ref, head.sha, merge_commit, headRefName, branch) are not read. A merged PR whose merged_at is BEFORE window_from is not provable: `NOT CHECKED: PR n: row N not linked: merged before window_from`, rc 2; a missing or malformed merged_at is `merged_at not provable`, rc 2. A row named by one PR in the window and one before it is NOT CHECKED, nothing written. This tool never calls GitHub.
 ROW OF A MERGED PR (ruling WO-M51602, Q2): it comes from the TITLE, `Row N` at the START, read by the shared tools/row_title.py (row 2247; the mover reads titles the same way: capital R, one space, no blank before it, no leading zero): 'Row 1626 part B2', 'Row 2122: x'. The entry body is used ONLY if the title has no Row N, and then only a `Row N` at the start of the body. The branch is NEVER the source: head_ref is display only and is never read for a row (a branch such as 1626b2-style or team-style names links nothing). After N comes only the end, a plain space (U+0020) or a colon (a newline, CR, TAB or any other whitespace after N names NO row too): 'Row 1' + a non-ASCII digit, letter or sign (Arabic-indic one, e-acute, superscript two, roman one) names NO row (NOT CHECKED, not linked, rc 0), as do 'Row 5x' and 'Rows 5'. A merged PR whose base_ref is not exactly main is NOT CHECKED, not linked, rc 0. N is ASCII digits, at most 18 (smallest reading: a leading zero, 'Row 05', or more than 18 digits is NOT CHECKED, not linked, rc 0; a mid-title 'Row 3' is not at the start and names nothing).
-DECIDED: title Row N links row N (stage 2 to 4). Title without a start Row N and a body that starts with Row N links that row. NOT CHECKED (listed `NOT CHECKED: PR n: ... not linked`, rc 0, the rest still link): no Row N anywhere; N with a leading zero or over 18 digits. NOT CHECKED rc 2, NOTHING written in the run (lines on stderr naming the PR and both rows): title and body naming DIFFERENT rows; two different rows in the title ('Row 5 and Row 6', 'Row 5-6', 'Row 5 and 6', 'Row 5.5'); two merged PRs on one row (pr_link, the open-PR linker, lists that case `not linked` rc 0: this tool is stricter); a PR number on two rows; a row already linked to a different PR; the KV rows not read or not a dict; a PR list not read, not a list, or with an entry that is not a PR with a whole number; contradicting merged fields (state OPEN with merged_at, state MERGED with merged false or a blank merged_at).
+DECIDED: title Row N links row N (stage 2 to 4). Title without a start Row N and a body that starts with Row N links that row. NOT CHECKED (listed `NOT CHECKED: PR n: ... not linked`, rc 0, the rest still link): no Row N anywhere; N with a leading zero or over 18 digits. NOT CHECKED rc 2, NOTHING written in the run (lines on stderr naming the PR and both rows): title and body naming DIFFERENT rows; two different rows in the title ('Row 5 and Row 6', 'Row 5-6', 'Row 5 and 6', 'Row 5.5'); two or more merged PRs on one row when the row holds no PR, or holds a PR that is not one of them (a row that holds one of its 2+ named merged PRs is already linked: one listed line `PR n: row t already linked (one of PR a, PR b)`, rc 0, nothing written; the window check comes first, then the stage 2 to 4 rule); a PR number on two rows; a row already linked to a different PR; the KV rows not read or not a dict; a PR list not read, not a list, or with an entry that is not a PR with a whole number; contradicting merged fields (state OPEN with merged_at, state MERGED with merged false or a blank merged_at).
 The first stdout line says how many PRs were read and how many are merged. An open or closed-unmerged PR is listed `PR n: not linked: not merged`. Dry by default: `WOULD LINK row N -> PR n` per link, nothing written. --apply writes each link with ONE pr_set.kv_writer write (the guard; the pr field only, no move). Dry and --apply list the same refusals (pinned row, PR number outside 1..99999999). Only rows at engine stage 2 to 4 are linked; a merged PR whose row is missing or at another stage is `NOT CHECKED: PR n: row N ...` and not linked (rc 0). A row already holding the same PR is `PR n: row N already linked (duplicate)` (a no-op, rc 0). Without tools/pr_merged_feed.py (ImportError) the tool says NOT CHECKED rc 2.
 rc 2 AFTER some writes: a planned link that pr_set refuses or whose write fails under --apply is `NOT CHECKED ... not linked` and rc 2; the other links still go ahead and stderr names the rows written in this run.
 KNOWN GAP (TOCTOU): the stage is checked on the rows read once at the start; pr_set.kv_writer re-reads the row for its compare-and-set but does not re-check the stage. Long titles are echoed cut at 40 characters.
@@ -192,9 +192,18 @@ def plan(rows, prs, window_from=None):
             fatal.append("NOT CHECKED: PR %d names %d rows (%s)" % (n, len(ts), ", ".join("row " + _c(x) for x in sorted(ts, key=lambda s: (len(s), s)))))
     links = []
     for t, ns in sorted(by_row.items(), key=lambda kv: (len(kv[0]), kv[0])):
+        multi = None
         if len(ns) > 1:
-            fatal.append("NOT CHECKED: row %s: %d merged PRs name it (%s)" % (_c(t), len(ns), ", ".join("PR %d" % n for n in ns)))
-            continue
+            r0 = rows.get(t)
+            held = r0.get("pr") if isinstance(r0, dict) else None
+            names = ", ".join("PR %d" % n for n in ns)
+            if held is None or t in uncovered:      # no PR held: fatal as before; the window check keeps priority over the already-linked reading (Romanoff WO-M68870)
+                fatal.append("NOT CHECKED: row %s: %d merged PRs name it (%s)" % (_c(t), len(ns), names))
+                continue
+            if not (_ok(held) and held in ns):
+                fatal.append("NOT CHECKED: row %s: the row holds PR %s, not one of the PRs that name it (%s)" % (_c(t), _c(repr(held)), names))
+                continue
+            multi, ns = names, [held]      # a row that holds one of its 2+ named merged PRs is already linked (Romanoff WO-M68862); the single-PR stage rule below still applies
         if t in uncovered:
             fatal.append("NOT CHECKED: row %s: merged PR %s is not covered by the feed window, so the row cannot be told apart from PR %s" % (_c(t), ", ".join("%d" % x for x in uncovered[t]), ", ".join("%d" % x for x in ns)))
             continue
@@ -216,7 +225,7 @@ def plan(rows, prs, window_from=None):
             else:
                 links.append((t, n))
         elif have == n and _ok(have):
-            listed.append("PR %d: row %s already linked (duplicate)" % (n, _c(t)))
+            listed.append("PR %d: row %s already linked (one of %s)" % (n, _c(t), multi) if multi else "PR %d: row %s already linked (duplicate)" % (n, _c(t)))
         else:
             fatal.append("NOT CHECKED: PR %d row %s: the row already holds PR %s" % (n, _c(t), _c(repr(have))))
     return links, listed, fatal
