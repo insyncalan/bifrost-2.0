@@ -73,6 +73,8 @@ def make_move(dume, a, load_json=None, kvl=None, kv_failed=None):
         res = dume(MOVE_OP, REPO, "0", board_writer.payload(item, a.status_field, opt), a.requester, key, "ready fix: move to Ready", wait=a.wait)
         if not isinstance(res, dict) or res.get("status") not in OK:
             raise RuntimeError("Dum-E did not take the move (%s)" % (res.get("status") if isinstance(res, dict) else "no reply"))
+        if kvl is None:      # the legacy call make_move(dume, a): no ITEMS handle, board move only (the cron path main() always passes kvl)
+            return
         try:
             kv_move(kvl, ticket)
         except (NotWired, kv_ledger.NotChecked, kv_ledger.Refused, kv_ledger.QueueUnreachable):

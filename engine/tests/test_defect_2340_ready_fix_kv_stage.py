@@ -15,6 +15,7 @@ from fake_stage_sender import FakeStageSender  # noqa: E402
 from test_g11_ready_fix_tick import CURRENT, clean_env  # noqa: E402
 from test_g11_v1_ready_fix_move import rig, apply  # noqa: E402
 import ready_fix_tick as tick  # noqa: E402
+import shadow_daily  # noqa: E402
 
 from bifrost import ready  # noqa: E402
 from test_ready_fix_live import GOOD  # noqa: E402
@@ -119,6 +120,22 @@ class KvStage(unittest.TestCase):
             tick.open_kv(lambda *a, **k: {"status": "done"})
             self.assertTrue(callable(seen["s"]))
         self.assertEqual(sorted(f for f in os.listdir(HERE.parent.parent / "tools") if "ready_fix" in f and f.endswith(".py")), ["ready_fix_tick.py"])
+
+    def test_the_legacy_call_without_kvl_makes_the_board_move_only(self):      # PR 1319 note: make_move(dume, a) (test_g11_v1_n4_board_read) keeps working; only the cron path passes kvl
+        import json
+        import tempfile
+        import types
+        calls = []
+        def dume(op, repo, target, payload, requester, key, reason, wait=90):
+            calls.append(op)
+            return {"status": "done"}
+        with tempfile.TemporaryDirectory() as d:
+            bj, op = os.path.join(d, "items.json"), os.path.join(d, "options.json")
+            Path(bj).write_text(json.dumps([{"id": "PVTI_7", "type": "Issue", "content": {"number": 7, "repository": shadow_daily.PLAN_REPO}}]))
+            Path(op).write_text(json.dumps({"status": {"1 Ready for Build": "OPT_1"}}))
+            a = types.SimpleNamespace(status_field=4242, board_json=bj, options=op, requester="r", wait=1)
+            tick.make_move(dume, a)(7)
+        self.assertEqual(calls, ["project.field.set"])
 
 
 if __name__ == "__main__":
