@@ -30,6 +30,16 @@ class ItemsHandle(Handle):
     def failed_lines(self):
         return []
 
+    def __init__(self, events, name, d=None):
+        super().__init__(events, name, d)
+        self.events = events
+
+    def move(self, ticket, step, cmd, reason, apply=False, if_rev=None, **kw):      # row 2340: the KV half of the move to Ready (kvl.move); this fake only records and applies the stage
+        row, rev = self.b.d[str(ticket)]
+        self.events.append(("kv", "move", str(ticket), step, cmd))
+        self.b.d[str(ticket)] = (dict(row, stage=int(step)), rev + 1)
+        return {"ticket": str(ticket), "applied": True}
+
     def close(self):
         pass
 
