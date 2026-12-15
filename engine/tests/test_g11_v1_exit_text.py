@@ -14,7 +14,7 @@ class Text(unittest.TestCase):
     def test_exit_tick_run_no_longer_says_exit_tick_has_no_writer(self):
         t = src("exit_tick_run.py")
         self.assertNotIn("In the first PR exit_tick has no writer", t)
-        self.assertIn("Without --db, exit_tick has no writer", t)
+        self.assertIn("Without --kv, exit_tick has no writer", t)
 
     def test_the_exit_tick_limit_line_names_the_forged_pass_and_the_missing_facts_producer(self):
         t = src("exit_tick.py")

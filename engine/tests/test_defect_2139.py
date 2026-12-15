@@ -66,7 +66,7 @@ class Producer(unittest.TestCase):
             json.dump({"2139": BODY}, fh)
 
     def args(self, *extra):
-        return ["--state-dir", self.d, "--runlog", os.path.join(self.d, "runlog.jsonl"), "--db", os.path.join(self.d, "ledger.db"), "--bodies", self.bodies, *extra]
+        return ["--state-dir", self.d, "--runlog", os.path.join(self.d, "runlog.jsonl"), "--kv", "--bodies", self.bodies, *extra]
 
     def go(self, fake, *extra):
         lines = []
@@ -180,7 +180,7 @@ class Bodies(unittest.TestCase):
 
     def go(self, fake, read_body, *extra):
         lines = []
-        argv = ["--state-dir", self.d, "--runlog", os.path.join(self.d, "runlog.jsonl"), "--db", os.path.join(self.d, "ledger.db"), *extra]
+        argv = ["--state-dir", self.d, "--runlog", os.path.join(self.d, "runlog.jsonl"), "--kv", *extra]
         rc = exit_facts_run.main(argv, run=fake, out=lines.append, read_body=read_body)
         return rc, lines
 
@@ -214,7 +214,7 @@ class Bodies(unittest.TestCase):
     def test_no_reader_default_is_not_checked_exit_2(self):
         lines = []
         os.makedirs(os.path.join(self.d, "wo"))
-        argv = ["--state-dir", self.d, "--runlog", "r", "--db", "d", "--apply", "--wo-dir", os.path.join(self.d, "wo")]
+        argv = ["--state-dir", self.d, "--runlog", "r", "--kv", "--apply", "--wo-dir", os.path.join(self.d, "wo")]
         rc = exit_facts_run.main(argv, run=Fake(gh()), out=lines.append)      # no dume_store.py in the fixture wo dir
         self.assertEqual(rc, 2)
         self.assertIn("NOT CHECKED: no ticket reader", "\n".join(lines))

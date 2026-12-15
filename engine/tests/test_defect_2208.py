@@ -63,7 +63,7 @@ def bodies_read(d, mtime=None):
         gh = os.path.join(sd, "gh")
         os.makedirs(gh)
         lines = []
-        rc = exit_facts.main(["--gh-facts", gh, "--bodies", p, "--state-bodies", "--runlog", sd + "/r", "--db", sd + "/d", "--out", sd + "/o"], out=lines.append,
+        rc = exit_facts.main(["--gh-facts", gh, "--bodies", p, "--state-bodies", "--runlog", sd + "/r", "--kv", "--out", sd + "/o"], out=lines.append,
                              tickets_reader=lambda a, b: ({}, []), changed_reader=lambda *a: set(), now=NOW)
         return rc, lines
 
@@ -99,7 +99,7 @@ class Defect2208(unittest.TestCase):
         os.makedirs(wo)
         with open(os.path.join(gh, "2208-aaaaaaaa.json"), "w") as f:
             f.write("{}")
-        args = ["--state-dir", d, "--runlog", d + "/r", "--db", d + "/l", "--gh-facts-dir", gh, "--wo-dir", wo, "--apply"]
+        args = ["--state-dir", d, "--runlog", d + "/r", "--kv", "--gh-facts-dir", gh, "--wo-dir", wo, "--apply"]
         calls = []
 
         def ok_run(argv, timeout, env):

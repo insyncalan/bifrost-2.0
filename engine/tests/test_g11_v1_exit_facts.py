@@ -310,7 +310,7 @@ class Base(unittest.TestCase):
         self.tickets[ticket] = {"stage": 2, "ready_for_qa": sig(ticket, facts["head_sha"], facts["pr"]) if signal else None, "builder": "Cap"}
 
     def run_tool(self, *extra, changed=None, reader=None):
-        argv = ["--gh-facts", self.gh, "--bodies", self.bodies, "--runlog", self.runlog, "--db", self.db, "--out", self.dest] + list(extra)
+        argv = ["--gh-facts", self.gh, "--bodies", self.bodies, "--runlog", self.runlog, "--kv", "--out", self.dest] + list(extra)
         return exit_facts.main(argv, out=self.out.append, tickets_reader=reader or (lambda runlog, db: (self.tickets, [])), changed_reader=changed or (lambda head: list(CHANGED)))
 
 
@@ -374,7 +374,7 @@ class Main(Base):
 
     def test_a_missing_run_log_file_is_named_not_the_generic_line(self):
         open(self.db, "w").close()
-        argv = ["--gh-facts", self.gh, "--bodies", self.bodies, "--runlog", self.runlog, "--db", self.db, "--out", self.dest]
+        argv = ["--gh-facts", self.gh, "--bodies", self.bodies, "--runlog", self.runlog, "--kv", "--out", self.dest]
         with open(self.bodies, "w") as f:
             json.dump({}, f)
         rc = exit_facts.main(argv, out=self.out.append)
