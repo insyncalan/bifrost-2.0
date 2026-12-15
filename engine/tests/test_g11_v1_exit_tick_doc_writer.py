@@ -61,7 +61,6 @@ class Doc(unittest.TestCase):
         self.tool = read_checked(TOOL)
 
 
-
     def test_quoted_refused_words_equal_the_tool_constant(self):
         const = refused_constant(self.tool)
         quoted = re.findall(r"`(REFUSED: --apply writes nothing yet[^`]*)`", self.doc)

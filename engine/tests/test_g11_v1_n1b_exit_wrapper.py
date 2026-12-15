@@ -65,12 +65,9 @@ class Command(Base):
         py, tool = "python3", exit_tick_run.TOOL
         done, facts = self.p("exit-done.json"), self.p("exit-facts.json")
         kv = [py, tool, "--kv", "--runlog", "/r/feed.jsonl", "--facts", facts, "--done", done, "--outbox", "/o/ob.db"]
-        db = [py, tool, "--runlog", "/r/feed.jsonl", "--db", "/b/led.db", "--facts", facts, "--done", done]
         self.assertEqual(exit_tick_run.build_command(py, False, self.sd, "T", facts, runlog="/r/feed.jsonl", kv=True, outbox="/o/ob.db"), kv)
         self.assertEqual(exit_tick_run.build_command(py, True, self.sd, "T", facts, runlog="/r/feed.jsonl", kv=True, outbox="/o/ob.db"), kv + ["--apply"])
-        self.assertEqual(exit_tick_run.build_command(py, False, self.sd, "T", facts, runlog="/r/feed.jsonl", db="/b/led.db"), db)
-        self.assertEqual(exit_tick_run.build_command(py, True, self.sd, "T", facts, runlog="/r/feed.jsonl", db="/b/led.db"), db + ["--apply"])
-        self.assertNotIn("--tickets", kv + db)
+        self.assertNotIn("--tickets", kv)
         # through main: relative paths are made absolute, the runner gets the same list
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.sd)
@@ -81,13 +78,10 @@ class Command(Base):
         self.assertEqual(c[c.index("--outbox") + 1], os.path.join(self.sd, "ob.db"))
         self.assertIn("--kv", c)
         self.assertNotIn("--apply", c)
+        self.out.clear()      # row 2336: the --db command is retired, the wrapper refuses it and runs nothing
         rc, r = self.go(["--db", "led.db", "--runlog", "feed.jsonl"])
-        self.assertEqual(rc, 0, self.out)
-        c = r.calls[0]
-        self.assertEqual(c[c.index("--db") + 1], os.path.join(self.sd, "led.db"))
-        self.assertNotIn("--kv", c)
-        self.assertNotIn("--outbox", c)
-        self.assertNotIn("--tickets", c)
+        self.assertEqual((rc, r.calls), (2, []))
+        self.assertEqual(self.out, ["REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing run"])
 
     def test_old_command_is_unchanged(self):
         old = ["python3", exit_tick_run.TOOL, "--tickets", "S/t.json", "--facts", "S/f.json", "--done", os.path.join("S", "exit-done.json")]
@@ -107,19 +101,19 @@ class Command(Base):
         rc, r = self.go(["--kv", "--runlog", "/r/feed.jsonl", "--outbox", "/elsewhere/o.db"])
         c = r.calls[0]
         self.assertEqual(c[c.index("--outbox") + 1], "/elsewhere/o.db")
-        rc, r = self.go(["--db", "/b/l.db", "--runlog", "/r/feed.jsonl"])
-        self.assertNotIn(self.p("exit-outbox.db"), r.calls[0])
+        rc, r = self.go(["--db", "/b/l.db", "--runlog", "/r/feed.jsonl"])      # row 2336: refused, nothing run
+        self.assertEqual((rc, r.calls), (2, []))
 
 
 class Args(Base):
     def test_bad_flag_mixes_are_refused(self):
         cases = [
-            (["--kv", "--db", "/b", "--runlog", "/r"], "REFUSED: --kv and --db are two stores, give one"),
-            (["--runlog", "/r"], "REFUSED: --runlog needs --kv or --db"),
-            (["--kv"], "REFUSED: --kv and --db need --runlog"),
-            (["--db", "/b"], "REFUSED: --kv and --db need --runlog"),
+            (["--kv", "--db", "/b", "--runlog", "/r"], "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing run"),
+            (["--runlog", "/r"], "REFUSED: --runlog needs --kv"),
+            (["--kv"], "REFUSED: --kv needs --runlog"),
+            (["--db", "/b"], "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing run"),
             (["--runlog", "/r", "--kv", "--tickets", "/t"], "REFUSED: --runlog replaces --tickets, give one"),
-            (["--runlog", "/r", "--db", "/b", "--outbox", "/o"], "REFUSED: --outbox needs --kv"),
+            (["--runlog", "/r", "--db", "/b", "--outbox", "/o"], "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing run"),
             (["--outbox", "/o"], "REFUSED: --outbox needs --kv"),
         ]
         for args, line in cases:
@@ -132,7 +126,7 @@ class Args(Base):
                 self.assertEqual(self.logfile(), [], args)
         self.out.clear()
         exit_tick_run.main(["--print-cron", "--state-dir", self.sd, "--kv"], out=self.out.append)
-        self.assertEqual(self.out, ["REFUSED: --kv and --db need --runlog"])
+        self.assertEqual(self.out, ["REFUSED: --kv needs --runlog"])
 
 
 class Gate(Base):
@@ -176,9 +170,9 @@ class Cron(unittest.TestCase):
         self.assertTrue(out[1].startswith("14 * * * * timeout -k 10 600 flock -n "))
         self.assertNotIn("--apply", "\n".join(out))
         out.clear()
-        self.assertEqual(exit_tick_run.main(["--print-cron", "--state-dir", "/s", "--db", "/b/l.db", "--runlog", "/r/f.jsonl"], out=out.append), 0)
-        self.assertIn("--runlog /r/f.jsonl --db /b/l.db >>", out[1])
-        self.assertNotIn("--kv", out[1])
+        self.assertEqual(exit_tick_run.main(["--print-cron", "--state-dir", "/s", "--kv", "--runlog", "/r/f.jsonl"], out=out.append), 0)      # row 2336: it was --db, now --kv alone
+        self.assertIn("--kv --runlog /r/f.jsonl >>", out[1])
+        self.assertNotIn("--db", out[1])
         out.clear()
         self.assertEqual(exit_tick_run.main(["--print-cron", "--apply", "--kv", "--runlog", "/r", "--state-dir", "/s"], out=out.append), 2)
         self.assertEqual(out, ["REFUSED: --print-cron never takes --apply"])
@@ -217,7 +211,7 @@ class Doc(unittest.TestCase):
 
     def test_docstring_keeps_the_pinned_sentence_and_names_the_flags(self):
         d = exit_tick_run.__doc__
-        self.assertIn("Without --db, exit_tick has no writer", d)
+        self.assertIn("Without --kv, exit_tick has no writer", d)
         for f in ("--runlog", "--kv", "--db", "--outbox"):
             self.assertIn(f, d, f)
 

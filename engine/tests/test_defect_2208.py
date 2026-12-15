@@ -99,7 +99,7 @@ class Defect2208(unittest.TestCase):
         os.makedirs(wo)
         with open(os.path.join(gh, "2208-aaaaaaaa.json"), "w") as f:
             f.write("{}")
-        args = ["--state-dir", d, "--runlog", d + "/r", "--db", d + "/l", "--gh-facts-dir", gh, "--wo-dir", wo, "--apply"]
+        args = ["--state-dir", d, "--runlog", d + "/r", "--kv", "--gh-facts-dir", gh, "--wo-dir", wo, "--apply"]
         calls = []
 
         def ok_run(argv, timeout, env):

@@ -76,14 +76,6 @@ class Base(unittest.TestCase):
         return exit_tick.main(args, out=self.out.append)
 
 
-class Writer(Base):
-
-
-
-class Source(Base):
-
-
-
 class PrNumber(Base):
     """Romanoff 02-12 21:16: the PR number is the one in the event id pr:<n>:ready (collector.py:108); the evidence url is the cross-check; a mismatch or no id is NOT CHECKED."""
 
@@ -97,7 +89,6 @@ class PrNumber(Base):
         self.tmp.cleanup()
         self.tmp = tempfile.TemporaryDirectory()
         self.out.clear()
-
 
 
     def test_the_feed_run_log_entry_carries_the_event_id(self):
@@ -119,8 +110,6 @@ class Hawkeye(Base):
 
     def args(self, dbp, log, fp):
         return ["--runlog", log, "--db", dbp, "--facts", fp, "--done", self.p("done.json"), "--apply"]
-
-
 
 
 class Honesty(unittest.TestCase):

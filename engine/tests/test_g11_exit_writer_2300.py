@@ -167,7 +167,7 @@ class Writer(unittest.TestCase):
         self.assertNotRegex(doc, r"is NOT made here")
         self.assertNotRegex(doc, r"it has no --kv|exit_facts has no --kv|exit_facts has no KV mode")
         self.assertIn("tools/feed_events.py --run-log FILE", doc)
-        self.assertRegex(doc, r"\(--db FILE \| --kv\)")
+        self.assertRegex(doc, r"--runlog FILE --kv")
         limit = "\n".join(l for l in doc.splitlines() if l.startswith("LIMIT"))
         self.assertTrue(limit)
         self.assertRegex(limit, r"(?i)feed_events\.py --run-log")      # the LIMIT line names the writer too

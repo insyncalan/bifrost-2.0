@@ -45,7 +45,7 @@ class Defect2284(unittest.TestCase):
 
     def go(self, reader):
         lines = []
-        args = ["--state-dir", self.d, "--runlog", os.path.join(self.d, "r.jsonl"), "--db", os.path.join(self.d, "l.db"),
+        args = ["--state-dir", self.d, "--runlog", os.path.join(self.d, "r.jsonl"), "--kv",
                 "--gh-facts-dir", self.gh, "--wo-dir", self.d, "--apply"]
         rc = exit_facts_run.main(args, run=ok_run, out=lines.append, read_body=reader)
         return rc, lines

@@ -15,26 +15,25 @@ A failed check gives the builder ONE job of kind `exit_check_failed`. A fail wit
 
 ## The writer and the dry default
 
-The writer is named: `tools/exit_tick.py --runlog FEED_RUN_LOG --db LEDGER` (row 1968; `--db` alone is a usage error, exit 2, and `--apply` also needs `--done`). `ledger_writer` writes the BUILD_EXIT_CHECKED event through `ledger.submit` and the builder job through `outbox_job_writer` (ONE ledger outbox row per ticket and head, nothing sent, never wo.py). An `--apply` run that names it (`--runlog FEED_RUN_LOG --db LEDGER`, plus `--done`) prints `exit_tick writer=ledger-event+outbox-job` before the summary; a dry run prints only the summary line.
+The writer is the `--kv` path: `tools/exit_tick.py --kv --runlog FEED_RUN_LOG` (`--apply` also needs `--outbox` and `--done`). A pass moves the ticket in the KV; a fail writes the builder job through `outbox_job_writer` (ONE outbox row per ticket and head, nothing sent, never wo.py). The SQLite writer (`--db`, `ledger_writer`, row 1968) is retired (row 2336): `--db` prints `REFUSED: --db is retired (row 2336) ...` and exits 2, nothing opened.
 
-Dry is still the default. With no writer named (no `--db`, none injected) `--apply` writes nothing and exits 2 with
+Dry is still the default. With no writer named (no `--kv`, none injected) `--apply` writes nothing and exits 2 with
 `REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named`.
 
 The run log file must exist first: a missing --runlog stops exit_facts with the named line 'NOT CHECKED: the run log file <path> does not exist, nothing written' (exit 2); any other unreadable source keeps the generic 'a source could not be read (<error name>)' line. A dry run needs DIR/exit-bodies.json from an earlier --apply run (or --bodies FILE): without it the run says 'NOT CHECKED: <path> does not exist: a dry run never writes it, make it once with --apply (typed by a person) or give --bodies FILE'. A ticket body that cannot be read says why when the reader's own ValueError text is the reason (dume_store exit N, no body in the stored document, blank body).
 
-The wrapper `exit_tick_run.py` passes no `--db` and no `--runlog` unless you give the mode flags (see Three modes below), and the line it builds never carries `--apply`, so a wrapper `--apply` is still REFUSED, exit 2.
+The wrapper `exit_tick_run.py` passes no `--runlog` unless you give the mode flags (see Two modes below), and the line it builds never carries `--apply`, so a wrapper `--apply` is still REFUSED, exit 2.
 
 The delivery of the job to the lead is NOT CHECKED: no sender is read here.
 
-## Three modes
+## Two modes
 
 | Mode | Wrapper flags | Command the wrapper builds | Writer |
 | --- | --- | --- | --- |
 | `--tickets` (old) | none, or `--tickets FILE` | `exit_tick.py --tickets T --facts F --done D` | none: an allowed `--apply` ends `REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named`, exit 2 |
-| `--db` | `--runlog FILE --db FILE` | `exit_tick.py --runlog R --db B --facts F --done D` | the sqlite ledger file |
 | `--kv` (the live mode, `docs/row-state-stores.md`) | `--runlog FILE --kv [--outbox FILE]` | `exit_tick.py --kv --runlog R --facts F --done D --outbox O` | the live KV ledger and the outbox file (default `STATE/exit-outbox.db`) |
 
-With `--runlog` the tool makes its own tickets from the feed run log, so no `exit-tickets.json` file is needed and none is built (a second producer would be a second copy of the stage and signal rules). `--runlog` replaces `--tickets`. Bad mixes are REFUSED, exit 2, nothing run and nothing logged: `--kv` with `--db`; `--runlog` without `--kv` or `--db`; `--kv` or `--db` without `--runlog`; `--runlog` with `--tickets`; `--outbox` without `--kv`. The dry and the apply command differ only by `--apply`. The 3 clean dry runs gate, the stop file and the lock are the same in every mode.
+With `--runlog` the tool makes its own tickets from the feed run log, so no `exit-tickets.json` file is needed and none is built (a second producer would be a second copy of the stage and signal rules). `--runlog` replaces `--tickets`. Bad mixes are REFUSED, exit 2, nothing run and nothing logged: `--db` (retired, row 2336); `--runlog` without `--kv`; `--kv` without `--runlog`; `--runlog` with `--tickets`; `--outbox` without `--kv`. The dry and the apply command differ only by `--apply`. The 3 clean dry runs gate, the stop file and the lock are the same in every mode.
 
 `--kv` needs the tower python (`~/wo/venv/bin/python`, which has nats-py): give it with `--python`. The path of the feed run log on the tower is NOT CHECKED: the tower owner names it at install.
 
@@ -77,7 +76,7 @@ Every file either tool opens (`--tickets`, `--facts`, `--done`, the lock, the ru
 
 ## Install (by hand; the tool installs nothing)
 
-    python3 tools/exit_tick_run.py --print-cron --state-dir STATE [--python PATH] [--checkout DIR] [--logs-dir DIR] [--runlog FILE --kv|--db FILE] [--outbox FILE]
+    python3 tools/exit_tick_run.py --print-cron --state-dir STATE [--python PATH] [--checkout DIR] [--logs-dir DIR] [--runlog FILE --kv] [--outbox FILE]
 
 It prints two lines and writes nothing: the `mkdir -p LOGS` comment (run it once) and the hourly line (minute 14, off the feed's minutes and the other ticks). The line starts the run under `timeout -k 10 600` (SIGTERM at 600 s, SIGKILL 10 s later), so a hung run cannot pile up; the wrapper's own `--timeout` for the tool defaults to 540 s, inside that:
 

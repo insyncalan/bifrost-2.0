@@ -214,7 +214,7 @@ class Bodies(unittest.TestCase):
     def test_no_reader_default_is_not_checked_exit_2(self):
         lines = []
         os.makedirs(os.path.join(self.d, "wo"))
-        argv = ["--state-dir", self.d, "--runlog", "r", "--db", "d", "--apply", "--wo-dir", os.path.join(self.d, "wo")]
+        argv = ["--state-dir", self.d, "--runlog", "r", "--kv", "--apply", "--wo-dir", os.path.join(self.d, "wo")]
         rc = exit_facts_run.main(argv, run=Fake(gh()), out=lines.append)      # no dume_store.py in the fixture wo dir
         self.assertEqual(rc, 2)
         self.assertIn("NOT CHECKED: no ticket reader", "\n".join(lines))
