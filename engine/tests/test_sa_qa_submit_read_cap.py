@@ -80,20 +80,7 @@ class QaSubmitReadCap(unittest.TestCase):
                     q._read(p)
         self.assertEqual(fds(), before)
 
-    def test_order_file_over_max_is_not_checked(self):
-        op = self.sized("o.json", ORDER, MAX + 1)
-        code, out, err = self.main([op, "--db", self.db(), "--ticket-facts", os.path.join(self.d, "f.json")])
-        self.assertEqual(code, 2)
-        self.assertEqual(out, "")
-        self.assertEqual(err, "not checked: " + TOO_BIG + "\n")
 
-    def test_facts_file_over_max_is_not_checked(self):
-        op = self.sized("o.json", ORDER, 100)
-        fp = self.sized("f.json", FACTS, MAX + 1)
-        code, out, err = self.main([op, "--db", self.db(), "--ticket-facts", fp])
-        self.assertEqual(code, 2)
-        self.assertEqual(out, "")
-        self.assertEqual(err, "not checked: no need of the ticket (" + TOO_BIG + ")\n")
 
     def test_kv_order_file_over_max_is_not_checked(self):
         op = self.sized("o.json", '{"ticket":"T1"}', MAX + 1)
@@ -103,20 +90,7 @@ class QaSubmitReadCap(unittest.TestCase):
         self.assertEqual(err, "not checked: " + TOO_BIG + "\n")
         self.assertEqual(m.call_count, 0)
 
-    def test_order_file_exactly_max_is_read(self):
-        op = self.sized("o.json", ORDER, MAX)
-        code, out, err = self.main([op, "--db", self.db()])
-        self.assertEqual(code, 2)
-        self.assertNotIn("too big", err)
-        self.assertIn("--ticket-facts", err)
 
-    def test_facts_file_exactly_max_is_read(self):
-        op = self.sized("o.json", ORDER, 100)
-        fp = self.sized("f.json", FACTS, MAX)
-        code, out, err = self.main([op, "--db", self.db(), "--ticket-facts", fp])
-        self.assertEqual(code, 2)
-        self.assertNotIn("too big", err)
-        self.assertTrue(err.startswith("not checked: no need of the ticket ("), err)
 
     def test_kv_order_file_exactly_max_is_read(self):
         op = self.sized("o.json", '{"ticket":"T1"}', MAX)

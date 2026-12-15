@@ -20,12 +20,12 @@ LISTING = {
     "BIF-05": "test_sa_merge_gate_files.py",
     "BIF-06": "test_sa_ledger_authority.py",
     "BIF-07": "test_sa_ledger_authority.py",
-    "BIF-08": "test_sa_qa_submit_need.py",
+    "BIF-08": "test_sa_qa_submit_need_pins.py",
     "BIF-09": "test_sa_input_validation.py",
     "BIF-10": "test_sa_input_validation.py",
 }
 # a follow-up file that names no BIF id itself -> the listed file whose ids it covers
-COMPANIONS = {"test_sa_qa_submit_need_pins.py": "test_sa_qa_submit_need.py", "test_sa_qa_submit_read_cap.py": "test_sa_qa_submit_need.py",
+COMPANIONS = {"test_sa_qa_submit_read_cap.py": "test_sa_qa_submit_need_pins.py",
               "test_sa_db_perms_symlink.py": "test_sa_ledger_authority.py", "test_sa_ledger_forged_role.py": "test_sa_ledger_authority.py",
               "test_sa_ledger_writer_check.py": "test_sa_ledger_authority.py", "test_sa_ledger_writer_column.py": "test_sa_ledger_authority.py",
               "test_sa_ledger_marker_race.py": "test_sa_ledger_authority.py"}
