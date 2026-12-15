@@ -52,7 +52,7 @@ def map_event(ev):
     kind, p, who, repo = ev.get("type"), ev["payload"], {"login": ev["actor"].get("login")}, {"full_name": ev["repo"].get("name")}
     delivery = str(ev.get("id"))
     if kind == "PullRequestEvent":
-        body = {"action": p.get("action"), "pull_request": p.get("pull_request"), "sender": who, "repository": repo}
+        body = {"action": p.get("action"), "pull_request": p.get("pull_request"), "sender": who, "repository": repo, "created_at": ev.get("created_at")}      # row 2345: the event time, for an opened PR whose pr.get failed
         return {"event": "pull_request", "delivery": delivery, "payload": body}
     if kind == "IssuesEvent":
         return {"event": "issues", "delivery": delivery, "payload": {"action": p.get("action"), "issue": p.get("issue"), "label": p.get("label"), "sender": who, "repository": repo}}

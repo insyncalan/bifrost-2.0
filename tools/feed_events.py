@@ -992,6 +992,33 @@ def _append_run_log(path, line):
         os.close(fd)
 
 
+def add_pr_facts(item, send, requester, repo, nonce):
+    """Row 2345: the Events API object of a PullRequestEvent has only base, head, id, number, url (Jarvis proof 16-12, Dum-E key evlist-probe-16-12-0035). For an `opened` PR ONE Dum-E pr.get adds the facts the Collector needs
+    to the payload: draft and updated_at (and title) from detail.pr, and the author (the opener, the event's sender). A pr.get that fails or gives no boolean draft adds nothing: the Collector then makes PR_OPENED only plus one NOT
+    CHECKED line, never READY_FOR_QA. Other actions and other events are not touched. -> True when the PR facts were added."""
+    pl = item.get("payload") if isinstance(item, dict) and item.get("event") == "pull_request" else None
+    pr = pl.get("pull_request") if isinstance(pl, dict) and pl.get("action") == "opened" else None
+    if not isinstance(pr, dict) or not isinstance(pr.get("number"), int) or "updated_at" in pr:      # a full object (not the slim Events API one) already carries its facts: no read
+        return False
+    try:
+        res = send("pr.get", repo, str(pr["number"]), {}, requester, poller.dume_key("feed-prget", repo, pr["number"], nonce), "feed: the draft state of an opened PR", wait=90)
+    except Exception:      # noqa: BLE001  (a failed read is NOT CHECKED in the Collector, never a crash of the poll)
+        res = None
+    d = res.get("detail") if isinstance(res, dict) and res.get("status") in kv_intake.OK else None
+    p = d.get("pr") if isinstance(d, dict) else None
+    if not isinstance(p, dict) or not isinstance(p.get("draft"), bool) or not isinstance(p.get("updated_at"), str):
+        pr["draft"] = None      # the read failed or gave no boolean: the Collector sees a draft that is not a boolean, makes PR_OPENED only and lists one NOT CHECKED line
+        return False
+    pr["draft"], pr["updated_at"] = p["draft"], p["updated_at"]
+    pr.setdefault("html_url", "https://github.com/%s/pull/%d" % (repo, pr["number"]))      # exit_tick reads the PR number from this evidence url
+    if isinstance(p.get("title"), str):
+        pr["title"] = p["title"]
+    who = (pl.get("sender") or {}).get("login")
+    if isinstance(who, str) and who:
+        pr.setdefault("user", {"login": who})      # the opener of the PR is its author
+    return True
+
+
 def _apply_open(a, out, fetch, send, clock, kvl, state, store_reader=None):
     if send is None:
         sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
@@ -1011,11 +1038,14 @@ def _apply_open(a, out, fetch, send, clock, kvl, state, store_reader=None):
         out("NOT CHECKED: the state file pr_row is not usable (%s), nothing polled, nothing written" % e)
         return 2
     try:
-        r = poller.poll_once(fetch or poll_events.dume_fetch(a.requester), a.repo or a.plan_repo, state, col.ingest, reset=a.reset_cursor is not None)
+        def ingest(item):      # row 2345: the opened PRs of this poll get their pr.get facts before the Collector reads them
+            add_pr_facts(item, get_send, a.requester, a.repo or a.plan_repo, int(clock()))
+            return col.ingest(item)
+        r = poller.poll_once(fetch or poll_events.dume_fetch(a.requester), a.repo or a.plan_repo, state, ingest, reset=a.reset_cursor is not None)
     except Exception as e:      # noqa: BLE001
         out("NOT CHECKED: events.list raised %s, nothing created" % type(e).__name__)
         return 2
-    nc = []
+    nc = list(col.not_checked)      # row 2345: the Collector's own NOT CHECKED lines (an opened PR without a readable draft flag) are printed and make the run exit 2
     if r["status"] == "not_checked":
         out("feed intake poll=not_checked (%s)" % r["why"])
         return 2

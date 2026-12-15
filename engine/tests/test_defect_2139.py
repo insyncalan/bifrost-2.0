@@ -331,8 +331,11 @@ class ExitTickKv(n1a.Base):
             ran, outl = [], []
             args = ["--state-dir", sd, "--kv", "--runlog", os.path.join(sd, "r.jsonl")]
             rc = exit_tick_run.main(args + ["--apply"], runner=lambda cmd: ran.append(cmd) or (0, ""), out=outl.append)
-            self.assertEqual((rc, ran), (2, []), outl)
+            self.assertEqual(rc, 2, outl)
+            self.assertEqual(len(ran), 1)      # row 2346: a refused apply runs the DRY command once (it was: nothing run)
+            self.assertNotIn("--apply", ran[0])
             self.assertIn("REFUSED: --apply needs 3 clean dry runs in a row", outl)
+            ran.clear()
             exit_tick_run.main(args, runner=lambda cmd: ran.append(cmd) or (0, "exit_tick tickets=0 checked=0 jobs=0 written=0 not_checked=0"), out=outl.append)
             self.assertNotIn("--apply", ran[0])
 

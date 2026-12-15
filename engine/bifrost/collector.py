@@ -140,7 +140,15 @@ class Collector:
         if act == "labeled" and self._label(p, pr) == QUEUE_LABEL:      # the queue label is the fact that the PR is queued (design Stage 4 step 1)
             return [self._ev("pr:%d:queued:%s" % (n, head), "MERGE_QUEUED", p["sender"]["login"], pr["updated_at"], ticket=self.pr_row.get(n), head=head, result="pass", evidence=pr.get("html_url"), pr=n)]
         if act == "opened":      # row 2094: drafts included; the PR number is how the ledger row gets its pr
-            return [self._ev("pr:%d:opened:%s" % (n, head), "PR_OPENED", p["sender"]["login"], pr["updated_at"], ticket=self.pr_row.get(n), head=head, evidence=pr.get("html_url"), pr=n)]
+            when = pr.get("updated_at") or p.get("created_at")      # row 2345: the Events API object has no updated_at; tools/feed_events.py adds the pr.get fields, and the event time stands in when that read failed
+            out = [self._ev("pr:%d:opened:%s" % (n, head), "PR_OPENED", p["sender"]["login"], when, ticket=self.pr_row.get(n), head=head, evidence=pr.get("html_url"), pr=n)]
+            if pr.get("draft") is False:      # row 2345: a PR opened ready is ready for QA, the same as a draft turned ready (Romanoff WO-M69501)
+                out.append(self._ev("pr:%d:ready:%s:%s" % (n, head, dubai(when)), "READY_FOR_QA", p["sender"]["login"], when, ticket=self.pr_row.get(n), head=head, evidence=pr.get("html_url"), pr=n))
+            elif "draft" in pr and pr["draft"] is not True:      # a failed pr.get (feed_events sets draft None) or a draft that is not a boolean is never guessed ready; a payload with no draft key at all (an older source) gives PR_OPENED only, as before
+                line = "NOT CHECKED: PR %d opened without a readable draft flag (pr.get failed or not a boolean): PR_OPENED only, no READY_FOR_QA" % n
+                if line not in self._other_lines:
+                    self._other_lines.append(line)
+            return out
         if act == "ready_for_review":
             return [self._ev("pr:%d:ready:%s:%s" % (n, head, dubai(pr["updated_at"])), "READY_FOR_QA", p["sender"]["login"], pr["updated_at"], ticket=self.pr_row.get(n),
                              head=head, evidence=pr.get("html_url"), pr=n)]

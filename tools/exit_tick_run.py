@@ -278,10 +278,12 @@ def _main(argv, runner, now, out, ctx):
         line = "exit-tick-run stopped: %s is present, nothing run" % stop
         out(line)
         return 0 if log("stopped", 0, line) else 2
-    if a.apply and not clean_dry_runs(log_p, now=clock, max_age=a.max_age_minutes):
+    apply_now, refused_gate = a.apply, False
+    if a.apply and not clean_dry_runs(log_p, now=clock, max_age=a.max_age_minutes):      # row 2346: ONLY this refusal still runs the DRY command and logs it (so the gate can fill); the exit stays 2
         out("REFUSED: --apply needs 3 clean dry runs in a row")
-        return 2
-    if a.apply:      # row 2178: the inputs the apply would read must be fresh and not empty (with --runlog the tickets come from the run log: only the facts file)
+        apply_now, refused_gate, mode = False, True, "dry"
+        ctx.update(mode=mode)
+    if apply_now:      # row 2178: the inputs the apply would read must be fresh and not empty (with --runlog the tickets come from the run log: only the facts file)
         files = [a.facts or os.path.join(sd, "exit-facts.json")] + ([] if a.runlog else [a.tickets or os.path.join(sd, "exit-tickets.json")])
         why = next(filter(None, (stale_input(f, clock, a.max_age_minutes) for f in files)), None)
         if why:
@@ -301,7 +303,7 @@ def _main(argv, runner, now, out, ctx):
             out("exit-tick-run busy: another run holds the lock, nothing done")
             return 0
         runner = runner or default_runner(a.python, a.checkout or os.path.dirname(HERE), a.timeout)
-        cmd = build_command(a.python, a.apply, sd, a.tickets or os.path.join(sd, "exit-tickets.json"), a.facts or os.path.join(sd, "exit-facts.json"), a.runlog, a.kv, a.outbox)
+        cmd = build_command(a.python, apply_now, sd, a.tickets or os.path.join(sd, "exit-tickets.json"), a.facts or os.path.join(sd, "exit-facts.json"), a.runlog, a.kv, a.outbox)
         try:
             crc, text = runner(cmd)
             err = None
@@ -334,7 +336,7 @@ def _main(argv, runner, now, out, ctx):
         out(line)
         if not log(mode, rc, line):
             rc = 2
-        return rc
+        return 2 if refused_gate else rc      # row 2346: a refused apply stays exit 2 (Romanoff WO-M69544)
     finally:
         os.close(lock_fd)
 
