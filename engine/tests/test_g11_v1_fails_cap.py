@@ -71,9 +71,14 @@ class BuildStoppedKv(unittest.TestCase):
             json.dump({"10": entry(), "20": entry()}, f)
         FakeKV.moves = []
         self.lines = []
+        import datetime, json, exit_tick_run      # row 2342: --kv --apply needs a run log with 3 clean dry lines
+        self.runlog = os.path.join(self.dir, "run.jsonl")
+        ts = datetime.datetime.fromtimestamp(NOW, exit_tick_run.DUBAI).strftime(exit_tick_run.TS_FORMAT)
+        with open(self.runlog, "w") as f:
+            f.write("".join(json.dumps({"ts": ts, "mode": "dry", "rc": 0}) + "\n" for _ in range(3)))
 
     def run_main(self, extra):
-        argv = ["--results", self.results, "--kv", "--bundle-dir", os.path.join(self.dir, "state")] + extra
+        argv = ["--results", self.results, "--kv", "--runlog", self.runlog, "--bundle-dir", os.path.join(self.dir, "state")] + extra
         return build_progress_tick.main(argv, reader=lambda: (ROWS, []), out=self.lines.append, clock=lambda: NOW, runner=lambda a: 0, kv_open=FakeKV)
 
     def test_build_progress_kv_apply_writes_build_stopped_with_switch(self):

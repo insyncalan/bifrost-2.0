@@ -33,8 +33,11 @@ Output, one result line per ticket (a stop adds its would write / written / alre
     ticket <t> NOT CHECKED: <why>
     build-progress tickets=<n> not_checked=<n>
 Exit 0 = every ticket checked (or none at stage 2), 2 = anything NOT CHECKED, a bad argument or REFUSED.
+Row 2342: `--runlog FILE` names the run log, one json line {ts, mode, rc} per run (mode dry or apply; ts as exit_tick_run, Dubai minute). `--kv --apply` is REFUSED (exit 2, nothing written) without --runlog, or unless the last 3 lines are dry runs
+with rc 0, each younger than exit_tick_run.MAX_AGE_MINUTES (exit_tick_run.clean_dry_runs, no second copy; a successful apply line does not close the gate). A run with --runlog also prints one line `build_progress <ticket> step=<step>` per stage 2 row (a run without it prints the old lines only).
 LIMIT: not run against the live KV, GitHub, Dum-E or the tower crontab (NOT CHECKED)."""
 import argparse
+import datetime
 import os
 import sqlite3
 import stat
@@ -46,6 +49,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 import exit_tick  # noqa: E402  (the one copy of open_regular, safe_line and _load)
+import exit_tick_run  # noqa: E402  (row 2342: the one copy of the 3-clean-dry-runs rule, its 30 minutes and the run log writer)
 from exit_tick import safe_line  # noqa: E402
 from bifrost import back_move, db, gate_fail_orders, kv_ledger, ledger, red_marker, sweep_readers  # noqa: E402
 
@@ -57,6 +61,9 @@ DUME_REPO = "plan"      # the word of the ledger repo (engine/tower/dume_client.
 DUME_DONE = ("done", "noop")
 REFUSED_APPLY = "REFUSED: --apply writes nothing: no writer is named"
 REFUSED_SWITCH = "REFUSED: --apply needs the stop switch file (a person makes it): %s"
+REFUSED_RUNLOG = "REFUSED: --kv --apply needs --runlog FILE (the run log of this tool), NOT CHECKED, nothing written"
+REFUSED_CLEAN = "REFUSED: --kv --apply needs 3 clean dry runs in a row in the run log, each younger than %d minutes (NOT CHECKED, nothing written)"
+STEP_LINE = "build_progress %s step=%s"
 REFUSED_BUNDLE = "REFUSED: --apply needs --bundle-dir, a folder that exists or can be made and that is writable and enterable (NOT CHECKED, nothing written)"
 WRITER_NAME = "ledger-event"
 KV_WRITER_NAME = "kv-ledger"
@@ -269,11 +276,37 @@ def main(argv=None, reader=None, out=print, clock=time.time, runner=None, kv_ope
     """a crash that is not one of the named cases is NOT CHECKED, exit 2: never a traceback; every printed line is escaped"""
     raw, out = out, (lambda x: raw(safe_line(x)))
     try:
-        return _main(argv, reader, out, clock, runner, kv_open)
+        rc = _main(argv, reader, out, clock, runner, kv_open)
     except Exception as e:      # noqa: BLE001
         out("NOT CHECKED: build_progress_tick crashed (%s), nothing more done" % type(e).__name__)
         out(SUMMARY % ("-", "-"))
+        rc = 2
+    return log_run(argv, out, clock, rc)
+
+
+def log_run(argv, out, clock, rc):
+    """row 2342: one json line {ts, mode, rc} per run, dry or apply, in the file --runlog names (exit_tick_run.append_log). No --runlog or a bad argument line = nothing to log. A line that cannot be written is NOT CHECKED (rc 2)."""
+    a = _parse_runlog(argv)
+    if not a:
+        return rc
+    path, apply_ = a
+    entry = {"ts": datetime.datetime.fromtimestamp(clock(), exit_tick_run.DUBAI).strftime(exit_tick_run.TS_FORMAT), "mode": "apply" if apply_ else "dry", "rc": rc}
+    if not exit_tick_run.append_log(path, entry):
+        out("NOT CHECKED: run log %s not written" % os.path.basename(path))
         return 2
+    return rc
+
+
+def _parse_runlog(argv):
+    """-> (runlog path, apply flag) or None (no --runlog, or an argument line that does not parse)"""
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument("--runlog")
+    p.add_argument("--apply", action="store_true")
+    try:
+        a, _ = p.parse_known_args(argv)
+    except SystemExit:
+        return None
+    return (a.runlog, a.apply) if a.runlog and "\0" not in a.runlog else None
 
 
 def _main(argv, reader, out, clock, runner=None, kv_open=None):
@@ -284,6 +317,7 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None):
     ap.add_argument("--kv", action="store_true", help="row 2314: with --apply and --switch, write BUILD_STOPPED to the KV ledger (back_move.run_kv, Dum-E path); no --db needed")
     ap.add_argument("--bundle-dir", help="the folder of the git bundle of a stopped row (build-stop-<t>-<since>.bundle); a stop is NOT CHECKED without it")
     ap.add_argument("--repo", default=None, help="the checkout the bundle is made in (default: this checkout)")
+    ap.add_argument("--runlog", help="row 2342: the run log (json lines {ts, mode, rc}); --kv --apply is REFUSED unless its last 3 lines are clean dry runs")
     ap.add_argument("--switch", help="the stop switch: a regular file a person makes; --apply is REFUSED without it")
     try:
         a = ap.parse_args(argv)
@@ -297,6 +331,16 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None):
         out(REFUSED_SWITCH % (a.switch or "(none)"))
         out(SUMMARY % ("-", "-"))
         return 2
+    if a.apply and a.kv:      # row 2342: the same gate exit_tick_run has, the one rule (clean_dry_runs), before anything is made or written
+        if not a.runlog:
+            out(REFUSED_RUNLOG)
+            out(SUMMARY % ("-", "-"))
+            return 2
+        now = datetime.datetime.fromtimestamp(clock(), exit_tick_run.DUBAI)
+        if not exit_tick_run.clean_dry_runs(a.runlog, skip_applied=True, now=now, max_age=exit_tick_run.MAX_AGE_MINUTES):
+            out(REFUSED_CLEAN % exit_tick_run.MAX_AGE_MINUTES)
+            out(SUMMARY % ("-", "-"))
+            return 2
     if a.bundle_dir and "\0" not in a.bundle_dir:
         a.bundle_dir = os.path.abspath(a.bundle_dir)
     if a.apply and (not a.bundle_dir or "\0" in a.bundle_dir or not bundle_dir_usable(a.bundle_dir)):
@@ -346,8 +390,15 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None):
         for t in tickets:
             try:
                 if results is None:
+                    if a.runlog:
+                        out(STEP_LINE % (t, "NOT CHECKED"))
                     raise ValueError(why)
                 ent = results.get(t)
+                if a.runlog:      # row 2342: with a run log, one line per stage 2 row, so the sweep log shows every one (a run without --runlog prints the old lines only)
+                    try:
+                        out(STEP_LINE % (t, decide(ent)["action"]))
+                    except (ValueError, TypeError, KeyError, AttributeError):
+                        out(STEP_LINE % (t, "NOT CHECKED"))
                 out("ticket %s %s" % (t, judge(ent)))
                 got = decide(ent)
                 if got["action"] != "stop":
