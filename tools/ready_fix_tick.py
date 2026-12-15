@@ -11,7 +11,7 @@ ready_driver.drive(tickets, now, live=True, send=send, move=move, open_jobs=(), 
 KILL SWITCH: ready_fix_live.live_enabled(): env BIFROST_READY_FIX_LIVE = 0 / off / false / no / stop turns the fix off (drive then only sends the one job to the owner as before). The summary line says fix=on|off.
 --state: json {"state": {ticket: store}} = Live.state, read before the sweep (missing = empty, unreadable = exit 2) and saved atomically after every --apply sweep, so the escalation stays once per body across runs.
 Board facts per ticket: lint verdict and REVIEW stamp come from the tower ticket_lint (gates/ticket_lint.py in BIFROST_WO: lint rules except L8 -> pass, review_status -> stamp); not importable = no verdict = drive says NOT CHECKED. The row's `owner` is the owner of the job (NOT CHECKED that it is the right one). stored_hash = the row's ready_hash.
-Row 2340: the move to Ready is two writes, in this order: the board card (Dum-E project.field.set), then the KV row stage 0 -> 1 (kvl.move through the Dum-E stage_sender, ledger.correct, compare-and-set; the row's own ready_hash). A failure of the second is a not-made move (NOT CHECKED, exit 1); the next sweep repeats the first (same key: noop) and retries the second. Dry: neither.
+Row 2340: the move to Ready is two writes, in this order: the board card (Dum-E project.field.set), then the KV row stage 0 -> 1 (kvl.move through the Dum-E stage_sender, ledger.correct, compare-and-set; the row's own ready_hash). A failure of the second is a not-made move (NOT CHECKED, exit 2); the next sweep repeats the first (same key: noop) and retries the second. Dry: neither.
 Exit 0 ran and nothing NOT CHECKED, 1 something is NOT CHECKED or a fix was not written, 2 usage / state unreadable / KV or Dum-E not reachable / crash. NOT CHECKED here: the live KV, Dum-E and wo.py (tests use fakes)."""
 import argparse
 import hashlib
@@ -47,7 +47,7 @@ def not_wired_move(ticket):
     raise NotWired("NOT CHECKED: the move to Ready is not wired in this tool (%s)" % ticket)
 
 
-def make_move(dume, a, load_json=None, kvl=None):
+def make_move(dume, a, load_json=None, kvl=None, kv_failed=None):
     """-> move(ticket) for ready_driver.drive: ONE Dum-E project.field.set (the board Status of the ticket's card = the "1 Ready for Build" option id), key = dume_key("ready-move", ticket) so a repeat is one request (Dum-E answers noop). The board items file (--board-json), the Status field id (--status-field) and the options file (--options, {"status": {text: option id}}) are read on the FIRST move only; any of them missing, a ticket with no card or no option id, or a reply that is not done / noop raises (drive lists it NOT CHECKED, never a counted move)."""
     load = load_json or shadow_daily.load_json
     cache = {}
@@ -73,7 +73,13 @@ def make_move(dume, a, load_json=None, kvl=None):
         res = dume(MOVE_OP, REPO, "0", board_writer.payload(item, a.status_field, opt), a.requester, key, "ready fix: move to Ready", wait=a.wait)
         if not isinstance(res, dict) or res.get("status") not in OK:
             raise RuntimeError("Dum-E did not take the move (%s)" % (res.get("status") if isinstance(res, dict) else "no reply"))
-        kv_move(kvl, ticket)      # row 2340: the board card is on Ready, now the KV row too (stage 0 -> 1); a failure here is the same not-made move, the next sweep sends the board op again (key: noop) and retries this
+        try:
+            kv_move(kvl, ticket)
+        except (NotWired, kv_ledger.NotChecked, kv_ledger.Refused, kv_ledger.QueueUnreachable):
+            if kv_failed is not None:
+                kv_failed.append(str(ticket))      # main: exit 2 (ticket 2340 AP3, a failed or refused KV write)
+            raise
+        # row 2340: the board card is on Ready, now the KV row too (stage 0 -> 1); a failure here is the same not-made move, the next sweep sends the board op again (key: noop) and retries this
     return move
 
 
@@ -87,7 +93,12 @@ def kv_move(kvl, ticket):
     got = kvl.get(str(ticket))
     if got is None:
         raise NotWired("NOT CHECKED: ticket %s has no KV row, the stage was not written" % ticket)
+    if kv_ledger.row_engine_stage(got[0], str(ticket))[0] != 0:      # a row that is no longer at stage 0 since the sweep read it (already 1, or further on) is never written (no move back)
+        return
     kvl.move(str(ticket), "1", cmd=KV_MOVE_CMD, reason="READY_CHECK_PASSED, move to Ready", apply=True, if_rev=got[1])
+    back = kvl.get(str(ticket))      # read back: the row must now read engine stage 1
+    if back is None or kv_ledger.row_engine_stage(back[0], str(ticket))[0] != 1:
+        raise NotWired("NOT CHECKED: ticket %s: the KV stage read back is not 1 after the write" % ticket)
 
 
 def wo_dir():
@@ -312,13 +323,15 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
         rep["skipped"] = skipped
         return rep, nc + more, None
     reader = Reader(dume, hist, a.requester, a.wait, clock)
+    kv_failed = []
     skipped = []
     tickets, more = gather(rows, reader.doc, board_of, skipped, reader.state_of)
     notify = make_notify(a.outbox, sender, now)
     live = ready_fix_live.Live(dume, hist, items, BY, now, state=state, requester=a.requester, wait=a.wait, fresh_body=reader.fresh_body, notify=notify)
     live.ad = review_stamp.StampAdapters(dume, hist, items, BY, now, a.requester, a.wait, reader.fresh_body, notify=notify, doc_of=reader.doc, board_of=board_of)      # the restamp also writes the board REVIEW stamp (PM ruling 01-12)
-    rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=make_move(dume, a, kvl=items), open_jobs=(), fix=live.fix)
+    rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=make_move(dume, a, kvl=items, kv_failed=kv_failed), open_jobs=(), fix=live.fix)
     rep["skipped"] = skipped
+    rep["kv_stage_failed"] = kv_failed
     return rep, nc + more, live
 
 
@@ -430,6 +443,8 @@ def main(argv=None, out=print, opener=None, dume_loader=None, sender=None, now=N
     on = ready_fix_live.live_enabled()
     out("ready_fix_tick %s fix=%s jobs=%d moves=%d fixes=%d writes=%d held=%d skipped_closed=%d not_checked=%d kv_not_checked=%d" % (
         "applied" if a.apply else "dry-run", "on" if on else "off", len(rep["jobs"]), len(rep["moves"]), len(rep["fixes"]), rep["writes"], len(rep["held"]), len(rep.get("skipped_closed", ())), len(rep["not_checked"]), len(nc)))
+    if rep.get("kv_stage_failed"):      # row 2340 (ticket AP3): a failed or refused KV stage write is exit 2
+        return 2
     return 1 if (nc or rep["not_checked"] or bad_fixes(rep)) else 0
 
 

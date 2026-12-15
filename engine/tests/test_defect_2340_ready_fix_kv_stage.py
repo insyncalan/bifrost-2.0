@@ -39,7 +39,7 @@ def requests(r):
 
 
 class KvStage(unittest.TestCase):
-    def test_the_move_to_ready_also_writes_the_kv_stage_0_to_1(self):      # AP1
+    def test_a_good_board_move_writes_kv_stage_0_to_1(self):      # AP1: written once, read back as stage 1
         r = kv_rig()
         rc, out = apply(r)
         self.assertEqual(len(r.dume.moves()), 1, out)      # the board op, as before
@@ -51,7 +51,20 @@ class KvStage(unittest.TestCase):
         self.assertIn("move 7: move to Ready", out)
         self.assertEqual(rc, 0, out)
 
-    def test_a_row_already_at_stage_1_is_not_moved_again_and_a_second_sweep_writes_nothing(self):      # AP2 (repeat sweep) and AP3 (stage 1 row)
+    def test_a_failed_board_move_writes_no_kv_stage(self):      # AP2: Dum-E does not take the board move: 0 KV requests, the row stays 0, the NOT CHECKED line
+        for mode in ("failed", "error", "raise"):
+            r = kv_rig(board_mode=mode)
+            rc, out = apply(r)
+            self.assertEqual((requests(r), kv_row(r)["stage"]), ([], 0), (mode, out))
+            self.assertTrue(any("not_checked: 7" in x for x in out), (mode, out))
+            self.assertNotEqual(rc, 0, (mode, out))
+
+    def test_a_row_not_at_stage_0_is_not_written(self):      # AP4: a row at stage 2 is not swept for the move: 0 board ops, 0 KV requests, the row unchanged
+        r = kv_rig(row=dict(ROW, stage=2))
+        rc, out = apply(r)
+        self.assertEqual((requests(r), r.dume.moves(), kv_row(r)["stage"]), ([], [], 2), out)
+
+    def test_a_repeat_sweep_writes_nothing_new(self):      # AP5: the second sweep (the row is at 1 now): 0 new KV requests, 0 new board ops
         r = kv_rig()
         apply(r)
         rc2, out2 = apply(r)
@@ -59,29 +72,35 @@ class KvStage(unittest.TestCase):
         self.assertEqual(len(r.dume.moves()), 1, out2)
         self.assertEqual(rc2, 0, out2)
 
-    def test_a_queue_that_cannot_be_reached_is_not_checked_and_the_next_sweep_finishes_it(self):      # AP4
+    def test_a_queue_that_cannot_be_reached_is_not_checked_exit_2_and_the_next_sweep_finishes_it(self):      # failure after a good board move
         r = kv_rig()
         r.items.stage_sender.raises = kv_ledger.QueueUnreachable()
         rc, out = apply(r)
         self.assertEqual(kv_row(r)["stage"], 0)
         self.assertFalse(any(x.startswith("move 7") for x in out), out)
         self.assertTrue(any("not_checked: 7" in x for x in out), out)
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 2, out)      # ticket AP3: a failed KV write is exit 2
         r.items.stage_sender.raises = None
         rc2, out2 = apply(r)      # the board op repeats (same Dum-E key = noop), the KV write goes through
         self.assertEqual(len(set(r.dume.keys)), 1, r.dume.keys)
         self.assertEqual(kv_row(r)["stage"], 1, out2)
         self.assertEqual(rc2, 0, out2)
 
-    def test_a_row_with_no_ready_hash_is_refused_not_forced(self):      # AP5: kvl.move refuses a hashless stage 1 (row 2316); the tool does not pass allow_hashless
+    def test_a_row_without_ready_hash_is_not_moved_to_1(self):      # AP3: kvl.move refuses a hashless stage 1 (row 2316), the tool does not pass allow_hashless: 0 writes, one NOT CHECKED line, exit 2
         r = kv_rig(row={"stage": 0, "stage_numbering": 2, "owner": "owner-a"})
         rc, out = apply(r)
         self.assertEqual(kv_row(r)["stage"], 0)
         self.assertEqual(requests(r), [])
         self.assertTrue(any("not_checked: 7" in x and "ready_hash" in x for x in out), out)
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 2, out)
 
-    def test_a_dry_run_writes_nothing_to_the_kv(self):      # AP6
+    def test_a_row_that_moved_on_since_the_sweep_read_it_is_not_moved_back(self):      # Hawkeye note 3: kv_move re-reads the row; stage 2 (or 1) is 0 writes
+        for stage in (1, 2, 3):
+            r = kv_rig(row=dict(ROW, stage=stage))
+            tick.kv_move(r.items, "7")
+            self.assertEqual((requests(r), kv_row(r)["stage"]), ([], stage))
+
+    def test_a_dry_run_writes_nothing_to_the_kv(self):      # pin (passes before and after)
         r = kv_rig()
         with clean_env():
             rc, out = r.run(["--kv"] + r.board_args)
@@ -89,7 +108,7 @@ class KvStage(unittest.TestCase):
         self.assertEqual(kv_row(r)["stage"], 0)
         self.assertTrue(any(x.startswith("WOULD move 7") for x in out), out)
 
-    def test_the_apply_handle_carries_the_dume_stage_sender_and_there_is_no_second_tick(self):      # AP7: open_kv(dume) builds the ITEMS handle with the build_progress_tick sender; tools/ has no new tick file for the move
+    def test_the_apply_handle_carries_the_dume_stage_sender_and_there_is_no_second_tick(self):      # open_kv(dume) builds the ITEMS handle with the build_progress_tick sender; tools/ has no new tick file for the move
         import unittest.mock as mock
         seen = {}
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None, stage_sender=None: seen.setdefault("s", stage_sender) or object()), \
