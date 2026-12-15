@@ -75,13 +75,17 @@ class ExitRun(unittest.TestCase):
         self.inputs()
         self.seed([self.dry("2020-01-01 00:00")] * 3)
         rc, r = self.go(["--apply"])
-        self.assertEqual((rc, r.calls), (2, []), self.out)
+        self.assertEqual(rc, 2, self.out)
+        self.assertEqual(len(r.calls), 1)      # row 2346: a refused apply runs the DRY command once (it was: nothing run)
+        self.assertNotIn("--apply", r.calls[0])
         self.assertTrue(self.out[0].startswith(REFUSED) or self.out[0].startswith("NOT CHECKED"), self.out)
         # a stale line among fresh ones, and a line with no readable ts, also lock
         for bad in (self.dry("2020-01-01 00:00"), self.dry("x"), self.dry(self.stamp(31))):
             self.seed([self.dry(), self.dry(), bad])
             rc, r = self.go(["--apply"])
-            self.assertEqual((rc, r.calls), (2, []), (bad, self.out))
+            self.assertEqual(rc, 2, (bad, self.out))
+            self.assertEqual(len(r.calls), 1)      # row 2346: a refused apply runs the DRY command once (it was: nothing run)
+            self.assertNotIn("--apply", r.calls[0])
         # facts=[] (empty), a stale facts file, an empty or stale tickets file, a missing facts file
         self.seed([self.dry()] * 3)
         for kw in ({"facts": "[]"}, {"facts": ""}, {"facts": None}, {"tickets": "[]"}, {"tickets": None}, {"facts": '[{"a": 1}]', "age_min": 31}):
@@ -101,7 +105,9 @@ class ExitRun(unittest.TestCase):
                 rc, r = self.go([], Runner(0, text))
                 self.assertEqual(rc, 2, (text, self.out))
             rc, r = self.go(["--apply"])
-            self.assertEqual((rc, r.calls), (2, []), (text, self.out))
+            self.assertEqual(rc, 2, (text, self.out))
+            self.assertEqual(len(r.calls), 1)      # row 2346: a refused apply runs the DRY command once (it was: nothing run)
+            self.assertNotIn("--apply", r.calls[0])
             os.remove(self.p("exit-tick-runs.jsonl"))
         # the reader alone: a log line of a past version with not_checked>0 or a NOT CHECKED summary, rc 0, is not clean
         for summary in ("exit-tick-run t tickets=2 checked=1 jobs=0 written=0 not_checked=3 exit=0", "NOT CHECKED: x"):
@@ -118,7 +124,9 @@ class ExitRun(unittest.TestCase):
         # the count rule is unchanged: 2 fresh lines are not enough
         self.seed([self.dry(), self.dry()])
         rc, r = self.go(["--apply"])
-        self.assertEqual((rc, r.calls), (2, []))
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(r.calls), 1)      # row 2346: a refused apply runs the DRY command once (it was: nothing run)
+        self.assertNotIn("--apply", r.calls[0])
         # a stated other age (30 minutes by default): a 40 minute old line is fine with --max-age-minutes 60
         self.seed([self.dry(self.stamp(40))] * 3)
         rc, r = self.go(["--apply", "--max-age-minutes", "60"])

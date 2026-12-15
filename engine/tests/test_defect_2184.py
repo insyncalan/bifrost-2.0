@@ -92,10 +92,12 @@ class Ready(unittest.TestCase):
         }
         for name, entries in cases.items():
             self.out.clear()
+            self.calls.clear()      # row 2346: each case counts its own dry run
             self.seed(entries)
             rc = self.go(APPLY)
             self.assertEqual(rc, 2, name)
-            self.assertEqual(self.calls, [], name)
+            self.assertEqual(len(self.calls), 1, name)      # row 2346: a refused apply runs the DRY command once (it was: nothing run)
+            self.assertNotIn("--apply", self.calls[0], name)
             self.assertTrue(self.out[0].startswith("REFUSED: --apply needs 3 clean dry runs"), (name, self.out))
 
     def test_fresh_clean_dry_lines_still_unlock_apply_2184(self):

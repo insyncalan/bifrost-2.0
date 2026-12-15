@@ -187,12 +187,13 @@ def main(argv=None, runner=None, now=None, out=print):
     if a.apply and (a.status_field is not None and a.status_field < 1):
         out("REFUSED: --status-field must be a positive whole number")
         return 2
-    if a.apply and not clean_dry_runs(log_p, t_now):
+    apply_now, refused_gate = a.apply, False
+    if a.apply and not clean_dry_runs(log_p, t_now):      # row 2346: ONLY this refusal still runs the DRY command and logs it (so the gate can fill); the exit stays 2
         out("REFUSED: --apply needs 3 clean dry runs in a row, each younger than 30 minutes with not_checked=0 (run log %s)" % log_p)
-        return 2
+        apply_now, refused_gate, mode = False, True, "dry"
     board_json = a.board_json or os.path.join(sd, "items.json")
     options = a.options or os.path.join(sd, "board-options.json")
-    if a.apply:
+    if apply_now:
         missing = []
         if a.status_field is None:
             missing.append("--status-field")
@@ -218,7 +219,7 @@ def main(argv=None, runner=None, now=None, out=print):
             out("ready-tick-run busy: another run holds the lock, nothing done")
             return 0
         runner = runner or default_runner(a.python, a.checkout or os.path.dirname(HERE), a.timeout)
-        cmd = build_command(a.python, a.apply, sd, (a.requester or "").strip() if a.apply else None,
+        cmd = build_command(a.python, apply_now, sd, (a.requester or "").strip() if apply_now else None,
                             a.status_field, board_json, options)
         try:
             crc, text = runner(cmd)
@@ -245,7 +246,7 @@ def main(argv=None, runner=None, now=None, out=print):
         out("ready-tick-run %s mode=%s rc=%d %s" % (ts, mode, rc, summary))
         if not log(mode, rc, summary):
             rc = 2
-        return rc
+        return 2 if refused_gate else rc      # row 2346: a refused apply stays exit 2 (Romanoff WO-M69544)
     finally:
         os.close(lock_fd)
 

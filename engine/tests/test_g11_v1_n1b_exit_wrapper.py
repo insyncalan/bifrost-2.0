@@ -144,8 +144,9 @@ class Gate(Base):
             self.out.clear()
             rc, r = self.go(args)
             self.assertEqual(rc, 2)
-            self.assertEqual(self.out, ["REFUSED: --apply needs 3 clean dry runs in a row"])
-            self.assertEqual(r.calls, [])
+            self.assertEqual(self.out[0], "REFUSED: --apply needs 3 clean dry runs in a row")      # row 2346: then the dry run's own line follows
+            self.assertEqual(len(r.calls), 1)      # row 2346: a refused apply runs the DRY command once (it was: nothing run)
+            self.assertNotIn("--apply", r.calls[0])
         self.seed(3)
         self.out.clear()
         rc, r = self.go(args)
