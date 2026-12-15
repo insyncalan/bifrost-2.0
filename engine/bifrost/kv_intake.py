@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 BY = "feed-intake"
 CMD = "feed-intake"
 PLAN_REPO = "insyncalan/clark-plan"
-READ_OPS = ("events.list", "issue.get")      # the only Dum-E ops this run may send (GET-only)
+READ_OPS = ("events.list", "issue.get", "pr.get")      # the only Dum-E ops this run may send (GET-only)
 OK = ("done", "noop")
 MAX_TICKET_DIGITS = 9
 MAX_TITLE = 1000      # the longest issue.get title that is read at all (longer = no title, NOT CHECKED)
