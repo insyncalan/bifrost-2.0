@@ -15,7 +15,7 @@ import ledger_recompute_daily  # noqa: E402
 from bifrost import heartbeat  # noqa: E402
 
 DOCS = {
-    "ledger_recompute_daily": (ledger_recompute_daily, ROOT / "docs" / "ledger-recompute-install.md", "--db LEDGER"),
+    "ledger_recompute_daily": (ledger_recompute_daily, ROOT / "docs" / "ledger-recompute-install.md", "--kv"),
     "board_apply": (board_apply, ROOT / "docs" / "board-apply-install.md", "--kv --board-json ITEMS.json"),
 }
 PARTS = ("## Usage", "## Files read and written", "## The apply switch and its owner", "## NOT CHECKED")

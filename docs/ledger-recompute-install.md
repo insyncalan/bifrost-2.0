@@ -1,10 +1,10 @@
 # Ledger recompute daily: install and operate (G11, row 2034)
 
-`tools/ledger_recompute_daily.py` replays every ticket's events with `ledger.recompute` and compares the result with `ticket_state`. It decides nothing and changes nothing.
+`tools/ledger_recompute_daily.py` reads the live KV and checks each row's stage and (stage, sub_state) pair. The SQLite path (`--db`, `ledger.recompute` over the event log) is retired (row 2336): `--db` is refused, exit 2. It decides nothing and changes nothing.
 
 ## Usage
 
-    python3 tools/ledger_recompute_daily.py --db LEDGER [--day YYYY-MM-DD]
+    python3 tools/ledger_recompute_daily.py --kv [--day YYYY-MM-DD]
 
 Prints ONE line: `recompute <day> tickets=N differences=N ok|ALERT`. With differences the first 5 follow (one per line) and `N more not shown` says how many were cut. Exit 0 = it ran (ok or ALERT). Exit 2 = NOT CHECKED (no ledger, not a ledger, recompute raised, `--kv` with `--db`, a KV that cannot be reached): never a pass.
 
@@ -12,7 +12,7 @@ Prints ONE line: `recompute <day> tickets=N differences=N ok|ALERT`. With differ
 
 ## Files read and written
 
-- reads: the sqlite ledger given by `--db`, opened `mode=ro`. With `--kv`: the KV rows of bucket ITEMS, read only.
+- reads: the KV rows of bucket ITEMS, read only (`--kv`).
 - writes: nothing. No outbox order, no message, no ledger change. The only file written by the job's run is the heartbeat line, in the file named by `BIFROST_HEARTBEATS` (unset writes nothing).
 
 ## The apply switch and its owner
@@ -23,9 +23,9 @@ There is no apply switch: the tool is read only and has no `--apply`, so it is d
 
 Box time is UTC. The job beats under `ledger_recompute_daily` (`heartbeat.JOBS`: daily at `57 23`). The line, with CHECKOUT the cron checkout and LEDGER the tower ledger:
 
-    57 23 * * * python3 CHECKOUT/tools/ledger_recompute_daily.py --db LEDGER
+    57 23 * * * python3 CHECKOUT/tools/ledger_recompute_daily.py --kv
 
-The tool prints its own line: `python3 tools/ledger_recompute_daily.py --print-cron [--python P] [--checkout C]` (row 2033). It prints the time and the tool path only; it takes no tool argument, so the one required argument `--db` is added to the line above by hand. The test runs the real `--print-cron` and compares: the printed line plus the arguments is the line above.
+The tool prints its own line: `python3 tools/ledger_recompute_daily.py --print-cron [--python P] [--checkout C]` (row 2033). It prints the time and the tool path only; it takes no tool argument, so the one required argument `--kv` is added to the line above by hand. The test runs the real `--print-cron` and compares: the printed line plus the arguments is the line above.
 
 ## NOT CHECKED
 
