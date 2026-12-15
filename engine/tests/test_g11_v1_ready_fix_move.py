@@ -111,7 +111,7 @@ class Move(unittest.TestCase):
             self.assertIn("moves=0", out[-1], (mode, out))
             self.assertFalse(any(x.startswith("move 7") for x in out), (mode, out))
             self.assertTrue(any("not_checked: 7" in x for x in out), (mode, out))
-            self.assertEqual(rc, 1, (mode, out))
+            self.assertEqual(rc, 2, (mode, out))      # row 2349 AP4: the KV row is written first, so a failed board op after it is exit 2 (it was 1)
 
     def test_apply_without_the_status_field_or_the_options_is_refused_and_sends_nothing(self):
         """Romanoff 02-12 21:16: --status-field and the options file as tools/board_tick.py; a ticket that needs the move with either missing is REFUSED (line starts REFUSED, listed NOT CHECKED, exit 1, nothing sent). The sweep itself still runs: a global --apply refusal would turn 11 pinned lines of test_g11_ready_fix_tick red (they call --apply with no status field)."""

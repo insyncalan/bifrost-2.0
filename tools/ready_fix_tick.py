@@ -11,7 +11,7 @@ ready_driver.drive(tickets, now, live=True, send=send, move=move, open_jobs=(), 
 KILL SWITCH: ready_fix_live.live_enabled(): env BIFROST_READY_FIX_LIVE = 0 / off / false / no / stop turns the fix off (drive then only sends the one job to the owner as before). The summary line says fix=on|off.
 --state: json {"state": {ticket: store}} = Live.state, read before the sweep (missing = empty, unreadable = exit 2) and saved atomically after every --apply sweep, so the escalation stays once per body across runs.
 Board facts per ticket: lint verdict and REVIEW stamp come from the tower ticket_lint (gates/ticket_lint.py in BIFROST_WO: lint rules except L8 -> pass, review_status -> stamp); not importable = no verdict = drive says NOT CHECKED. The row's `owner` is the owner of the job (NOT CHECKED that it is the right one). stored_hash = the row's ready_hash.
-Row 2340: the move to Ready is two writes, in this order: the board card (Dum-E project.field.set), then the KV row stage 0 -> 1 (kvl.move through the Dum-E stage_sender, ledger.correct, compare-and-set; the row's own ready_hash). A failure of the second is a not-made move (NOT CHECKED, exit 2); the next sweep repeats the first (same key: noop) and retries the second. Dry: neither.
+Row 2349 (replaces the 2340 order): the move to Ready is three writes, in this order, the KV row being the truth and the board its mirror: (1) the row's ready_hash = ready.five_items_hash of the body the sweep judged (the existing ready_fix_live restamp writer, a row that already has one is not rewritten), (2) the KV stage 0 -> 1 (kvl.move through the Dum-E stage_sender, ledger.correct, compare-and-set), (3) the board card (Dum-E project.field.set). The board inputs are checked before any write. A failure of (1) or (2) sends no board op (NOT CHECKED, exit 2, the row stays at stage 0); a failure of (3) leaves the KV at stage 1 with no rollback (NOT CHECKED naming the board card, exit 2). Dry: none.
 Exit 0 ran and nothing NOT CHECKED, 1 something is NOT CHECKED or a fix was not written, 2 usage / state unreadable / KV or Dum-E not reachable / crash. NOT CHECKED here: the live KV, Dum-E and wo.py (tests use fakes)."""
 import argparse
 import hashlib
@@ -23,7 +23,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import board_writer, drift, held_row, kv_ledger, notifier, poller, ready_driver, ready_fix_live, review_stamp  # noqa: E402
+from bifrost import board_writer, drift, held_row, kv_ledger, notifier, poller, ready, ready_driver, ready_fix_live, review_stamp  # noqa: E402
 sys.path.insert(0, HERE)
 import board_apply  # noqa: E402
 import shadow_daily  # noqa: E402
@@ -47,7 +47,7 @@ def not_wired_move(ticket):
     raise NotWired("NOT CHECKED: the move to Ready is not wired in this tool (%s)" % ticket)
 
 
-def make_move(dume, a, load_json=None, kvl=None, kv_failed=None):
+def make_move(dume, a, load_json=None, kvl=None, kv_failed=None, hash_write=None):
     """-> move(ticket) for ready_driver.drive: ONE Dum-E project.field.set (the board Status of the ticket's card = the "1 Ready for Build" option id), key = dume_key("ready-move", ticket) so a repeat is one request (Dum-E answers noop). The board items file (--board-json), the Status field id (--status-field) and the options file (--options, {"status": {text: option id}}) are read on the FIRST move only; any of them missing, a ticket with no card or no option id, or a reply that is not done / noop raises (drive lists it NOT CHECKED, never a counted move)."""
     load = load_json or shadow_daily.load_json
     cache = {}
@@ -64,24 +64,42 @@ def make_move(dume, a, load_json=None, kvl=None, kv_failed=None):
             cache["v"] = (board_apply.item_ids(items), opt)
         return cache["v"]
 
-    def move(ticket):
-        ids, opt = inputs()
-        item = ids.get(str(ticket))
-        if not board_writer.valid_item_id(item):
-            raise NotWired("NOT CHECKED: ticket %s has no card on the board items file (no move)" % ticket)
-        key = poller.dume_key("ready-move", ticket)
-        res = dume(MOVE_OP, REPO, "0", board_writer.payload(item, a.status_field, opt), a.requester, key, "ready fix: move to Ready", wait=a.wait)
-        if not isinstance(res, dict) or res.get("status") not in OK:
-            raise RuntimeError("Dum-E did not take the move (%s)" % (res.get("status") if isinstance(res, dict) else "no reply"))
-        if kvl is None:      # the legacy call make_move(dume, a): no ITEMS handle, board move only (the cron path main() always passes kvl)
-            return
+    def kv_first(ticket):
+        """Row 2349: the KV row is the truth, so it is written FIRST: (1) the row's ready_hash (hash_write, the existing ready_fix_live restamp writer), (2) the stage 0 -> 1 (kv_move). A failure of either is NOT CHECKED and nothing after it is sent (no board op)."""
         try:
+            got = kvl.get(str(ticket))
+            if got is None:
+                raise NotWired("NOT CHECKED: ticket %s has no KV row, nothing written" % ticket)
+            if kv_ledger.row_engine_stage(got[0], str(ticket))[0] != 0:      # no longer at stage 0 since the sweep read it (already 1, or further on): nothing is written, no move back
+                return False
+            if callable(hash_write) and not (isinstance(got[0].get("ready_hash"), str) and got[0]["ready_hash"].strip()):
+                if hash_write(str(ticket)) is not True:
+                    raise NotWired("NOT CHECKED: ticket %s: the ready_hash was not written, no stage and no board op sent" % ticket)
             kv_move(kvl, ticket)
         except (NotWired, kv_ledger.NotChecked, kv_ledger.Refused, kv_ledger.QueueUnreachable):
             if kv_failed is not None:
                 kv_failed.append(str(ticket))      # main: exit 2 (ticket 2340 AP3, a failed or refused KV write)
             raise
-        # row 2340: the board card is on Ready, now the KV row too (stage 0 -> 1); a failure here is the same not-made move, the next sweep sends the board op again (key: noop) and retries this
+        return True
+
+    def move(ticket):
+        ids, opt = inputs()      # the board inputs are checked BEFORE any write: a missing card or option writes nothing at all
+        item = ids.get(str(ticket))
+        if not board_writer.valid_item_id(item):
+            raise NotWired("NOT CHECKED: ticket %s has no card on the board items file (no move)" % ticket)
+        if kvl is not None and not kv_first(ticket):
+            return
+        key = poller.dume_key("ready-move", ticket)
+        try:
+            res = dume(MOVE_OP, REPO, "0", board_writer.payload(item, a.status_field, opt), a.requester, key, "ready fix: move to Ready", wait=a.wait)
+            ok = isinstance(res, dict) and res.get("status") in OK
+            why = None if ok else "Dum-E did not take the move (%s)" % (res.get("status") if isinstance(res, dict) else "no reply")
+        except Exception as e:      # noqa: BLE001  (a crash of the board op is NOT CHECKED, the KV row stays where it is)
+            why = "%s: %s" % (type(e).__name__, e)
+        if why:
+            if kvl is not None and kv_failed is not None:
+                kv_failed.append(str(ticket))      # row 2349 AP4: the KV is at stage 1 and the board card is not: exit 2
+            raise RuntimeError("%s%s" % (why, ": the KV row is at stage 1, the board card %s is not on Ready (no rollback)" % item if kvl is not None else ""))
     return move
 
 
@@ -331,7 +349,10 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
     notify = make_notify(a.outbox, sender, now)
     live = ready_fix_live.Live(dume, hist, items, BY, now, state=state, requester=a.requester, wait=a.wait, fresh_body=reader.fresh_body, notify=notify)
     live.ad = review_stamp.StampAdapters(dume, hist, items, BY, now, a.requester, a.wait, reader.fresh_body, notify=notify, doc_of=reader.doc, board_of=board_of)      # the restamp also writes the board REVIEW stamp (PM ruling 01-12)
-    rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=make_move(dume, a, kvl=items, kv_failed=kv_failed), open_jobs=(), fix=live.fix)
+    def hash_write(t):      # row 2349: the five-items hash of the body the sweep judged, written by the existing ready_fix_live restamp writer (the plain KV compare-and-set write, not the stamp variant)
+        body = tickets.get(str(t), {}).get("body")
+        return isinstance(body, str) and ready_fix_live.Adapters.restamp(live.ad, str(t), ready.five_items_hash(body))
+    rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=make_move(dume, a, kvl=items, kv_failed=kv_failed, hash_write=hash_write), open_jobs=(), fix=live.fix)
     rep["skipped"] = skipped
     rep["kv_stage_failed"] = kv_failed
     return rep, nc + more, live
