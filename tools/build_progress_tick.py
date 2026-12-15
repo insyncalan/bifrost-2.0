@@ -275,22 +275,26 @@ def bundle_dir_usable(path):
 def main(argv=None, reader=None, out=print, clock=time.time, runner=None, kv_open=None):
     """a crash that is not one of the named cases is NOT CHECKED, exit 2: never a traceback; every printed line is escaped"""
     raw, out = out, (lambda x: raw(safe_line(x)))
+    ctx = {}
     try:
-        rc = _main(argv, reader, out, clock, runner, kv_open)
+        rc = _main(argv, reader, out, clock, runner, kv_open, ctx)
     except Exception as e:      # noqa: BLE001
         out("NOT CHECKED: build_progress_tick crashed (%s), nothing more done" % type(e).__name__)
         out(SUMMARY % ("-", "-"))
         rc = 2
+    if ctx.get("refused_gate"):      # row 2350: the refused apply ran the DRY pass; the log line is a dry line with the dry pass's own rc (so a clean one fills the gate), the exit stays 2
+        log_run(argv, out, clock, rc, mode="dry")      # a log line that cannot be written prints its own NOT CHECKED line
+        return 2
     return log_run(argv, out, clock, rc)
 
 
-def log_run(argv, out, clock, rc):
+def log_run(argv, out, clock, rc, mode=None):
     """row 2342: one json line {ts, mode, rc} per run, dry or apply, in the file --runlog names (exit_tick_run.append_log). No --runlog or a bad argument line = nothing to log. A line that cannot be written is NOT CHECKED (rc 2)."""
     a = _parse_runlog(argv)
     if not a:
         return rc
     path, apply_ = a
-    entry = {"ts": datetime.datetime.fromtimestamp(clock(), exit_tick_run.DUBAI).strftime(exit_tick_run.TS_FORMAT), "mode": "apply" if apply_ else "dry", "rc": rc}
+    entry = {"ts": datetime.datetime.fromtimestamp(clock(), exit_tick_run.DUBAI).strftime(exit_tick_run.TS_FORMAT), "mode": mode or ("apply" if apply_ else "dry"), "rc": rc}
     if not exit_tick_run.append_log(path, entry):
         out("NOT CHECKED: run log %s not written" % os.path.basename(path))
         return 2
@@ -309,7 +313,7 @@ def _parse_runlog(argv):
     return (a.runlog, a.apply) if a.runlog and "\0" not in a.runlog else None
 
 
-def _main(argv, reader, out, clock, runner=None, kv_open=None):
+def _main(argv, reader, out, clock, runner=None, kv_open=None, ctx=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--results", required=True)
     ap.add_argument("--apply", action="store_true")
@@ -339,8 +343,11 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None):
         now = datetime.datetime.fromtimestamp(clock(), exit_tick_run.DUBAI)
         if not exit_tick_run.clean_dry_runs(a.runlog, skip_applied=True, now=now, max_age=exit_tick_run.MAX_AGE_MINUTES):
             out(REFUSED_CLEAN % exit_tick_run.MAX_AGE_MINUTES)
-            out(SUMMARY % ("-", "-"))
-            return 2
+            if ctx is None:
+                out(SUMMARY % ("-", "-"))
+                return 2
+            ctx["refused_gate"] = True      # row 2350: ONLY this refusal runs the DRY pass (apply off, nothing written) and logs it as a dry line; the exit stays 2
+            a.apply = False
     if a.bundle_dir and "\0" not in a.bundle_dir:
         a.bundle_dir = os.path.abspath(a.bundle_dir)
     if a.apply and (not a.bundle_dir or "\0" in a.bundle_dir or not bundle_dir_usable(a.bundle_dir)):
