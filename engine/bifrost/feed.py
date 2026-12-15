@@ -142,7 +142,7 @@ def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None, 
         _bump(c["dropped"], "%s:%s" % k)
     c.update(poll=r["status"], new=r["new"], mapped=r["mapped"], skipped=len(r["skipped"]), other_repo=r["other_repo"], collector_skipped=len(col.skipped), inbox=puts["n"])
     c["gap_ids"] = {k: r[k] for k in ("old_id", "newest_id", "oldest_id")}      # row 2237: for the named gap line of the caller
-    if r["status"] in ("gap", "reset", "refused"):      # row 2237: a gap is a named stop, the state is NOT saved (the caller writes a reset itself)
+    if r["status"] in ("gap", "ahead", "reset", "refused"):      # row 2237 (ahead: row 2335): a gap is a named stop, the state is NOT saved (the caller writes a reset itself)
         pass
     elif r["status"] in ("ok", "unchanged", "primed") or pend:
         state["pr_row"] = {str(k): v for k, v in col.pr_row.items()}
