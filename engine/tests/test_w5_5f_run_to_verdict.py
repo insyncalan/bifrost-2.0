@@ -94,67 +94,11 @@ class RunToVerdict(unittest.TestCase):
         events = [(r[0], r[1]) for r in self.con.execute("SELECT kind, head FROM event_log WHERE ticket = ? AND kind IN ('QA_PASSED', 'QA_FAILED') ORDER BY seq", (TICKET,)).fetchall()]
         return out, events
 
-    def test_passing_run_folder_gives_qa_passed_on_its_head(self):
-        rc, line, folder, head = self.qa_run("ok", {"engine/tests/test_a.py": TWO}, {"engine/tests/test_a.py": THREE})
-        self.assertEqual(rc, 0, line)
-        for f in ("verdict.txt", "test_honesty.json"):
-            self.assertTrue(os.path.isfile(os.path.join(folder, f)), f)
-        lines, srv, extra = self.order(folder, head, ("scope", "ci"))
-        self.assertEqual((lines[0]["check"], lines[0]["result"], lines[0]["head"]), ("test_honesty", "pass", head))
-        self.assertEqual((srv["check"], srv["result"], srv["head"]), ("server", "pass", head))
-        path = self.ledger(head)
-        out, events = self.submit(path, lines + extra)
-        self.assertEqual((out["verdict"], out["refused"], out["submitted"]), ("QA_PASSED", [], 3))
-        self.assertEqual(events, [("QA_PASSED", head)])
-        # a second submit of the same order is no second event
-        out, events = self.submit(path, lines + extra)
-        self.assertEqual((out["duplicates"], events), (3, [("QA_PASSED", head)]))
 
-    def test_the_server_line_is_not_a_ledger_check_so_the_pass_cannot_come_from_it_alone(self):
-        rc, line, folder, head = self.qa_run("alone", {"engine/tests/test_a.py": TWO}, {"engine/tests/test_a.py": THREE})
-        lines, srv, _ = self.order(folder, head)
-        self.assertIsNotNone(srv)
-        out, events = self.submit(self.ledger(head), lines + [srv])
-        self.assertIsNone(out["verdict"])                        # scope and ci are owed: qa_run.sh does not run them for a local run (LIMIT)
-        self.assertEqual(events, [])
 
-    def test_deleted_test_run_folder_gives_qa_failed(self):
-        rc, line, folder, head = self.qa_run("del", {"engine/tests/test_a.py": TWO}, {"engine/tests/test_a.py": ONE})
-        self.assertEqual((rc, line), (1, "QA local %s QA_FAILED test_honesty" % head[:8]))
-        lines, srv, extra = self.order(folder, head, ("scope", "ci"))
-        self.assertEqual(lines[0]["result"], "fail")
-        self.assertIsNone(srv)                                   # server_line covers tests:<module> and npm_ci only; test_honesty goes through read_run
-        out, events = self.submit(self.ledger(head), lines + extra)
-        self.assertEqual(out["verdict"], "QA_FAILED")
-        self.assertEqual(events, [("QA_FAILED", head)])
 
-    def test_deleted_test_alone_is_enough_for_qa_failed(self):
-        rc, line, folder, head = self.qa_run("delalone", {"engine/tests/test_a.py": TWO}, {"engine/tests/test_a.py": ONE})
-        lines, _, _ = self.order(folder, head)
-        out, events = self.submit(self.ledger(head), lines)
-        self.assertEqual((out["verdict"], events), ("QA_FAILED", [("QA_FAILED", head)]))
 
-    def test_failing_test_module_gives_a_server_fail_line_and_the_engine_event(self):
-        rc, line, folder, head = self.qa_run("failmod", {"engine/tests/test_a.py": TWO}, {"engine/tests/test_a.py": FAILING})
-        self.assertEqual(line, "QA local %s QA_FAILED tests:test_a" % head[:8])
-        lines, srv, _ = self.order(folder, head)
-        self.assertEqual(lines[0]["result"], "not checked")      # verdict exit 1 but the honesty output says ok: read_run treats the disagreement as not checked (conservative)
-        self.assertEqual(srv["result"], "fail")
-        self.assertEqual(qa_glue.verdict_event(NEED, lines + [srv], head, TICKET), {"type": "QA_FAILED", "ticket": TICKET, "head_sha": head})
-        # LIMIT: qa_submit cannot take the server line (it is no result of a ledger check): the failing module reaches the ledger only through verdict_event
-        out, events = self.submit(self.ledger(head), lines)
-        self.assertEqual((out["verdict"], events), (None, []))
 
-    def test_not_checked_run_gives_no_pass_and_no_fail_event(self):
-        stub = "import sys\nsys.exit(3)\n"                       # a pre_ci.py at the base that exits 3: NOT_CHECKED pre_ci
-        rc, line, folder, head = self.qa_run("nc", {"engine/tests/test_a.py": TWO, "tools/pre_ci.py": stub}, {"engine/tests/test_a.py": THREE})
-        self.assertEqual((rc, line), (2, "QA local %s NOT_CHECKED pre_ci" % head[:8]))
-        lines, srv, extra = self.order(folder, head, ("scope", "ci"))
-        self.assertEqual(lines[0]["result"], "not checked")      # exit code 2 of the verdict: read_run keeps nothing of the script output
-        self.assertIsNone(srv)
-        out, events = self.submit(self.ledger(head), lines + extra)
-        self.assertEqual((out["verdict"], out["refused"], events), (None, [], []))
-        self.assertEqual(self.con.execute("SELECT stage FROM ticket_state WHERE ticket = ?", (TICKET,)).fetchone()[0], 3)
 
     def test_a_folder_of_another_head_gives_no_line(self):
         rc, line, folder, head = self.qa_run("other", {"engine/tests/test_a.py": TWO}, {"engine/tests/test_a.py": THREE})
@@ -162,13 +106,6 @@ class RunToVerdict(unittest.TestCase):
         self.assertEqual(qa_glue.read_run(folder, TICKET, "f" * 40, run_id, at)["result"], "not checked")
         self.assertIsNone(qa_glue.server_line(folder, TICKET, "f" * 40, run_id, at))
 
-    def test_a_bad_finished_at_string_is_still_refused_not_turned_into_a_time(self):
-        rc, line, folder, head = self.qa_run("badat", {"engine/tests/test_a.py": TWO}, {"engine/tests/test_a.py": THREE})
-        lines, _, extra = self.order(folder, head, ("scope", "ci"))
-        lines[0]["finished_at"] = "yesterday"
-        out, events = self.submit(self.ledger(head), lines + extra)
-        self.assertEqual(len(out["refused"]), 1)
-        self.assertEqual((out["verdict"], events), (None, []))
 
 
 if __name__ == "__main__":
