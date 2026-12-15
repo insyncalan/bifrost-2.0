@@ -19,11 +19,12 @@ import ledger_recompute_daily as rd  # noqa: E402
 REMAINING = {      # callers of ledger.submit / ledger.recompute still to be retired (slices 2..n of row 2336); only ever shrinks
     "engine/bifrost/back_move.py", "engine/bifrost/cutover.py", "engine/bifrost/event_writers.py", "engine/bifrost/feed.py", "engine/bifrost/merge_event.py",
     "engine/bifrost/red_marker.py", "engine/bifrost/rederive.py", "engine/bifrost/seed_stage.py",
-    "tools/exit_tick.py", "tools/pickup_path.py", "tools/release_tick.py", "tools/rework_tick.py",
+    "tools/exit_tick.py", "tools/pickup_path.py", "tools/release_tick.py",
 }
 DEFINERS = {"engine/bifrost/ledger.py", "engine/bifrost/envelope.py"}      # where submit and recompute are defined (not callers)
-DB_TOOLS_DONE = ("ledger_recompute_daily", "qa_submit")      # tools whose --db is refused (slices 1, 2); grows per slice
-KV_TOOLS = ("ledger_recompute_daily", "qa_submit")      # tools that must keep their --kv flag
+DB_TOOLS_DONE = ("ledger_recompute_daily", "qa_submit", "rework_tick")      # tools whose --db is refused (slices 1, 2); grows per slice
+EXTRA_ARGS = {"rework_tick": ["--prs", "/nonexistent/prs.json"]}      # a tool whose parser needs more than --db to reach the refusal
+KV_TOOLS = ("ledger_recompute_daily", "qa_submit", "rework_tick")      # tools that must keep their --kv flag
 REMOVED_TESTS = {      # R4: a removed test, its file, its reason (the PR body lists the same)
     "engine/tests/test_w3_3b_recompute_daily.py": "8 tests, every one builds a SQLite ledger and runs ledger_recompute_daily --db; the recompute they pin has no KV form (the KV holds no event log: --kv is NOT CHECKED, pinned by test_kv_ledger_recompute_daily.py)",
 }
@@ -60,7 +61,7 @@ class Scan(unittest.TestCase):
             mod = __import__(tool)
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch("sqlite3.connect", side_effect=AssertionError("sqlite opened")):
-                rc = mod.main(["--db", "/nonexistent/l.db"])
+                rc = mod.main(["--db", "/nonexistent/l.db"] + EXTRA_ARGS.get(tool, []))
             self.assertEqual((rc, out.getvalue()), (2, ""), tool)
             self.assertEqual([l for l in err.getvalue().splitlines() if l.startswith("REFUSED: --db is retired")], [mod.DB_RETIRED], tool)
 

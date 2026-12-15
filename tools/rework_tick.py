@@ -4,7 +4,7 @@ builds each REWORK_SUBMITTED with rework.submit, and hands them to the driver. O
 REWORK_SUBMITTED:<fixed head 8>), which moves the ticket 4R -> 4 (T22). With --apply the fail job (T21 keeps the ticket in 4R) goes to the ledger outbox (outbox_writer, one row per ticket and head); a pass writes no outbox row: the `queue` label comes from tools/queue_tick.py, which reads the KV rows at stage 4. The outbox is a table of the sqlite ledger file and nothing is sent from here.
 A write that fails is NOT CHECKED and listed; the ticket is still 4R, so the next run takes it again. A ticket with no facts in the file is NOT CHECKED, never a pass.
 
-  python3 tools/rework_tick.py --db ledger.sqlite --prs prs.json [--apply]     (no --apply: dry, nothing is written)
+  python3 tools/rework_tick.py --kv --prs prs.json [--apply --outbox FILE]     (no --apply: dry, nothing is written; row 2336: --db is RETIRED, refused with one named line, exit 2)
 --prs: {"<ticket>": {"lead": str|null, "failed_head", "fixed_head", "pr_files": [..], "fix_files": [..], "proofs": {"honesty","named_tests","affected_tests": sha}, "read_head"}}   (a key open_job is REFUSED, NOT CHECKED exit 2: the open jobs come from a record, see below)
 Open jobs: --db: an outbox row of kind REWORK_JOB for the ticket (idem key REWORK_JOB:<ticket>:<head8>) whose payload has no closed_at (empty or absent) is an open job; a fail of that ticket goes to held (no second job).
   A closed job (closed_at set) does not hold: a new head makes a new job. An outbox that cannot be read, or a job payload that cannot be read, is NOT CHECKED, never 'no open job'. Nothing here sets closed_at.
@@ -27,42 +27,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import controls as ctl_mod, db, feed, held_row, kv_ledger, ledger, notifier, rework, rework_driver  # noqa: E402
+from bifrost import controls as ctl_mod, db, held_row, kv_ledger, ledger, notifier, rework, rework_driver  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "rework_tick"
 # QUEUE_KIND: retired (row N8d). No tick path writes it and no tool reads it; outbox_writer still accepts a queue item. The label comes from queue_tick over the stage-4 KV rows.
 JOB_KIND, QUEUE_KIND = "REWORK_JOB", "MERGE_QUEUED_REQUEST"
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"
 OPEN_JOBS_SOURCE = "ledger outbox rows of kind REWORK_JOB, open = payload closed_at empty or absent"
 OPEN_JOBS_SOURCE_KV = "KV row field rework_job {head, lead, opened_at, closed_at}, open = closed_at empty"
 FLAG_REFUSED = "not checked: the key open_job in the --prs file is refused (a job is read from a record, not a flag); open_jobs_source: %s"
 KEYS = ("failed_head", "fixed_head", "pr_files", "fix_files", "proofs", "read_head")
-
-
-def _tickets_checked(path):
-    """({ticket: {stage, work, lead}} of every ticket at 4R, [NOT CHECKED lines]) read from the ledger file read-only. Row 2192: a state that is not an object (or not json) is NOT CHECKED for THAT row, the others go on."""
-    con = sqlite3.connect("file:%s?mode=ro" % Path(path).resolve(), uri=True)
-    try:
-        rows = con.execute("SELECT ticket, state FROM ticket_state").fetchall()
-    finally:
-        con.close()
-    out, bad = {}, []
-    for t, s in rows:
-        try:
-            st = json.loads(s)
-        except (ValueError, TypeError, RecursionError):
-            st = None
-        if not isinstance(st, dict):
-            bad.append({"ticket": t, "why": "NOT CHECKED: the ledger row of ticket %s is not an object" % t})
-            continue
-        if st.get("state") == rework_driver.STAGE:
-            out[t] = {"stage": rework_driver.STAGE, "work": st.get("work")}
-    return out, bad
-
-
-def _tickets(path):
-    """{ticket: {stage, work, lead}} of every ticket at 4R, read from the ledger file read-only."""
-    return _tickets_checked(path)[0]
 
 
 def refuse_flag(prs):
@@ -169,18 +144,6 @@ def _drive(tickets, rework_of, opened, bad, heads=None, events=None, **kw):
     return rep
 
 
-def _event(ev, now):
-    """The REWORK_SUBMITTED event -> a Collector-shaped event -> feed.envelope, then made a Dum-E write (not a GitHub fact)."""
-    head = ev["head_sha"]
-    iso = datetime.fromtimestamp(now, timezone.utc).isoformat()
-    e = {"name": "REWORK_SUBMITTED", "ticket": ev["ticket"], "source": SOURCE, "source_id": "REWORK_SUBMITTED:%s" % head[:8], "head_sha": head, "actor": ACTOR,
-         "time": iso, "result": ev["result"], "evidence": None, "reasons": ev["reasons"]}
-    env = feed.envelope(e)
-    env["role"] = ROLE
-    env["event"].pop("github_fact", None)
-    return env
-
-
 def outbox_writer(con, now):
     """-> write(item): an item goes to the ledger outbox, one row per ticket and head (INSERT OR IGNORE on the key, so a rerun adds nothing). The two tick paths pass a fail job only; a pass is not written here (the label comes from queue_tick).
     item: {ticket, job|None, queue|None, head}. A junk item raises ValueError, nothing is written. Only the live path calls it; the caller decides live."""
@@ -209,60 +172,6 @@ def close_jobs(con, ticket, now):
             continue
         if isinstance(p, dict) and job_state(p, ticket)[0] == "open":
             con.execute("UPDATE outbox SET payload = ?, updated_ts = ? WHERE id = ?", (db.canon(dict(p, closed_at=closed_at(now))), now, rid))
-
-
-def run(path, prs, apply=False, now=None, submit=None):
-    now = int(time.time()) if now is None else now
-    submit = ledger.submit if submit is None else submit
-    apply = apply is True                                         # live only when exactly True
-    refuse_flag(prs)
-    tickets, unread = _tickets_checked(path)
-    for t in tickets:
-        tickets[t]["lead"] = prs.get(t, {}).get("lead")
-    events = {}
-
-    def rework_of(t):
-        f = prs.get(t)
-        if not isinstance(f, dict) or any(k not in f for k in KEYS):
-            return None                                         # not gathered: the driver lists it NOT CHECKED
-        events[t] = rework.submit(t, f["failed_head"], f["fixed_head"], f["pr_files"], f["fix_files"], f["proofs"], f["read_head"])
-        return events[t]
-
-    refused, con = [], None
-
-    def write(item):
-        ev = events[item["ticket"]]
-        put = outbox_writer(con, now)
-        if not item["queue"]:
-            put(dict(item, head=ev["head_sha"]))                # a fail: the job row only, the ticket stays in 4R (T21); a rerun adds nothing (idem key)
-            return
-        got = submit(con, _event(ev, now), now=now)             # a pass: the submit only; no outbox row (queue_tick labels from the stage-4 row)
-        if got["status"] == "rejected":
-            refused.append({"ticket": item["ticket"], "reason": got.get("reason")})
-        else:
-            close_jobs(con, item["ticket"], now)                # row 2192: a pass closes the open job rows of the ticket
-
-    if apply:
-        con = db.migrate(db.connect(path))
-    try:
-        try:
-            ro = sqlite3.connect("file:%s?mode=ro" % Path(path).resolve(), uri=True)
-            try:
-                opened, bad = open_jobs_db(ro)
-                heads = job_heads_db(ro)
-            finally:
-                ro.close()
-        except sqlite3.Error as e:                              # the job record cannot be read: nothing is decided, every ticket is NOT CHECKED
-            opened, bad, heads = set(), {t: "the outbox cannot be read (%s)" % type(e).__name__ for t in tickets}, {}
-        rep = _drive(tickets, rework_of, opened, bad, heads=heads, events=events, live=apply, write=write if apply else None)
-    finally:
-        if con is not None:
-            con.close()
-    rep["not_checked"] = unread + rep["not_checked"]
-    rep["refused"] = refused
-    rep["applied"] = bool(apply)
-    rep["open_jobs_source"] = OPEN_JOBS_SOURCE
-    return rep
 
 
 NO_OUTBOX_KV = "NOT CHECKED: --apply with --kv needs --outbox (the file for the job and queue rows), nothing written"
@@ -434,21 +343,12 @@ def main(argv=None):
     rc = kv_ledger.refuse_cli(a.kv, a.db)
     if rc is not None:
         return rc
+    if a.db is not None:
+        print(DB_RETIRED, file=sys.stderr)
+        return 2
     if a.kv:
         return main_kv(a)
-    if not a.db:
-        ap.error("--db is required (or --kv)")
-    try:
-        with _open_regular(a.prs) as f:
-            prs = json.load(f)
-        out = run(a.db, prs, apply=a.apply)
-    except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict, rework_driver.DriverError) as e:
-        print("not checked: %s" % e, file=sys.stderr)
-        return 2
-    print(json.dumps(out, indent=1, sort_keys=True))
-    if out["refused"]:
-        return 1
-    return 2 if out["not_checked"] else 0
+    ap.error("--kv is required (row 2336: the SQLite --db path is retired)")
 
 
 if __name__ == "__main__":
