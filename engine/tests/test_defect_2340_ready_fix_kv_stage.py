@@ -52,7 +52,7 @@ class KvStage(unittest.TestCase):
         self.assertIn("move 7: move to Ready", out)
         self.assertEqual(rc, 0, out)
 
-    def test_a_failed_board_move_keeps_the_kv_stage_written_first(self):      # row 2349 (was test_a_failed_board_move_writes_no_kv_stage, AP2 of 2340): the KV is written FIRST, so a failed board op leaves it at stage 1: 1 KV request, the NOT CHECKED line, exit 2
+    def test_a_failed_board_move_writes_no_kv_stage(self):      # row 2349 changed ONLY the asserts (name kept; the new intent is test_a_failed_board_op_after_the_kv_write_keeps_stage_1_and_says_not_checked in the 2349 file): the KV is written FIRST, so a failed board op leaves it at stage 1: 1 KV request, the NOT CHECKED line, exit 2
         for mode in ("failed", "error", "raise"):
             r = kv_rig(board_mode=mode)
             rc, out = apply(r)
@@ -87,7 +87,7 @@ class KvStage(unittest.TestCase):
         self.assertEqual(kv_row(r)["stage"], 1, out2)
         self.assertEqual(rc2, 0, out2)
 
-    def test_a_row_without_ready_hash_gets_its_hash_then_moves_to_1(self):      # row 2349 (was test_a_row_without_ready_hash_is_not_moved_to_1, AP3 of 2340): the tool still never passes allow_hashless; it writes the row's ready_hash first (restamp), then the stage 1
+    def test_a_row_without_ready_hash_is_not_moved_to_1(self):      # row 2349 changed ONLY the asserts (name kept; the new intent is test_a_hashless_clean_row_gets_hash_then_stage_then_board in the 2349 file): the tool still never passes allow_hashless; it writes the row's ready_hash first (restamp), then the stage 1
         r = kv_rig(row={"stage": 0, "stage_numbering": 2, "owner": "owner-a"})
         rc, out = apply(r)
         self.assertEqual(kv_row(r)["stage"], 1)
