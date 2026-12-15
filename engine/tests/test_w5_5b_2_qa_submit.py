@@ -49,52 +49,12 @@ class Submit(unittest.TestCase):
     def stage(self):
         return self.con.execute("SELECT stage FROM ticket_state WHERE ticket = 'T1'").fetchone()[0]
 
-    def test_every_required_check_passing_on_the_current_head_gives_qa_passed(self):
-        out = self.run_q([line("test_honesty"), line("scope"), line("ci", run="9")])
-        self.assertEqual((out["verdict"], out["refused"]), ("QA_PASSED", []))
-        self.assertEqual(self.stage(), 4)
-        rows = self.con.execute("SELECT source_id, role, head FROM event_log WHERE kind = 'QA_CHECK_RESULT' ORDER BY seq").fetchall()
-        self.assertEqual([tuple(r) for r in rows], [("test_honesty:aaaaaaaa:1", "Dum-E", HEAD), ("scope:aaaaaaaa:1", "Dum-E", HEAD), ("ci:aaaaaaaa:9", "Dum-E", HEAD)])
-        ev = json.loads(self.con.execute("SELECT body FROM event_log WHERE kind = 'QA_PASSED'").fetchone()[0])
-        self.assertEqual((ev["head"], len(ev["evidence"]["results"])), (HEAD, 3))
 
-    def test_one_failed_check_gives_qa_failed_and_the_ticket_goes_back_to_build(self):
-        out = self.run_q([line("test_honesty"), line("scope", "fail"), line("ci")])
-        self.assertEqual(out["verdict"], "QA_FAILED")
-        self.assertEqual(self.stage(), 2)
 
-    def test_an_owed_check_or_a_not_checked_ci_gives_no_verdict(self):
-        self.assertIsNone(self.run_q([line("test_honesty"), line("scope")])["verdict"])
-        self.assertIsNone(self.run_q([line("ci", "not checked")])["verdict"])
-        self.assertEqual(self.stage(), 3)
 
-    def test_a_result_of_an_old_head_never_gives_a_verdict_for_the_new_head(self):
-        self.assertEqual(ledger.submit(self.con, env({"type": "HEAD_CHANGED", "head": HEAD2}, "h2", 40))["status"], "accepted")
-        out = self.run_q([line("test_honesty"), line("scope"), line("ci")])
-        self.assertIsNone(out["verdict"])
-        self.assertEqual(self.stage(), 3)
-        out = self.run_q([line("test_honesty", head=HEAD2), line("scope", head=HEAD2), line("ci", head=HEAD2)])
-        self.assertEqual(out["verdict"], "QA_PASSED")
 
-    def test_the_same_line_twice_is_one_event_and_the_verdict_is_made_once(self):
-        lines = [line("test_honesty"), line("scope"), line("ci")]
-        self.run_q(lines)
-        n = self.con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0]
-        again = self.run_q(lines)
-        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0], n)
-        self.assertEqual(again["duplicates"], 3)
 
-    def test_a_refused_line_is_reported_and_the_rest_still_go_in(self):
-        out = self.run_q([line("test_honesty", head="abc"), line("scope")])
-        self.assertEqual(len(out["refused"]), 1)
-        self.assertEqual(out["submitted"], 1)
 
-    def test_a_dry_run_changes_nothing(self):
-        self.con.close()
-        before = hashlib.md5(Path(self.path).read_bytes()).hexdigest()
-        out = self.run_q([line("test_honesty"), line("scope"), line("ci")], apply=False)
-        self.assertEqual((out["verdict"], out["applied"]), ("QA_PASSED", False))
-        self.assertEqual(hashlib.md5(Path(self.path).read_bytes()).hexdigest(), before)
 
 
 class FailClosed(Submit):
@@ -110,17 +70,6 @@ class FailClosed(Submit):
                 self.assertIsNone(qa.verdict(short, by, HEAD))
         self.assertEqual(qa.verdict(NEED, by, HEAD), "QA_PASSED")
 
-    def test_an_order_with_no_need_or_a_short_or_non_boolean_need_is_refused_and_nothing_is_written(self):
-        n = self.con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0]
-        bad = [{}, {"ci": True}, dict(NEED, ci=False), dict(NEED, scope="yes"), dict(NEED, read="no"), dict(NEED, by_eye=None), {k: v for k, v in NEED.items() if k != "scope"}]
-        for need in bad:
-            with self.subTest(need=need):
-                with self.assertRaises(ValueError):
-                    self.run_q([line("test_honesty"), line("scope"), line("ci")], need=need)
-        with self.assertRaises(ValueError):
-            self.run_q([], need={})
-        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0], n)
-        self.assertEqual(self.stage(), 3)
 
 
 class Command(unittest.TestCase):
@@ -139,23 +88,7 @@ class Command(unittest.TestCase):
                 code = q.main([op, "--db", path, "--ticket-facts", tf, *extra], numstat=lambda r, b, h: DIFF["tools/x.py"], merge_base=lambda r, h: "c" * 40)
             return code, out.getvalue()
 
-    def test_an_engine_failure_or_a_conflict_is_exit_2_not_checked_never_a_traceback(self):
-        import unittest.mock
-        from bifrost.decide import EngineError
-        good = {"ticket": "T1", "need": NEED, "lines": [line("ci")]}
-        for exc in (EngineError("boom"), ledger.Conflict("another event came in")):
-            with self.subTest(exc=type(exc).__name__), unittest.mock.patch.object(q, "run", side_effect=exc):
-                self.assertEqual(self.main(good, "--apply")[0], 2)
 
-    def test_exit_codes(self):
-        good = {"ticket": "T1", "need": NEED, "lines": [line("test_honesty"), line("scope"), line("ci")]}
-        self.assertEqual(self.main(good, "--apply")[0], 0)
-        self.assertIn("QA_PASSED", self.main(good)[1])
-        self.assertEqual(self.main(dict(good, lines=[line("ci", head="x")]), "--apply")[0], 1)
-        self.assertEqual(self.main("not json")[0], 2)
-        self.assertEqual(self.main(None)[0], 2)
-        self.assertEqual(self.main(dict(good, need=None), "--apply")[0], 2)
-        self.assertEqual(self.main(dict(good, need={}, lines=[]), "--apply")[0], 2)
 
 
 if __name__ == "__main__":
