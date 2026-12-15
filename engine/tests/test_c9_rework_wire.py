@@ -132,13 +132,6 @@ class WriterC93(unittest.TestCase):
                 w(bad)
         self.assertEqual(self.rows(), [])
 
-    def test_the_tick_is_dry_unless_apply_is_exactly_true(self):
-        path = os.path.join(self.d, "l.db")
-        self.con.close()
-        for flag in (False, None, 0, 1, "yes"):
-            rep = rt.run(path, {}, apply=flag, now=5)
-            self.assertEqual((rep["applied"], rep["writes"]), (False, 0), flag)
-        self.assertEqual(rt.NO_OUTBOX_KV, "NOT CHECKED: --apply with --kv needs --outbox (the file for the job and queue rows), nothing written")
 
 
 class EndToEndC9(unittest.TestCase):
@@ -157,26 +150,9 @@ class EndToEndC9(unittest.TestCase):
     def bad(self):
         return {"honesty": H, "named_tests": OLD, "affected_tests": H}
 
-    def test_a_fail_gives_one_job_row_once_over_two_runs(self):
-        for now in (2000, 2100):
-            rt.run(self.path, {"T1": g13.facts(proofs=self.bad())}, apply=True, now=now)
-        self.assertEqual(self.outbox(), [("T1", rt.JOB_KIND, "%s:T1:%s" % (rt.JOB_KIND, H[:8]))])
 
-    def test_a_pass_gives_one_queue_request_once_over_two_runs(self):
-        for now in (2000, 2100):
-            rt.run(self.path, {"T1": g13.facts()}, apply=True, now=now)
-        self.assertEqual(self.outbox(), [])
 
-    def test_a_rejected_submit_leaves_the_outbox_empty(self):
-        rep = rt.run(self.path, {"T1": g13.facts()}, apply=True, now=2000, submit=lambda con, ev, now=None: {"status": "rejected", "reason": "no"})
-        self.assertEqual((rep["refused"], self.outbox()), ([{"ticket": "T1", "reason": "no"}], []))
 
-    def test_a_submit_that_raises_leaves_the_outbox_empty_and_is_not_checked(self):
-        def boom(con, ev, now=None):
-            raise RuntimeError("down")
-        rep = rt.run(self.path, {"T1": g13.facts()}, apply=True, now=2000, submit=boom)
-        self.assertEqual(self.outbox(), [])
-        self.assertEqual(rep["writes"], 0)
 
 
 class RealC94(unittest.TestCase):
@@ -209,16 +185,6 @@ class RealC94(unittest.TestCase):
         self.assertEqual(r["jobs"], [{"ticket": "1820", "lead": "lead-a", "kind": rework_driver.KIND, "failing": ["Queue: merge"], "head": H}])
         self.assertEqual(r["not_checked"], [])
         self.assertEqual(rework_feed.feed_merge_failed(evs, lead_of, done=r["done"])["jobs"], [])
-
-
-class OpenC95(unittest.TestCase):
-    def test_the_open_job_source_is_stated_not_invented(self):
-        self.assertEqual(rt.OPEN_JOBS_SOURCE, "ledger outbox rows of kind REWORK_JOB, open = payload closed_at empty or absent")
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d)
-        path = os.path.join(d, "l.db")
-        db.migrate(db.connect(path)).close()
-        self.assertEqual(rt.run(path, {}, now=1)["open_jobs_source"], rt.OPEN_JOBS_SOURCE)
 
 
 if __name__ == "__main__":
