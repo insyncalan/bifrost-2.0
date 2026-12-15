@@ -106,6 +106,9 @@ def make_move(dume, a, load_json=None, kvl=None, kv_failed=None, hash_write=None
 KV_MOVE_CMD = "ready-fix-tick"
 
 
+CHANGED_SINCE_READ = "changed since the read"      # the text of the NotChecked of KVLedger.move when if_rev is not the row's revision (kv_ledger.py), row 2353
+
+
 def kv_move(kvl, ticket):
     """Row 2340: the KV half of the move to Ready, through the ledger's own path: kvl.move(ticket, "1", ...) = ONE Dum-E ledger.correct request (stage_sender), compare-and-set on the revision read now. The row's own ready_hash is on it already (the driver moves only a ticket whose stored hash matches the body); kvl.move refuses a hashless stage 1, never forced here. A row already at stage 1 is 0 writes. No handle = NOT CHECKED, never a silent skip."""
     if kvl is None:
@@ -115,7 +118,18 @@ def kv_move(kvl, ticket):
         raise NotWired("NOT CHECKED: ticket %s has no KV row, the stage was not written" % ticket)
     if kv_ledger.row_engine_stage(got[0], str(ticket))[0] != 0:      # a row that is no longer at stage 0 since the sweep read it (already 1, or further on) is never written (no move back)
         return
-    kvl.move(str(ticket), "1", cmd=KV_MOVE_CMD, reason="READY_CHECK_PASSED, move to Ready", apply=True, if_rev=got[1])
+    for attempt in (1, 2):      # row 2353: ONE retry, and only for the refusal "changed since the read" (the row's revision moved between our read and our write: kv_ledger.py move); the cause of that change is not proven
+        try:
+            kvl.move(str(ticket), "1", cmd=KV_MOVE_CMD, reason="READY_CHECK_PASSED, move to Ready", apply=True, if_rev=got[1])
+            break
+        except kv_ledger.NotChecked as e:
+            if attempt == 2 or type(e) is not kv_ledger.NotChecked or CHANGED_SINCE_READ not in str(e):      # QueueUnreachable and every other NotChecked are never retried; a second refusal is NOT CHECKED as before
+                raise
+            got = kvl.get(str(ticket))      # re-read once, check stage 0 again, no second hash write, no move back
+            if got is None:
+                raise NotWired("NOT CHECKED: ticket %s has no KV row, the stage was not written" % ticket)
+            if kv_ledger.row_engine_stage(got[0], str(ticket))[0] != 0:
+                return
     back = kvl.get(str(ticket))      # read back: the row must now read engine stage 1
     if back is None or kv_ledger.row_engine_stage(back[0], str(ticket))[0] != 1:
         raise NotWired("NOT CHECKED: ticket %s: the KV stage read back is not 1 after the write" % ticket)
