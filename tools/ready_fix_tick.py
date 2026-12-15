@@ -11,7 +11,7 @@ ready_driver.drive(tickets, now, live=True, send=send, move=move, open_jobs=(), 
 KILL SWITCH: ready_fix_live.live_enabled(): env BIFROST_READY_FIX_LIVE = 0 / off / false / no / stop turns the fix off (drive then only sends the one job to the owner as before). The summary line says fix=on|off.
 --state: json {"state": {ticket: store}} = Live.state, read before the sweep (missing = empty, unreadable = exit 2) and saved atomically after every --apply sweep, so the escalation stays once per body across runs.
 Board facts per ticket: lint verdict and REVIEW stamp come from the tower ticket_lint (gates/ticket_lint.py in BIFROST_WO: lint rules except L8 -> pass, review_status -> stamp); not importable = no verdict = drive says NOT CHECKED. The row's `owner` is the owner of the job (NOT CHECKED that it is the right one). stored_hash = the row's ready_hash.
-Row 2349 (replaces the 2340 order): the move to Ready is three writes, in this order, the KV row being the truth and the board its mirror: (1) the row's ready_hash = ready.five_items_hash of the body the sweep judged (the existing ready_fix_live restamp writer, a row that already has one is not rewritten), (2) the KV stage 0 -> 1 (kvl.move through the Dum-E stage_sender, ledger.correct, compare-and-set), (3) the board card (Dum-E project.field.set). The board inputs are checked before any write. A failure of (1) or (2) sends no board op (NOT CHECKED, exit 2, the row stays at stage 0); a failure of (3) leaves the KV at stage 1 with no rollback (NOT CHECKED naming the board card, exit 2; the existing drift check corrects the mirror). Dry: none.
+Row 2349 (replaces the 2340 order): the move to Ready is three writes, in this order, the KV row being the truth and the board its mirror: (1) the row's ready_hash = ready.five_items_hash of the body the sweep judged (the existing ready_fix_live restamp writer, a row that already has one is not rewritten), (2) the KV stage 0 -> 1 (kvl.move through the Dum-E stage_sender, ledger.correct, compare-and-set), (3) the board card (Dum-E project.field.set). The board inputs are checked before any write. A failure of (1) or (2) sends no board op (NOT CHECKED, exit 2, the row stays at stage 0); a failure of (3) leaves the KV at stage 1 with no rollback (NOT CHECKED naming the board card, exit 2). Dry: none.
 Exit 0 ran and nothing NOT CHECKED, 1 something is NOT CHECKED or a fix was not written, 2 usage / state unreadable / KV or Dum-E not reachable / crash. NOT CHECKED here: the live KV, Dum-E and wo.py (tests use fakes)."""
 import argparse
 import hashlib
@@ -98,7 +98,7 @@ def make_move(dume, a, load_json=None, kvl=None, kv_failed=None, hash_write=None
             why = "%s: %s" % (type(e).__name__, e)
         if why:
             if kvl is not None and kv_failed is not None:
-                kv_failed.append(str(ticket))      # row 2349 AP4: the KV is at stage 1 and the board card is not: exit 2 (the existing drift check corrects the mirror)
+                kv_failed.append(str(ticket))      # row 2349 AP4: the KV is at stage 1 and the board card is not: exit 2
             raise RuntimeError("%s%s" % (why, ": the KV row is at stage 1, the board card %s is not on Ready (no rollback)" % item if kvl is not None else ""))
     return move
 
