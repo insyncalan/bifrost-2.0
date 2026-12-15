@@ -75,7 +75,8 @@ def make_move(dume, a, load_json=None, kvl=None, kv_failed=None, hash_write=None
             if callable(hash_write) and not (isinstance(got[0].get("ready_hash"), str) and got[0]["ready_hash"].strip()):
                 if hash_write(str(ticket)) is not True:
                     raise NotWired("NOT CHECKED: ticket %s: the ready_hash was not written, no stage and no board op sent" % ticket)
-            kv_move(kvl, ticket)
+            if kv_move(kvl, ticket) is not True:      # the row is no longer at stage 0 (moved on, or found so at the retry): no board op, the board is never set from a row the ledger did not take to 1
+                return False
         except (NotWired, kv_ledger.NotChecked, kv_ledger.Refused, kv_ledger.QueueUnreachable):
             if kv_failed is not None:
                 kv_failed.append(str(ticket))      # main: exit 2 (ticket 2340 AP3, a failed or refused KV write)
@@ -117,7 +118,7 @@ def kv_move(kvl, ticket):
     if got is None:
         raise NotWired("NOT CHECKED: ticket %s has no KV row, the stage was not written" % ticket)
     if kv_ledger.row_engine_stage(got[0], str(ticket))[0] != 0:      # a row that is no longer at stage 0 since the sweep read it (already 1, or further on) is never written (no move back)
-        return
+        return False      # row 2353 review (Wanda): the row moved on, nothing written, and the caller sends NO board op
     for attempt in (1, 2):      # row 2353: ONE retry, and only for the refusal "changed since the read" (the row's revision moved between our read and our write: kv_ledger.py move); the cause of that change is not proven
         try:
             kvl.move(str(ticket), "1", cmd=KV_MOVE_CMD, reason="READY_CHECK_PASSED, move to Ready", apply=True, if_rev=got[1])
@@ -129,10 +130,11 @@ def kv_move(kvl, ticket):
             if got is None:
                 raise NotWired("NOT CHECKED: ticket %s has no KV row, the stage was not written" % ticket)
             if kv_ledger.row_engine_stage(got[0], str(ticket))[0] != 0:
-                return
+                return False      # found moved on at the re-read: no board op either
     back = kvl.get(str(ticket))      # read back: the row must now read engine stage 1
     if back is None or kv_ledger.row_engine_stage(back[0], str(ticket))[0] != 1:
         raise NotWired("NOT CHECKED: ticket %s: the KV stage read back is not 1 after the write" % ticket)
+    return True
 
 
 def wo_dir():

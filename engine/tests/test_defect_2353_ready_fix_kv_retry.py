@@ -69,7 +69,7 @@ class Retry(unittest.TestCase):
         calls = watch(r, 1, stage=2)      # the other writer moved the row on: the re-read finds stage 2
         rc, out = apply(r)
         self.assertEqual(len(calls), 1, out)
-        self.assertEqual(requests(r), [], out)
+        self.assertEqual((requests(r), r.dume.moves()), ([], []), out)      # Wanda review: a row found at stage 2 on the re-read gets NO board op (the board is not moved back)
 
     def test_the_retry_writes_no_second_hash_and_no_move_back(self):      # AP4
         r = kv_rig()
@@ -83,7 +83,7 @@ class Retry(unittest.TestCase):
         r = kv_rig()
         watch(r, 1, stage=1)      # found at stage 1 on the re-read: left as it is
         apply(r)
-        self.assertEqual((kv_row(r)["stage"], requests(r)), (1, []))
+        self.assertEqual((kv_row(r)["stage"], requests(r), r.dume.moves()), (1, [], []))      # and no board op for it either
 
     def test_the_good_path_still_sends_one_request(self):      # AP5 (pin)
         r = kv_rig()
