@@ -52,13 +52,13 @@ class KvStage(unittest.TestCase):
         self.assertIn("move 7: move to Ready", out)
         self.assertEqual(rc, 0, out)
 
-    def test_a_failed_board_move_writes_no_kv_stage(self):      # AP2: Dum-E does not take the board move: 0 KV requests, the row stays 0, the NOT CHECKED line
+    def test_a_failed_board_move_writes_no_kv_stage(self):      # row 2349 changed ONLY the asserts (name kept; the new intent is test_a_failed_board_op_after_the_kv_write_keeps_stage_1_and_says_not_checked in the 2349 file): the KV is written FIRST, so a failed board op leaves it at stage 1: 1 KV request, the NOT CHECKED line, exit 2
         for mode in ("failed", "error", "raise"):
             r = kv_rig(board_mode=mode)
             rc, out = apply(r)
-            self.assertEqual((requests(r), kv_row(r)["stage"]), ([], 0), (mode, out))
+            self.assertEqual((len(requests(r)), kv_row(r)["stage"]), (1, 1), (mode, out))
             self.assertTrue(any("not_checked: 7" in x for x in out), (mode, out))
-            self.assertNotEqual(rc, 0, (mode, out))
+            self.assertEqual(rc, 2, (mode, out))
 
     def test_a_row_not_at_stage_0_is_not_written(self):      # AP4: a row at stage 2 is not swept for the move: 0 board ops, 0 KV requests, the row unchanged
         r = kv_rig(row=dict(ROW, stage=2))
@@ -87,13 +87,13 @@ class KvStage(unittest.TestCase):
         self.assertEqual(kv_row(r)["stage"], 1, out2)
         self.assertEqual(rc2, 0, out2)
 
-    def test_a_row_without_ready_hash_is_not_moved_to_1(self):      # AP3: kvl.move refuses a hashless stage 1 (row 2316), the tool does not pass allow_hashless: 0 writes, one NOT CHECKED line, exit 2
+    def test_a_row_without_ready_hash_is_not_moved_to_1(self):      # row 2349 changed ONLY the asserts (name kept; the new intent is test_a_hashless_clean_row_gets_hash_then_stage_then_board in the 2349 file): the tool still never passes allow_hashless; it writes the row's ready_hash first (restamp), then the stage 1
         r = kv_rig(row={"stage": 0, "stage_numbering": 2, "owner": "owner-a"})
         rc, out = apply(r)
-        self.assertEqual(kv_row(r)["stage"], 0)
-        self.assertEqual(requests(r), [])
-        self.assertTrue(any("not_checked: 7" in x and "ready_hash" in x for x in out), out)
-        self.assertEqual(rc, 2, out)
+        self.assertEqual(kv_row(r)["stage"], 1)
+        self.assertEqual(kv_row(r)["ready_hash"], HASH)
+        self.assertEqual(len(requests(r)), 1)
+        self.assertEqual(rc, 0, out)
 
     def test_a_row_that_moved_on_since_the_sweep_read_it_is_not_moved_back(self):      # Hawkeye note 3: kv_move re-reads the row; stage 2 (or 1) is 0 writes
         for stage in (1, 2, 3):
