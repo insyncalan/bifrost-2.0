@@ -73,7 +73,7 @@ def main(argv=None, fetch=None, out=print):
             json.dump(state, f)
         os.replace(tmp, a.state_file)
     out("poll %s new=%d mapped=%d skipped=%d collector_skipped=%d other_repo=%d%s" % (r["status"], r["new"], r["mapped"], len(r["skipped"]), len(col.skipped), r["other_repo"], (" (%s)" % r["why"]) if r["why"] else ""))
-    return {"ok": 0, "unchanged": 0, "primed": 0, "gap": 1}.get(r["status"], 2)
+    return {"ok": 0, "unchanged": 0, "primed": 0, "gap": 1, "ahead": 2}.get(r["status"], 2)
 
 
 if __name__ == "__main__":
