@@ -37,7 +37,7 @@ class MultiPr(Base):
 
     def test_a_row_holding_an_unnamed_pr_is_fatal(self):      # AP3: rc 2, a line naming the row, the held PR and the named PRs, 0 writes
         k = fk.kvl({"36": row(row=36, pr=5), "40": row(row=40)})
-        rc, out, err = self.run_tool(k, [pr(23, "row-36"), pr(24, "row-36"), pr(25, "row-40")], apply=True)
+        rc, out, err = self.run_tool(k, [pr(23, "row-36"), pr(24, "row-36"), pr(25, "row-40"), pr(5, "row-99")], apply=True)      # row 2339 (R4): PR 5 is now in the feed, titled for another row: case (b), still fatal
         self.assertEqual((rc, k.bucket.updates, k.bucket.row("40")["pr"]), (2, [], None))
         self.assertTrue(fatal_line(err, "row 36", "PR 5", "PR 23", "PR 24"), err)
         self.assertIn("the row holds PR 5, not one of the PRs that name it", err)
@@ -51,7 +51,7 @@ class MultiPr(Base):
 
     def test_one_fatal_row_still_stops_every_write(self):      # AP6: 1 already-linked multi row + 1 row holding an unnamed PR + 1 clean single row: rc 2, 0 writes
         k = fk.kvl({"36": row(row=36, pr=23), "37": row(row=37, pr=9), "40": row(row=40)})
-        prs = [pr(23, "row-36"), pr(24, "row-36"), pr(26, "row-37"), pr(27, "row-37"), pr(25, "row-40")]
+        prs = [pr(23, "row-36"), pr(24, "row-36"), pr(26, "row-37"), pr(27, "row-37"), pr(25, "row-40"), pr(9, "row-98")]      # row 2339 (R4): PR 9 is now in the feed, titled for another row: case (b)
         for apply in (False, True):
             rc, out, err = self.run_tool(k, prs, apply=apply)
             self.assertEqual((rc, k.bucket.updates, k.bucket.row("40")["pr"]), (2, [], None), apply)
