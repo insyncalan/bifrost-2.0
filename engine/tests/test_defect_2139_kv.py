@@ -177,11 +177,10 @@ class Run(unittest.TestCase):
         rc, text = self.go()
         self.assertEqual((rc, self.calls), (2, []))
 
-    def test_db_mode_is_unchanged(self):
+    def test_db_mode_is_refused_and_runs_nothing(self):      # row 2336: it was test_db_mode_is_unchanged (the --db command), --db is retired
         rc, text = self.go("--db", os.path.join(self.d, "l.db"))
-        call = self.calls[-1] if self.calls else []
-        self.assertIn("--db", call)
-        self.assertNotIn("--kv", call)
+        self.assertEqual((rc, self.calls), (2, []))
+        self.assertIn("--db is retired", text)
 
 
 if __name__ == "__main__":

@@ -62,7 +62,7 @@ class Guards(unittest.TestCase):
 
     def go(self, *extra, apply=True):
         lines = []
-        args = ["--state-dir", self.d, "--runlog", os.path.join(self.d, "r.jsonl"), "--db", os.path.join(self.d, "l.db"),
+        args = ["--state-dir", self.d, "--runlog", os.path.join(self.d, "r.jsonl"), "--kv",
                 "--gh-facts-dir", self.gh, "--wo-dir", self.wo] + list(extra) + (["--apply"] if apply else [])
         rc = exit_facts_run.main(args, run=ok_run, out=lines.append)
         return rc, lines

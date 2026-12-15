@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """exit_facts (row 1987, G11): the producer of the facts file that tools/exit_tick.py --facts reads (until now hand-made input, the LIMIT of rows 1968 and 1984). It decides nothing; the checks stay exit_check's.
 
-    python3 tools/exit_facts.py --gh-facts DIR --bodies FILE --runlog FEED_RUN_LOG (--db LEDGER | --kv) --out FILE [--mirror DIR] [--write]
+    python3 tools/exit_facts.py --gh-facts DIR --bodies FILE --runlog FEED_RUN_LOG --kv --out FILE      (row 2336: --db is RETIRED, refused with one named line, exit 2) [--mirror DIR] [--write]
 
 Sources:
   --gh-facts DIR   the files <ticket>-<head8>.json of tools/gh_facts_collect.py (row 1881), each {ticket: facts}. Per ticket the newest read_at (parsed as a time) wins; a read_at that does not parse, two files with the same newest read_at and different facts, a ticket key that is not the ticket of the file name or of the facts, a file that is not a regular file, not json or not an object = NOT CHECKED for that ticket.
-  --runlog + --db  the READY_FOR_QA signal {head, pr, ticket, actor, time} of each ticket at stage 2, read the way exit_tick --runlog reads it. No signal, or an actor or time that is not text = NOT CHECKED.
+  --runlog + --kv  the READY_FOR_QA signal {head, pr, ticket, actor, time} of each ticket at stage 2, read the way exit_tick --runlog reads it. No signal, or an actor or time that is not text = NOT CHECKED.
   --bodies FILE    {ticket: ticket body text}. The DoD- lines name the tests (id tests/<file>.py::<name>, optional engine/ prefix, class segment dropped, each test once). No DoD line, a line with no |, an id of the wrong shape or over 300 characters, more than 200 tests = NOT CHECKED.
   --mirror DIR     the tower mirror folder (default $DUME_MIRROR or ~/wo/mirror; bare repo DIR/insyncalan__bifrost-2.0.git, main = refs/mirror/heads/main). tests_changed = exit_check.tests_changed(mirror, main, head), also the tests_in_change fact. A mirror that is not there, a git error or a sha not in it = NOT CHECKED; nothing is fetched.
 Entry per ticket (exit_check's keys): ticket, head, ready_for_qa, named_tests, tests_in_change, tests_changed, pre_ci {head, result}, scan {head, result}. pre_ci comes from facts.approvals.tests (pass -> "pass", fail -> "fail"), scan from facts.approvals.scan (pass -> "clean", fail -> "fail"); anything else (not read) leaves the ticket out: NOT CHECKED, never a pass. The facts must be of the signal's head, PR and ticket and of the repo insyncalan/bifrost-2.0, and their approvals must name that head.
@@ -239,13 +239,16 @@ def kv_tickets_reader(opener=None):
     return read
 
 
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"
+
+
 def main(argv=None, out=print, tickets_reader=None, changed_reader=None, kv_opener=None, now=None):
     raw, out = out, (lambda x: raw(exit_tick.safe_line(x)))      # every printed line is escaped (a lone surrogate in a body or name never reaches print)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     for k in ("--gh-facts", "--bodies", "--runlog", "--out"):
         ap.add_argument(k, required=True)
-    ap.add_argument("--db")
-    ap.add_argument("--kv", action="store_true", help="the ledger is the live KV (bucket ITEMS, read only; tower python) instead of --db")
+    ap.add_argument("--db", help="RETIRED (row 2336): refused with one named line, exit 2")
+    ap.add_argument("--kv", action="store_true", help="the ledger is the live KV (bucket ITEMS, read only; tower python); required")
     ap.add_argument("--mirror")
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--state-bodies", action="store_true")      # row 2208: --bodies is the writer's exit-bodies.json ({"version", "written", "bodies"}); without it --bodies is a plain {ticket: body} file
@@ -256,12 +259,15 @@ def main(argv=None, out=print, tickets_reader=None, changed_reader=None, kv_open
     if a.kv and a.db:
         out("REFUSED: --kv takes no --db (the KV is the ledger), nothing opened")
         return 2
-    if not a.kv and not a.db:
-        out("REFUSED: --db or --kv is required, nothing opened")
+    if a.db is not None:
+        out(DB_RETIRED)
+        return 2
+    if not a.kv:
+        out("REFUSED: --kv is required, nothing opened")
         return 2
     nc = {}
     try:
-        tickets, pre = (tickets_reader or (kv_tickets_reader(kv_opener) if a.kv else exit_tick._tickets_from_ledger))(a.runlog, a.db)
+        tickets, pre = (tickets_reader or kv_tickets_reader(kv_opener))(a.runlog, None)
         bodies = exit_tick._load(a.bodies)
         if a.state_bodies:
             why = file_age.stale_line("exit-bodies.json", bodies, int(time.time()) if now is None else now, BODIES_MAX_AGE)
