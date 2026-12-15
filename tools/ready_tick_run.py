@@ -28,7 +28,21 @@ TAIL_BYTES = 262144      # the clean-run check reads only the end of the log
 CLEAN_NEEDED = 3
 SUMMARY_MAX = 500
 FRESH_SECONDS = 1800     # a clean dry line must be younger than 30 minutes (row 2184)
+REASON_START = ("NOT CHECKED", "REFUSED", "not_checked:")      # row 2352: the child lines that name a row and a reason (its `not_checked: <row> <why>` lines too)
+REASONS_MAX, REASON_CHARS = 5, 200
 NOT_CHECKED_COUNT = re.compile(r"(?<!\w)(\w*not_checked)=(\d+)(?!\w)")      # every key that ends in not_checked (row 2279: kv_not_checked=3 is not clean)
+
+
+def reasons_of(text):
+    """row 2352: the child's NOT CHECKED / REFUSED / `not_checked:` lines, control characters escaped, each at most 200 characters, at most 5 entries (a longer list is its first 4 and one last `+N more`)."""
+    got = []
+    for ln in (text or "").splitlines():
+        if ln.startswith(REASON_START):
+            ln = "".join(c if 32 <= ord(c) != 127 else "\\x%02x" % ord(c) for c in ln)
+            got.append(ln[:REASON_CHARS])
+    if len(got) > REASONS_MAX:
+        got = got[:REASONS_MAX - 1] + ["+%d more" % (len(got) - REASONS_MAX + 1)]
+    return got
 
 
 def build_command(python, apply, state_dir, requester, status_field=None, board_json=None, options=None):
@@ -172,8 +186,11 @@ def main(argv=None, runner=None, now=None, out=print):
     t_now = (now or (lambda: datetime.datetime.now(DUBAI)))()
     ts = t_now.strftime("%Y-%m-%d %H:%M")
 
-    def log(m, rc, summary):
-        if not append_log(log_p, {"ts": ts, "mode": m, "rc": rc, "summary": summary[:SUMMARY_MAX]}):
+    def log(m, rc, summary, reasons=()):
+        entry = {"ts": ts, "mode": m, "rc": rc, "summary": summary[:SUMMARY_MAX]}
+        if reasons:
+            entry["reasons"] = list(reasons)      # row 2352: a new field only when the child named a reason; the four old fields are as before
+        if not append_log(log_p, entry):
             out("NOT CHECKED: run log %s not written" % log_p)
             return False
         return True
@@ -244,7 +261,10 @@ def main(argv=None, runner=None, now=None, out=print):
         else:
             rc = crc
         out("ready-tick-run %s mode=%s rc=%d %s" % (ts, mode, rc, summary))
-        if not log(mode, rc, summary):
+        reasons = reasons_of(text)
+        for ln in reasons:
+            out(ln)      # row 2352: after the summary, so ready-tick.out names the row and the reason
+        if not log(mode, rc, summary, reasons):
             rc = 2
         return 2 if refused_gate else rc      # row 2346: a refused apply stays exit 2 (Romanoff WO-M69544)
     finally:
