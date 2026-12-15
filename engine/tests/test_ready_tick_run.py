@@ -105,7 +105,8 @@ class Guard(Base):
             self.seed(entries)
             rc, r = self.run_it(["--apply", "--requester", "jarvis"])
             self.assertEqual(rc, 2, entries)
-            self.assertEqual(r.calls, [])
+            self.assertEqual(len(r.calls), 1)      # row 2346: a refused apply runs the DRY command once (it was: nothing run)
+            self.assertNotIn("--apply", r.calls[0])
             self.assertTrue(self.out[0].startswith("REFUSED: --apply needs 3 clean dry runs in a row"), self.out)
         self.out.clear()
         self.seed([dict(d, rc=1), d, d, d])
@@ -225,7 +226,7 @@ class Hostile(Base):
 
     def _apply_refused(self):
         rc, r = self.run_it(["--apply", "--requester", "jarvis"])
-        assert rc == 2 and r.calls == [], (rc, self.out)
+        assert rc == 2 and len(r.calls) <= 1 and not any("--apply" in c for c in r.calls), (rc, self.out)      # row 2346: the dry command may run, an apply never
 
     def _log(self, data):
         Path(self.p("ready-tick-runs.jsonl")).write_bytes(data)
@@ -312,7 +313,9 @@ class Row2279(Base):
         self.assertFalse(ready_tick_run.fresh_clean(huge, NOW))
         self.seed([huge] * 3)
         rc, r = self.run_it(["--apply", "--requester", "x"])
-        self.assertEqual((rc, r.calls), (2, []))
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(r.calls), 1)      # row 2346: the DRY command runs once, never an apply
+        self.assertNotIn("--apply", r.calls[0])
         self.assertTrue(self.out[0].startswith("REFUSED: --apply needs 3 clean dry runs in a row"), self.out)
 
     def test_apply_refuses_status_field_below_1_and_empty_board_files(self):

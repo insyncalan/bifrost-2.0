@@ -71,7 +71,9 @@ class Run(unittest.TestCase):
             self.out.clear()
             self.seed(seed)
             rc, r = self.go(["--apply"])
-            self.assertEqual((rc, r.calls), (2, []), seed)
+            self.assertEqual(rc, 2, seed)
+            self.assertEqual(len(r.calls), 1)      # row 2346: a refused apply runs the DRY command once (it was: nothing run)
+            self.assertNotIn("--apply", r.calls[0])
             self.assertTrue(self.out[0].startswith(refused), self.out)
         # 1 allowed case: 3 clean dry runs; the command carries --apply
         self.out.clear()
@@ -279,7 +281,9 @@ class RunHostile(Guard):
                     Path(self.p("target-exit-tick-runs.jsonl")).write_text("".join(json.dumps(self.CLEAN) + "\n" for _ in range(3)))
                 before = Path(self.p("target-exit-tick-runs.jsonl")).read_bytes() if kind == "symlink" else b""
                 rc, r = self.go(["--apply"])                                    # not 3 clean runs: a log that is not a regular file counts for nothing
-                self.assertEqual((rc, r.calls), (2, []), self.out)
+                self.assertEqual(rc, 2, self.out)
+                self.assertEqual(len(r.calls), 1)      # row 2346: a refused apply runs the DRY command once (it was: nothing run)
+                self.assertNotIn("--apply", r.calls[0])
                 self.assertTrue(self.out[0].startswith("REFUSED: --apply needs 3 clean dry runs in a row"), self.out)
                 self.out.clear()
                 rc, r = self.go()                                               # a dry run: the command runs, the log write is refused and said so
@@ -320,7 +324,9 @@ class RunHostile(Guard):
         Path(log).write_bytes(good_lines + b'\xff\xfe{"mode": "dry"}\n')       # the last line is bad bytes: not clean
         self.out.clear()
         rc, r = self.go(["--apply"])
-        self.assertEqual((rc, r.calls), (2, []))
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(r.calls), 1)      # row 2346: a refused apply runs the DRY command once (it was: nothing run)
+        self.assertNotIn("--apply", r.calls[0])
         self.assertTrue(self.out[0].startswith("REFUSED: --apply needs 3 clean"), self.out)
         Path(log).write_bytes(b"\xff" * 5000)                                    # nothing but bad bytes: a dry run still runs and logs
         self.out.clear()
@@ -332,7 +338,9 @@ class RunHostile(Guard):
         deep = ("[" * 200000 + "]" * 200000).encode() + b"\n"
         Path(log).write_bytes(b"".join([json.dumps(self.CLEAN).encode() + b"\n"] * 2) + deep)
         rc, r = self.go(["--apply"])
-        self.assertEqual((rc, r.calls), (2, []))
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(r.calls), 1)      # row 2346: a refused apply runs the DRY command once (it was: nothing run)
+        self.assertNotIn("--apply", r.calls[0])
         self.assertTrue(self.out[0].startswith("REFUSED: --apply needs 3 clean"), self.out)
         self.out.clear()
         rc, r = self.go([], FakeRunner(exc=RecursionError("deep")))
@@ -373,11 +381,15 @@ class RunHostile(Guard):
         Path(log).write_text(clean * 3 + pad + clean * 2)                         # 3 clean far back, then failures, then 2 clean: refused
         self.out.clear()
         rc, r = self.go(["--apply"])
-        self.assertEqual((rc, r.calls), (2, []))
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(r.calls), 1)      # row 2346: a refused apply runs the DRY command once (it was: nothing run)
+        self.assertNotIn("--apply", r.calls[0])
         Path(log).write_text(clean * 3 + "x" * (2 * cap))                          # one huge last line with no newline: not clean
         self.out.clear()
         rc, r = self.go(["--apply"])
-        self.assertEqual((rc, r.calls), (2, []))
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(r.calls), 1)      # row 2346: the DRY command runs once, never an apply
+        self.assertNotIn("--apply", r.calls[0])
 
     def test_a_lone_surrogate_in_the_tool_output_prints_safely(self):
         rc, r = self.go([], FakeRunner(rc=2, text="NOT CHECKED: ticket \ud800x: y\nexit_tick tickets=1 checked=0 jobs=0 written=0 not_checked=1"))
