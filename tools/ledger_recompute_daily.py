@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""W3-3b: the daily ledger recompute. One run = one day: it opens the ledger READ-ONLY, calls ledger.recompute (replay every ticket's events, compare with ticket_state) and prints ONE line.
+"""W3-3b, row 2336: the daily ledger check on the live KV. One run = one day: it opens the KV (bucket ITEMS) READ ONLY, checks each row's (stage, sub_state) pair against the rules and prints the NOT CHECKED line for the recompute.
 
-    python3 tools/ledger_recompute_daily.py --db LEDGER [--day YYYY-MM-DD]
+    python3 tools/ledger_recompute_daily.py --kv [--day YYYY-MM-DD]
 
-Line: `recompute <day> tickets=N differences=N ok|ALERT`; with differences the first 5 follow (one per line) and "N more not shown" says how many were cut.
-It writes NOTHING: no outbox order, no message, no ledger change (the file is opened mode=ro). The only clock is the injected one.
-Exit 0 = ran (ok or ALERT), 2 = NOT CHECKED (no ledger, not a ledger, recompute raised): never a pass.
---kv: the live KV (bucket ITEMS, kv_ledger.cli_open('ledger-recompute-daily'); tower python) instead of --db, READ ONLY. The recompute REPLAYS the event log against ticket_state; the KV holds no event log (a row is the state, there is nothing to replay), so in --kv the recompute is NOT CHECKED and the line says so, exit 2: never ok, never ALERT. What the rows allow is one consistency check: every row's stage is an int in 0..8 and its (stage, sub_state) pair is inside the rules (kv_ledger.engine_stages_split); the rows outside are listed, and a stage 3..6 row with no sub_state is counted as provisional. A key whose read failed is NOT CHECKED too. --kv with --db is REFUSED (exit 2); a KV that cannot be reached: one line on stderr, exit 2, no fallback to --db.
+The SQLite path (--db, ledger.recompute over event_log) is RETIRED (row 2336): --db is refused with one named line, exit 2, nothing opened. --kv is the only store.
+Line: `recompute <day> kv tickets=N outside=N provisional=N failed_reads=N NOT CHECKED: the KV holds no event log to recompute from (...)`; then the failed reads and the rows outside the rules. The recompute REPLAYS the event log against ticket_state; the KV holds no event log (a row is the state), so it is NOT CHECKED, exit 2, never a pass.
+It writes NOTHING: no outbox order, no message, no ledger change. The only clock is the injected one.
 --print-cron [--python P] [--checkout C] (row 2033): prints the one cron line (the job's `at` from heartbeat.JOBS, python, this tool; no argument, no --apply) and nothing else; it installs and writes nothing.
-LIMIT: the live ledger path and the cron are not checked here; the tests use fixtures."""
+LIMIT: the live KV and the cron are not checked here; the tests use fakes."""
 import argparse
 import datetime
 import os
@@ -18,8 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CHECKOUT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
-from bifrost import heartbeat, kv_ledger, ledger  # noqa: E402
-import shadow_daily  # noqa: E402
+from bifrost import heartbeat, kv_ledger  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 CAP = 5
@@ -63,41 +61,28 @@ def main_kv(day):
     return 2
 
 
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing checked"
+
+
 def main(argv=None, clock=None):
     rc = heartbeat.print_cron_if_asked("ledger_recompute_daily", argv, CHECKOUT)      # row 2033
     if rc is not None:
         return rc
-    ap = argparse.ArgumentParser(description="W3-3b: the daily ledger recompute")
-    ap.add_argument("--db")
-    ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; read only; the recompute is NOT CHECKED there; tower python only")
+    ap = argparse.ArgumentParser(description="W3-3b: the daily ledger check on the live KV")
+    ap.add_argument("--db", help="REFUSED: the SQLite path is retired (row 2336)")
+    ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS); read only; the recompute is NOT CHECKED there; tower python only")
     ap.add_argument("--day")
     a = ap.parse_args(argv)
-    rc = kv_ledger.refuse_cli(a.kv, a.db)
+    rc = kv_ledger.refuse_cli(a.kv, a.db)      # --kv with --db: the shared refusal, as before
     if rc is not None:
         return rc
-    if not a.kv and not a.db:
-        ap.error("--db is required (or --kv)")
+    if a.db is not None:
+        print(DB_RETIRED, file=sys.stderr)
+        return 2
+    if not a.kv:
+        ap.error("--kv is required (the live KV is the only store)")
     day = a.day or (clock() if clock else datetime.datetime.now(DUBAI)).strftime("%Y-%m-%d")
-    if a.kv:
-        return main_kv(day)
-    con = shadow_daily.open_ledger(a.db)
-    if con is None:
-        print("recompute %s not_checked (the ledger is not there or not a ledger)" % day)
-        return 2
-    try:
-        tickets = con.execute("SELECT COUNT(DISTINCT ticket) FROM event_log").fetchone()[0]
-        diffs = ledger.recompute(con)
-    except Exception as e:      # any failure is NOT CHECKED, never a pass
-        print("recompute %s not_checked (%s: %s)" % (day, type(e).__name__, e))
-        return 2
-    finally:
-        con.close()
-    lines = ["recompute %s tickets=%d differences=%d %s" % (day, tickets, len(diffs), "ALERT" if diffs else "ok")]
-    lines += ["  " + d for d in diffs[:CAP]]
-    if len(diffs) > CAP:
-        lines.append("  ... %d more not shown (first %d of %d)" % (len(diffs) - CAP, CAP, len(diffs)))
-    print("\n".join(lines))
-    return 0
+    return main_kv(day)
 
 
 if __name__ == "__main__":
