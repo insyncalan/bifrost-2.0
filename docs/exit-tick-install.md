@@ -89,6 +89,14 @@ The live line (row 2139 part 2): the venv python, the one state folder `bifrost-
 
 Order to go live: the facts producer (`exit_facts_run`, `docs/exit-facts-install.md`), this line, 3 clean dry runs read back, then `--apply` only on Jarvis's word (typed by hand; no code path sets it).
 
+## The cron pair for `--kv` (row 2341)
+
+Two lines, in this order, on the tower. The facts line runs at minute 9 (`exit_facts_run`, `docs/exit-facts-install.md`), the exit tick at minute 14, so the facts file is 5 minutes old when the tick reads it, under the 30 minute limit (`MAX_AGE_MINUTES`) that locks `--apply`. The exit tick line, printed by `--print-cron` with `--kv --runlog` (`/home/x` stands for the tower paths):
+
+    14 * * * * timeout -k 10 600 flock -n /home/x/wo/state/bifrost-ticks-main/exit-tick.cron.lock /home/x/venv/bin/python /home/x/bifrost-ticks-main/tools/exit_tick_run.py --state-dir /home/x/wo/state/bifrost-ticks-main --kv --runlog /home/x/wo/state/bifrost-ticks-main/feed-runlog.jsonl >> /home/x/wo/state/bifrost-ticks-main/logs/exit-tick.out 2>&1
+
+It never carries `--apply`. If the facts file is older than 30 minutes at minute 14, fix the cron minutes here, never the 30 minute limit. The chain is pinned by `engine/tests/test_defect_2341_exit_chain.py` (a fresh pass moves a stage 2 row to 3 once; a facts file older than 30 minutes refuses `--apply`; a row with no READY_FOR_QA event or a head already in the done file is not moved). The crontab edit and the flip to `--apply` (after 3 clean dry runs) are Jarvis's, by hand. Not checked: the live crontab, the live KV and the age of the live facts file.
+
 With the mode flags the line carries them after `--state-dir` (for example `--kv --runlog R`). The line never carries `--apply`. Going live (typing `--apply` into the crontab) is a person's decision, only after 3 clean dry runs and only with `--db` or `--kv` (a writer).
 
 ## Stop
