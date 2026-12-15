@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 JOBS = {
-    "ledger_recompute_daily": (ROOT / "docs" / "ledger-recompute-install.md", "--db LEDGER"),
+    "ledger_recompute_daily": (ROOT / "docs" / "ledger-recompute-install.md", "--kv"),
     "board_apply": (ROOT / "docs" / "board-apply-install.md", "--kv --board-json ITEMS.json"),
 }
 
