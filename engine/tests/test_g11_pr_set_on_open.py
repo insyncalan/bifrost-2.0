@@ -152,7 +152,7 @@ class Collector(unittest.TestCase):
     def test_opened_gives_pr_opened_with_int_pr_drafts_included(self):
         for draft in (False, True):
             got = collector.Collector().ingest(self.item("opened", draft))
-            self.assertEqual([(e["name"], e["ticket"], e["pr"]) for e in got], [("PR_OPENED", "5", 3333)], draft)
+            self.assertEqual([(e["name"], e["ticket"], e["pr"]) for e in got], [("PR_OPENED", "5", 3333)] + ([("READY_FOR_QA", "5", 3333)] if draft is False else []), draft)      # row 2345: a PR opened with draft false is also ready for QA
             self.assertIs(type(got[0]["pr"]), int)
 
     def test_ready_for_review_carries_the_pr_number(self):
