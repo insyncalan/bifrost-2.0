@@ -63,7 +63,7 @@ def bodies_read(d, mtime=None):
         gh = os.path.join(sd, "gh")
         os.makedirs(gh)
         lines = []
-        rc = exit_facts.main(["--gh-facts", gh, "--bodies", p, "--state-bodies", "--runlog", sd + "/r", "--db", sd + "/d", "--out", sd + "/o"], out=lines.append,
+        rc = exit_facts.main(["--gh-facts", gh, "--bodies", p, "--state-bodies", "--runlog", sd + "/r", "--kv", "--out", sd + "/o"], out=lines.append,
                              tickets_reader=lambda a, b: ({}, []), changed_reader=lambda *a: set(), now=NOW)
         return rc, lines
 

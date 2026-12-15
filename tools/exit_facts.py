@@ -239,6 +239,9 @@ def kv_tickets_reader(opener=None):
     return read
 
 
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"
+
+
 def main(argv=None, out=print, tickets_reader=None, changed_reader=None, kv_opener=None, now=None):
     raw, out = out, (lambda x: raw(exit_tick.safe_line(x)))      # every printed line is escaped (a lone surrogate in a body or name never reaches print)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -256,12 +259,15 @@ def main(argv=None, out=print, tickets_reader=None, changed_reader=None, kv_open
     if a.kv and a.db:
         out("REFUSED: --kv takes no --db (the KV is the ledger), nothing opened")
         return 2
-    if not a.kv and not a.db:
-        out("REFUSED: --db or --kv is required, nothing opened")
+    if a.db is not None:
+        out(DB_RETIRED)
+        return 2
+    if not a.kv:
+        out("REFUSED: --kv is required, nothing opened")
         return 2
     nc = {}
     try:
-        tickets, pre = (tickets_reader or (kv_tickets_reader(kv_opener) if a.kv else exit_tick._tickets_from_ledger))(a.runlog, a.db)
+        tickets, pre = (tickets_reader or kv_tickets_reader(kv_opener))(a.runlog, None)
         bodies = exit_tick._load(a.bodies)
         if a.state_bodies:
             why = file_age.stale_line("exit-bodies.json", bodies, int(time.time()) if now is None else now, BODIES_MAX_AGE)

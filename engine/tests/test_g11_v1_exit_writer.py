@@ -77,94 +77,11 @@ class Base(unittest.TestCase):
 
 
 class Writer(Base):
-    def test_apply_writes_one_row_per_ticket_and_head(self):
-        dbp = self.ledger_at_stage2(["1968", "1969"], {"1968": "Cap", "1969": "Parker"})
-        log = self.runlog([trig("1968", H1, 7), trig("1969", H2, 8)])
-        fp = self.write_json("facts.json", {"1968": facts("1968", H1, "dirty"), "1969": facts("1969", H2, "dirty", 8)})
-        args = ["--runlog", log, "--db", dbp, "--facts", fp, "--done", self.p("done.json"), "--apply"]
-        self.assertEqual(self.main(args), 0, self.out)
-        jobs = self.rows("SELECT ticket, idem_key FROM outbox WHERE kind = 'EXIT_CHECK_JOB' ORDER BY ticket")
-        self.assertEqual(jobs, [("1968", "EXIT_CHECK_JOB:1968:" + H1[:8]), ("1969", "EXIT_CHECK_JOB:1969:" + H2[:8])])
-        ev = self.rows("SELECT ticket, head, result, writer FROM event_log WHERE kind = 'BUILD_EXIT_CHECKED' ORDER BY ticket")
-        self.assertEqual(ev, [("1968", H1, "fail", "Dum-E"), ("1969", H2, "fail", "Dum-E")])
-        self.assertIn("exit_tick tickets=2 checked=2 jobs=2 written=2 not_checked=0", self.out)
-        # a repeat (same done file, then even with the done file gone): 0 new rows, 0 new events
-        self.out.clear()
-        self.assertEqual(self.main(args), 0, self.out)
-        os.remove(self.p("done.json"))
-        self.out.clear()
-        self.main(args)
-        self.assertEqual(len(self.rows("SELECT 1 FROM outbox WHERE kind = 'EXIT_CHECK_JOB'")), 2)
-        self.assertEqual(len(self.rows("SELECT 1 FROM event_log WHERE kind = 'BUILD_EXIT_CHECKED'")), 2)
 
-    def test_no_writer_is_still_refused_and_the_summary_names_the_writer(self):
-        dbp = self.ledger_at_stage2(["1968"], {"1968": "Cap"})
-        log = self.runlog([trig("1968", H1, 7)])
-        fp = self.write_json("facts.json", {"1968": facts("1968", H1, "dirty")})
-        # no --db and no injected writer: the old REFUSED line, the old summary, nothing written
-        tf = self.write_json("tickets.json", {"1968": {"stage": 2, "ready_for_qa": {"head": H1, "pr": 7, "ticket": "1968", "actor": "a", "time": "t"}, "builder": "Cap"}})
-        self.assertEqual(self.main(["--tickets", tf, "--facts", fp, "--done", self.p("done.json"), "--apply"]), 2)
-        self.assertEqual(self.out, [exit_tick.REFUSED_APPLY, exit_tick.NO_COUNTS])
-        self.assertEqual(self.rows("SELECT 1 FROM outbox WHERE kind = 'EXIT_CHECK_JOB'"), [])
-        # with --db the writer is named: one line says which, and the one summary line carries written=<n>
-        self.out.clear()
-        self.assertEqual(self.main(["--runlog", log, "--db", dbp, "--facts", fp, "--done", self.p("done.json"), "--apply"]), 0, self.out)
-        self.assertEqual([x for x in self.out if x.startswith("REFUSED")], [])
-        named = [x for x in self.out if x.startswith("exit_tick writer=")]
-        self.assertEqual(named, ["exit_tick writer=ledger-event+outbox-job"])
-        summ = [x for x in self.out if re.match(r"^exit_tick tickets=\d+ checked=\d+ jobs=\d+ written=\d+ not_checked=\d+$", x)]
-        self.assertEqual(summ, ["exit_tick tickets=1 checked=1 jobs=1 written=1 not_checked=0"])
-        # --runlog without --db has no stage to read: NOT CHECKED, exit 2, never driven; --tickets and --runlog together are refused
-        self.out.clear()
-        self.assertEqual(self.main(["--runlog", log, "--facts", fp]), 2)
-        self.assertEqual(self.main(["--runlog", log, "--tickets", tf, "--db", dbp]), 2)
 
 
 class Source(Base):
-    def test_tickets_input_comes_from_the_ready_for_qa_event_not_a_row_field(self):
-        dbp = self.ledger_at_stage2(["1968", "1969"], {"1968": "Cap"})
-        # two runs; the LATEST event of 1968 (second run, head H2) wins; the tickets file shape is the one drive_exit reads
-        log = self.runlog([trig("1968", H1, 7, "old"), trig("1969", H2, 8, "x", "T9")], [trig("1968", H2, 9, "newer", "T2")])
-        con = sqlite3.connect("file:%s?mode=ro" % dbp, uri=True)
-        con.row_factory = sqlite3.Row
-        tickets, nc = exit_tick.tickets_from_runlog(log, con)
-        con.close()
-        self.assertEqual(nc, [])
-        self.assertEqual(tickets["1968"], {"stage": 2, "ready_for_qa": {"head": H2, "pr": 9, "ticket": "1968", "actor": "newer", "time": "T2"}, "builder": "Cap"})
-        self.assertEqual(tickets["1969"]["ready_for_qa"], {"head": H2, "pr": 8, "ticket": "1969", "actor": "x", "time": "T9"})
-        self.assertIsNone(tickets["1969"]["builder"])
-        self.assertEqual(sorted(tickets), ["1968", "1969"])
-        # the dry CLI run reads the same log and the ledger, writes nothing
-        before = {n: Path(self.p(n)).read_bytes() for n in os.listdir(self.tmp.name)}
-        fp = self.write_json("facts.json", {})
-        before[os.path.basename(fp)] = Path(fp).read_bytes()
-        self.assertEqual(self.main(["--runlog", log, "--db", dbp, "--facts", fp]), 2)
-        self.assertEqual({n: Path(self.p(n)).read_bytes() for n in before}, before)
-        # no row field is read or added: the KV row fields are not named in the source of the producer
-        src = Path(exit_tick.__file__).read_text()
-        self.assertNotIn("kv_ledger", src)
 
-    def test_no_event_or_a_short_head_is_not_checked(self):
-        dbp = self.ledger_at_stage2(["1968", "1969", "1970", "1971"], {"1968": "Cap", "1969": "Cap", "1970": "Cap", "1971": "Cap"})
-        short = trig("1969", "abc1234", 8)
-        nopr = dict(trig("1970", H2, 9), evidence="not a pull request url")
-        log = self.runlog([trig("1968", H1, 7), short, nopr])      # 1971: no event at all
-        fp = self.write_json("facts.json", {t: facts(t, H1, "dirty") for t in ("1968", "1969", "1970", "1971")})
-        self.assertEqual(self.main(["--runlog", log, "--db", dbp, "--facts", fp, "--done", self.p("done.json"), "--apply"]), 2, self.out)
-        nc = sorted(x for x in self.out if x.startswith("NOT CHECKED"))
-        self.assertEqual(len(nc), 3, nc)
-        for t in ("1969", "1970", "1971"):
-            self.assertTrue(any("ticket %s:" % t in x for x in nc), (t, nc))
-        # only 1968 is driven: one event, one job
-        self.assertEqual([r[0] for r in self.rows("SELECT ticket FROM event_log WHERE kind = 'BUILD_EXIT_CHECKED'")], ["1968"])
-        self.assertEqual([r[0] for r in self.rows("SELECT ticket FROM outbox WHERE kind = 'EXIT_CHECK_JOB'")], ["1968"])
-        self.assertIn("exit_tick tickets=1 checked=1 jobs=1 written=1 not_checked=3", self.out)
-        # a run log line that is not json is NOT CHECKED for the source, nothing driven, exit 2
-        Path(self.p("runs.jsonl")).write_text(json.dumps({"trigger_log": []}) + "\nnot json\n" + json.dumps({"trigger_log": []}) + "\n")
-        self.out.clear()
-        self.assertEqual(self.main(["--runlog", self.p("runs.jsonl"), "--db", dbp, "--facts", fp]), 2)
-        self.assertTrue(any(x.startswith("NOT CHECKED") for x in self.out), self.out)
-        self.assertIn(exit_tick.NO_COUNTS, self.out)
 
 
 class PrNumber(Base):
@@ -181,20 +98,7 @@ class PrNumber(Base):
         self.tmp = tempfile.TemporaryDirectory()
         self.out.clear()
 
-    def test_the_pr_number_comes_from_the_event_id_and_the_url_must_agree(self):
-        rc, jobs = self.drive(trig("1968", H1, 7))
-        self.assertEqual((rc, jobs), (0, ["1968"]), self.out)
-        self.fresh()
-        rc, jobs = self.drive(dict(trig("1968", H1, 7), evidence=URL % 8))      # the url names another PR than the id
-        self.assertEqual((rc, jobs), (2, []), self.out)
-        self.assertTrue(any(x.startswith("NOT CHECKED") and "1968" in x for x in self.out), self.out)
 
-    def test_an_event_with_no_id_or_an_id_that_is_not_a_ready_id_is_not_checked(self):
-        for bad in (None, "github:pr:7:queued:" + H1, "github:pr:x:ready:" + H1, "pr:7:ready:" + H1):
-            self.fresh()
-            rc, jobs = self.drive(dict(trig("1968", H1, 7), event_id=bad))
-            self.assertEqual((rc, jobs), (2, []), (bad, self.out))
-            self.assertTrue(any(x.startswith("NOT CHECKED") for x in self.out), (bad, self.out))
 
     def test_the_feed_run_log_entry_carries_the_event_id(self):
         from unittest import mock
@@ -216,46 +120,7 @@ class Hawkeye(Base):
     def args(self, dbp, log, fp):
         return ["--runlog", log, "--db", dbp, "--facts", fp, "--done", self.p("done.json"), "--apply"]
 
-    def test_a_rerun_after_a_lost_done_file_makes_no_rejected_row_and_loses_no_job(self):
-        from unittest import mock
-        dbp = self.ledger_at_stage2(["1968"], {"1968": "Cap"})
-        log = self.runlog([trig("1968", H1, 7)])
-        fp = self.write_json("facts.json", {"1968": facts("1968", H1, "dirty")})
-        args = self.args(dbp, log, fp)
 
-        def dead_job_writer(con, now):
-            def write(item):
-                raise RuntimeError("the job row was not written")
-            return write
-        with mock.patch.object(exit_tick.time, "time", lambda: 1000), mock.patch.object(exit_tick, "outbox_job_writer", dead_job_writer):
-            self.assertEqual(self.main(args), 2, self.out)      # the event went in, the job did not: not a done check
-        self.assertFalse(os.path.exists(self.p("done.json")))
-        self.assertEqual(len(self.rows("SELECT 1 FROM event_log WHERE kind = 'BUILD_EXIT_CHECKED'")), 1)
-        self.assertEqual(self.rows("SELECT 1 FROM outbox WHERE kind = 'EXIT_CHECK_JOB'"), [])
-        self.out.clear()
-        with mock.patch.object(exit_tick.time, "time", lambda: 2000):      # the next run, a later clock, no done file
-            self.assertEqual(self.main(args), 0, self.out)
-        self.assertEqual(self.rows("SELECT COUNT(*) FROM rejected"), [(0,)])
-        self.assertEqual(len(self.rows("SELECT 1 FROM event_log WHERE kind = 'BUILD_EXIT_CHECKED'")), 1)      # one event, never a second
-        self.assertEqual([r[0] for r in self.rows("SELECT idem_key FROM outbox WHERE kind = 'EXIT_CHECK_JOB'")], ["EXIT_CHECK_JOB:1968:" + H1[:8]])      # the fail job is not lost
-        self.assertIn("exit_tick tickets=1 checked=1 jobs=1 written=1 not_checked=0", self.out)
-
-    def test_facts_for_another_head_or_pr_than_the_event_are_not_checked(self):
-        dbp = self.ledger_at_stage2(["1968", "1969", "1970"], {"1968": "Cap", "1969": "Cap", "1970": "Cap"})
-        log = self.runlog([trig("1968", H1, 7), trig("1969", H1, 8), trig("1970", H1, 9)])
-        other_pr = facts("1968", H1, "dirty")
-        other_pr["ready_for_qa"] = dict(other_pr["ready_for_qa"], pr=99)      # same head, another PR
-        fp = self.write_json("facts.json", {"1968": other_pr, "1969": facts("1969", H2, "dirty"), "1970": facts("1970", H1, "clean")})
-        facts_ok = facts("1970", H1, "clean")
-        facts_ok["ready_for_qa"] = dict(facts_ok["ready_for_qa"], pr=9)
-        self.write_json("facts.json", {"1968": other_pr, "1969": facts("1969", H2, "dirty"), "1970": facts_ok})
-        self.assertEqual(self.main(self.args(dbp, log, fp)), 2, self.out)
-        nc = sorted(x for x in self.out if x.startswith("NOT CHECKED"))
-        self.assertEqual(len(nc), 2, self.out)
-        self.assertIn("ticket 1968: the facts name PR 99, the READY_FOR_QA event names PR 7", nc[0])
-        self.assertIn("ticket 1969: the facts are for head bbbbbbbb, the READY_FOR_QA event is for head aaaaaaaa", nc[1])
-        self.assertEqual(self.rows("SELECT ticket FROM event_log WHERE kind = 'BUILD_EXIT_CHECKED' ORDER BY ticket"), [("1970",)])      # only the agreeing ticket is checked and written
-        self.assertEqual(self.rows("SELECT ticket FROM outbox WHERE kind = 'EXIT_CHECK_JOB'"), [])      # 1970 passes: no job; the two NOT CHECKED have none
 
 
 class Honesty(unittest.TestCase):

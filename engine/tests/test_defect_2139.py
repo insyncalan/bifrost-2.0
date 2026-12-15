@@ -66,7 +66,7 @@ class Producer(unittest.TestCase):
             json.dump({"2139": BODY}, fh)
 
     def args(self, *extra):
-        return ["--state-dir", self.d, "--runlog", os.path.join(self.d, "runlog.jsonl"), "--db", os.path.join(self.d, "ledger.db"), "--bodies", self.bodies, *extra]
+        return ["--state-dir", self.d, "--runlog", os.path.join(self.d, "runlog.jsonl"), "--kv", "--bodies", self.bodies, *extra]
 
     def go(self, fake, *extra):
         lines = []
@@ -180,7 +180,7 @@ class Bodies(unittest.TestCase):
 
     def go(self, fake, read_body, *extra):
         lines = []
-        argv = ["--state-dir", self.d, "--runlog", os.path.join(self.d, "runlog.jsonl"), "--db", os.path.join(self.d, "ledger.db"), *extra]
+        argv = ["--state-dir", self.d, "--runlog", os.path.join(self.d, "runlog.jsonl"), "--kv", *extra]
         rc = exit_facts_run.main(argv, run=fake, out=lines.append, read_body=read_body)
         return rc, lines
 
