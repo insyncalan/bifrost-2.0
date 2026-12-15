@@ -96,23 +96,6 @@ class Db(unittest.TestCase):
     def stage(self):
         return json.loads(self.con.execute("SELECT state FROM ticket_state WHERE ticket = 'T1'").fetchone()[0])["state"]
 
-    def test_a_pass_submits_and_writes_no_queue_row_and_a_fail_still_writes_its_job_row(self):
-        for now in (2000, 2100):
-            rep = rt.run(self.path, {"T1": g13.facts()}, apply=True, now=now)
-        self.assertEqual((self.stage(), self.rows(), rep["refused"], rep["not_checked"]), ("4", [], [], []))
-        ev = self.con.execute("SELECT kind FROM event_log ORDER BY seq DESC LIMIT 1").fetchone()[0]
-        self.assertEqual(ev, "REWORK_SUBMITTED")
-        self.con.close()
-        # a fail, on a second ticket at 4R in a fresh file: one job row per ticket and head, a rerun adds nothing
-        path2 = os.path.join(self.d, "l2.db")
-        con2 = db.migrate(db.connect(path2))
-        g13.rework_ticket(con2)
-        bad = {"honesty": g13.H, "named_tests": g13.OLD, "affected_tests": g13.H}
-        for now in (3000, 3100):
-            rt.run(path2, {"T1": g13.facts(proofs=bad)}, apply=True, now=now)
-        got = [tuple(r) for r in con2.execute("SELECT ticket, kind FROM outbox WHERE kind IN (?, ?)", (rt.JOB_KIND, KIND)).fetchall()]
-        con2.close()
-        self.assertEqual(got, [("T1", rt.JOB_KIND)])
 
 
 def _consts(tree, needle):

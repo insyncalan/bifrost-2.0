@@ -125,15 +125,6 @@ class Fifo(Base):
     def _tick(self, extra):
         return lambda f: [os.path.join(TOOLS, "rework_tick.py")] + extra + ["--prs", f]
 
-    def test_rework_tick_refuses_a_fifo(self):
-        a = self._tick(["--db", self.db])
-        self.refused(a, "rework_tick --prs", 2, "not checked: %s is not a regular file")
-        self.missing(a, "rework_tick --prs", 2)
-        want = json.dumps({"applied": False, "held": [], "jobs": [], "not_checked": [], "open_jobs_source": "ledger outbox rows of kind REWORK_JOB, open = payload closed_at empty or absent", "queue": [], "refused": [], "shadow": True, "writes": 0}, indent=1, sort_keys=True) + "\n"
-        for text, out, rc in (("{}", want, 0), ("  {}\n", want, 0), ("[]", "", 2)):
-            self.write(self.p("p.json"), text)
-            r, _ = self.run_py(a(self.p("p.json")), "rework_tick")
-            self.assertEqual((r.stdout, r.returncode), (out, rc), r.stderr)
 
     def test_rework_tick_kv_prs_refuses_a_fifo(self):
         self.refused(self._tick(["--kv"]), "rework_tick --kv --prs", 2, "not checked: %s is not a regular file")

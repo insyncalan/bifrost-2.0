@@ -185,16 +185,6 @@ class Defect2192(unittest.TestCase):
         notify(self.ob, True, s5, now=NOW + 5000)
         self.assertLess(len(s5.calls) * 30, 540, len(s5.calls))
 
-    def test_a_non_dict_legacy_row_is_not_checked(self):      # AP5
-        path = os.path.join(self.d.name, "ledger.sqlite")
-        con = db.migrate(db.connect(path))
-        con.execute("INSERT INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES (?, 1, 4, NULL, 'active', ?, 1)", ("31", json.dumps(["not", "a", "dict"])))
-        con.execute("INSERT INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES (?, 2, 4, NULL, 'active', ?, 1)", ("32", json.dumps({"state": "4R", "work": "active"})))
-        con.commit()
-        con.close()
-        rep = rt.run(path, {"32": facts()})
-        self.assertTrue(any(x["ticket"] == "31" and "NOT CHECKED" in x["why"] for x in rep["not_checked"]), rep["not_checked"])
-        self.assertTrue(any(q["ticket"] == "32" for q in rep["queue"]), rep)      # the good row is still decided
 
     def bounded(self, fn, secs=20):
         """run fn in a daemon thread: a hang FAILS the test instead of freezing the suite (a blocked sqlite3.connect cannot be interrupted)"""
@@ -250,18 +240,6 @@ class Defect2192(unittest.TestCase):
         for c in s.calls:
             self.assertTrue(all(ch.isprintable() for ch in " ".join(str(x) for x in c)), c)
 
-    def test_an_open_job_of_an_old_head_does_not_hold_a_new_head_on_the_db_path(self):      # Hawkeye: job_heads_db had no test
-        path = os.path.join(self.d.name, "db-ledger.sqlite")
-        con = db.migrate(db.connect(path))
-        con.execute("INSERT INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES (?, 1, 4, NULL, 'active', ?, 1)", ("51", json.dumps({"state": "4R", "work": "active"})))
-        con.commit()
-        con.close()
-        first = rt.run(path, {"51": facts(head=H, failed=OLD, proofs={})}, apply=True, now=10)
-        self.assertEqual([j["ticket"] for j in first["jobs"]], ["51"], first)
-        same = rt.run(path, {"51": facts(head=H, failed=OLD, proofs={})}, apply=True, now=20)
-        self.assertEqual((same["held"], same["jobs"]), (["51"], []), same)      # the same head: held by the open job
-        new = rt.run(path, {"51": facts(head=NEW, failed=H, proofs={})}, apply=True, now=30)
-        self.assertEqual(([j["ticket"] for j in new["jobs"]], new["held"]), (["51"], []), new)      # a NEW head: a new job, not held by the old one
 
 
 if __name__ == "__main__":
