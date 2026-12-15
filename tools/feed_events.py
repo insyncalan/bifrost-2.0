@@ -310,6 +310,9 @@ def gap_gate(a, out, state, r, clock):
     if r["status"] == "gap":
         out(gap_line(r["old_id"], r["newest_id"]))
         return 2
+    if r["status"] == "ahead":      # row 2335: the saved cursor is above every real id
+        out(poller.AHEAD_LINE % (r["old_id"], r["newest_id"]))
+        return 2
     if r["status"] == "reset":
         old_id, new_id, oldest = r["old_id"], r["newest_id"], r["oldest_id"]
         line = json.dumps({"ts": int(clock()), "event": "reset-cursor", "old_id": old_id, "new_id": new_id, "reason": a.reset_cursor}, sort_keys=True)
@@ -318,6 +321,9 @@ def gap_gate(a, out, state, r, clock):
             out("NOT CHECKED: the cursor reset could not be written: %s; the old cursor and the old log are kept, the next run is the same gap" % bad)
             return 2
         out("reset-cursor: last_id %d -> %d, reason: %s, logged once" % (old_id, new_id, a.reset_cursor))
+        if old_id > new_id:      # row 2335: the cursor was ahead, no id lies between: nothing was missed
+            out("NOT CHECKED: the cursor was above every real id; read but not handed on: ids %d to %d; nothing created" % (oldest, new_id))
+            return 2
         out("NOT CHECKED: not seen: %s; read but not handed on: ids %d to %d; nothing created" % (not_seen_text(old_id, oldest), oldest, new_id))
         return 2
     if asked:
@@ -1155,7 +1161,7 @@ def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None, send=N
         append_closed(closed_log, c["closed_by_hand"], now)
         with open(a.run_log, "a") as f:
             f.write(json.dumps(dict(c, ts=now), sort_keys=True) + "\n")
-        if c["poll"] in ("gap", "reset", "refused"):      # row 2237: ONE named line (no counters line before it), the same rules as --kv --apply
+        if c["poll"] in ("gap", "ahead", "reset", "refused"):      # row 2237 (ahead: row 2335): ONE named line (no counters line before it), the same rules as --kv --apply
             g = c["gap_ids"]
             return gap_gate(a, out, state, {"status": c["poll"], "old_id": g["old_id"], "newest_id": g["newest_id"], "oldest_id": g["oldest_id"]}, clock)
         out(feed.line(c))
