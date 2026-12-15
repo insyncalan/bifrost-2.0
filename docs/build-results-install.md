@@ -1,6 +1,6 @@
 # Build results: install and operate
 
-`tools/build_results.py` makes `STATE/build-results.json`, the file `tools/build_progress_tick.py --results` reads. It is read only: it never runs a test or any code of a PR. It reads the tickets at stage 2 from the KV (tower python), the stage clock events, the ticket bodies and the `junit.xml` of each ticket's QA run folder. Dry is the default; `--write` is typed by a person, never put in the cron line. Row 2351: `--refresh-bodies` (off by default, typed by Jarvis in the cron line) first reads the stored body of each stage-2 row and merges it into the `--bodies` file, whole, with or without `--write`; a body that cannot be read keeps its old entry and is NOT CHECKED (exit 2).
+`tools/build_results.py` makes `STATE/build-results.json`, the file `tools/build_progress_tick.py --results` reads. It is read only: it never runs a test or any code of a PR. It reads the tickets at stage 2 from the KV (tower python), the stage clock events, the ticket bodies and the `junit.xml` of each ticket's QA run folder. Dry is the default; `--write` is typed by a person, never put in the cron line. Row 2351: `--refresh-bodies` (off by default, typed by Jarvis in the cron line) first reads the stored body of each stage-2 row and merges it into the `--bodies` file, whole, only with `--write` (without it one `would write:` line and nothing is written); a body that cannot be read keeps its old entry and is NOT CHECKED (exit 2).
 
 ## What one run does
 

@@ -82,10 +82,16 @@ class Refresh(Base):
         self.assertEqual(sorted(self.made()), ["10"])
         self.assertEqual([x for x in lines if x.startswith("NOT CHECKED")], [], lines)
 
-    def test_the_flag_alone_rewrites_the_bodies_file_but_not_the_results(self):      # the flag is the opt-in; --write still gates results and history
+    def test_without_write_one_would_write_line_and_nothing_is_written(self):      # Romanoff M69786: the bodies file changes ONLY with --write
         self.bodies({"10": "old text"})
-        self.go(Reader({"10": NEW, "11": BODY}), extra=("--refresh-bodies",))
-        self.assertEqual(self.stored(), {"10": NEW, "11": BODY})
+        with open(self.bodies_path, "rb") as f:
+            before = f.read()
+        r = Reader({"10": NEW, "11": BODY})
+        rc, lines = self.go(r, extra=("--refresh-bodies",))
+        with open(self.bodies_path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(len([x for x in lines if x.startswith("would write: bodies file")]), 1, lines)
+        self.assertEqual(sorted(r.calls), ["10", "11"])      # the bodies are read
         self.assertFalse(os.path.exists(self.out_path) or os.path.exists(self.hist_path))
 
     def test_off_by_default_nothing_is_read_or_changed(self):      # pin: no flag = the old tool

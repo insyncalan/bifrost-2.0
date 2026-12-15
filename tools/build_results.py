@@ -253,7 +253,7 @@ def live_body_reader():
 
 
 def refresh_bodies(a, tickets, bodies, body_reader, out):
-    """row 2351: merge the stored body of each stage-2 ticket into `bodies` (and into the --bodies file, whole, with or without --write). A body that cannot be read keeps its old entry and is one NOT CHECKED line; nothing is ever dropped. -> True when anything is NOT CHECKED."""
+    """row 2351: merge the stored body of each stage-2 ticket into `bodies` (and, with --write, into the --bodies file, whole; without --write one would-write line and nothing written). A body that cannot be read keeps its old entry and is one NOT CHECKED line; nothing is ever dropped. -> True when anything is NOT CHECKED."""
     bad = False
     for t in tickets:
         try:
@@ -265,7 +265,10 @@ def refresh_bodies(a, tickets, bodies, body_reader, out):
             continue
         bad = True
         out("NOT CHECKED: ticket %s: the stored body was not read, the %s is kept" % (t, "old entry" if t in bodies else "file without an entry"))
-    try:      # the flag is itself the opt-in: the bodies file is rewritten whole with or without --write (--write still gates the results and history files)
+    if not a.write:      # Romanoff ruling M69786: the file is rewritten ONLY with --write; without it one line says what would be written and nothing is written
+        out("would write: bodies file %s (%d entries)" % (os.path.basename(a.bodies), len(bodies)))
+        return bad
+    try:
         write_atomic(a.bodies, bodies)
     except OSError as e:
         bad = True
