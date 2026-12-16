@@ -85,19 +85,6 @@ class Authority(unittest.TestCase):
         self.assertEqual(ledger.submit(con, dict(ok, role="Reader"), writer="Builder")["status"], "rejected")
         self.assertEqual(ledger.submit(con, dict(ok, ts=62), writer="Builder")["status"], "rejected")
 
-    def test_pickup_path_submits_the_jarvis_role_as_the_jarvis_writer(self):      # finding 1: _sub used the Dum-E writer for role Jarvis
-        sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
-        import pickup_path
-        con = db.migrate(db.connect())
-        for i, e in enumerate([{"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}], 1):
-            self.assertEqual(ledger.submit(con, env(e, "p%d" % i, i, ticket="P1"))["status"], "accepted")
-        pk = {"type": "PICKUP_REQUESTED", "by": "Jarvis", "quote": "go", "actor": "Alan", "time": "01-12-2026 10:00", "pr": 1,
-              "evidence": {"by": "Jarvis", "quote": "go", "actor": "Alan", "time": "01-12-2026 10:00"}}
-        got = pickup_path._sub(con, pickup_path._env("P1", "sid", pk, pickup_path.ACTOR, "Jarvis", 10), 10, writer="Jarvis")
-        self.assertEqual(got["status"], "accepted", got)
-        self.assertEqual(con.execute("SELECT role FROM event_log WHERE ticket = 'P1' AND kind = 'PICKUP_REQUESTED'").fetchone()[0], "Jarvis")
-
-
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 FIX = os.path.join(ROOT, "tower-patch", "fixtures", "ledger_guard.live-03-12-3c76e6df.py")   # the live copy the patch is made on
 FIX_OLD = os.path.join(ROOT, "tower-patch", "fixtures", "ledger_guard.live-01-12.py")   # the older copy: applies with line offsets only

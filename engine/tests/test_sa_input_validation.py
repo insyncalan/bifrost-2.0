@@ -8,12 +8,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import pickup_path as pp  # noqa: E402
 import shadow_daily as sd  # noqa: E402
-from bifrost import qa_results as q  # noqa: E402
+from bifrost import kv_ledger, qa_results as q  # noqa: E402
 
 H = "a" * 40
 AT = "2026-12-03T10:00:00+04:00"
@@ -80,7 +81,7 @@ class PickupInputs(unittest.TestCase):
             ran = []
             quote = "start development"
             try:
-                pp.run(os.path.join(d, "l.db"), tickets, head, quote, {}, submit=True, client=lambda *a, **k: ran.append(a))
+                pp.run_kv(object(), tickets, head, quote, {}, client=lambda *a, **k: ran.append(a))      # row 2336 slice 5: was pp.run (SQLite); run_kv checks the same inputs first, before it reads anything
             except ValueError as e:
                 return str(e), ran, os.listdir(d)
             self.fail("no refusal for %r %r" % (tickets, head))
@@ -99,8 +100,9 @@ class PickupInputs(unittest.TestCase):
 
     def test_the_command_line_prints_not_checked_and_returns_2(self):
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(pp.main(["../x", "--db", os.path.join(d, "l.db"), "--head", H, "--quote", "q"]), 2)
-            self.assertEqual(pp.main(["5", "--db", os.path.join(d, "l.db"), "--head", "zz", "--quote", "q"]), 2)
+            with mock.patch.object(kv_ledger, "open_live", lambda by: type("K", (), {"close": lambda self: None})()):      # row 2336 slice 5: --kv in place of --db; the inputs are refused before any row is read
+                self.assertEqual(pp.main(["../x", "--kv", "--controls", d, "--head", H, "--quote", "q"]), 2)
+                self.assertEqual(pp.main(["5", "--kv", "--controls", d, "--head", "zz", "--quote", "q"]), 2)
             self.assertEqual(os.listdir(d), [])
         self.assertEqual(err.getvalue().count("not checked: "), 2, err.getvalue())
 
