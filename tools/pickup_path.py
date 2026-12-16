@@ -9,8 +9,8 @@ Input files (JSON; a file that is not given leaves its facts "not checked", whic
 --claims {ticket: [owners]}; --deps {ticket: [{ticket, merged}]}; --files {ticket: [paths]} (the files each ticket names plus the real diff files of its open PRs; used for the ticket and for the tickets in
 stages 2-4); --repos {ticket: Dum-E repo name} with --heads {repo: full main sha of that repo} (#2117: the branch row-<ticket> is ordered in the ticket's repo at that repo's main sha, BEFORE the KV move; no --repos = the old one-repo path); --merged-prs {ticket: {prs: [{pr, repo, state, date}], done_check, split}} (#2125: the PRs the issue cites and their state; the entry check skips a row whose work is already on main; given but no entry for the ticket = NOT CHECKED; absent: that check is not run); --open-prs {row: {"pr": N, "files": [paths]}} (the open pull requests of every row, made by the caller from GitHub; the tool never calls GitHub; file_clash also compares with these, any stage; absent: stages 2-4 only, and the row says NOT CHECKED); --bodies {ticket: body text}; --stamps {ticket: current|stale|none} (the REVIEW stamp, read on the tower), --adds {ticket: [files the ticket adds]} with --on-main [paths on origin/main] (a file in both is refused); the ready lint and the named tests come from the body; --ready-hash {ticket: hash} is an explicit OVERRIDE of five_hash.ready. Without it, five_hash.ready = the body_hash the Ready check records on the ticket's last READY_CHECK_PASSED event; only when that event has none, the ledger's last body_hash (TICKET_CREATED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT) before it (body_hash events after it are ignored). No READY_CHECK_PASSED and no override: not checked (None). five_hash.now = bifrost.ready.five_items_hash(body), the one function for the now side.
 
-  python3 tools/pickup_path.py 1388 1389 --db ledger.sqlite --quote "<the pickup words and time>" --queue q.json ... [--submit]
-Dry run is the DEFAULT: the same steps run on a temporary copy of the ledger, nothing is written, no Dum-E call is made; the facts and the entry-check result are printed. --submit writes.
+  python3 tools/pickup_path.py 1388 1389 --kv --quote "<the pickup words and time>" --queue q.json ... [--apply]
+Row 2336 slice 5: the SQLite --db path is retired: --db is REFUSED (one named line on stderr, exit 2, nothing opened); only --kv remains. (The older text below that speaks of the ledger, a copy of it and --submit describes the retired path; --kv reads the KV rows instead.)
 --kv: the LIVE KV (bucket ITEMS, opened by kv_ledger.open_live(by='pickup-path'); run with the tower python): the stage (engine stage by name, KV 7 = 5, KV 8 = 6; KV 3..6 provisional without sub_state), the tickets in stages 2-4, the queue skip, the Ready hash (row field ready_hash) and the entry head of a stage 2 ticket (row field entry_head) are read from the rows. A row without the field says 'NOT CHECKED: the KV row has no ready_hash' (or entry_head) for that ticket only; the others go on. A failed or not checked ticket is skipped with its reason and never blocks the queue (the queue top leaves out the tickets already planned that passed their entry check or truly failed a gate; a planned ticket with only unread gates, a failed KV key or no KV row stays in the walk: the top is NOT CHECKED). The planning is pure: bifrost.kv_pickup_plan. A --ready-hash file still counts as the explicit override.
 Dry is the DEFAULT in --kv: nothing is written. --kv --apply writes ONE guarded stage move 1 -> 2 per passing ticket (KVLedger.move) and orders the branch through Dum-E. A KV that cannot be reached prints its one NOT CHECKED line and exits 2: no fallback to --db.
 A STOPPED ticket in --kv (its KV row has a `stopped` field that is not null) is picked (stage 1) or resumed (stage 2, branch order) only for its claim lead: the one owner of the ticket in the --claims file, the same text as --actor. Any other caller gets a skip line naming the lead and nothing is written (it is a skipped ticket in the exit code and uses no free slot). An unread or malformed claim, or a malformed `stopped` field (needs at as a number, reason, by), is NOT CHECKED: nothing is written. The ticket keeps its `stopped` field and its owner.
@@ -23,16 +23,13 @@ import json
 import logging
 import os
 import re
-import shutil
-import sqlite3
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import controls as ctl_mod, db, entry_check, gate_results, kv_ledger, kv_pickup_plan as kv_plan, ledger  # noqa: E402
+from bifrost import controls as ctl_mod, entry_check, gate_results, kv_ledger, kv_pickup_plan as kv_plan  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 from bifrost.ready import five_items_hash, ready_lint, section_lines  # noqa: E402
 
@@ -178,27 +175,8 @@ def _get(m, t):
     return m.get(str(t)) if isinstance(m, dict) else None
 
 
-def stage_of(con, t):
-    r = con.execute("SELECT stage FROM ticket_state WHERE ticket = ?", (t,)).fetchone()
-    return r[0] if r else None
-
-
-def ledger_ready_hash(con, ticket):
-    """The Five items hash the ticket was Ready with, or None (not checked): the body_hash the Ready check records on the ticket's LAST READY_CHECK_PASSED event; only when that event has none,
-    the last body_hash (TICKET_CREATED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT) before it. Events after it are ignored. No READY_CHECK_PASSED: None."""
-    r = con.execute("SELECT seq, body FROM event_log WHERE ticket = ? AND kind = 'READY_CHECK_PASSED' ORDER BY seq DESC LIMIT 1", (str(ticket),)).fetchone()
-    if not r:
-        return None
-    h = json.loads(r[1]).get("body_hash")
-    if h:
-        return h
-    for (b,) in con.execute("SELECT body FROM event_log WHERE ticket = ? AND seq < ? AND kind IN ('TICKET_CREATED', 'BODY_CHANGED', 'BODY_CHANGED_IN_FLIGHT') ORDER BY seq DESC", (str(ticket), r[0])):
-        h = json.loads(b).get("body_hash")
-        if h:
-            return h
-    return None
-
-
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"
+NO_SQLITE = "the SQLite ledger path is retired (row 2336): the facts need the KV rows (kv=...)"
 NC_OPEN_PRS = "NOT CHECKED: open pull requests not read: file_clash covers stages 2-4 only"
 KV_NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"      # kept for the older tests
 
@@ -208,14 +186,16 @@ def queue_rows(con, ticket, head, pickup, data, own, kv=None, head_reader=None):
     A row past stage 1 (or already planned in this run, --kv, and passed or truly failed) is left out. A row whose KV key failed to read is a bare {ticket}: every gate of it is NOT CHECKED, so the top is undecided, never a pass and never skipped.
     COST: no GitHub and no network (the tool never calls it); a built row is in-memory work on the input files and the one KV/ledger read (sqlite: a stage read and one busy query per row); the walk is bounded by the rows AHEAD of
     the ticket and stops at the first row that passes its other gates or cannot be read (later rows are never built)."""
-    done, failed = (kv.get("passed", ()), kv.get("failed", ())) if kv else ((), ())
+    if not kv:
+        raise ValueError(NO_SQLITE)
+    done, failed = kv.get("passed", ()), kv.get("failed", ())
 
     def gone(x):
         if x in done:
             return True
         if x in failed:
             return False
-        return (kv_plan.row_stage(kv["rows"].get(x))[0] if kv else stage_of(con, x)) not in (None, 1)
+        return kv_plan.row_stage(kv["rows"].get(x))[0] not in (None, 1)
 
     def build(x):
         if x in failed:
@@ -259,19 +239,16 @@ def gather(con, ticket, head, pickup, data, kv=None, _row=False, head_reader=Non
     kv (the --kv path) = {"rows": {ticket: KV row}, "top": queue top, "passed": [...], "failed": [...]}: the stages, the busy tickets and the Ready hash come from the rows, no sqlite.
     _row: a queue row ahead of the ticket (queue_rows does not nest)."""
     q, files = data.get("queue"), data.get("files")
-    top = None
-    if kv:
-        top = kv["top"]
-    elif isinstance(q, list):
-        top = next((str(x) for x in q if stage_of(con, str(x)) in (None, 1)), None)
+    if not kv:
+        raise ValueError(NO_SQLITE)
+    top = kv["top"]
     claims, deps, bodies, ready = data.get("claims"), data.get("deps"), data.get("bodies"), data.get("ready_hash")
     own = _get(claims, ticket)
     body = _get(bodies, ticket)
     busy = None
     if isinstance(files, dict):
         busy = []
-        rows = ([(t, kv_plan.row_stage(r)[0]) for t, r in sorted(kv["rows"].items(), key=lambda x: int(x[0])) if kv_plan.row_stage(r)[0] in (2, 3, 4) and t != ticket] if kv
-                else con.execute("SELECT ticket, stage FROM ticket_state WHERE stage IN (2,3,4) AND ticket != ? ORDER BY ticket", (ticket,)))
+        rows = [(t, kv_plan.row_stage(r)[0]) for t, r in sorted(kv["rows"].items(), key=lambda x: int(x[0])) if kv_plan.row_stage(r)[0] in (2, 3, 4) and t != ticket]
         for r in rows:
             f = _get(files, r[0])
             if f is None and isinstance(data.get("open_prs"), dict):      # row 2131: no entry in files -> the files of its open pull request
@@ -295,15 +272,15 @@ def gather(con, ticket, head, pickup, data, kv=None, _row=False, head_reader=Non
     own_eff, note = own, False      # row 2131: [None] is what pickup_inputs writes for a claims-map owner that is not a name; a blank entry ([""]) stays as it is (row 2162: NOT CHECKED, no pick)
     if isinstance(own, list) and own and all(o is None for o in own):
         own_eff, note = [], None in own
-    elif own == [] and kv and _not_a_name(kv["rows"].get(ticket)):
+    elif own == [] and _not_a_name(kv["rows"].get(ticket)):
         note = True
     already = sorted(set(adds) & set(on_main)) if isinstance(adds, list) and isinstance(on_main, list) else None
     facts = {**extra, "lint": lint, "stamp": stamp, "tests": tests, "already_on_main": already,
             "ticket": ticket, "head": head, "pickup": pickup, "queue_top": top, "depends_on": _get(deps, ticket), "files": _get(files, ticket), "busy": busy,
             "claim": {"owners": own_eff, **({"owner_note": "not a single name"} if note else {})} if own is not None and not (kv and kv_plan.stop_state(kv["rows"].get(ticket)) and isinstance(own, list) and any(isinstance(o, (list, dict)) for o in own)) else None,      # a stopped ticket with a list or a record as owner: the claim is NOT CHECKED, never a traceback
             "five_hash": {"now": five_items_hash(body) if isinstance(body, str) else None,
-                          "ready": _get(ready, ticket) or (kv_plan.row_field(kv["rows"].get(ticket), "ready_hash") if kv else ledger_ready_hash(con, ticket))}}
-    branch = row_branch(ticket, kv["rows"].get(ticket)) if kv and head_reader is not None else None      # row 2146 (Jarvis): no reader injected (the live tick) = never set, fail-open as today; no KV (sqlite path): no branch fact
+                          "ready": _get(ready, ticket) or kv_plan.row_field(kv["rows"].get(ticket), "ready_hash")}}
+    branch = row_branch(ticket, kv["rows"].get(ticket)) if head_reader is not None else None      # row 2146 (Jarvis): no reader injected (the live tick) = never set, fail-open as today
     if branch:
         facts["branch"] = branch
         rp = _get(data.get("repos"), ticket)
@@ -693,74 +670,6 @@ def kv_exit(out):
     return 0 if all((r.get("check", {}).get("result") == "pass" or "resumed" in r) and not r.get("lead_refused") and "NOT DONE" not in r.get("note", "") for r in rows) else 1
 
 
-def _env(ticket, sid, ev, actor, role, ts):
-    return {"ticket": ticket, "source": SOURCE, "source_id": "%s:%s" % (ev["type"], sid), "event": ev, "actor": actor, "role": role, "ts": ts}
-
-
-def _sub(con, env, now, writer=ledger.DEFAULT_WRITER):      # row 2041: the PICKUP_REQUESTED step is Jarvis's own words, so it goes in as the Jarvis writer
-    got = ledger.submit(con, env, now=now, writer=writer)
-    if got["status"] == "rejected":
-        raise ValueError("the ledger rejected %s: %s" % (env["event"]["type"], got["reason"]))
-    return got
-
-
-def one(con, ticket, head, pickup, data, ts, apply, client, head_reader=None):
-    """One row through the path on `con`. apply False: no Dum-E call (the branch event is recorded on the copy only)."""
-    row = {"ticket": ticket}
-    s = stage_of(con, ticket)
-    if s == 2:
-        kinds = _kinds(con, ticket)
-        if "BRANCH_CREATED" in kinds:
-            row.update(skipped="done", stage=2)
-            return row
-        r = con.execute("SELECT head FROM event_log WHERE ticket = ? AND kind = 'BUILD_ENTRY_CHECKED' ORDER BY seq DESC LIMIT 1", (ticket,)).fetchone()
-        if not r or not r[0]:
-            row.update(skipped="stage 2, no passed entry check with a head: not checked", stage=2)
-            return row
-        row["resumed"] = "branch order only: the pickup and the entry check are already recorded"
-        return order_branch(con, ticket, r[0], apply, client, ts, "%s:%s:%s" % (ticket, r[0][:8], ts), row)
-    if s != 1:
-        row.update(skipped="stage %s, not 1" % (s,), stage=s)
-        return row
-    facts = gather(con, ticket, head, pickup, data, **_hr(head_reader))
-    row["facts"] = facts
-    sid = "%s:%s:%s" % (ticket, head[:8], ts)
-    pk_ev = {"type": "PICKUP_REQUESTED", "by": pickup["by"], "quote": pickup["quote"], "actor": pickup["actor"], "time": pickup["time"], "pr": pickup["pr"],
-             "evidence": {"by": pickup["by"], "quote": pickup["quote"], "actor": pickup["actor"], "time": pickup["time"]}}
-    _sub(con, _env(ticket, sid, pk_ev, ACTOR, "Jarvis", ts), ts, writer="Jarvis")
-    got = entry_check.entry_check(facts, **_hr(head_reader))
-    row["check"] = got
-    row["queue_skipped"] = got.get("skipped") or []
-    _sub(con, _env(ticket, sid, entry_check.build_event(got), DUME_ACTOR, "Dum-E", ts + 1), ts + 1)
-    row["stage"] = stage_of(con, ticket)
-    if got["result"] != "pass":
-        return row
-    return order_branch(con, ticket, head, apply, client, ts + 2, sid, row)
-
-
-def order_branch(con, ticket, head, apply, client, ts, sid, row):
-    """Order the branch row-<ticket> from `head` through Dum-E and record BRANCH_CREATED only when Dum-E answers done or noop. The key is fixed by branch and head, so a repeat is one request."""
-    branch = "row-%s" % ticket
-    row["branch"] = branch
-    if not apply:
-        row["note"] = "dry run: would order git.ref.create refs/heads/%s on %s" % (branch, head[:8])
-    else:
-        res = None
-        if client is not None:
-            res = client("git.ref.create", {"ref": "refs/heads/" + branch, "sha": head}, "pickup:%s:%s" % (branch, head[:12]))
-        if (res or {}).get("status") not in ("done", "noop"):
-            row["note"] = "NOT DONE: Dum-E %s for %s; BRANCH_CREATED not recorded, the ticket stays at stage 2; a re-run orders the branch only (same key)" % (
-                "is not wired" if client is None else "answered %r" % (res or {}).get("status"), branch)
-            return row
-    _sub(con, _env(ticket, sid, {"type": "BRANCH_CREATED", "branch": branch, "head": head, "evidence": {"branch": branch, "head": head}}, DUME_ACTOR, "Dum-E", ts), ts)
-    row["stage"] = stage_of(con, ticket)
-    return row
-
-
-def _kinds(con, ticket):
-    return [r[0] for r in con.execute("SELECT kind FROM event_log WHERE ticket = ? ORDER BY seq", (ticket,))]
-
-
 def _dume_readers():
     """row 2171: the Dum-E READ side of the resume check: (commit_reader(repo, ref) through commit.get, ancestor_reader None: Dum-E has no compare op, so a conflict is adopted only when the branch head equals entry_head).
     When dume_client cannot be imported the reader raises, so a resume is NOT CHECKED (never unchecked)."""
@@ -783,30 +692,6 @@ def _dume_client():
         return lambda op, payload, key, repo="code": dume_client.send(op, repo, "", payload, "pickup_path", key, reason="pickup", wait=60)
     except Exception:
         return None
-
-
-def run(path, tickets, head, quote, inputs, submit=False, now=None, client=None, actor="relay", when=None, pr=None, head_reader=None):
-    check_inputs(tickets, head)
-    now = int(time.time()) if now is None else now
-    if not (isinstance(quote, str) and quote.strip()):
-        raise ValueError("not checked: --quote is required (the pickup words and time, as relayed)")
-    pickup = {"by": "Jarvis", "quote": quote, "actor": actor, "time": when or datetime.datetime.fromtimestamp(now, DUBAI).strftime("%d-%m-%Y %H:%M"), "pr": pr}
-    data = load_inputs(inputs)
-
-    def go(p, apply):
-        con = db.migrate(db.connect(p))
-        try:
-            return [one(con, t, head, pickup, data, now + 10 * i, apply, client, **_hr(head_reader)) for i, t in enumerate(tickets)]
-        finally:
-            con.close()
-    if submit:
-        rows = go(path, True)
-    else:
-        with tempfile.TemporaryDirectory() as d:
-            copy = os.path.join(d, "copy.db")
-            shutil.copyfile(path, copy)
-            rows = go(copy, False)
-    return {"head": head, "submitted": bool(submit), "rows": rows, "queue_lines": queue_lines(rows), "unread_skipped": len(unread_lines(rows)), "unread_lines": unread_lines(rows)}
 
 
 def moves_made(out):
@@ -882,18 +767,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.kv:
         return main_kv(a)
-    if not a.db:
-        print("not checked: --db is required", file=sys.stderr)
+    if a.db:
+        print(DB_RETIRED, file=sys.stderr)
         return 2
-    try:
-        head = a.head or subprocess.run(["git", "-C", a.repo, "rev-parse", "origin/main"], capture_output=True, text=True, check=True).stdout.strip()
-        out = run(a.db, a.tickets, head, a.quote, {k: getattr(a, k) for k in INPUTS}, submit=a.submit, client=_dume_client() if a.submit else None, actor=a.actor, when=a.when)
-    except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict, subprocess.CalledProcessError) as e:
-        print("not checked: %s" % e, file=sys.stderr)
-        return 2
-    if not emit(out):
-        return 2
-    return 0 if all((r.get("check", {}).get("result") == "pass" or "resumed" in r or r.get("skipped") == "done") and "NOT DONE" not in r.get("note", "") for r in out["rows"]) else 1
+    print("not checked: --kv is required (the SQLite ledger path is retired, row 2336)", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":
