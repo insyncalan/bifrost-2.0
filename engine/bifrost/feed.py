@@ -13,9 +13,6 @@ import datetime
 import json
 import os
 
-from . import db, ledger, poller
-from .collector import Collector
-from .decide import EngineError
 
 TRIGGERS = frozenset(("READY_FOR_QA", "PICKUP_REQUESTED"))      # triggers, no row (PM ruling A2, 28-11): counted as "trigger" and kept in the run log; not submitted, not rejected
 FACTS = frozenset(("CI_RESULT", "TAG_CREATED"))
@@ -51,104 +48,6 @@ def envelope(e):
 
 def _bump(d, k):
     d[k] = d.get(k, 0) + 1
-
-
-def drain(con, now, c):
-    """ledger.drain_inbox with the outcome of each envelope counted. An engine failure stops the drain (the rest stay pending) and is counted."""
-    for r in con.execute("SELECT id, payload FROM inbox WHERE status = 'pending' ORDER BY id").fetchall():
-        env = json.loads(r["payload"])
-        if env["event"].get("type") == "BODY_CHANGED":      # named by the stage the ledger has NOW: an edit in the same poll as its ticket's creation or ready check comes after them in this drain
-            name = body_route(con, {"ticket": env["ticket"], "body_hash": env["event"].get("body_hash")}, c)
-            if name is None:
-                con.execute("UPDATE inbox SET status = 'done', note = 'body edit not sent', updated_ts = ? WHERE id = ?", (now, r["id"]))
-                continue
-            env = dict(env, event=dict(env["event"], type=name))
-        try:
-            out = ledger.submit(con, env, now)
-        except EngineError:
-            c["engine_error"] += 1
-            return
-        con.execute("UPDATE inbox SET status = ?, note = ?, updated_ts = ? WHERE id = ?", ("rejected" if out["status"] == "rejected" else "done", out.get("reason"), now, r["id"]))
-        c[{"accepted": "accepted", "duplicate": "duplicate"}.get(out["status"], "rejected")] += 1
-
-
-def last_body_hash(con, ticket):
-    """The five-item hash the ledger last saw for the ticket (TICKET_CREATED / READY_CHECK_PASSED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT body_hash), or None."""
-    for (b,) in con.execute("SELECT body FROM event_log WHERE ticket = ? AND kind IN ('TICKET_CREATED', 'READY_CHECK_PASSED', 'BODY_CHANGED', 'BODY_CHANGED_IN_FLIGHT') ORDER BY seq DESC", (str(ticket),)):
-        h = json.loads(b).get("body_hash")
-        if h:
-            return h
-    return None
-
-
-def body_route(con, e, c):      # called by drain() for each BODY_CHANGED envelope, in inbox order
-    """A BODY_CHANGED from the Collector -> the engine event name for the ticket's stage, or None (counted). Stage 1 BODY_CHANGED; stages 2-4 BODY_CHANGED_IN_FLIGHT; none at 0 or 5+ or with no ticket row.
-    The hash is compared with the ledger's last one first: the same section again changes nothing. With no hash known the edit IS submitted (a duplicate is harmless, a lost edit is not)."""
-    if last_body_hash(con, e["ticket"]) == e["body_hash"]:
-        c["body_same"] += 1
-        return None
-    r = con.execute("SELECT stage FROM ticket_state WHERE ticket = ?", (str(e["ticket"]),)).fetchone()
-    stage = r["stage"] if r else None
-    if stage == 1:
-        return "BODY_CHANGED"
-    if stage in (2, 3, 4):
-        return "BODY_CHANGED_IN_FLIGHT"
-    _bump(c["body_ignored"], "stage_%s" % stage)
-    return None
-
-
-def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None, refresh=None, reset=False):
-    """One feed run. `state` {etag, last_id, pr_row} is changed in place and handed to `save` after the inbox holds every new envelope and before the ledger append. -> the counters."""
-    c = dict(poll="not_checked", new=0, mapped=0, skipped=0, other_repo=0, collector_skipped=0, events=0, inbox=0, accepted=0, duplicate=0, rejected=0, fact={}, trigger={}, trigger_log=[], unplaced=0, unplaced_log=[], closed_by_hand=[], body_same=0, body_ignored={}, refresh={}, dropped={}, not_in_list={}, ticket_less={}, engine_error=0)
-    drain(con, now, c)
-    pend = state.setdefault("refresh_pending", {})      # {ticket: hash} of ISSUEBODY refreshes that failed: tried again every run until one works
-    for t_, h_ in list(pend.items()):
-        if refresh and refresh(t_, h_):
-            del pend[t_]
-            _bump(c["refresh"], "retried_ok")
-        else:
-            _bump(c["refresh"], "retry_failed")
-    col = Collector(plan_repo=plan_repo or repo)
-    col.pr_row = {int(k): v for k, v in (state.get("pr_row") or {}).items()}
-    puts = {"n": 0}
-
-    def ingest(item):
-        for e in col.ingest(item):
-            c["events"] += 1
-            if e["name"] in ("TICKET_CREATED", "BODY_CHANGED") and e.get("ticket") is not None and e.get("body_hash") and refresh and last_body_hash(con, e["ticket"]) != e["body_hash"]:
-                ok = refresh(e["ticket"], e["body_hash"])
-                _bump(c["refresh"], "ok" if ok else "failed")
-                if ok:
-                    pend.pop(e["ticket"], None)
-                else:
-                    pend[e["ticket"]] = e["body_hash"]      # kept in the state, so the next run retries it      # the ISSUEBODY copy of the plan issue is refreshed (one issue.get per body hash)
-            if e["name"] == "ISSUE_CLOSED":      # still a fact (no state, ruling B), but RECORDED so the drift check and the sweep can read the list daily
-                c["closed_by_hand"].append({k: e.get(k) for k in ("ticket", "actor", "time", "event_id", "evidence")})
-            if e["name"] in TRIGGERS:
-                _bump(c["trigger"], e["name"])
-                c["trigger_log"].append({k: e.get(k) for k in ("name", "ticket", "head_sha", "actor", "time", "evidence", "event_id")})
-            elif e["name"] not in LIST and e["name"] not in SUBMIT_FACTS:
-                _bump(c["fact"] if e["name"] in FACTS else c["not_in_list"], e["name"])
-            elif e.get("ticket") is None:
-                _bump(c["ticket_less"], e["name"])
-                c["unplaced"] += 1      # AP6: no ticket, so it cannot be sent: counted, and kept in the run log with what it is
-                c["unplaced_log"].append({k: e.get(k) for k in ("name", "event_id", "head_sha", "actor", "time", "evidence")})
-            else:
-                env, before = envelope(e), con.total_changes
-                ledger.inbox_put(con, env["source"] + ":" + env["source_id"], env, now)
-                puts["n"] += con.total_changes - before
-    r = poller.poll_once(fetch, repo, state, ingest, reset=reset)
-    for k in col.dropped:
-        _bump(c["dropped"], "%s:%s" % k)
-    c.update(poll=r["status"], new=r["new"], mapped=r["mapped"], skipped=len(r["skipped"]), other_repo=r["other_repo"], collector_skipped=len(col.skipped), inbox=puts["n"])
-    c["gap_ids"] = {k: r[k] for k in ("old_id", "newest_id", "oldest_id")}      # row 2237: for the named gap line of the caller
-    if r["status"] in ("gap", "ahead", "reset", "refused"):      # row 2237 (ahead: row 2335): a gap is a named stop, the state is NOT saved (the caller writes a reset itself)
-        pass
-    elif r["status"] in ("ok", "unchanged", "primed") or pend:
-        state["pr_row"] = {str(k): v for k, v in col.pr_row.items()}
-        save(state)
-    drain(con, now, c)
-    return c
 
 
 def line(c):

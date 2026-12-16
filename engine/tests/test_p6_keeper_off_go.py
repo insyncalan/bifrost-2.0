@@ -131,7 +131,7 @@ class GoFlag(unittest.TestCase):
         self.assertEqual((rc, r.calls), (2, []))
 
     def test_without_go_nothing_past_step_d_runs(self):
-        rc, out, r, fs, w = cli(["--run", "--expect", "5", "--ts", "7", "--state-dir", STATE])
+        rc, out, r, fs, w = cli(["--run", "--expect", "5", "--ts", "7", "--kv", "--state-dir", STATE])
         self.assertEqual(sorted(record(fs)), ["A", "B", "C", "D"])
         self.assertEqual(r.n(lambda c: "--apply" in c or c[0] == "ps"), 0)
         self.assertEqual(json.loads(fs.files[INSIDE]), {"enabled": True})
@@ -151,8 +151,6 @@ class GoFlag(unittest.TestCase):
     def test_apply_is_refused_by_the_adapter_without_go(self):
         env, r, w = build(fresh_fs())
         env.allow_apply = False
-        with self.assertRaises(PermissionError):
-            env.cutover(["rows.json", "--apply"])
         with self.assertRaises(PermissionError):
             env.cutover_kv(["rows.json", "--kv", "--apply"])
         self.assertEqual(r.calls, [])
@@ -226,7 +224,7 @@ class GoRun(unittest.TestCase):
 
     def test_a_started_f_without_a_result_is_not_run_again(self):
         fs = fresh_fs()
-        cli(GO[:0] + ["--run", "--expect", "5", "--ts", "7", "--state-dir", STATE], fs=fs)  # A to D recorded
+        cli(GO[:0] + ["--run", "--expect", "5", "--ts", "7", "--kv", "--state-dir", STATE], fs=fs)  # A to D recorded
         dead = {"status": "started", "seen": "cutover --apply is starting", "command": "c", "time": "x"}
         fs.files[RECORD] += json.dumps({"step": "E", "result": {"status": "ok", "seen": "s", "command": "c"}}) + "\n" + json.dumps({"step": "F", "result": dead}) + "\n"
         rc, out, r, _, _ = cli(GO, fs=fs)
@@ -366,36 +364,34 @@ class TicketRunner(GoRunner):
         return super().__call__(argv, cwd)
 
 
+def kvreal(stages=(0, 1), move=(0, "applied 9001: 1 step(s), now at 1\n"), fs=None, **o):      # row 2336 slice 8: the KV form of step H
+    seq = list(stages)
+    env, r, _ = build(fs or fresh_fs(), cls=ke.RealEnv, runner=TicketRunner(move=move), test_ticket="9001", kv=True, kv_stage_reader=lambda t: seq.pop(0), **o)
+    return env, r
+
+
 def real(runner=None, **o):
     return build(fresh_fs(), cls=ke.RealEnv, runner=runner or TicketRunner(), **o)[:2]
 
 
 class StepH(unittest.TestCase):
-    def test_h_ok_path_runs_back_move_once_and_reads_ledger_back(self):
-        env, r = real(test_ticket="9001", test_bodies="b.json", db="l.sqlite", ts=7)
-        self.assertEqual(env.move_test_ticket(), {"from": 0, "to": 1})
-        mv = [c for c, _ in r.calls if c[:3] == ["python3", "-m", "bifrost.back_move"]]
-        self.assertEqual(mv, [["python3", "-m", "bifrost.back_move", "--db", "l.sqlite", "--ts", "7", "--ticket", "9001", "--to", "1", "--apply", "--bodies", "b.json"]])
-        self.assertEqual(r.n(lambda c: c[:2] == ["python3", "-c"]), 2)
-        self.assertEqual({cwd for c, cwd in r.calls if c[:2] != ["python3", "-c"]}, {"/repo/engine"})
-
     def test_h_full_step_ok_and_recorded(self):
         fs = fresh_fs({RECORD: "".join(json.dumps({"step": s, "result": {"status": "ok"}}) + "\n" for s in "ABCD")})
-        env, r, _ = build(fs, cls=ke.RealEnv, runner=TicketRunner(), test_ticket="9001")
+        env, r = kvreal(fs=fs)
         res = k.run_step(env, "H", STATE, 5, 7, go="Alan: go")
         self.assertEqual(res["status"], "ok")
         self.assertEqual(record(fs)["H"]["checks"]["test_ticket"], {"from": 0, "to": 1, "ok": True})
 
     def test_h_refusal_is_not_checked(self):
         for mv in ((1, "refused: no legal path\n"), (2, "not checked: x\n"), (0, "")):
-            env, r = real(runner=TicketRunner(move=mv, stages=("0", "1")), test_ticket="9001")
+            env, r = kvreal(move=mv)
             t = env.move_test_ticket()
             self.assertIn("not_checked", t, mv)
             self.assertNotIn("to", t)
 
     def test_h_unmoved_ledger_is_not_ok(self):
         fs = fresh_fs({RECORD: "".join(json.dumps({"step": s, "result": {"status": "ok"}}) + "\n" for s in "ABCD")})
-        env, r, _ = build(fs, cls=ke.RealEnv, runner=TicketRunner(stages=("0", "0")), test_ticket="9001")
+        env, r = kvreal(stages=(0, 0), fs=fs)
         res = k.run_step(env, "H", STATE, 5, 7, go="Alan: go")
         self.assertEqual(res["status"], "not_checked")
 
@@ -514,7 +510,7 @@ class BoardStop(unittest.TestCase):
             seen.update(t=n.test_ticket, b=n.bodies, to=n.test_to, p=n.board_cron_pattern)
             raise RuntimeError("stop")
         with contextlib.redirect_stdout(io.StringIO()):
-            k.main(["--run", "--expect", "5", "--ts", "7", "--test-ticket", "1", "--bodies", "b", "--test-to", "2", "--board-cron-pattern", "zz"], env_factory=fac)
+            k.main(["--run", "--expect", "5", "--ts", "7", "--kv", "--test-ticket", "1", "--bodies", "b", "--test-to", "2", "--board-cron-pattern", "zz"], env_factory=fac)
         self.assertEqual(seen, {"t": "1", "b": "b", "to": "2", "p": "zz"})
 
 
@@ -713,9 +709,10 @@ class Ask2KvOnly(unittest.TestCase):
             self.assertEqual((r.calls, w.texts, fs.files), ([], [], before))
 
     def test_dry_run_without_kv_still_works(self):
-        rc, out, r, fs, w = cli(["--run", "--expect", "5", "--ts", "7", "--state-dir", STATE])
-        self.assertEqual(rc, 0, out)
-        self.assertIn(["python3", "-m", "bifrost.cutover", "rows.json", "--ts", "7", "--expect", "5", "--db", "ledger.sqlite"], [c for c, _ in r.calls])
+        rc, out, r, fs, w = cli(["--run", "--expect", "5", "--ts", "7", "--state-dir", STATE])      # row 2336 slice 8: without --kv the run is NOT CHECKED, nothing runs
+        self.assertEqual(rc, 2, out)
+        self.assertIn("NOT CHECKED: --kv is required", out)
+        self.assertEqual(r.calls, [])
 
     def test_go_runs_the_kv_cutover_never_db(self):
         rc, out, r, fs, w = cli(GO)

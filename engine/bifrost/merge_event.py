@@ -11,7 +11,7 @@ import json
 import re
 from pathlib import Path
 
-from . import back_move, ledger
+from . import back_move
 
 SWEEP = Path(__file__).resolve().parent.parent / "rules" / "sweep.json"
 APPROVAL_PARTS = ("pr", "sha", "lint_hash", "review_hash", "tests", "read_approve_head", "scan", "point_map", "argos", "done_check")
@@ -199,16 +199,6 @@ def drive_external_merges(rows, facts_of, stage_of, live=False, write=None, done
     rep = _drive(items, live, write, done)
     rep["skipped"] += skipped
     return rep
-
-
-def ledger_writer(con, now=1):
-    """TEST ONLY since the KV order (no shadow): no live path and not drift_daily --apply calls it; the live writer is kv_writer. One ledger.submit; a rejected envelope raises, so it is listed as not checked and retried (not in done)."""
-    def write(env):
-        out = ledger.submit(con, env, now)
-        if out["status"] == "rejected":
-            raise DriverError("the ledger refused it: %s" % out["reason"])
-        return out
-    return write
 
 
 def ledger_stage_of(con):

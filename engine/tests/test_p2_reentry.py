@@ -34,22 +34,6 @@ class Stopped(unittest.TestCase):
     def setUp(self):
         self.con = db.migrate(db.connect())
 
-    def test_a_stopped_ticket_is_listed_until_it_re_enters(self):
-        seed(self.con, "1")
-        seed(self.con, "2")
-        stop(self.con, "1", 2000)
-        stop(self.con, "2", 2100)
-        self.assertEqual(red_marker.stopped_tickets(self.con), [("1", 2000), ("2", 2100)])
-        red_marker.enter_build(self.con, "2", 3000, now=3000)
-        self.assertEqual(red_marker.stopped_tickets(self.con), [("1", 2000)])
-        self.assertEqual(red_marker.stopped_tickets(db.migrate(db.connect())), [])       # nothing stopped: an empty list that WAS read
-
-    def test_a_failed_entry_check_leaves_it_stopped(self):
-        seed(self.con, "1")
-        stop(self.con, "1", 2000)
-        red_marker.enter_build(self.con, "1", 3000, now=3000, result="fail")
-        self.assertEqual(red_marker.stopped_tickets(self.con), [("1", 2000)])
-
     def test_an_unread_ledger_is_not_checked_never_empty(self):
         self.assertEqual(red_marker.stopped_tickets(None), "not checked")
         self.con.close()
@@ -74,33 +58,6 @@ class Reenter(unittest.TestCase):
         got = pickup_plan({"Cap": 8}, ["Cap"], q, 10, checks({}))
         self.assertEqual(got["entries"], [("Cap", "S1"), ("Cap", "S3")])                 # the limit of 10 still holds
         self.assertEqual(reentry_queue([], ["R1"]), ["R1"])
-
-    def test_a_re_entry_clears_the_red_marker(self):
-        con = db.migrate(db.connect())
-        seed(con, "1")
-        stop(con, "1", 2000)
-        self.assertEqual(red_marker.red_tickets(con), ["1"])
-        entered = pickup_plan({"Cap": 9}, ["Cap"], reentry_queue(red_marker.stopped_tickets(con), []), 10, checks({}))["entries"]
-        self.assertEqual(entered, [("Cap", "1")])
-        red_marker.enter_build(con, "1", 3000, now=3000)                                 # the caller applies the entry
-        self.assertEqual((red_marker.red_tickets(con), red_marker.stopped_tickets(con)), ([], []))
-
-
-class PutBack(unittest.TestCase):
-    def test_the_nine_ticket_put_back_runs_with_no_operator(self):
-        """29-11 shape: nine stopped tickets, 3 pass; 6 fail on a stale stamp, a file already on main or no named tests."""
-        con = db.migrate(db.connect())
-        ids = ["1718", "1721", "1722", "1730", "1731", "1740", "1741", "1750", "1751"]
-        for i, t in enumerate(ids):
-            seed(con, t)
-            stop(con, t, 2000 + i)
-        bad = {"1721": "stale_stamp", "1722": "stale_stamp", "1730": "file_on_main", "1731": "file_on_main", "1740": "named_tests", "1741": "named_tests"}
-        q = reentry_queue(red_marker.stopped_tickets(con), [])
-        got = pickup_plan({"Cap": 0}, ["Cap"], q, 10, checks(bad))
-        self.assertEqual([t for _, t in got["entries"]], ["1718", "1750", "1751"])
-        self.assertEqual(got["skipped"], [(t, [bad[t]]) for t in ("1721", "1722", "1730", "1731", "1740", "1741")])
-        self.assertEqual(len(got["entries"]) + len(got["skipped"]), 9)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -61,7 +61,7 @@ class FakeRunner:
     def __init__(self, git=(0, LOG), cron=(0, CRON), tails=None, cut=None, boom=None):
         self.calls, self.git, self.cron = [], git, cron
         self.tails = tails if tails is not None else {"feed.out": (0, "x\nrun done exit 0\n"), "feed-clark.out": (0, "run done exit 0\n")}
-        self.cut, self.boom = cut or (0, json.dumps({"rows": 5, "created": 0, "applied": False})), boom
+        self.cut, self.boom = cut or (0, "dry run: 5 moved, 0 already at 0, 0 not checked, 0 refused"), boom      # row 2336 slice 8: the KV cutover text (was the SQLite JSON)
 
     def __call__(self, argv, cwd=None):
         self.calls.append((list(argv), cwd))
@@ -85,7 +85,7 @@ def make(fs=None, **o):
 
 
 def go(env, **kw):
-    return k.run(env, STATE, 5, 7, rows="rows.json", db="ledger.sqlite", cron_base="keeper-cron-7", **kw)
+    return k.run(env, STATE, 5, 7, rows="rows.json", kv=True, cron_base="keeper-cron-7", **kw)
 
 
 def cli(argv, **o):
@@ -96,7 +96,8 @@ def cli(argv, **o):
     return rc, buf.getvalue(), r, f
 
 
-RUN = ["--run", "--expect", "5", "--ts", "7", "--state-dir", STATE]
+RUN_NOKV = ["--run", "--expect", "5", "--ts", "7", "--state-dir", STATE]
+RUN = RUN_NOKV + ["--kv"]      # row 2336 slice 8: a run needs --kv
 
 
 class Adapters(unittest.TestCase):
@@ -106,7 +107,7 @@ class Adapters(unittest.TestCase):
         cmds = [c for c, _ in r.calls]
         self.assertIn(["git", "log", "origin/main", "--oneline"], cmds)
         self.assertIn(["crontab", "-l"], cmds)
-        self.assertIn(["python3", "-m", "bifrost.cutover", "rows.json", "--ts", "7", "--expect", "5", "--db", "ledger.sqlite"], cmds)
+        self.assertIn(["python3", "-m", "bifrost.cutover", "rows.json", "--ts", "7", "--expect", "5", "--kv"], cmds)
         self.assertEqual(sorted(f.writes), [BASE + ".txt", BASE + ".txt.md5"])
         self.assertEqual(f.files[BASE + ".txt"], BODY)
         self.assertIn(MD5(BODY), f.files[BASE + ".txt.md5"])
@@ -139,9 +140,9 @@ class Adapters(unittest.TestCase):
         self.assertEqual(cli(RUN, tails={"feed.out": (1, ""), "feed-clark.out": (0, "exit 0")})[0], 2)
 
     def test_d_expect_mismatch_not_checked(self):
-        rc, out, r, f = cli(RUN, cut=(2, json.dumps({"applied": False, "problems": ["the list has 4 rows, --expect says 5"]})))
+        rc, out, r, f = cli(RUN, cut=(2, "the list has 4 rows, --expect says 5"))
         self.assertEqual(rc, 2)
-        rc, out, r, f = cli(RUN, cut=(0, json.dumps({"rows": 4, "created": 0, "applied": False})))
+        rc, out, r, f = cli(RUN, cut=(0, "dry run: 4 moved, 0 already at 0, 0 not checked, 0 refused"))
         self.assertEqual(rc, 2)
 
     def test_b_existing_save_file_refused_never_overwritten(self):
@@ -163,7 +164,7 @@ class Adapters(unittest.TestCase):
 
     def test_go_and_rollback_still_exit_2_and_run_nothing(self):
         # the old intent kept: --go and --rollback without what they need still exit 2 and run nothing (now: --kv is needed, --db refused, --ts and --expect needed)
-        for argv in (["--go", "Alan: go"] + RUN, ["--go", "Alan: go", "--db", "x.sqlite"] + RUN, ["--go", "Alan: go", "--kv", "--db", "x.sqlite"] + RUN, ["--rollback", "--go", "x"],
+        for argv in (["--go", "Alan: go"] + RUN_NOKV, ["--go", "Alan: go", "--db", "x.sqlite"] + RUN_NOKV, ["--go", "Alan: go", "--kv", "--db", "x.sqlite"] + RUN_NOKV, ["--rollback", "--go", "x"],
                      ["--rollback", "--go", "x", "--ts", "7"], ["--rollback", "--go", "x", "--ts", "7", "--db", "x.sqlite"], ["--go", "Alan: go"], ["--go", "Alan: go", "--expect", "5"], ["--go", "  ", "--kv"] + RUN, ["--rollback", "--ts", "7"]):
             rc, out, r, f = cli(argv)
             self.assertEqual(rc, 2, argv)
@@ -188,7 +189,7 @@ class Adapters(unittest.TestCase):
         with self.assertRaises(PermissionError):
             ke.RealFs(STATE).write_new(STATE + "/../x", "t")
         with self.assertRaises(PermissionError):
-            env.cutover(["rows.json", "--ts", "1", "--apply"])
+            env.cutover_kv(["rows.json", "--ts", "1", "--kv", "--apply"])
         go(env)
         self.assertTrue(all(p.startswith(STATE + "/") for p in f.writes))
 
@@ -209,7 +210,7 @@ class Adapters(unittest.TestCase):
         # old intent kept (steps E to I cannot act without --go); the adapters ARE built now, so the pin is: without allow_apply nothing past D acts
         env, r, f = make()
         with self.assertRaises(PermissionError):
-            env.cutover(["rows.json", "--ts", "1", "--apply"])
+            env.cutover_kv(["rows.json", "--ts", "1", "--kv", "--apply"])
         with self.assertRaises(PermissionError):
             env.cutover_kv(["rows.json", "--ts", "1", "--kv", "--apply"])
         self.assertEqual(env.move_test_ticket(), {"not_checked": "no test ticket given"})

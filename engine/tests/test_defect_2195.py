@@ -150,30 +150,13 @@ class Cut(unittest.TestCase):
         self.assertEqual([o["reader"] for o in looker("someone-else")], ["someone-else"])      # one other valid login counts: there is no allow-list
         self.assertEqual([o["reader"] for o in looker("ok")], ["ok"])      # LIMIT: any other valid login counts
 
-    def test_build_stopped_fires_once_and_stale_results_are_not_checked(self):      # AP3
+    def test_build_stopped_fires_once_and_stale_results_are_not_checked(self):      # AP3 (the BUILD_STOPPED once-per-stop part was SQLite-only: removed in row 2336 slice 7)
         class B(n3b.Base):
             def runTest(self):
                 pass
         b = B()
         b.setUp()
         try:
-            b.seed("10")
-            bundles = os.path.join(b.dir, "bundles")
-            res = b.results({"10": n3b.entry(hour=5)})
-            lines = []
-            rc = bpt.main(["--results", res, "--apply", "--db", b.dbpath, "--switch", b.switch, "--bundle-dir", bundles], reader=lambda: ({"10": n3b.ROWS["10"]}, []), out=lines.append,
-                          clock=lambda: n3b.NOW, runner=lambda argv: 0, kv_open=lambda: n3b.FakeKV())
-            self.assertEqual(rc, 0, lines)
-            for f in os.listdir(bundles):      # the once-file is lost: the next run (another hour, the same window) must not write a second event
-                if f.endswith(".done"):
-                    os.remove(os.path.join(bundles, f))
-            res = b.results({"10": n3b.entry(hour=6)}, "r2.json")
-            lines = []
-            bpt.main(["--results", res, "--apply", "--db", b.dbpath, "--switch", b.switch, "--bundle-dir", bundles], reader=lambda: ({"10": n3b.ROWS["10"]}, []), out=lines.append,
-                     clock=lambda: n3b.NOW + 3600, runner=lambda argv: 0, kv_open=lambda: n3b.FakeKV())
-            con = db.connect(b.dbpath)
-            self.assertEqual(con.execute("SELECT COUNT(*) FROM event_log WHERE ticket = '10' AND kind = 'BUILD_STOPPED'").fetchone()[0], 1, lines)      # (1) one BUILD_STOPPED per stop
-            con.close()
             rows = {"10": n3b.ROWS["10"], "20": n3b.ROWS["20"]}      # (2) an entry of the wrong type is NOT CHECKED for that ticket only
             res = b.results({"10": n3b.entry(hour=2, history=(1,)), "20": [1, 2]}, "r3.json")
             lines = []

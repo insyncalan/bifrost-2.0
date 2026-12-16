@@ -86,7 +86,6 @@ class RecordUnreadable(RuntimeError):
     pass
 
 BOARD_PATTERN = r'board_autofix\.py|board_cleanup\.py|ledger\.py publish'
-STAGE_SNIPPET = "import sys;from bifrost import db, ledger;c=db.connect(sys.argv[1]);s=ledger.load_state(c,sys.argv[2]);print(s['state'] if s else 'none')"
 
 import hashlib
 
@@ -242,12 +241,6 @@ class RealEnv:
         else:
             self.fs.write_new(path, text)  # new files only, inside the state folder (step B's save + md5)
 
-    def cutover(self, args):
-        if "--add" in args or ("--apply" in args and not self.allow_apply):
-            raise PermissionError("the cutover runs with --apply only under --go, and never with --add")
-        code, out = self.runner(["python3", "-m", "bifrost.cutover"] + list(args), cwd=self.engine_dir)
-        return code, out
-
     def cutover_kv(self, args):
         """Step D on the KV ledger: bifrost.cutover ... --kv, dry. Never --apply, --add or --db (the cutover refuses --kv with --db)."""
         if "--add" in args or "--db" in args or ("--apply" in args and not self.allow_apply):
@@ -331,36 +324,15 @@ class RealEnv:
             if have.get(step) != res:
                 self.fs.append(self.record_path, json.dumps({"step": step, "result": res}, sort_keys=True) + "\n")
 
-    def _stage(self):
-        """The ticket's stage in the engine ledger (ledger.load_state), read through the runner; None when it cannot be read."""
-        code, out = self.runner(["python3", "-c", STAGE_SNIPPET, self.db, str(self.test_ticket)], cwd=self.engine_dir)
-        lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
-        return lines[-1] if code == 0 and lines else None
-
     def move_test_ticket(self):
-        """Step H: move the hand-made test ticket with bifrost.back_move (--apply), read the ledger before and after. -> {from, to} or {not_checked: why}."""
+        """Step H: move the hand-made test ticket with bifrost.back_move --kv (--apply), read the KV stage before and after. -> {from, to} or {not_checked: why}."""
         if not self.test_ticket:
             return {"not_checked": "no test ticket given"}
         if not self.allow_apply:
             return {"not_checked": "moving the test ticket needs --go"}
-        if self.kv:
-            return self._move_test_ticket_kv()
-        before = self._stage()
-        if before is None or not (before.isascii() and before.isdigit()):
-            return {"not_checked": f"stage of ticket {self.test_ticket} before the move not read as a number: {before!r}"}
-        frm = int(before)
-        to = str(self.test_to if self.test_to is not None else frm + 1)
-        argv = ["python3", "-m", "bifrost.back_move", "--db", self.db, "--ts", str(self.ts), "--ticket", str(self.test_ticket), "--to", to, "--apply"]
-        if self.test_bodies:
-            argv += ["--bodies", self.test_bodies]
-        code, out = self.runner(argv, cwd=self.engine_dir)
-        last = ([ln for ln in out.splitlines() if ln.strip()] or [""])[-1]
-        if code != 0 or not last:
-            return {"not_checked": f"back_move exit {code}, output {last!r}; the ticket is not reported as moved"}
-        after = self._stage()
-        if after is None or not (after.isascii() and after.isdigit()):
-            return {"not_checked": f"stage after the move not read as a number: {after!r}"}
-        return {"from": frm, "to": int(after)}
+        if not self.kv:
+            return {"not_checked": "the SQLite back_move path is retired (row 2336): use --kv"}
+        return self._move_test_ticket_kv()
 
     def _move_test_ticket_kv(self):
         """Step H on the KV ledger: stage read through kv_ledger.engine_view before and after, the move is bifrost.back_move --kv --apply (no --db, no --ts)."""

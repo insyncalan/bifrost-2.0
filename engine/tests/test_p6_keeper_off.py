@@ -22,8 +22,8 @@ class FakeEnv:
     def __init__(self, **o):
         self.calls, self.files, self.record = [], {INSIDE: json.dumps({"enabled": True})}, {}
         self.git, self.cron = o.get("git", LOG), o.get("cron", "\n".join(KEEPER + FEEDS))
-        self.cut_dry = o.get("cut_dry", (0, json.dumps({"rows": 5, "created": 0, "applied": False})))
-        self.cut_apply = o.get("cut_apply", (0, json.dumps({"rows": 5, "created": 5, "applied": True})))
+        self.cut_dry = o.get("cut_dry", (0, "dry run: 5 moved, 0 already at 0, 0 not checked, 0 refused"))      # row 2336 slice 8: the KV cutover text (was the SQLite JSON)
+        self.cut_apply = o.get("cut_apply", (0, "applied: 5 moved, 0 already at 0, 0 not checked, 0 refused"))
         self.verifier = o.get("verifier", {"exit": 0, "failing": []})
         self.drift = o.get("drift", {"not_checked": []})
         self.shadow = o.get("shadow", {"exit": 0})
@@ -54,6 +54,7 @@ class FakeEnv:
     def cutover(self, args):
         self._c("cutover_apply" if "--apply" in args else "cutover_dry"); self.last_args = args; self.all_args.append(list(args))
         return self.cut_apply if "--apply" in args else self.cut_dry
+    def cutover_kv(self, args): return self.cutover(args)
     def ps_keeper(self): self._c("ps_keeper"); return self.ps
     def keeper_state_mtimes(self): self._c("keeper_state_mtimes"); return self.mt
     def retire_invariants(self, ids): self._c("retire_invariants"); self.retired = ids
@@ -74,7 +75,7 @@ class FakeEnv:
 
 MD5 = lambda t: hashlib.md5(t.encode()).hexdigest()  # noqa: E731
 NOW = "30-11 20:30 Dubai"
-CUT = "python3 -m bifrost.cutover rows.json --ts 1 --expect 5 --db ledger.sqlite"
+CUT = "python3 -m bifrost.cutover rows.json --ts 1 --expect 5 --kv"
 SAVED_E = STATE + "/dume-keeper-inside.saved-30-11_2030_Dubai.json"
 CRON_PATH = STATE + "/keeper-cron-saved.txt"
 BODY = "\n".join(KEEPER)
@@ -100,10 +101,12 @@ def ready(**o):
 
 
 def step(env, s, **kw):
+    kw.setdefault("kv", True)
     return k.run_step(env, s, state_dir=STATE, expect=5, ts=1, go=kw.pop("go", "Alan: go"), **kw)
 
 
 def go(env, **kw):
+    kw.setdefault("kv", True)
     return k.run(env, state_dir=STATE, expect=5, ts=1, go=kw.pop("go", "Alan: go"), **kw)
 
 
@@ -125,7 +128,7 @@ class KeeperOff(unittest.TestCase):
         self.assertEqual(main_out(["--run"])[0], 2)  # the real adapters are not wired: not checked, nothing runs
         for g in (None, "", "   "):
             env = FakeEnv()
-            r = k.run(env, state_dir=STATE, expect=5, ts=1, go=g)
+            r = k.run(env, state_dir=STATE, expect=5, ts=1, go=g, kv=True)
             self.assertEqual(r["stopped_at"], "E")
             self.assertEqual(list(env.record), ["A", "B", "C", "D"])
             for c in ("cutover_apply", "ps_keeper", "retire_invariants", "run_verifier", "drift_check", "restore_cron_line", "stop_board_writes"):
@@ -161,7 +164,7 @@ class KeeperOff(unittest.TestCase):
         self.assertNotIn("cutover_dry", env.calls)
 
     def test_step_d_stops_on_a_bad_dry_run_or_a_count_mismatch(self):
-        for res in [(1, "{}"), (2, "{}"), (0, ""), (0, json.dumps({"rows": 4, "created": 0}))]:
+        for res in [(2, "{}"), (0, ""), (0, "dry run: 4 moved, 0 already at 0, 0 not checked, 0 refused"), (0, "dry run: 5 moved, 0 already at 0, 1 not checked, 0 refused")]:      # row 2336 slice 8: KV text; exit 1 is "refused" (test_kv_keeper_off)
             env = FakeEnv(cut_dry=res)
             r = go(env)
             self.assertEqual(r["stopped_at"], "D", res)
@@ -396,25 +399,25 @@ class KeeperOff(unittest.TestCase):
     def test_cutover_args_and_commands_for_d_and_f(self):
         env = FakeEnv()
         go(env)
-        self.assertEqual(env.all_args[0], ["rows.json", "--ts", "1", "--expect", "5", "--db", "ledger.sqlite"])
-        self.assertEqual(env.all_args[1], ["rows.json", "--ts", "1", "--expect", "5", "--db", "ledger.sqlite", "--apply"])
+        self.assertEqual(env.all_args[0], ["rows.json", "--ts", "1", "--expect", "5", "--kv"])
+        self.assertEqual(env.all_args[1], ["rows.json", "--ts", "1", "--expect", "5", "--kv", "--apply"])
         self.assertEqual(len(env.all_args), 2)
         self.assertEqual(env.record["D"]["command"], CUT)
         self.assertEqual(env.record["F"]["command"], CUT + " --apply")
         env = FakeEnv()
-        k.run(env, state_dir=STATE, expect=7, ts=99, go="Alan: go", rows="r.json", db="x.db")
-        self.assertEqual(env.all_args[0], ["r.json", "--ts", "99", "--expect", "7", "--db", "x.db"])
+        k.run(env, state_dir=STATE, expect=7, ts=99, go="Alan: go", rows="r.json", kv=True)
+        self.assertEqual(env.all_args[0], ["r.json", "--ts", "99", "--expect", "7", "--kv"])
         env = ready()
-        step(env, "F", rows="r.json", db="x.db")
-        self.assertEqual(env.last_args, ["r.json", "--ts", "1", "--expect", "5", "--db", "x.db", "--apply"])
+        step(env, "F", rows="r.json")
+        self.assertEqual(env.last_args, ["r.json", "--ts", "1", "--expect", "5", "--kv", "--apply"])
 
     def test_step_d_text_and_every_stop_condition(self):
         env = FakeEnv()
         go(env)
         self.assertEqual((env.record["D"]["status"], env.record["D"]["seen"]), ("ok", "exit 0, count 5 = expect 5"))
-        for res, seen in (((3, json.dumps({"rows": 5})), 'exit 3, output \'{"rows": 5}\', expect 5'), ((0, "garbage"), "exit 0, output 'garbage', expect 5"),
-                          ((0, "[]"), "exit 0, output '[]', expect 5"), ((0, json.dumps({"created": 0})), 'exit 0, output \'{"created": 0}\', expect 5'),
-                          ((0, ""), "exit 0, output '', expect 5"), ((0, None), "exit 0, output None, expect 5"), ((-1, json.dumps({"rows": 5})), 'exit -1, output \'{"rows": 5}\', expect 5')):
+        ok = "dry run: 5 moved, 0 already at 0, 0 not checked, 0 refused"
+        for res, seen in (((3, ok), "exit 3, output %r, expect 5" % ok), ((0, "garbage"), "exit 0, output 'garbage', expect 5"), ((0, ""), "exit 0, output '', expect 5"),
+                          ((-1, ok), "exit -1, output %r, expect 5" % ok)):      # row 2336 slice 8: KV text; the (0, None) case is gone (no runner returns None)
             env = FakeEnv(cut_dry=res)
             r = go(env)
             self.assertEqual(r["stopped_at"], "D", res)
@@ -462,17 +465,16 @@ class KeeperOff(unittest.TestCase):
     def test_step_f_every_outcome(self):
         env = ready()
         r = step(env, "F")
-        self.assertEqual((r["status"], r["seen"]), ("ok", "exit 0, created 5 = rows"))
-        refusal = json.dumps({"applied": False, "problems": ["ticket 1 already has events in the ledger"]})
+        ok = "applied: 5 moved, 0 already at 0, 0 not checked, 0 refused"
+        self.assertEqual((r["status"], r["seen"]), ("ok", "exit 0, " + ok))      # row 2336 slice 8: KV text (was "exit 0, created 5 = rows")
+        refusal = "ticket 1 already has events in the ledger"
         for res, status, seen in (((2, refusal), "already_applied", f"refused by the cutover, exit 2: {refusal}"),
                                   ((0, refusal), "already_applied", f"refused by the cutover, exit 0: {refusal}"),
-                                  ((0, json.dumps({"created": 4})), "not_checked", 'exit 0, output \'{"created": 4}\''),
-                                  ((0, json.dumps({"created": 6})), "not_checked", 'exit 0, output \'{"created": 6}\''),
-                                  ((1, json.dumps({"created": 5})), "not_checked", 'exit 1, output \'{"created": 5}\''),
+                                  ((0, "applied: 4 moved, 0 already at 0, 0 not checked, 0 refused"), "not_checked", "exit 0, output 'applied: 4 moved, 0 already at 0, 0 not checked, 0 refused'"),
+                                  ((0, "applied: 5 moved, 0 already at 0, 1 not checked, 0 refused"), "not_checked", "exit 0, output 'applied: 5 moved, 0 already at 0, 1 not checked, 0 refused'"),
+                                  ((1, ok), "not_checked", f"exit 1, output {ok!r}"),
                                   ((0, "garbage"), "not_checked", "exit 0, output 'garbage'"),
-                                  ((2, json.dumps({"problems": ["other"]})), "not_checked", 'exit 2, output \'{"problems": ["other"]}\''),
-                                  ((0, "[]"), "not_checked", "exit 0, output '[]'"),
-                                  ((2, json.dumps({"problems": ["already done"]})), "not_checked", 'exit 2, output \'{"problems": ["already done"]}\'')):
+                                  ((2, "other"), "not_checked", "exit 2, output 'other'")):
             env = ready(cut_apply=res)
             r = step(env, "F")
             self.assertEqual((r["status"], r["seen"]), (status, seen), res)
@@ -551,11 +553,11 @@ class KeeperOff(unittest.TestCase):
         env = FakeEnv(git="x")
         self.assertEqual(go(env), {"stopped_at": "A", "record": env.record})
         env = FakeEnv()
-        r = k.run(env, state_dir=STATE, expect=5, ts=1)
+        r = k.run(env, state_dir=STATE, expect=5, ts=1, kv=True)
         self.assertEqual(r, {"stopped_at": "E", "record": env.record, "why": "no --go text: nothing past step D"})
         env = ready()
         env.record.update({x: {"status": "ok"} for x in "EFG"})  # H needs the go text too: run stops before it, nothing is called
-        r = k.run(env, state_dir=STATE, expect=5, ts=1, go=" ")
+        r = k.run(env, state_dir=STATE, expect=5, ts=1, go=" ", kv=True)
         self.assertEqual(r, {"stopped_at": "H", "record": env.record, "why": "no --go text: nothing past step D"})
         self.assertEqual(env.calls, [])
         env = ready()

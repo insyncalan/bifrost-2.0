@@ -76,39 +76,6 @@ class F2a(unittest.TestCase):
     # audit_ready --db
 
     # back_move: the transitions table (load_rules)
-    def test_back_move_table_fifo_refused(self):
-        self.one(self.back(self.fifo, "back_move fifo"), 2, "not checked: fifo is not a regular file\n", "back_move fifo")
-
-    def test_back_move_table_symlink_to_fifo_refused(self):
-        os.symlink(self.fifo, self.p("to_fifo"))
-        self.one(self.back(self.p("to_fifo"), "back_move link"), 2, "not checked: to_fifo is not a regular file\n", "back_move link")
-
-    def test_back_move_table_over_cap_refused(self):
-        with open(self.p("big.json"), "wb") as fh:
-            fh.truncate(8 * 1024 * 1024 + 1)
-        self.one(self.back(self.p("big.json"), "back_move cap"), 2, "not checked: " + CAP + "\n", "back_move cap")
-
-    def test_back_move_table_race_refused(self):
-        a = ["--db", self.ledger, "--ts", "9", "--ticket", "7", "--to", "0", "--done-check", "x"]
-        env = {"BIFROST_TRANSITIONS": self.rules}
-        self.one(self.race("back_move", self.rules, 1, a, "back_move race load_rules", env), 2, "not checked: t.json is not a regular file\n", "back_move race load_rules")
-
-    def test_back_move_guard_line_race_refused(self):
-        a = ["--db", self.ledger, "--ts", "9", "--ticket", "7", "--to", "3", "--done-check", "x"]
-        env = {"BIFROST_TRANSITIONS": self.rules}
-        r = self.run_py(["-m", "bifrost.back_move"] + a, "guard baseline", env)
-        self.assertEqual(r.returncode, 1, r.stderr + r.stdout)      # refused with the guard named: _guard_line read the table a second time
-        self.one(self.race("back_move", self.rules, 2, a, "back_move race _guard_line", env), 2, "not checked: t.json is not a regular file\n", "back_move race _guard_line")
-
-    def test_back_move_valid_unchanged(self):
-        r = self.back(self.rules, "back_move valid")
-        self.assertEqual((r.returncode, r.stderr), (0, ""))
-        self.assertTrue(r.stdout.startswith("7: 1 -["), r.stdout)
-        self.assertTrue(r.stdout.endswith("dry run 7: 1 step(s), the copy ends at 0; the db was not touched (add --apply)\n"), r.stdout)
-        r = self.back(self.p("absent.json"), "back_move absent")
-        self.assertEqual((r.returncode, r.stdout), (2, ""))
-        self.assertTrue(r.stderr.startswith("not checked: [Errno 2] No such file or directory: "), r.stderr)
-
 
 if __name__ == "__main__":
     unittest.main()

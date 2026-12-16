@@ -132,23 +132,5 @@ class Release(unittest.TestCase):
         self.assertEqual(got.dropped, [("release_check", "not checked")])
 
 
-class Dropped(unittest.TestCase):
-    def test_an_unplaced_event_is_counted(self):
-        t = tempfile.TemporaryDirectory()
-        self.addCleanup(t.cleanup)
-        con = db.migrate(db.connect(os.path.join(t.name, "l.db")))
-        merge = ev(104, "PullRequestEvent", {"action": "closed", "pull_request": pr(branch="feature-y", title="plain", merged=True, merged_by={"login": "mergify[bot]"},
-                                                                                     merge_commit_sha=M, merged_at="2026-11-28T10:00:00Z")}, who="mergify[bot]")
-        fake, st = Fake([merge]), dict(S0)
-        c = feed.run_once(con, fake, PLAN, st, 5000)
-        self.assertEqual((c["unplaced"], c["inbox"], c["accepted"], c["rejected"]), (1, 0, 0, 0))      # AP6: 1 count, nothing sent, nothing silent
-        self.assertEqual([(u["name"], u["head_sha"], u["actor"], u["evidence"]) for u in c["unplaced_log"]], [("MERGED", H, "mergify[bot]", M)])
-        self.assertTrue(c["unplaced_log"][0]["time"] and c["unplaced_log"][0]["event_id"])
-        self.assertIn("unplaced=1", feed.line(c))
-        self.assertEqual(con.execute("SELECT COUNT(*) FROM rejected").fetchone()[0], 0)
-        again = feed.run_once(con, fake, PLAN, st, 5000)
-        self.assertEqual((again["poll"], again["unplaced"]), ("unchanged", 0))      # the same poll again counts it once
-
-
 if __name__ == "__main__":
     unittest.main()

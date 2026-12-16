@@ -56,96 +56,12 @@ class Base(unittest.TestCase):
         return [json.loads(x[0]) for x in r]
 
 
-class Ledger(Base):
-    def test_a_send_back_at_hour_5_is_red_in_the_ledger(self):
-        self.assertEqual(self.stop(5)["status"], "accepted")
-        bodies = self.stop_body()
-        self.assertEqual(len(bodies), 1)
-        self.assertEqual(bodies[0]["red"]["hour"], 5)
-        self.assertTrue(bodies[0]["red"]["reason"])
-        self.assertTrue(red_marker.is_red(self.con, "1796"))
-        self.assertEqual(red_marker.red_tickets(self.con), ["1796"])
-
-
 class Board(Base):
-    def test_a_red_ticket_is_red_on_the_board(self):
-        self.stop(5)
-        rows = self.orders()
-        self.assertEqual(rows, [{"field": "marker", "value": "red"}])
-        c = Client()
-        out = self.board(c)
-        self.assertEqual(out["sent"], 1)      # the marker order; the per-move status orders of #530 have no option ids in this fake and stay pending
-        self.assertEqual([(f, v) for f, v, _ in c.sent], [(21, "opt_red")])
 
     def test_the_board_accepts_the_marker_field_and_refuses_other_values(self):
         self.assertIsNone(bw.check({"field": "marker", "value": "red"}))
         self.assertIsNone(bw.check({"field": "marker", "value": "clear"}))
         self.assertIn("unknown marker value", bw.check({"field": "marker", "value": "blue"}))
-
-
-class Page(Base):
-    def test_a_red_ticket_has_a_red_chip(self):
-        self.stop(5)
-        self.assertEqual(panel.RED_CHIP, "Red")
-        self.assertEqual(panel.chip(self.con, "1796"), panel.RED_CHIP)
-        self.assertEqual(panel.chips(self.con), {"1796": panel.RED_CHIP})
-        self.assertIsNone(panel.chip(self.con, "9999"))
-
-
-class Clear(Base):
-    def test_re_entry_clears_the_red_flag(self):
-        self.stop(5)
-        self.assertTrue(red_marker.is_red(self.con, "1796"))
-        self.board(Client())
-        self.assertEqual(self.reenter()["status"], "accepted")
-        c = Client()
-        self.board(c)
-        self.assertFalse(red_marker.is_red(self.con, "1796"))
-        self.assertEqual(red_marker.red_tickets(self.con), [])
-        self.assertIsNone(panel.chip(self.con, "1796"))
-        self.assertEqual([(f, v) for f, v, _ in c.sent], [(21, "opt_clear")])
-
-    def test_a_failed_entry_check_does_not_clear(self):
-        self.stop(5)
-        self.assertEqual(self.reenter(result="fail")["status"], "accepted")
-        self.assertEqual(self.orders(), [{"field": "marker", "value": "red"}])      # no clear order
-        self.assertTrue(red_marker.is_red(self.con, "1796"))
-        self.assertEqual(panel.chip(self.con, "1796"), panel.RED_CHIP)
-
-    def test_a_second_send_back_at_hour_5_is_red_again(self):
-        self.stop(5)
-        self.reenter()
-        self.assertFalse(red_marker.is_red(self.con, "1796"))
-        self.stop(5, ts=4000)
-        self.assertTrue(red_marker.is_red(self.con, "1796"))
-
-
-class Replay(Base):
-    def test_a_crash_between_the_ledger_and_the_outbox_still_gives_one_red_order(self):
-        self.crash_then_retry(lambda: self.stop(5))
-        self.assertEqual(self.orders(), [{"field": "marker", "value": "red"}])
-        self.assertEqual(len(self.stop_body()), 1)
-        self.stop(5)      # a third try changes nothing
-        self.assertEqual(self.orders(), [{"field": "marker", "value": "red"}])
-
-    def test_a_crash_between_the_ledger_and_the_outbox_still_gives_one_clear_order(self):
-        self.stop(5)
-        self.crash_then_retry(lambda: self.reenter())
-        self.assertEqual(self.orders(), [{"field": "marker", "value": "red"}, {"field": "marker", "value": "clear"}])
-        self.reenter()
-        self.assertEqual(len(self.orders()), 2)
-        self.assertFalse(red_marker.is_red(self.con, "1796"))
-
-    def test_re_entry_without_a_prior_red_queues_no_order(self):
-        for sid, typ, ts, extra in (("a", "TICKET_CREATED", 1000, {}), ("b", "READY_CHECK_PASSED", 1100, {"body_hash": "h0"})):
-            e = env(sid, typ, ts, **extra)
-            e["ticket"] = "1797"
-            self.assertEqual(ledger.submit(self.con, e, writer="Builder")["status"], "accepted")
-        self.assertEqual(red_marker.enter_build(self.con, "1797", 3000, now=3000)["status"], "accepted")      # a ticket that was never red
-        self.assertEqual(self.orders(), [])
-        self.assertEqual(self.stop(4)["status"], "accepted")
-        self.assertEqual(self.reenter(ts=3500)["status"], "accepted")
-        self.assertEqual(self.orders(), [])
 
 
 class Only(Base):
@@ -156,18 +72,6 @@ class Only(Base):
         for action in ("keep", "baseline", "not checked"):
             self.assertIsNone(bp.red_flag(5, {"action": action}), action)
         self.assertIsNone(bp.red_flag(5, None))
-
-    def test_a_stop_at_another_hour_is_not_red_anywhere(self):
-        self.assertEqual(self.stop(4)["status"], "accepted")
-        self.assertFalse(red_marker.is_red(self.con, "1796"))
-        self.assertNotIn("red", self.stop_body()[0])
-        self.assertIsNone(panel.chip(self.con, "1796"))
-        self.assertEqual(self.orders(), [])
-
-    def test_a_step_that_does_not_stop_is_not_red_at_hour_5(self):
-        self.assertIsNone(red_marker.send_back(self.con, "1796", 5, {"action": "keep"}, 2000, now=2000))
-        self.assertFalse(red_marker.is_red(self.con, "1796"))
-
 
 if __name__ == "__main__":
     unittest.main()

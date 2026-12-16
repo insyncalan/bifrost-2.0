@@ -335,6 +335,20 @@ def _part_why(row, rec, same):
     return None
 
 
+def cli_open_for_write(by):
+    """Row 2359: the write handle of --kv --apply = kv_ledger.open_live with the Dum-E stage_sender (the one build_progress_tick uses since row 2328), so the stage move 4 -> 5 is ONE
+    ledger.correct request, not QueueUnreachable (kv_ledger refuses a stage change without a sender, row 2276). A client that cannot be loaded prints its NOT CHECKED line to stderr and gives
+    None (exit 2) BEFORE anything is opened or moved. A dry run does not call it."""
+    import build_progress_tick      # lazy: one sender, no second copy
+    import ready_fix_tick      # lazy: one loader of the tower client
+    try:
+        send = ready_fix_tick.load_dume()
+        return kv_ledger.open_live(by=by, stage_sender=build_progress_tick.dume_stage_sender(send))
+    except kv_ledger.NotChecked as e:
+        print(str(e), file=sys.stderr)
+        return None
+
+
 def main(argv=None, opener=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kv", action="store_true")
@@ -356,7 +370,7 @@ def main(argv=None, opener=None):
     except (OSError, ValueError, RecursionError) as e:
         print("NOT CHECKED: PR data %s: %s (nothing written)" % (" ".join(a.prs), e))
         return 2
-    kvl = (opener or kv_ledger.cli_open)(NAME)
+    kvl = (opener or (cli_open_for_write if a.apply else kv_ledger.cli_open))(NAME)      # row 2359: --apply opens with the Dum-E stage_sender
     if kvl is None:
         return 2
     try:
