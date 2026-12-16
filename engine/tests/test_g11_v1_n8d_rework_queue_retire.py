@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from bifrost import db, kv_ledger  # noqa: E402
 import queue_tick as qt  # noqa: E402
 import rework_tick as rt  # noqa: E402
+import ready_fix_tick  # noqa: E402  # row 2361: open_live now gets a dume stage sender
 import test_g13_rework_tick as g13  # noqa: E402
 import test_g13_rework_tick_kv_apply as kvt  # noqa: E402
 
@@ -36,7 +37,8 @@ class Kv(unittest.TestCase):
     def run_apply(self, kv, prs):
         Path(self.prs).write_text(json.dumps(prs))
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: kv), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        # row 2361: fake accepts stage_sender; load_dume patched
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None, stage_sender=None: kv), mock.patch.object(ready_fix_tick, "load_dume", lambda *a, **k: (lambda *a, **k: {"status": "done"})), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = rt.main(["--kv", "--apply", "--outbox", self.out, "--prs", self.prs])
         return rc, out.getvalue(), err.getvalue()
 
@@ -167,7 +169,8 @@ class Hostile(unittest.TestCase):
     def go(self, kv, prs_path, outbox=None):
         out, err = io.StringIO(), io.StringIO()
         argv = ["--kv", "--prs", prs_path] + (["--apply", "--outbox", outbox] if outbox else [])
-        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: kv), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        # row 2361: fake accepts stage_sender; load_dume patched
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None, stage_sender=None: kv), mock.patch.object(ready_fix_tick, "load_dume", lambda *a, **k: (lambda *a, **k: {"status": "done"})), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = rt.main(argv)
         return rc, out.getvalue(), err.getvalue()
 

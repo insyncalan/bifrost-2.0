@@ -11,6 +11,7 @@ if HERE not in sys.path:
 sys.path.insert(0, str(Path(HERE).parent / "engine"))
 import exit_tick as et  # noqa: E402
 from bifrost import exit_driver, kv_ledger, notifier  # noqa: E402
+import kv_write_open  # noqa: E402
 
 KV_BY, KV_CMD = "exit-tick", "exit-tick"
 KV_WRITER_NAME = "kv-move+outbox-job"
@@ -103,7 +104,7 @@ def main_kv(a, out):
     except (OSError, ValueError, RecursionError) as e:
         out("NOT CHECKED: facts file not read (%s: %s), no ticket can be checked" % (type(e).__name__, e))
         facts, rc = {}, 2
-    kvl = kv_ledger.cli_open(KV_BY)
+    kvl = (kv_write_open.open_for_write if a.apply else kv_ledger.cli_open)(KV_BY)      # row 2361: --apply moves stages: the Dum-E stage_sender
     if kvl is None:
         out(et.NO_COUNTS)
         return 2

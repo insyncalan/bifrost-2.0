@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import held_row, kv_ledger, rework_feed  # noqa: E402
+import kv_write_open  # noqa: E402
 from bifrost.back_move import _one_line  # noqa: E402
 import feed_events  # noqa: E402
 import rework_tick  # noqa: E402
@@ -304,7 +305,7 @@ def main(argv=None, opener=None, out=print, clock=time.time):
     except (OSError, ValueError):
         out("NOT CHECKED: the events file could not be read")
         return 2
-    kvl = (opener or kv_ledger.cli_open)(NAME)
+    kvl = (opener or (kv_write_open.open_for_write if a.apply else kv_ledger.cli_open))(NAME)      # row 2361: --apply moves stages: the Dum-E stage_sender
     if kvl is None:
         return 2
     try:

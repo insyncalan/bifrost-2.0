@@ -151,7 +151,10 @@ class Feed(Base):
                     self.assertEqual((rc, text.strip()), (0, "rows=0 old_merged=0"), s[0])
                 else:
                     self.assertEqual(rc, 2, s[0])
-                    self.assertIn(NOKV, text, s[0])
+                    if s[1] == "merge_tick.py":      # row 2361: merge_tick always writes, so it loads the tower Dum-E client before it opens the KV; with an empty HOME that is the first NOT CHECKED
+                        self.assertTrue(NOKV in text or "Dum-E cannot be reached" in text, text)
+                    else:
+                        self.assertIn(NOKV, text, s[0])
 
     def test_big_boundary_exact_8mb_is_read(self):
         pad = " " * (8 * 1024 * 1024 - 2)

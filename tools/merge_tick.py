@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import board_writer, drift, kv_ledger, merge_event, seed_stage  # noqa: E402
+import kv_write_open  # noqa: E402
 import board_apply  # noqa: E402
 import shadow_daily  # noqa: E402
 import exit_tick  # noqa: E402
@@ -202,7 +203,7 @@ def main(argv=None, opener=None, client=None):
         if a.send and (a.status_field is None or not options):
             print("NOT CHECKED: board sweep: --send needs --status-field and a readable --options file (nothing sent, nothing written)")
             return 2
-    kvl = (opener or kv_ledger.cli_open)(NAME)
+    kvl = (opener or kv_write_open.open_for_write)(NAME)      # row 2361: this tool has no dry mode, every --kv run is a live writer: the Dum-E stage_sender
     if kvl is None:
         return 2
     try:

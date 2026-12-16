@@ -9,6 +9,11 @@ from bifrost import back_move as bm
 from bifrost import kv_ledger
 from tests import kvfake_merge as fk
 
+import os  # row 2361
+import sys  # row 2361
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))  # row 2361: ready_fix_tick.load_dume is faked under --apply
+import ready_fix_tick  # noqa: E402  row 2361
+
 
 def krow(stage, **k):
     return dict(dict(row=1, stage=stage, pr=7, title="t", owner="o", stage_numbering=2), **k)
@@ -29,7 +34,7 @@ class Odd(unittest.TestCase):
             with self.subTest(shape=name):
                 k.get = lambda t, fn=fn, real=real: fn(t) if t == "bad" else real(t)
                 err, out = io.StringIO(), io.StringIO()
-                with mock.patch.object(kv_ledger, "cli_open", lambda by: k), contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+                with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None, stage_sender=None: k), mock.patch.object(ready_fix_tick, "load_dume", lambda *a, **k2: (lambda *x, **y: {"status": "done"})), contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
                     code = bm.main(["--kv", "--ticket", "bad,2", "--to", "1", "--apply"])
                 self.assertEqual(code, 2)
                 bad = [ln for ln in err.getvalue().splitlines() if ln.strip()]
@@ -57,7 +62,7 @@ class Stops(unittest.TestCase):
         k.close = lambda: None
         for ev in ("1:BUILD_STOPPED:10", "1:BUILD_STOPPED:20"):
             out = io.StringIO()
-            with mock.patch.object(kv_ledger, "cli_open", lambda by: k), contextlib.redirect_stdout(out):
+            with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None, stage_sender=None: k), mock.patch.object(ready_fix_tick, "load_dume", lambda *a, **k2: (lambda *x, **y: {"status": "done"})), contextlib.redirect_stdout(out):
                 code = bm.main(["--kv", "--ticket", "1", "--to", "1", "--apply", "--event-id", ev])
             self.assertEqual(code, 0, out.getvalue())
             self.assertIn("applied 1", out.getvalue())
@@ -166,7 +171,7 @@ class SecondRead(unittest.TestCase):
             return real(ticket, *a, **kw)
         k.move = move
         err, out = io.StringIO(), io.StringIO()
-        with mock.patch.object(kv_ledger, "cli_open", lambda by: k), contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None, stage_sender=None: k), mock.patch.object(ready_fix_tick, "load_dume", lambda *a, **k2: (lambda *x, **y: {"status": "done"})), contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
             code = bm.main(["--kv", "--ticket", "1,2", "--to", "1", "--apply", "--event-id", "e"])
         self.assertEqual(code, 2)
         self.assertIn("whether", err.getvalue())
