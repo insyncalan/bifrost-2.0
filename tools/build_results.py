@@ -241,6 +241,41 @@ def refused(path):
     except FileNotFoundError:
         return False
 
+def live_body_reader():
+    """row 2351: t -> the stored body text of ticket t or None, through the Dum-E store reader of tools/pickup_inputs.py (the live tower reader; not run in tests)"""
+    import pickup_inputs
+    live = pickup_inputs.Live()
+
+    def read(t):
+        d = live.doc(t)
+        return d["body"] if isinstance(d, dict) and isinstance(d.get("body"), str) else None
+    return read
+
+
+def refresh_bodies(a, tickets, bodies, body_reader, out):
+    """row 2351: merge the stored body of each stage-2 ticket into `bodies` (and, with --write, into the --bodies file, whole; without --write one would-write line and nothing written). A body that cannot be read keeps its old entry and is one NOT CHECKED line; nothing is ever dropped. -> True when anything is NOT CHECKED."""
+    bad = False
+    for t in tickets:
+        try:
+            body = body_reader(t)
+        except Exception:      # noqa: BLE001
+            body = None
+        if isinstance(body, str):
+            bodies[t] = body
+            continue
+        bad = True
+        out("NOT CHECKED: ticket %s: the stored body was not read, the %s is kept" % (t, "old entry" if t in bodies else "file without an entry"))
+    if not a.write:      # Romanoff ruling M69786: the file is rewritten ONLY with --write; without it one line says what would be written and nothing is written
+        out("would write: bodies file %s (%d entries)" % (os.path.basename(a.bodies), len(bodies)))
+        return bad
+    try:
+        write_atomic(a.bodies, bodies)
+    except OSError as e:
+        bad = True
+        out("NOT CHECKED: the bodies file %s was not written (%s), the old file is kept" % (os.path.basename(a.bodies), type(e).__name__))
+    return bad
+
+
 def write_atomic(path, obj):
     tmp = None
     try:
@@ -321,22 +356,23 @@ def live_head_reader(repo=None, source=None, wo=None, repos=None):
     return head_reader
 
 
-def main(argv=None, reader=None, clock=None, out=print, head_reader=None):
+def main(argv=None, reader=None, clock=None, out=print, head_reader=None, body_reader=None):
     raw, out = out, (lambda x: raw(safe_line(x)))
     try:
-        return _main(argv, reader, clock, out, head_reader)
+        return _main(argv, reader, clock, out, head_reader, body_reader)
     except Exception as e:      # noqa: BLE001
         out("NOT CHECKED: build_results crashed (%s), nothing more done" % type(e).__name__)
         out(NO_COUNTS)
         return 2
 
 
-def _main(argv, reader, clock, out, head_reader=None):
+def _main(argv, reader, clock, out, head_reader=None, body_reader=None):
     import time
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     for f in ("events", "bodies", "runs", "history", "out", "state-dir", "python", "checkout", "logs-dir"):
         ap.add_argument("--" + f)
     ap.add_argument("--write", action="store_true")
+    ap.add_argument("--refresh-bodies", action="store_true", help="row 2351: read the stored body of each stage-2 row (the Dum-E store reader of tools/pickup_inputs.py) and merge it into the --bodies file, whole; an unreadable body keeps its old entry and is NOT CHECKED (exit 2); off by default")
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--head-source", action="store_true", help="read the head of row-<ticket> for a branch-only row through Dum-E commit.get (tools/head_source.py, read only); without it such a row is NOT CHECKED")
     ap.add_argument("--repos", default=None, help="row 2312: the repos.json of tools/pickup_inputs.py ({ticket: repo}): with --head-source each row is read from its own repo, a row it does not tell is NOT CHECKED; --repo wins when given")
@@ -410,6 +446,9 @@ def _main(argv, reader, clock, out, head_reader=None):
         sweep = sweep_runner.load()
     except (OSError, ValueError, RecursionError) as e:
         return stale("NOT CHECKED: an input file was not read (%s: %s)" % (type(e).__name__, e))
+    if a.refresh_bodies:      # row 2351: only the stage-2 rows this run counts; the rest of the file stays as it is
+        if refresh_bodies(a, tickets, bodies, body_reader or live_body_reader(), out):
+            rc = 2
     if a.write:
         try:
             os.makedirs(runs, mode=0o700, exist_ok=True)      # --write makes the facts folder first, so an absent --runs on the first run is not read as a wrong path
