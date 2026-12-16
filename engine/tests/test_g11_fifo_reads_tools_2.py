@@ -132,22 +132,6 @@ class Fifo(Base):
     def _shadow(self, which):
         return lambda f: [os.path.join(TOOLS, "shadow_daily.py"), "--db", self.db, "--day", "2026-01-05", "--state-dir", self.sd, which, f]
 
-    def test_shadow_daily_refuses_a_fifo(self):
-        self.refused(self._shadow("--keeper-json"), "shadow_daily --keeper-json", 2)
-        self.missing(self._shadow("--keeper-json"), "shadow_daily --keeper-json", 2)
-        line = "shadow 2026-01-05 NOT_CHECKED diffs=0 unexplained=0 streak=0/7 drills_missing=release_cut,force_push,revert,hand_merge not_read=%s\n"
-        for text, nr in (("{}", "board"), ("junk", "board,keeper side"), ("[]", "board,keeper side")):
-            self.write(self.p("k.json"), text)
-            self.same(self._shadow("--keeper-json")(self.p("k.json")), "shadow_daily", line % nr, 2)
-
-    def test_shadow_daily_board_json_refuses_a_fifo(self):
-        self.refused(self._shadow("--board-json"), "shadow_daily --board-json", 2)
-        self.missing(self._shadow("--board-json"), "shadow_daily --board-json", 2)
-        line = "shadow 2026-01-05 NOT_CHECKED diffs=0 unexplained=0 streak=0/7 drills_missing=release_cut,force_push,revert,hand_merge not_read=%s\n"
-        for text, nr in (("{}", "board,keeper side"), ("junk", "board,keeper side"), ("[]", "keeper side")):
-            self.write(self.p("b.json"), text)
-            self.same(self._shadow("--board-json")(self.p("b.json")), "shadow_daily", line % nr, 2)
-
     def test_stage_renumber_refuses_a_fifo(self):
         a = lambda f: [os.path.join(TOOLS, "stage_renumber.py"), "--rows-json", f]    # noqa: E731
         self.refused(a, "stage_renumber", 2, "NOT CHECKED: the rows file could not be read: %s")

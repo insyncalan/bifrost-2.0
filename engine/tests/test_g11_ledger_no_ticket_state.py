@@ -43,49 +43,7 @@ class Base(unittest.TestCase):
         return json.load(open(os.path.join(out, t, "facts.json")))
 
 
-class EntryFacts(Base):
-    def test_missing_table_one_line_rc1(self):
-        p, _ = self.run_ef(self.bad, "5", "o1")
-        self.assertEqual(p.stderr, LINE)
-        self.assertNotIn("Traceback", p.stderr)
-        self.assertEqual(p.returncode, 1)
-        p2, _ = self.run_ef(self.bad, "5,6", "o2")
-        self.assertEqual(p2.stderr, LINE)
-        self.assertEqual(p2.returncode, 1)
-
-    def test_missing_table_still_writes_facts_json(self):
-        _, out = self.run_ef(self.bad, "5,6", "o3")
-        for t in ("5", "6"):
-            f = self.facts(out, t)
-            self.assertEqual(f["ticket"], t)
-            self.assertEqual(f["ledger"]["state"], "not checked: ledger not read (OperationalError)")
-
-    def test_ledger_with_table_unchanged(self):
-        p, out = self.run_ef(self.good, "5", "o7")
-        self.assertEqual(p.stderr, "")
-        f = self.facts(out, "5")
-        self.assertNotIn("OperationalError", json.dumps(f))
-        self.assertEqual(f["ledger"]["state"], "0")
-        self.assertEqual(f["ledger"]["last_events"][0]["kind"], "TICKET_CREATED")
-
-    def test_empty_and_text_file_unchanged(self):
-        # pinned from the main code: an empty file and a text file are not read, no extra line
-        for name, content, cls in (("empty", b"", "OperationalError"), ("text", b"hello text\n", "DatabaseError")):
-            path = os.path.join(self.d, name + ".db")
-            open(path, "wb").write(content)
-            p, out = self.run_ef(path, "5", "o_" + name)
-            self.assertEqual((p.returncode, p.stdout, p.stderr), (1, "5 read=0 not_checked=18\n", ""))
-            self.assertEqual(self.facts(out, "5")["ledger"]["state"], "not checked: ledger not read (%s)" % cls)
-
-
 class IntakeCheck(Base):
-    def test_cli_missing_table_unchanged(self):
-        try:
-            p = subprocess.run([sys.executable, "-W", "ignore", "-m", "bifrost.intake_check", "--db", self.bad], cwd=ENGINE, capture_output=True, text=True, timeout=20)
-        except subprocess.TimeoutExpired:
-            self.fail("intake_check --db timed out")
-        self.assertEqual(p.stderr, "not checked: no such table: ticket_state\n")
-        self.assertEqual(p.returncode, 2)
 
     def test_gather_missing_table_returns_none(self):
         con = db.connect(self.bad)

@@ -1,5 +1,5 @@
 """Read-only audit: every READY_CHECK_PASSED event of the ledger that has no body_hash (missing, null or empty in its stored body), except one that a later ready event of the same ticket replaced with a hash.
-  python3 -m bifrost.audit_ready --db ledger.sqlite      (from engine/)
+  python3 -m bifrost.audit_ready --kv      (from engine/)
 The file is opened with mode=ro: nothing is written, not even a journal. One line per event (ALL of them, never a sample): ticket, source, writer, time, event id, stage now; then a count line.
 --kv (stage from the KV ledger, kv_ledger.KVLedger; run_kv(kvl) is what the tests call): the CLI opens the live KV (kv_ledger.open_live; NOT CHECKED, exit 2, when it cannot be reached). The KV holds no event bodies, so every ticket is 'NOT CHECKED' (with its stage, 'provisional' where the KV gives it so), exit 2.
 Exit 0 = none without a hash, 1 = some, 2 = bad usage or the db cannot be read (not checked). Standard library only."""
@@ -73,6 +73,9 @@ def kv_decide(rows, tickets=None):
     return lines, n, 2
 
 
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"      # row 2358, the row 2336 text
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db")
@@ -95,21 +98,8 @@ def main(argv=None):
         for ln in lines:
             print(ln)
         return code
-    if not a.db:
-        print("not checked: --db is required", file=sys.stderr)
-        return 2
-    if not os.path.isfile(a.db):
-        print("not checked: --db %s is not a file" % a.db, file=sys.stderr)
-        return 2
-    try:
-        rows = find(a.db)
-    except (sqlite3.Error, OSError, ValueError) as e:
-        print("not checked: %s" % e, file=sys.stderr)
-        return 2
-    for t, src, w, ts, dub, eid, st in rows:
-        print("%s source %s writer %s ts %s (%s) event %s now at %s" % (t, src, w, ts, dub, eid, "stage %s" % st if st is not None else "no stage"))
-    print("%d ready events without a body_hash" % len(rows))
-    return 1 if rows else 0
+    print(DB_RETIRED if a.db else "NOT CHECKED: --kv is required (the SQLite --db path is retired, row 2336)", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

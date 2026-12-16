@@ -37,6 +37,3 @@ class Replaced(unittest.TestCase):
         rows = {r[0]: r for r in audit_ready.find(self.path)}
         self.assertEqual(len(rows), 2)
         self.assertNotIn("1", rows)
-
-    def test_the_command_counts_only_the_gaps(self):
-        self.assertEqual(audit_ready.main(["--db", self.path]), 1)

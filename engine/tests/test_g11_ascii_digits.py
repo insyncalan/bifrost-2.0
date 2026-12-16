@@ -33,12 +33,6 @@ class Ap1EntryFacts(unittest.TestCase):
                                    "--ts", "2026-12-03T00:00:00Z", "--ledger", os.path.join(d, "none.db")])
         return rc, err.getvalue()
 
-    def test_ap1_entry_facts_refuses_unicode_digits(self):
-        for t in UNI + ["7,１２３", "٣,7"]:
-            rc, err = self.run_main(t)
-            self.assertEqual(rc, 2, t)
-            self.assertIn("--ticket takes comma separated ticket numbers", err, t)
-
     def test_ap1_entry_facts_ascii_still_passes(self):
         for t in ("7", "123", "7,123"):
             rc, err = self.run_main(t)

@@ -97,10 +97,12 @@ class Waiver2318(unittest.TestCase):
         self.assertEqual(code, 1, out)
 
     def test_6_one_entry_with_the_citation(self):
-        self.assertEqual(len(HC.WAIVERS), 1)
-        (key, why), = HC.WAIVERS.items()
-        self.assertEqual(key, (FILE, "Closed." + NAMED))
-        self.assertEqual(why, "clark-plan #2318 ruling 16:05")
+        self.assertEqual(len(HC.WAIVERS), 82)      # row 2358a: 1 (2318) + the 81 named waivers of the removed SQLite-only tests (was 1)
+        self.assertEqual(HC.WAIVERS[(FILE, "Closed." + NAMED)], "clark-plan #2318 ruling 16:05")
+        rest = {k: v for k, v in HC.WAIVERS.items() if k != (FILE, "Closed." + NAMED)}
+        self.assertEqual(set(rest.values()), {"clark-plan #2358 Q4 ruling"})
+        self.assertEqual(len(rest), 81)
+        self.assertTrue(all(f.startswith("engine/tests/test_") and t.count(".") == 1 for f, t in rest), "one exact file and Class.test_x each, no pattern")
 
 
 if __name__ == "__main__":
