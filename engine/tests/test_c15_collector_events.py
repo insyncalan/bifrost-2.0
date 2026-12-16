@@ -32,17 +32,6 @@ class CollectorMerged(unittest.TestCase):
         r = me.drive_collector_merges([col(ticket=None), col(pr=8, sha="b" * 40, time="soon"), col(pr=9, sha="c" * 40, ticket="5") | {"evidence": None}])
         self.assertEqual((r["events"], len(r["not_checked"])), ([], 3))
 
-    def test_live_writes_through_the_ledger_once_and_a_second_run_writes_nothing(self):
-        con = db.migrate(db.connect())
-        for i, (t, x) in enumerate([("TICKET_CREATED", {}), ("READY_CHECK_PASSED", {"body_hash": "h"}), ("BUILD_ENTRY_CHECKED", {"result": "pass"}),
-                                    ("BUILD_EXIT_CHECKED", {"result": "pass"}), ("QA_PASSED", {})]):
-            ledger.submit(con, {"ticket": "1819", "source": "x", "source_id": "s%d" % i, "event": dict({"type": t}, **x), "actor": "a", "role": "GitHub", "ts": 10 + i}, 20)
-        w = me.ledger_writer(con, TS)
-        r = me.drive_collector_merges([col()], live=True, write=w)
-        self.assertEqual((r["writes"], me.ledger_stage_of(con)("1819")), (1, "5"))
-        done = set(r["checked"])
-        self.assertEqual(me.drive_collector_merges([col()], live=True, write=w, done=done)["writes"], 0)
-
     def test_a_hand_merge_is_marked_and_the_dedup_id_is_the_collectors(self):
         e = me.drive_collector_merges([col(by="human", outside=True)])["events"][0]
         self.assertEqual((e["event"].get("hand_merge"), e["source_id"]), (True, "pr:7:merged:" + SHA))

@@ -201,10 +201,10 @@ class Cli(unittest.TestCase):
         self.assertEqual(os.listdir(self.d.name), ["ev.json"])
 
     def test_without_kv_the_old_arguments_are_still_required(self):
-        with self.assertRaises(SystemExit):
-            self.run_main(["--repo", "o/n"])
-        with self.assertRaises(SystemExit):
-            self.run_main([])
+        for args in (["--repo", "o/n"], []):      # row 2336 slice 7: the SQLite --db path is gone, so without --kv the run is NOT CHECKED (rc 2) and nothing is opened
+            rc, out, err = self.run_main(args)
+            self.assertEqual(rc, 2, args)
+            self.assertIn("NOT CHECKED: --kv is required", out)
 
 
 if __name__ == "__main__":

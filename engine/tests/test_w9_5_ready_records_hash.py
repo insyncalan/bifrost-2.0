@@ -26,17 +26,7 @@ class ReadyRecordsHash(unittest.TestCase):
         self.assertEqual(ev["body_hash"], ready.five_items_hash(GOOD))
         self.assertTrue(ev["body_hash"])
 
-    def test_last_body_hash_after_ready_check_is_the_recorded_hash(self):
-        ledger.submit(self.con, env("c", {"type": "TICKET_CREATED", "body_hash": "a" * 64}, 1), 1, writer="Builder")
-        o = ledger.submit(self.con, env("r", ready.ready_passed_event(GOOD), 2), 2, writer="Builder")
-        self.assertEqual(o["status"], "accepted")
-        self.assertEqual(feed.last_body_hash(self.con, "7"), ready.five_items_hash(GOOD))
 
-    def test_a_body_change_after_the_ready_check_changes_the_last_hash(self):
-        ledger.submit(self.con, env("c", {"type": "TICKET_CREATED", "body_hash": "a" * 64}, 1), 1, writer="Builder")
-        ledger.submit(self.con, env("r", ready.ready_passed_event(GOOD), 2), 2, writer="Builder")
-        ledger.submit(self.con, env("b", {"type": "BODY_CHANGED", "body_hash": "b" * 64}, 3), 3, writer="Builder")
-        self.assertEqual(feed.last_body_hash(self.con, "7"), "b" * 64)
 
 if __name__ == "__main__":
     unittest.main()

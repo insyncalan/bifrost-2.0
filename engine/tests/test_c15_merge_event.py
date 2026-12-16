@@ -69,14 +69,6 @@ class MergedWrite(Base):
         r = me.drive_merge_events([merge(1), merge(2, SHA2)], lambda e: facts(str(e["pr"])), live=True, write=w)
         self.assertEqual((wrote, r["writes"], [x["ticket"] for x in r["not_checked"]], r["checked"]), (["2"], 1, ["1"], [("2", SHA2)]))
 
-    def test_the_envelope_goes_through_the_ledger_to_stage_5_and_queues_the_board_move(self):
-        put(self.con, "1819", "4")
-        r = me.drive_merge_events([merge()], lambda e: facts(), live=True, write=me.ledger_writer(self.con, 5))
-        self.assertEqual(r["writes"], 1)
-        self.assertEqual(me.ledger_stage_of(self.con)("1819"), "5")
-        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM outbox WHERE kind = 'BOARD_SET' AND payload LIKE '%5 Merged%'").fetchone()[0], 1)
-
-
 class HandMerge(Base):
     def test_a_hand_merge_writes_the_same_event_flagged_and_a_missing_sha_is_not_checked(self):
         q = me.drive_merge_events([merge()], lambda e: facts())["events"][0]
@@ -189,24 +181,6 @@ class DriftApply(Base):
 
 
 class Keys(Base):
-    def test_the_same_sweep_twice_writes_once_and_a_failed_write_is_retried(self):
-        put(self.con, "1819", "4")
-        w = me.ledger_writer(self.con, 5)
-        n = []
-        run = lambda done=(), write=w: me.drive_merge_events([merge()], lambda e: facts(), live=True, write=lambda x: (n.append(1), write(x))[1], done=done)
-        a = run()
-        b = run(done=a["checked"])
-        self.assertEqual((a["writes"], b["writes"], len(n)), (1, 0, 1))
-        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM event_log WHERE kind = 'MERGED'").fetchone()[0], 1)
-        # without done, the ledger's own event id makes the repeat a duplicate: still one event
-        run()
-        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM event_log WHERE kind = 'MERGED'").fetchone()[0], 1)
-        # a failed write is not in done: the next sweep takes it again
-        def boom(x):
-            raise OSError("x")
-        f = me.drive_merge_events([merge(8, SHA2)], lambda e: facts("2"), live=True, write=boom)
-        self.assertEqual((f["checked"], f["writes"], len(f["not_checked"])), ([], 0, 1))
-        self.assertEqual(me.drive_merge_events([merge(8, SHA2)], lambda e: facts("2"), live=True, write=lambda x: None, done=f["checked"])["writes"], 1)
 
     def test_the_module_is_pure(self):
         src = Path(me.__file__).read_text()
@@ -266,27 +240,6 @@ class External(Base):
         row = dict(merge(), ticket=ticket)
         return me.drive_external_merges([row], lambda r: {"approvals": {}}, me.ledger_stage_of(self.con), live=True, write=me.ledger_writer(self.con, 5), rules=rules, **k)
 
-    def test_no_body_hash_and_the_row_ends_at_stage_5(self):
-        rules = self.table()
-        put(self.con, "10", "0")
-        ledger.submit(self.con, env("11", "TICKET_CREATED", "c"))
-        r = self.run_one("10", rules)
-        self.assertEqual((r["writes"], me.ledger_stage_of(self.con)("10")), (1, "5"))
-        ev = r["events"][0]["event"]
-        self.assertEqual((ev["type"], "body_hash" in ev, ev["merged_external"], ev["target_stage"]), ("MERGED_EXTERNAL", False, True, "5"))
-        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM outbox WHERE ticket = '10' AND payload LIKE '%5 Merged%'").fetchone()[0], 1)
-
-    def test_a_row_already_at_stage_5_is_a_no_op_and_an_unread_stage_is_not_checked(self):
-        rules = self.table()
-        put(self.con, "10", "0")
-        self.run_one("10", rules)
-        before = self.con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0]
-        r = self.run_one("10", rules)
-        self.assertEqual((r["writes"], r["events"], len(r["skipped"])), (0, [], 1))
-        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0], before)
-        nc = me.drive_external_merges([dict(merge(), ticket="10")], lambda r: {}, lambda t: None, rules=rules)
-        self.assertEqual((nc["events"], len(nc["not_checked"])), ([], 1))
-
     def test_the_real_table_has_the_merged_external_row(self):
         real = back_move.load_rules()
         rows = [r for r in real["rows"] if r["event"] == "MERGED_EXTERNAL"]
@@ -294,23 +247,7 @@ class External(Base):
         self.assertEqual(rows[0]["from"], ["none", "0", "1", "2", "3", "4", "4R"])
         self.assertEqual([me.external_type(real, s) for s in ("none", "0", "1", "3", "4", "4R", "5", "6")], ["MERGED_EXTERNAL"] * 6 + [None, None])
 
-    def test_the_real_table_takes_a_stage_0_row_to_5_with_merged_external(self):
-        real = back_move.load_rules()
-        put(self.con, "10", "0")
-        r = self.run_one("10", real)
-        self.assertEqual((r["writes"], r["not_checked"], me.ledger_stage_of(self.con)("10")), (1, [], "5"))
-        self.assertEqual(r["events"][0]["event"]["type"], "MERGED_EXTERNAL")
-
     # name kept from the old test (honesty_check): since T42 the real table HAS the external row; this test now pins stage 0 and stage 3 reaching 5 through it
-    def test_the_real_table_has_no_external_row_so_stages_1_to_4_use_merged_and_stage_0_is_the_named_gap(self):
-        real = back_move.load_rules()
-        put(self.con, "10", "0")
-        r = self.run_one("10", real)
-        self.assertEqual((r["writes"], r["not_checked"], me.ledger_stage_of(self.con)("10")), (1, [], "5"))
-        self.assertEqual(r["events"][0]["event"]["type"], "MERGED_EXTERNAL")
-        put(self.con, "12", "3")                                  # kept from the old test: a stage 3 ticket still reaches 5 with one write
-        r3 = me.drive_external_merges([dict(merge(pr=8), ticket="12")], lambda r: {"approvals": {}}, me.ledger_stage_of(self.con), live=True, write=me.ledger_writer(self.con, 5), rules=real)   # another PR: the same PR and sha would be a duplicate event
-        self.assertEqual((r3["writes"], r3["not_checked"], me.ledger_stage_of(self.con)("12")), (1, [], "5"))
 
 
 if __name__ == "__main__":

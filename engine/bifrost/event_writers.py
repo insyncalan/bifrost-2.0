@@ -3,17 +3,15 @@ BUILD_ROUND_LIMIT_HIT (a counter): a ticket at Build whose failed rounds reach R
   ROUND_LIMIT = 3 is the design's "at most 3 rounds, still failing after 3 -> escalate to Jarvis and Wanda" (docs/design-v2.0.md:86 and :261); this row changes no limit. The escalation is the T09 effect; nothing is sent here.
 QA_TIMEOUT (a clock): a ticket at QA whose wait since its latest BUILD_EXIT_CHECKED (the stage 3 clock of rules sweep.json) reaches the hour of the stage 3 rung whose fail event is QA_TIMEOUT (3 h today, read from sweep.json, never repeated here).
 Once only (per build cycle for the round limit): the event time is derived from the ledger (the last counted round, or the clock start plus the timeout), so the same event id and content come back as "duplicate"; and after QA_TIMEOUT the ticket has left stage 3 (T40).
-tick(con, now, live=False) is DRY by default: it lists what it would write and writes nothing; live=True writes. Nothing calls it on a schedule yet (a caller is a later row)."""
-from . import ledger, sweep_runner
+Row 2336 slice 7: the SQLite write (ledger.submit) is gone: tick(con, now, live=False) only LISTS what is due; live=True lists each ticket as not_written with NO_WRITER and writes nothing. Nothing calls it on a schedule yet (a caller is a later row)."""
+from . import sweep_runner
+
+NO_WRITER = "NOT CHECKED: the SQLite writer is retired (row 2336): live=True writes nothing; the KV writer is tools/event_writers_tick.py --kv --apply"
 
 ROLE = "Engine"
 ROUND_LIMIT = 3
 HOUR = 3600
 ROUND_KINDS = ("BUILD_EXIT_CHECKED", "QA_FAILED")
-
-
-def _env(ticket, sid, event, ts):
-    return {"ticket": ticket, "source": "event-writers", "source_id": sid, "event": event, "actor": "engine", "role": ROLE, "ts": ts}
 
 
 def _stage(con, ticket):
@@ -80,9 +78,7 @@ def round_limit(con, ticket, now, live=False, limit=ROUND_LIMIT):
     if n < limit or last is None or _written(con, sid):
         return None
     if live:
-        out = ledger.submit(con, _env(t, sid, {"type": "BUILD_ROUND_LIMIT_HIT", "limit": limit}, last), now)
-        if out["status"] != "accepted":
-            return None            # "duplicate": already written; "rejected": the ledger said no, so nothing was written
+        raise ValueError(NO_WRITER)
     return t
 
 
@@ -98,9 +94,7 @@ def qa_timeout(con, ticket, now, live=False, hours=None):
     if start is None or now - start < hours * HOUR or _written(con, sid):
         return None
     if live:
-        out = ledger.submit(con, _env(t, sid, {"type": "QA_TIMEOUT", "wait_s": hours * HOUR}, start + hours * HOUR), now)
-        if out["status"] != "accepted":
-            return None
+        raise ValueError(NO_WRITER)
     return t
 
 
