@@ -90,7 +90,7 @@ class Defect2128(n3a.Base):
         for hours, stops in ((4, 0), (5, 1)):
             self.go(self.write_args(), rows=rows, now=SINCE + hours * HOUR + 10)
             lines = []
-            with mock.patch.object(build_progress_tick, "local_branch_exists", lambda b, repo=None: True):      # row 2362: this test has no checkout with a row-10 branch
+            with mock.patch.object(build_progress_tick, "fetch_branch", lambda b: 0), mock.patch.object(build_progress_tick, "branch_in_mirror", lambda b, mirror=None: True):      # row 2363: no Dum-E and no mirror here
                 rc = build_progress_tick.main(["--results", self.out_path, "--bundle-dir", os.path.join(os.path.dirname(self.out_path), "state")], reader=lambda: (rows, []), out=lines.append, clock=lambda: SINCE + hours * HOUR + 10)      # row 2136: a stop needs --bundle-dir (dry run: nothing written)
             self.assertEqual(rc, 0, lines)
             self.assertEqual(len([l for l in lines if l.startswith("would write: ticket 10 BUILD_STOPPED")]), stops, lines)

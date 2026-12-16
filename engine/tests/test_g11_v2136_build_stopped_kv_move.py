@@ -18,7 +18,8 @@ import build_progress_tick  # noqa: E402
 import exit_tick_run  # noqa: E402
 from bifrost import back_move  # noqa: E402
 
-REAL_LOCAL_BRANCH_EXISTS = build_progress_tick.local_branch_exists      # the setUp patches the module's name; this keeps the real read for its own test
+REAL_BRANCH_IN_MIRROR = build_progress_tick.branch_in_mirror
+REAL_FETCH_BRANCH = build_progress_tick.fetch_branch      # the setUp patches the module's name; this keeps the real read for its own test
 NAMED = ["tests/t.py::A", "tests/t.py::B", "tests/t.py::C", "tests/t.py::D"]
 ROWS = {"10": {"stage": 2, "stage_numbering": 2}}
 SINCE = 1_700_000_000
@@ -68,9 +69,10 @@ class FakeKV:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        _p = mock.patch.object(build_progress_tick, "local_branch_exists", lambda b, repo=None: True)      # row 2362: the checkout of these tests has no local row-<t> branch
-        _p.start()
-        self.addCleanup(_p.stop)
+        _p1 = mock.patch.object(build_progress_tick, "fetch_branch", lambda b: 0)      # row 2363: no Dum-E and no mirror in these tests; the fetch answers 0 and the mirror holds row-<t>
+        _p2 = mock.patch.object(build_progress_tick, "branch_in_mirror", lambda b, mirror=None: True)
+        _p1.start(), _p2.start()
+        self.addCleanup(_p1.stop), self.addCleanup(_p2.stop)
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.dir = d.name
@@ -137,10 +139,10 @@ class BuildStoppedKvMove(Base):
             rc = self.run_main(entry())
         self.assertEqual(rc, 0, self.lines)
         self.assertEqual(len(self.ran), 1)
-        self.assertEqual(self.ran[0][:3], ["git", "bundle", "create"])
-        self.assertEqual(self.ran[0][-1], "row-10")
-        self.assertEqual(self.ran[0][3], "--")      # row 2136b review: the path and the branch follow `--`
-        self.assertIn("build-stop-10-%d.bundle" % SINCE, self.ran[0][4])
+        self.assertEqual(self.ran[0][3:5], ["bundle", "create"])
+        self.assertEqual(self.ran[0][-1], "refs/mirror/heads/row-10")
+        self.assertEqual(self.ran[0][5], "--")      # row 2136b review: the path and the branch follow `--`
+        self.assertIn("build-stop-10-%d.bundle" % SINCE, self.ran[0][-2])
         self.assertEqual(rk.call_count, 1)
         a, k = rk.call_args
         self.assertIs(getattr(a[0], "kv", a[0]), self.kv)      # row 2136b review: the guarded move is pinned to the revision read (a thin wrapper of the same KV)
@@ -154,7 +156,7 @@ class BuildStoppedKvMove(Base):
 
         def runner(argv):
             log.append("bundle")
-            with open(argv[4], "w") as f:
+            with open(argv[-2], "w") as f:      # row 2363: argv = git --git-dir <mirror> bundle create -- <path> <ref>
                 f.write("bundle")
             return 0
 
@@ -210,29 +212,57 @@ class BuildStoppedKvMove(Base):
         with self.spy() as rk:
             rc = self.run_main(entry(branch=None), extra=("--apply",))
         self.assertEqual(rc, 0, self.lines)
-        self.assertEqual(self.ran[0][-1], "row-10")
+        self.assertEqual(self.ran[0][-1], "refs/mirror/heads/row-10")
         self.assertEqual(rk.call_count, 1)
 
-    def test_no_local_row_t_branch_is_not_checked_dry_and_apply_nothing_bundled_nothing_moved(self):      # row 2362 AP3
-        for extra in ((), ("--apply",)):
-            with self.subTest(extra=extra):
-                self.lines.clear(), self.ran.clear()
-                with mock.patch.object(build_progress_tick, "local_branch_exists", lambda b, repo=None: False), self.spy() as rk:
-                    rc = self.run_main(entry(), extra=extra)
-                self.assertEqual(rc, 2, self.lines)
-                self.assertEqual((self.ran, rk.call_count, self.kv.moves), ([], 0, []))
-                self.assertEqual([l for l in self.lines if "no local branch row-10" in l].__len__(), 1, self.lines)
-                self.assertFalse(any(l.startswith("would bundle") or l.startswith("bundled") for l in self.lines), self.lines)
+    def test_no_local_row_t_branch_is_not_checked_dry_and_apply_nothing_bundled_nothing_moved(self):      # row 2362 AP3, row 2363: the name is kept; a failed fetch, or a ref still missing in the mirror
+        for fetch_rc, in_mirror, why in ((1, True, "the fetch of row-10 through Dum-E failed"), (0, False, "the mirror has no refs/mirror/heads/row-10")):
+            for extra in ((), ("--apply",)):
+                with self.subTest(why=why, extra=extra):
+                    self.lines.clear(), self.ran.clear()
+                    with mock.patch.object(build_progress_tick, "fetch_branch", lambda b, rc=fetch_rc: rc), \
+                            mock.patch.object(build_progress_tick, "branch_in_mirror", lambda b, mirror=None, ok=in_mirror: ok), self.spy() as rk:
+                        rc = self.run_main(entry(), extra=extra)
+                    self.assertEqual(rc, 2, self.lines)
+                    self.assertEqual((self.ran, rk.call_count, self.kv.moves), ([], 0, []))
+                    self.assertEqual(len([l for l in self.lines if why in l]), 1, self.lines)
+                    self.assertFalse(any(l.startswith("would bundle") or l.startswith("bundled") for l in self.lines), self.lines)
 
-    def test_local_branch_exists_on_a_real_repo(self):      # row 2362 AP3: the read itself
+    def test_the_stop_is_fetched_first_and_bundled_from_the_mirror_ref(self):      # row 2363 AP1 + AP2
+        fetched = []
+        with mock.patch.object(build_progress_tick, "fetch_branch", lambda b: fetched.append(b) or 0), mock.patch.dict(os.environ, {"DUME_MIRROR": "/m"}), self.spy() as rk:
+            rc = self.run_main(entry(), extra=("--apply",))
+        self.assertEqual(rc, 0, self.lines)
+        self.assertEqual(fetched, ["row-10"])
+        argv = self.ran[0]
+        self.assertEqual(argv[:4], ["git", "--git-dir", "/m/insyncalan__bifrost-2.0.git", "bundle"])
+        self.assertEqual((argv[5], argv[-1]), ("--", "refs/mirror/heads/row-10"))
+
+    def test_local_branch_exists_on_a_real_repo(self):      # row 2362 AP3, row 2363: the name is kept; the read is now the mirror ref of a REAL bare repo
         import subprocess
         with tempfile.TemporaryDirectory() as d:
+            gd = os.path.join(d, "insyncalan__bifrost-2.0.git")
             g = ["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-            subprocess.run(g + ["init", "-q", "-b", "row-10"], check=True)
+            subprocess.run(g + ["init", "-q", "-b", "main"], check=True)
             subprocess.run(g + ["commit", "-q", "--allow-empty", "-m", "a"], check=True)
-            self.assertTrue(REAL_LOCAL_BRANCH_EXISTS("row-10", d))
-            self.assertFalse(REAL_LOCAL_BRANCH_EXISTS("row-11", d))
-            self.assertFalse(REAL_LOCAL_BRANCH_EXISTS("row-10", "/nonexistent-dir"))
+            subprocess.run(["git", "clone", "-q", "--bare", d, gd], check=True)
+            sha = subprocess.run(["git", "--git-dir", gd, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+            subprocess.run(["git", "--git-dir", gd, "update-ref", "refs/mirror/heads/row-10", sha], check=True)
+            self.assertTrue(REAL_BRANCH_IN_MIRROR("row-10", d))
+            self.assertFalse(REAL_BRANCH_IN_MIRROR("row-11", d))
+            self.assertFalse(REAL_BRANCH_IN_MIRROR("row-10", "/nonexistent-dir"))
+
+    def test_fetch_branch_runs_dume_git_fetch_with_the_full_repo_name_and_never_raises(self):      # row 2363 AP1
+        seen = []
+
+        def fake_run(argv, **kw):
+            seen.append((argv, kw.get("timeout")))
+            return mock.Mock(returncode=0)
+        with mock.patch.object(build_progress_tick.subprocess, "run", fake_run):
+            self.assertEqual(REAL_FETCH_BRANCH("row-10"), 0)
+        self.assertEqual(seen, [(["dume", "git", "fetch", "row-10", "--repo", "insyncalan/bifrost-2.0"], 120)])
+        with mock.patch.object(build_progress_tick.subprocess, "run", side_effect=OSError("no dume")):
+            self.assertEqual(REAL_FETCH_BRANCH("row-10"), 1)
 
     def test_rerun_is_duplicate_no_second_move(self):
         with self.spy() as rk:
@@ -401,23 +431,29 @@ class ReviewFixes(Base):
             os.chdir(cwd)
         self.assertEqual(len(self.ran), 1, self.lines)
         a = self.ran[0]
-        self.assertEqual(a[:4], ["git", "bundle", "create", "--"], a)
-        self.assertEqual(len(a), 6, a)
-        self.assertFalse(a[4].startswith("-"), a)
-        self.assertEqual(a[5], "row-10")
+        self.assertEqual(a[3:6], ["bundle", "create", "--"], a)
+        self.assertEqual(len(a), 8, a)
+        self.assertFalse(a[-2].startswith("-"), a)      # the path (an absolute path, never a leading dash)
+        self.assertEqual(a[-1], "refs/mirror/heads/row-10")
 
     def test_d_real_git_makes_the_bundle_with_the_double_dash_argv(self):
         import subprocess
-        repo = os.path.join(self.dir, "repo")
+        repo = os.path.join(self.dir, "repo")      # row 2363: the bundle is made in the MIRROR (a real bare repo under DUME_MIRROR) from refs/mirror/heads/row-10
         os.makedirs(repo)
         g = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-        subprocess.run(g + ["init", "-q", "-b", "row-10"], cwd=repo, check=True)
+        subprocess.run(g + ["init", "-q", "-b", "main"], cwd=repo, check=True)
         subprocess.run(g + ["commit", "-q", "--allow-empty", "-m", "c"], cwd=repo, check=True)
+        mirror = os.path.join(self.dir, "mirror")
+        os.makedirs(mirror)
+        gd = os.path.join(mirror, "insyncalan__bifrost-2.0.git")
+        subprocess.run(["git", "clone", "-q", "--bare", repo, gd], check=True)
+        sha = subprocess.run(["git", "--git-dir", gd, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        subprocess.run(["git", "--git-dir", gd, "update-ref", "refs/mirror/heads/row-10", sha], check=True)
         argv = ["--results", self.results({"10": entry()}), "--bundle-dir=-dash", "--repo", repo, "--apply", "--kv", "--runlog", self.runlog, "--switch", self.switch]
         cwd = os.getcwd()
         os.chdir(self.dir)
         try:
-            with self.spy():
+            with self.spy(), mock.patch.dict(os.environ, {"DUME_MIRROR": mirror}):
                 rc = build_progress_tick.main(argv, reader=lambda: (ROWS, []), out=self.lines.append, clock=lambda: NOW, kv_open=self.kv_open)
         finally:
             os.chdir(cwd)
@@ -425,6 +461,7 @@ class ReviewFixes(Base):
         made = [os.path.join(r, f) for r, _, fs in os.walk(self.dir) for f in fs if f.endswith(".bundle")]
         self.assertEqual(len(made), 1, self.lines)
         self.assertEqual(subprocess.run(["git", "bundle", "verify", made[0]], cwd=repo, capture_output=True).returncode, 0)
+        self.assertIn("refs/mirror/heads/row-10", subprocess.run(["git", "bundle", "list-heads", made[0]], cwd=repo, capture_output=True, text=True).stdout)
 
     def test_e_the_move_is_pinned_to_the_revision_that_was_read(self):
         rc = self.run_main(entry())
