@@ -17,20 +17,162 @@ from bifrost import kv_ledger  # noqa: E402
 import ledger_recompute_daily as rd  # noqa: E402
 
 REMAINING = {      # callers of ledger.submit / ledger.recompute still to be retired (slices 2..n of row 2336); only ever shrinks
-    "engine/bifrost/back_move.py", "engine/bifrost/cutover.py", "engine/bifrost/event_writers.py", "engine/bifrost/feed.py", "engine/bifrost/merge_event.py",
-    "engine/bifrost/red_marker.py", "engine/bifrost/rederive.py", "engine/bifrost/seed_stage.py",
-    "tools/pickup_path.py", "tools/release_tick.py",
+    "engine/bifrost/event_writers.py", "engine/bifrost/feed.py", "engine/bifrost/merge_event.py", "engine/bifrost/red_marker.py",
 }
 DEFINERS = {"engine/bifrost/ledger.py", "engine/bifrost/envelope.py"}      # where submit and recompute are defined (not callers)
-DB_TOOLS_DONE = ("ledger_recompute_daily", "qa_submit", "rework_tick", "exit_tick", "exit_facts", "keeper_off")      # tools whose --db is refused (slices 1, 2); grows per slice
+DB_TOOLS_DONE = ("ledger_recompute_daily", "qa_submit", "rework_tick", "exit_tick", "exit_facts", "keeper_off", "pickup_path", "release_tick")      # tools whose --db is refused (slices 1, 2); grows per slice
+ENGINE_DB_DONE = {"back_move": ["--ticket", "1", "--to", "1"], "cutover": ["/nonexistent/rows.json"], "rederive": ["--ticket", "1"], "seed_stage": ["--items", "/nonexistent/items.json"]}      # engine modules whose --db is refused (slice 6) and the args their parser needs
 STDOUT_REFUSERS = ("exit_tick", "exit_facts")
-EXTRA_ARGS = {"rework_tick": ["--prs", "/nonexistent/prs.json"], "exit_facts": ["--gh-facts", "/nonexistent/g", "--bodies", "/nonexistent/b", "--runlog", "/nonexistent/r", "--out", "/nonexistent/o"]}      # a tool whose parser needs more than --db to reach the refusal
-KV_TOOLS = ("ledger_recompute_daily", "qa_submit", "rework_tick", "exit_tick", "exit_facts", "keeper_off")      # tools that must keep their --kv flag
+EXTRA_ARGS = {"pickup_path": ["1"], "rework_tick": ["--prs", "/nonexistent/prs.json"], "exit_facts": ["--gh-facts", "/nonexistent/g", "--bodies", "/nonexistent/b", "--runlog", "/nonexistent/r", "--out", "/nonexistent/o"]}      # a tool whose parser needs more than --db to reach the refusal
+KV_TOOLS = ("ledger_recompute_daily", "qa_submit", "rework_tick", "exit_tick", "exit_facts", "keeper_off", "pickup_path", "release_tick")      # tools that must keep their --kv flag
 REMOVED_TESTS = {      # R4: a removed test, its file, its reason (the PR body lists the same)
+    "engine/tests/test_g13_release_tick_cli.py": "6 tests (1 to 6), every one drives release_tick --db on a SQLite ledger (dry run, apply 5 -> 6, second run, no tag, failing check, exit codes); --db is refused now; KV twins: test_kv_release_tick, test_g11_release_apply, test_g11_cut_run",
+    "engine/tests/test_forward_move_skip.py": "12 tests (test_dry_run_leaves_db_bytes_unchanged, test_failing_body_with_a_section_goes_0_1_5_with_its_real_hash_and_skipped_codes, test_flag_without_bodies_or_done_check_exits_2, test_no_body_in_the_file_is_refused_with_the_flag, test_no_section_body_missing_from_bodies_is_refused_with_the_flag, test_no_section_body_same_hash_on_two_runs ... (all 12 in git history)): SQLite-only: drove back_move.run --skip-ready-lint on a SQLite ledger; the KV move writes no ready event, so no KV twin mapped",
+    "engine/tests/test_g11_fifo_reads_engine_2.py": "20 tests (test_a_9_mb_ledger_is_read, test_a_failing_backup_cli_line_is_unchanged, test_a_failing_backup_closes_the_copy_connection_and_the_fd, test_back_move_cap, test_back_move_db_fifo_and_symlink_refused, test_back_move_race_refused ... (all 20 in git history)): SQLite-only: read-hardening of the --db file and --bodies/--rows/--items inputs of back_move, cutover, rederive and seed_stage (FIFO, symlink, size cap, race); --db is refused now (test_defect_2336_no_sqlite_caller), no KV twin mapped for the --bodies/--rows/--items read hardening",
+    "engine/tests/test_w1_3_cutover_pins.py": "5 tests (test_a_list_of_3_gives_3_events_3_rows_and_the_count_check_passes, test_a_wrong_expect_names_both_numbers_in_both_directions_and_makes_no_ledger, test_after_the_import_the_rebuild_equals_live, test_an_unequal_ledger_fails_the_rebuild_and_the_count_is_still_right, test_one_row_not_accepted_gives_exit_1_and_both_numbers): SQLite-only: cutover.run on a SQLite ledger and rebuild_equals_live; KV twin: test_kv_cutover",
+    "engine/tests/test_w9_3_cutover.py": "8 tests (test_a_bad_list_is_refused_whole_and_nothing_is_written, test_a_ticket_that_has_events_or_a_ledger_with_other_events_is_refused, test_add_dry_run_writes_nothing_and_add_needs_db, test_add_puts_new_rows_into_a_ledger_with_other_events_and_leaves_old_events_alone, test_add_still_refuses_a_ticket_that_has_events_and_writes_nothing, test_every_row_becomes_a_backlog_ticket_and_the_seven_old_merged_stay_at_stage_0 ... (all 8 in git history)): SQLite-only: cutover.run / main --db (--add, --apply, --expect on a SQLite ledger); KV twin: test_kv_cutover (bad list writes nothing, dry, apply, already at 0)",
     "engine/tests/test_w3_3b_recompute_daily.py": "8 tests, every one builds a SQLite ledger and runs ledger_recompute_daily --db; the recompute they pin has no KV form (the KV holds no event log: --kv is NOT CHECKED, pinned by test_kv_ledger_recompute_daily.py)",
 }
 
-REMOVED_TEST_NAMES = {      # R4, slice 4: a removed test (the file stays), its reason, its KV twin or why it is SQLite-only (the PR body lists the same)
+REMOVED_TEST_NAMES = {      # R4, slices 4, 5, 6: a removed test (the file stays), its reason, its KV twin or why it is SQLite-only (the PR body lists the same)
+    "engine/tests/test_w5_1c_pickup_path.py": {
+        "test_a_failed_check_records_pickup_and_the_fail_but_no_branch": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_a_later_body_change_is_ignored_with_a_recorded_hash": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_a_missing_input_is_not_checked_and_fails_the_check": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_a_ticket_not_in_stage_1_is_skipped_and_nothing_is_written": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_an_input_not_given_is_not_checked_and_the_ticket_does_not_pass": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_body_changed_after_ready_is_a_mismatch": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_body_unchanged_since_ready_passes_on_the_hash": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_dry_run_is_the_default_and_writes_nothing": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_dum_e_refusal_means_no_branch_event": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_facts_have_the_entry_check_schema_and_the_pickup_record": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_main_dry_run_prints_json_and_exit_code": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_no_dume_client_means_no_branch_event": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_no_override_takes_the_hash_the_ledger_recorded_and_a_mismatch_fails": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_no_ready_check_and_no_override_is_not_checked": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_override_wins": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_ready_check_without_a_hash_falls_back_to_the_earlier_hash": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_ready_check_without_any_hash_is_not_checked": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_ready_is_the_last_hash_before_ready_check_passed": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_rerun_after_a_refusal_orders_only_the_branch_then_skips": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_rerun_uses_the_head_of_the_passed_check_not_the_new_main": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_seeded_the_487_way_a_full_run_passes_hash_matches": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_seeded_the_487_way_the_entry_check_passes_the_hash": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_submit_records_pickup_check_and_branch_in_order": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_the_entry_check_refuses_a_stale_stamp_a_lint_fail_no_tests_and_a_file_already_on_main": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_the_hash_on_ready_check_passed_wins_over_an_earlier_one": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_the_hash_on_ready_check_passed_wins_when_no_earlier_hash": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_the_last_ready_check_passed_is_the_one_read": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+        "test_the_second_ticket_of_a_run_sees_the_first_in_build": "SQLite-only: built a SQLite ledger (db.migrate, ledger.submit) and ran pickup_path.run / one / main --db, which are gone; KV twin: test_kv_pickup_path (entry check, ready hash, stage 1 -> 2 move, branch order, exit codes) and the 5 kept Rows/Tool tests here",
+    },
+    "engine/tests/test_g11_fifo_writes_release_tick.py": {
+        "test_8_main_end_of_run_fifo_tmp_prints_the_approved_line": "SQLite-only: drove release_tick main --db to the end-of-run state write; KV twin: test_14_kv_apply_fifo_tmp_does_not_hang_and_prints_the_existing_line in this file",
+        "test_9_main_end_of_run_symlink_tmp_not_overwritten": "SQLite-only: drove release_tick main --db to the end-of-run state write; KV twin: test_15_kv_apply_symlink_tmp_target_not_overwritten in this file",
+        "test_10_main_end_of_run_valid_and_stale_tmp": "SQLite-only: drove release_tick main --db for the valid and stale temp file; KV twin: test_11_save_state_refuses_each_kind and test_15 in this file",
+        "test_12_non_kv_end_of_run_refuses_each_kind": "SQLite-only: the non-kv (--db) end-of-run layout; --db is now refused whole (test_defect_2336_no_sqlite_caller AP2), the kv form is pinned by test 13",
+    },
+    "engine/tests/test_pickup_report_queue_skipped.py": {
+        "test_the_sqlite_row_of_ticket_3_names_skipped_row_1_and_the_report_has_the_line": "SQLite-only: ran pickup_path.run on a SQLite ledger; KV twin: test_the_row_of_ticket_3_names_the_skipped_row_1_with_its_why and test_the_report_line_and_the_kv_run_report in this file",
+        "test_the_sqlite_row_of_ticket_1_has_an_empty_queue_skipped": "SQLite-only: ran pickup_path.run on a SQLite ledger; KV twin: test_the_row_of_ticket_1_has_an_empty_list_and_still_fails_with_its_reason in this file",
+    },
+    "engine/tests/test_sa_ledger_authority.py": {
+        "test_pickup_path_submits_the_jarvis_role_as_the_jarvis_writer": "SQLite-only: called pickup_path._sub / _env, the SQLite ledger writer, which is gone; no KV twin mapped (the KV path writes no event, the move goes through KVLedger.move: test_kv_pickup_path)",
+    },
+    "engine/tests/test_back_move.py": {
+        "test_a_forward_target_is_refused": "SQLite-only: drove back_move.run / main --db on a SQLite ledger copy (replay of the steps, dry run, apply); KV twin: test_kv_back_move and test_kv_stage_dual_write (plan_kv, run_kv, the guarded move)",
+        "test_already_at_target_is_an_empty_plan": "SQLite-only: drove back_move.run / main --db on a SQLite ledger copy (replay of the steps, dry run, apply); KV twin: test_kv_back_move and test_kv_stage_dual_write (plan_kv, run_kv, the guarded move)",
+        "test_apply_ends_at_the_target_from_each_reachable_stage": "SQLite-only: drove back_move.run / main --db on a SQLite ledger copy (replay of the steps, dry run, apply); KV twin: test_kv_back_move and test_kv_stage_dual_write (plan_kv, run_kv, the guarded move)",
+        "test_apply_refuses_when_the_copy_does_not_end_at_the_target": "SQLite-only: drove back_move.run / main --db on a SQLite ledger copy (replay of the steps, dry run, apply); KV twin: test_kv_back_move and test_kv_stage_dual_write (plan_kv, run_kv, the guarded move)",
+        "test_bad_input_is_exit_2": "SQLite-only: drove back_move.run / main --db on a SQLite ledger copy (replay of the steps, dry run, apply); KV twin: test_kv_back_move and test_kv_stage_dual_write (plan_kv, run_kv, the guarded move)",
+        "test_cli_apply_and_dry_run": "SQLite-only: drove back_move.run / main --db on a SQLite ledger copy (replay of the steps, dry run, apply); KV twin: test_kv_back_move and test_kv_stage_dual_write (plan_kv, run_kv, the guarded move)",
+        "test_dry_run_does_not_touch_the_db": "SQLite-only: drove back_move.run / main --db on a SQLite ledger copy (replay of the steps, dry run, apply); KV twin: test_kv_back_move and test_kv_stage_dual_write (plan_kv, run_kv, the guarded move)",
+        "test_missing_ticket_is_exit_2": "SQLite-only: drove back_move.run / main --db on a SQLite ledger copy (replay of the steps, dry run, apply); KV twin: test_kv_back_move and test_kv_stage_dual_write (plan_kv, run_kv, the guarded move)",
+        "test_no_legal_path_is_refused_with_the_reason": "SQLite-only: drove back_move.run / main --db on a SQLite ledger copy (replay of the steps, dry run, apply); KV twin: test_kv_back_move and test_kv_stage_dual_write (plan_kv, run_kv, the guarded move)",
+        "test_repeated_step_ids_are_duplicates_and_refused": "SQLite-only: drove back_move.run / main --db on a SQLite ledger copy (replay of the steps, dry run, apply); KV twin: test_kv_back_move and test_kv_stage_dual_write (plan_kv, run_kv, the guarded move)",
+        "test_second_apply_writes_nothing": "SQLite-only: drove back_move.run / main --db on a SQLite ledger copy (replay of the steps, dry run, apply); KV twin: test_kv_back_move and test_kv_stage_dual_write (plan_kv, run_kv, the guarded move)",
+        "test_source_and_source_id": "SQLite-only: drove back_move.run / main --db on a SQLite ledger copy (replay of the steps, dry run, apply); KV twin: test_kv_back_move and test_kv_stage_dual_write (plan_kv, run_kv, the guarded move)",
+        "test_the_event_carries_no_invented_fact": "SQLite-only: drove back_move.run / main --db on a SQLite ledger copy (replay of the steps, dry run, apply); KV twin: test_kv_back_move and test_kv_stage_dual_write (plan_kv, run_kv, the guarded move)",
+    },
+    "engine/tests/test_forward_move.py": {
+        "test_apply_writes_forward_move_events_with_the_done_check": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_backward_step_inside_a_forward_target_keeps_source_back_move": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_blocked_path_is_refused_with_the_guard_and_writes_nothing": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_cli": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_dry_run_leaves_the_db_bytes_unchanged": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_every_allowed_pair_ends_at_the_target": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_five_to_three_is_refused_at_the_exit_check_row": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_forward_target_without_done_check_is_exit_2": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_ids_are_per_step_and_never_a_seed_stage_id": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_list_with_a_backlog_ticket_exits_1_and_moves_the_others": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_one_to_zero_needs_no_done_check": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_refused_pairs_name_their_row_and_write_nothing": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_same_step_id_again_is_a_duplicate_and_refused": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_second_apply_writes_nothing": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_ticket_list_moves_each_and_reports_the_worst_exit": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_zero_to_five_is_refused_at_the_external_merge_row": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+        "test_zero_to_five_is_refused_at_the_ready_check_row": "SQLite-only: drove back_move.run / main --db for the forward steps on a SQLite ledger; KV twin: test_kv_back_move (forward targets need --done-check) and test_kv_stage_dual_write",
+    },
+    "engine/tests/test_forward_move_bodies.py": {
+        "test_a_body_that_fails_the_ready_lint_is_refused_and_writes_nothing": "SQLite-only: drove back_move.run with --bodies (READY_CHECK_PASSED from a stored body) on a SQLite ledger; the KV move writes no event, so no KV twin mapped (test_kv_back_move pins the KV forward moves)",
+        "test_cli_bad_bodies_file_is_exit_2": "SQLite-only: drove back_move.run with --bodies (READY_CHECK_PASSED from a stored body) on a SQLite ledger; the KV move writes no event, so no KV twin mapped (test_kv_back_move pins the KV forward moves)",
+        "test_dry_run_leaves_the_bytes_unchanged_and_second_apply_is_nothing_to_do": "SQLite-only: drove back_move.run with --bodies (READY_CHECK_PASSED from a stored body) on a SQLite ledger; the KV move writes no event, so no KV twin mapped (test_kv_back_move pins the KV forward moves)",
+        "test_no_body_for_the_ticket_is_refused_listed_and_writes_nothing": "SQLite-only: drove back_move.run with --bodies (READY_CHECK_PASSED from a stored body) on a SQLite ledger; the KV move writes no event, so no KV twin mapped (test_kv_back_move pins the KV forward moves)",
+        "test_other_verdict_rows_stay_refused_with_bodies": "SQLite-only: drove back_move.run with --bodies (READY_CHECK_PASSED from a stored body) on a SQLite ledger; the KV move writes no event, so no KV twin mapped (test_kv_back_move pins the KV forward moves)",
+        "test_two_tickets_one_with_a_body_one_without": "SQLite-only: drove back_move.run with --bodies (READY_CHECK_PASSED from a stored body) on a SQLite ledger; the KV move writes no event, so no KV twin mapped (test_kv_back_move pins the KV forward moves)",
+        "test_without_bodies_zero_to_five_is_refused_as_before": "SQLite-only: drove back_move.run with --bodies (READY_CHECK_PASSED from a stored body) on a SQLite ledger; the KV move writes no event, so no KV twin mapped (test_kv_back_move pins the KV forward moves)",
+        "test_zero_to_five_with_a_good_body_ready_then_merged": "SQLite-only: drove back_move.run with --bodies (READY_CHECK_PASSED from a stored body) on a SQLite ledger; the KV move writes no event, so no KV twin mapped (test_kv_back_move pins the KV forward moves)",
+    },
+    "engine/tests/test_g11_fifo_reads_engine_3.py": {
+        "test_back_move_guard_line_race_refused": "SQLite-only: read-hardening of the transitions table through the back_move --db CLI; the CLI no longer reads the table (the KV path plans from the KV row); no KV twin mapped for the transitions-table read hardening of this CLI",
+        "test_back_move_table_fifo_refused": "SQLite-only: read-hardening of the transitions table through the back_move --db CLI; the CLI no longer reads the table (the KV path plans from the KV row); no KV twin mapped for the transitions-table read hardening of this CLI",
+        "test_back_move_table_over_cap_refused": "SQLite-only: read-hardening of the transitions table through the back_move --db CLI; the CLI no longer reads the table (the KV path plans from the KV row); no KV twin mapped for the transitions-table read hardening of this CLI",
+        "test_back_move_table_race_refused": "SQLite-only: read-hardening of the transitions table through the back_move --db CLI; the CLI no longer reads the table (the KV path plans from the KV row); no KV twin mapped for the transitions-table read hardening of this CLI",
+        "test_back_move_table_symlink_to_fifo_refused": "SQLite-only: read-hardening of the transitions table through the back_move --db CLI; the CLI no longer reads the table (the KV path plans from the KV row); no KV twin mapped for the transitions-table read hardening of this CLI",
+        "test_back_move_valid_unchanged": "SQLite-only: read-hardening of the transitions table through the back_move --db CLI; the CLI no longer reads the table (the KV path plans from the KV row); no KV twin mapped for the transitions-table read hardening of this CLI",
+    },
+    "engine/tests/test_g11_nested_json_2106.py": {
+        "test_back_move_bodies_nested_200000_gives_one_line_rc2": "SQLite-only: a 200000-deep nested --bodies/--rows/--items file through the --db CLI of back_move, cutover, rederive, seed_stage; --db is refused now; no KV twin mapped for these four inputs",
+        "test_cutover_rows_nested_200000_gives_one_line_rc2": "SQLite-only: a 200000-deep nested --bodies/--rows/--items file through the --db CLI of back_move, cutover, rederive, seed_stage; --db is refused now; no KV twin mapped for these four inputs",
+        "test_rederive_bodies_nested_200000_gives_one_line_rc2": "SQLite-only: a 200000-deep nested --bodies/--rows/--items file through the --db CLI of back_move, cutover, rederive, seed_stage; --db is refused now; no KV twin mapped for these four inputs",
+        "test_seed_stage_bodies_nested_200000_gives_one_line_rc2": "SQLite-only: a 200000-deep nested --bodies/--rows/--items file through the --db CLI of back_move, cutover, rederive, seed_stage; --db is refused now; no KV twin mapped for these four inputs",
+        "test_seed_stage_items_nested_200000_gives_one_line_rc2": "SQLite-only: a 200000-deep nested --bodies/--rows/--items file through the --db CLI of back_move, cutover, rederive, seed_stage; --db is refused now; no KV twin mapped for these four inputs",
+        "test_valid_rows_still_parsed_by_cutover": "SQLite-only: a 200000-deep nested --bodies/--rows/--items file through the --db CLI of back_move, cutover, rederive, seed_stage; --db is refused now; no KV twin mapped for these four inputs",
+    },
+    "engine/tests/test_kv_back_move.py": {
+        "test_without_kv_a_missing_db_is_not_checked": "SQLite-only: back_move.run on a path that does not exist (the SQLite run is gone); KV twin: test_the_cli_with_kv_says_not_reachable_and_exits_2 in this file",
+    },
+    "engine/tests/test_kv_cutover.py": {
+        "test_run_and_check_still_write_to_sqlite": "SQLite-only: pinned that cutover.check and cutover.run still wrote to a SQLite ledger; both gone (check is the pure list check now); KV twin: the 7 KV tests in this file",
+    },
+    "engine/tests/test_ready_hash_guard.py": {
+        "test_a_ticket_whose_ready_event_has_a_hash_has_nothing_to_do": "SQLite-only: drove rederive.run / main --db and cutover.run on a SQLite ledger; rederive --kv is NOT CHECKED (no events in the KV), pinned by test_kv_rederive",
+        "test_a_ticket_with_no_body_or_no_section_is_not_checked_others_continue_exit_nonzero": "SQLite-only: drove rederive.run / main --db and cutover.run on a SQLite ledger; rederive --kv is NOT CHECKED (no events in the KV), pinned by test_kv_rederive",
+        "test_back_step_with_done_check_puts_it_in_the_evidence": "SQLite-only: drove rederive.run / main --db and cutover.run on a SQLite ledger; rederive --kv is NOT CHECKED (no events in the KV), pinned by test_kv_rederive",
+        "test_back_step_without_done_check_is_unchanged": "SQLite-only: drove rederive.run / main --db and cutover.run on a SQLite ledger; rederive --kv is NOT CHECKED (no events in the KV), pinned by test_kv_rederive",
+        "test_blank_done_check_is_not_written": "SQLite-only: drove rederive.run / main --db and cutover.run on a SQLite ledger; rederive --kv is NOT CHECKED (no events in the KV), pinned by test_kv_rederive",
+        "test_dry_run_writes_nothing": "SQLite-only: drove rederive.run / main --db and cutover.run on a SQLite ledger; rederive --kv is NOT CHECKED (no events in the KV), pinned by test_kv_rederive",
+        "test_every_back_step_of_a_chain_carries_it": "SQLite-only: drove rederive.run / main --db and cutover.run on a SQLite ledger; rederive --kv is NOT CHECKED (no events in the KV), pinned by test_kv_rederive",
+        "test_every_ticket_with_a_body_exits_zero": "SQLite-only: drove rederive.run / main --db and cutover.run on a SQLite ledger; rederive --kv is NOT CHECKED (no events in the KV), pinned by test_kv_rederive",
+        "test_logs_a_truthful_ready_event_with_the_real_hash_and_stays_at_one": "SQLite-only: drove rederive.run / main --db and cutover.run on a SQLite ledger; rederive --kv is NOT CHECKED (no events in the KV), pinned by test_kv_rederive",
+        "test_no_body_or_failing_lint_or_not_stage_one_is_refused_and_writes_nothing": "SQLite-only: drove rederive.run / main --db and cutover.run on a SQLite ledger; rederive --kv is NOT CHECKED (no events in the KV), pinned by test_kv_rederive",
+        "test_repeat_with_the_same_ts_is_a_duplicate": "SQLite-only: drove rederive.run / main --db and cutover.run on a SQLite ledger; rederive --kv is NOT CHECKED (no events in the KV), pinned by test_kv_rederive",
+        "test_run_itself_never_writes_a_hashless_ready_event": "SQLite-only: drove rederive.run / main --db and cutover.run on a SQLite ledger; rederive --kv is NOT CHECKED (no events in the KV), pinned by test_kv_rederive",
+        "test_the_hash_now_feeds_the_readers": "SQLite-only: drove rederive.run / main --db and cutover.run on a SQLite ledger; rederive --kv is NOT CHECKED (no events in the KV), pinned by test_kv_rederive",
+    },
+    "engine/tests/test_w9_3c_seed_stage.py": {
+        "test_a_bad_input_writes_nothing_and_exits_2": "SQLite-only: seed_stage.plan / run / main --db on a SQLite ledger; KV twin: test_kv_seed_stage",
+        "test_a_dry_run_is_the_default_counts_the_moves_and_writes_nothing": "SQLite-only: seed_stage.plan / run / main --db on a SQLite ledger; KV twin: test_kv_seed_stage",
+        "test_a_skipped_ticket_stays_at_backlog_and_is_listed": "SQLite-only: seed_stage.plan / run / main --db on a SQLite ledger; KV twin: test_kv_seed_stage",
+        "test_a_ticket_that_is_not_at_backlog_is_refused_and_a_second_apply_writes_nothing": "SQLite-only: seed_stage.plan / run / main --db on a SQLite ledger; KV twin: test_kv_seed_stage",
+        "test_an_item_of_another_repo_or_a_pull_request_with_a_plan_number_is_ignored": "SQLite-only: seed_stage.plan / run / main --db on a SQLite ledger; KV twin: test_kv_seed_stage",
+        "test_apply_puts_each_ticket_at_its_true_stage_by_legal_steps": "SQLite-only: seed_stage.plan / run / main --db on a SQLite ledger; KV twin: test_kv_seed_stage",
+        "test_cli_moves_live_named_rows_and_lists_an_unknown_one": "SQLite-only: seed_stage.plan / run / main --db on a SQLite ledger; KV twin: test_kv_seed_stage",
+        "test_cli_without_a_lint_file_keeps_stage_1_tickets_at_backlog": "SQLite-only: seed_stage.plan / run / main --db on a SQLite ledger; KV twin: test_kv_seed_stage",
+        "test_what_cannot_be_proved_or_was_old_merged_stays_at_backlog_and_is_listed": "SQLite-only: seed_stage.plan / run / main --db on a SQLite ledger; KV twin: test_kv_seed_stage",
+    },
+    "engine/tests/test_w9_5_ready_records_hash.py": {
+        "test_seed_stage_sends_the_ready_event_with_the_hash_when_it_has_the_body": "SQLite-only: pinned seed_stage._envelope (the SQLite ready event with body_hash); the KV seed writes the row, no event, so no KV twin mapped",
+    },
     "engine/tests/test_g11_v1_exit_writer.py": {
         "test_apply_writes_one_row_per_ticket_and_head": "SQLite-only: asserts rows in the SQLite event_log (BUILD_EXIT_CHECKED through ledger.submit) and outbox; KV twins for the job row and the once-only pass: test_g11_v1_n1a_exit_kv test_a_fail_writes_one_job_row_and_no_move and test_a_pass_moves_the_kv_row_from_2_to_3_once (the KV has no event log, so no event twin)",
         "test_no_writer_is_still_refused_and_the_summary_names_the_writer": "SQLite-only: pins the printed line writer=ledger-event+outbox-job of the removed ledger_writer; the no-writer REFUSED stays pinned by test_exit_tick test_apply_is_not_wired_yet and Honesty in the same file",
@@ -93,6 +235,19 @@ class Scan(unittest.TestCase):
             self.assertEqual([l for l in said.getvalue().splitlines() if l.startswith("REFUSED: --db is retired")], [mod.DB_RETIRED], tool)
             if tool not in STDOUT_REFUSERS:
                 self.assertEqual(out.getvalue(), "", tool)
+
+    def test_every_engine_module_refuses_db_and_keeps_its_kv_flag(self):      # AP2 + AP3 for slice 6: back_move, cutover, rederive, seed_stage
+        import importlib
+        for name, args in ENGINE_DB_DONE.items():
+            mod = importlib.import_module("bifrost." + name)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch("sqlite3.connect", side_effect=AssertionError("sqlite opened")):
+                rc = mod.main(["--db", "/nonexistent/l.db"] + args)
+            self.assertEqual(rc, 2, name)
+            self.assertEqual([l for l in err.getvalue().splitlines() if l.startswith("REFUSED: --db is retired")], [mod.DB_RETIRED], name)
+            self.assertEqual(out.getvalue(), "", name)
+            with open(os.path.join(ROOT, "engine", "bifrost", name + ".py"), encoding="utf-8") as f:
+                self.assertIn('"--kv"', f.read(), name)
 
     def test_every_tool_keeps_its_kv_flag(self):      # AP3 pin (passes before and after): the KV flag is still there
         for tool in KV_TOOLS:

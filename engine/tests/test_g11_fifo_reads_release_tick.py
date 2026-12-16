@@ -76,38 +76,37 @@ class FifoReadsReleaseTick(unittest.TestCase):
         if kv:
             c = self.p("cut.json", "{}")
             return ["--kv", "--cut", c, "--state", st]
-        return ["--db", self.p("db", ""), "--state", st]
+        raise AssertionError("the non-kv state read was the SQLite --db path (retired, row 2336)")
 
     def check_state_refused(self, st, kv, nth=0):
         rc, out, err = self.run_tool("cli", self.state_argv(st, kv), st, nth)
         self.assertEqual((rc, out), (2, STATE_NC), err)
 
     def test_state_fifo_both_reads(self):
-        for kv in (False, True):
+        for kv in (True,):      # row 2336 slice 5: the non-kv (--db) half is gone with the SQLite path
             self.check_state_refused(self.fifo("s%d" % kv), kv)
 
     def test_state_symlink_to_fifo(self):
         f = self.fifo("real")
-        for kv in (False, True):
+        for kv in (True,):      # row 2336 slice 5: the non-kv (--db) half is gone with the SQLite path
             self.check_state_refused(self.link("l%d" % kv, f), kv)
 
     def test_state_symlink_to_regular_refused(self):
         r = self.p("real.json", '{"done": []}')
-        for kv in (False, True):
+        for kv in (True,):      # row 2336 slice 5: the non-kv (--db) half is gone with the SQLite path
             self.check_state_refused(self.link("l%d" % kv, r), kv)
 
     def test_state_race_swapped_to_fifo(self):
-        for kv in (False, True):
+        for kv in (True,):      # row 2336 slice 5: the non-kv (--db) half is gone with the SQLite path
             self.check_state_refused(self.p("race%d.json" % kv, '{"done": []}'), kv, nth=1)
 
     def test_state_valid_file_unchanged(self):
         st = self.p("ok.json", '{"done": [["T-1", "v1.0.0"]], "moved": []}')
         rc, out, err = self.run_tool("cli", self.state_argv(st, True), st)
         self.assertEqual((rc, out), (2, "NOT CHECKED: the --cut file has no tag vN.N.N or vN.N.N-rcN and is not skipped\n"), err)
-        rc, out, err = self.run_tool("cli", ["--db", self.d + "/none.db", "--state", st], st)
-        self.assertEqual((rc, out), (2, "release_tick not_checked (the ledger file is not there)\n"), err)
-        rc, out, err = self.run_tool("cli", ["--db", self.d + "/none.db", "--state", self.d + "/missing.json"], st)
-        self.assertEqual((rc, out), (2, "release_tick not_checked (the ledger file is not there)\n"), err)
+        rc, out, err = self.run_tool("cli", ["--db", self.d + "/none.db", "--state", st], st)      # row 2336 slice 5: --db is refused, nothing opened, the state file is not read
+        self.assertEqual((rc, out), (2, ""), err)
+        self.assertIn("REFUSED: --db is retired (row 2336)", err)
 
     # ---- --send (append_send: the read, :359, and the append open, :373)
     def check_send_refused(self, path, nth=0):
@@ -140,7 +139,7 @@ class FifoReadsReleaseTick(unittest.TestCase):
 
     # ---- --lock-file (:760)
     def lock_argv(self, lock):
-        return ["--db", self.d + "/none.db", "--state", self.d + "/st.json", "--lock-file", lock]
+        return ["--kv", "--state", self.d + "/st.json", "--lock-file", lock]      # row 2336 slice 5: was --db /none.db
 
     def check_lock_refused(self, lock, name, nth=0):
         rc, out, err = self.run_tool("cli", self.lock_argv(lock), lock, nth)
@@ -158,7 +157,7 @@ class FifoReadsReleaseTick(unittest.TestCase):
     def test_lock_valid_file_unchanged(self):
         lock = self.d + "/new.lock"
         rc, out, err = self.run_tool("cli", self.lock_argv(lock), lock)
-        self.assertEqual((rc, out), (2, "release_tick not_checked (the ledger file is not there)\n"), err)
+        self.assertEqual((rc, out), (2, "NOT CHECKED: no --cut file (and no --published file): the cut and the published tag are not in the KV, nothing evaluated\n"), err)      # row 2336 slice 5: was the --db "ledger file is not there" line
         self.assertTrue(os.path.isfile(lock))
 
     # ---- meta test (AP6) and the mode of a new send file (AP7)
