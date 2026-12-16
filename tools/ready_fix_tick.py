@@ -47,8 +47,8 @@ def not_wired_move(ticket):
     raise NotWired("NOT CHECKED: the move to Ready is not wired in this tool (%s)" % ticket)
 
 
-def make_move(dume, a, load_json=None, kvl=None, kv_failed=None, hash_write=None):
-    """-> move(ticket) for ready_driver.drive: ONE Dum-E project.field.set (the board Status of the ticket's card = the "1 Ready for Build" option id), key = dume_key("ready-move", ticket) so a repeat is one request (Dum-E answers noop). The board items file (--board-json), the Status field id (--status-field) and the options file (--options, {"status": {text: option id}}) are read on the FIRST move only; any of them missing, a ticket with no card or no option id, or a reply that is not done / noop raises (drive lists it NOT CHECKED, never a counted move)."""
+def make_move(dume, a, load_json=None, kvl=None, kv_failed=None, hash_write=None, clock=None):
+    """-> move(ticket) for ready_driver.drive: ONE Dum-E project.field.set (the board Status of the ticket's card = the "1 Ready for Build" option id), key = dume_key("ready-move", ticket, <KV revision read after the stage 1 write; no KV: the sweep's start second>) (row 2355: a later move of the same ticket is a new request, a retry of the same move keeps its key); an answer whose integer ts is older than the send minus 5 s is a replayed old result and is NOT CHECKED. The board items file (--board-json), the Status field id (--status-field) and the options file (--options, {"status": {text: option id}}) are read on the FIRST move only; any of them missing, a ticket with no card or no option id, or a reply that is not done / noop raises (drive lists it NOT CHECKED, never a counted move)."""
     load = load_json or shadow_daily.load_json
     cache = {}
 
@@ -83,18 +83,42 @@ def make_move(dume, a, load_json=None, kvl=None, kv_failed=None, hash_write=None
             raise
         return True
 
+    clock = clock or time.time      # looked up at the call, so a test may stand in for time.time
+    started = int(clock())      # row 2355: the sweep's start second, the key's part when there is no KV handle
+
+    def rev_after(ticket):
+        """Row 2355: the revision of the KV row read AFTER kv_first took it to stage 1. A failed or empty read is NOT CHECKED and nothing is sent."""
+        try:
+            got = kvl.get(str(ticket))
+        except Exception as e:      # noqa: BLE001
+            got = None
+            why = type(e).__name__
+        else:
+            why = "no row"
+        if not got or not isinstance(got[1], int) or isinstance(got[1], bool):
+            if kv_failed is not None:
+                kv_failed.append(str(ticket))
+            raise NotWired("NOT CHECKED: ticket %s: the KV revision after the stage 1 write could not be read (%s), no board op sent" % (ticket, why))
+        return got[1]
+
     def move(ticket):
         ids, opt = inputs()      # the board inputs are checked BEFORE any write: a missing card or option writes nothing at all
         item = ids.get(str(ticket))
         if not board_writer.valid_item_id(item):
             raise NotWired("NOT CHECKED: ticket %s has no card on the board items file (no move)" % ticket)
-        if kvl is not None and not kv_first(ticket):
-            return
-        key = poller.dume_key("ready-move", ticket)
+        token = started
+        if kvl is not None:
+            if not kv_first(ticket):
+                return
+            token = rev_after(ticket)
+        key = poller.dume_key("ready-move", ticket, token)      # row 2355: a new move of the same ticket is a new request (the KV revision after the stage 1 write; no KV: the sweep's start second); a retry of the same move keeps its key
         try:
+            sent = clock()
             res = dume(MOVE_OP, REPO, "0", board_writer.payload(item, a.status_field, opt), a.requester, key, "ready fix: move to Ready", wait=a.wait)
             ok = isinstance(res, dict) and res.get("status") in OK
             why = None if ok else "Dum-E did not take the move (%s)" % (res.get("status") if isinstance(res, dict) else "no reply")
+            if ok and is_replay(res, sent):
+                why = "NOT CHECKED: Dum-E answered %s with a result from %s, older than this send at %s: a replayed answer, the move is not counted" % (res.get("status"), res.get("ts"), int(sent))
         except Exception as e:      # noqa: BLE001  (a crash of the board op is NOT CHECKED, the KV row stays where it is)
             why = "%s: %s" % (type(e).__name__, e)
         if why:
@@ -102,6 +126,15 @@ def make_move(dume, a, load_json=None, kvl=None, kv_failed=None, hash_write=None
                 kv_failed.append(str(ticket))      # row 2349 AP4: the KV is at stage 1 and the board card is not: exit 2
             raise RuntimeError("%s%s" % (why, ": the KV row is at stage 1, the board card %s is not on Ready (no rollback)" % item if kvl is not None else ""))
     return move
+
+
+REPLAY_SLACK = 5      # seconds: a result stamped more than this before the send is the queue's old answer to a repeated key (row 2355)
+
+
+def is_replay(res, sent):
+    """PURE. Row 2355: True when the answer carries an integer ts older than the moment of the send minus REPLAY_SLACK. No ts (a fake, an older client) is not a replay."""
+    ts = res.get("ts") if isinstance(res, dict) else None
+    return isinstance(ts, int) and not isinstance(ts, bool) and ts < sent - REPLAY_SLACK
 
 
 KV_MOVE_CMD = "ready-fix-tick"
@@ -368,7 +401,7 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
     def hash_write(t):      # row 2349: the five-items hash of the body the sweep judged, written by the existing ready_fix_live restamp writer (the plain KV compare-and-set write, not the stamp variant)
         body = tickets.get(str(t), {}).get("body")
         return isinstance(body, str) and ready_fix_live.Adapters.restamp(live.ad, str(t), ready.five_items_hash(body))
-    rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=make_move(dume, a, kvl=items, kv_failed=kv_failed, hash_write=hash_write), open_jobs=(), fix=live.fix)
+    rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=make_move(dume, a, kvl=items, kv_failed=kv_failed, hash_write=hash_write, clock=clock), open_jobs=(), fix=live.fix)
     rep["skipped"] = skipped
     rep["kv_stage_failed"] = kv_failed
     return rep, nc + more, live
