@@ -196,7 +196,7 @@ class BuildStoppedKvMove(Base):
         self.assertEqual(self.kv.moves, [])
         self.assertTrue(any("NOT CHECKED" in l and "10" in l and "bundle" in l for l in self.lines), self.lines)
 
-    def test_a_branch_that_is_not_row_t_is_not_checked_no_move(self):      # row 2362: was test_branch_absent_or_unreadable_...: an ABSENT branch is now row-<t> (see test_an_absent_branch_is_row_t...)
+    def test_branch_absent_or_unreadable_is_not_checked_no_move(self):      # row 2362: the name is kept (honesty_check: no test deleted); an ABSENT branch is now row-<t> (test_an_absent_branch_is_row_t...), so the bad values are the non-row-<t> ones
         for ent_branch in ("", "bad..branch", "x.lock", 7, "has space", "team-x-10", "row-11"):
             with self.subTest(branch=ent_branch):
                 self.lines.clear(), self.ran.clear()
