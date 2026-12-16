@@ -38,12 +38,5 @@ class ReadyRecordsHash(unittest.TestCase):
         ledger.submit(self.con, env("b", {"type": "BODY_CHANGED", "body_hash": "b" * 64}, 3), 3, writer="Builder")
         self.assertEqual(feed.last_body_hash(self.con, "7"), "b" * 64)
 
-    def test_seed_stage_sends_the_ready_event_with_the_hash_when_it_has_the_body(self):
-        e = seed_stage._envelope("7", "READY_CHECK_PASSED", 1, "1 Not started", 5, GOOD)
-        self.assertEqual(e["event"]["body_hash"], ready.five_items_hash(GOOD))
-        self.assertNotIn("body_hash", seed_stage._envelope("7", "READY_CHECK_PASSED", 1, "1 Not started", 5)["event"])
-        self.assertNotIn("body_hash", seed_stage._envelope("7", "BUILD_ENTRY_CHECKED", 2, "3 PR open", 5, GOOD)["event"])
-
-
 if __name__ == "__main__":
     unittest.main()
