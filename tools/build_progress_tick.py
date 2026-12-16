@@ -84,13 +84,28 @@ def once_path(bundle_dir, t, since):
     return os.path.join(bundle_dir, "build-stop-%s-%s.done" % (t, since))
 
 
+def local_branch_exists(branch, repo=None):
+    """I/O. row 2362: True only when the checkout holds a LOCAL branch <branch> (git rev-parse --verify refs/heads/<branch>, exit 0); a missing branch, git, a timeout or any OS error is False (never raises)."""
+    try:
+        return subprocess.run(["git", "rev-parse", "--verify", "--quiet", "refs/heads/%s" % branch], cwd=repo or CHECKOUT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def need_local_branch(t, repo=None):
+    """row 2362: a stop bundles the LOCAL branch row-<t> of the checkout; without it the line is NOT CHECKED (dry and apply), nothing is bundled or moved. Raises ValueError."""
+    if not local_branch_exists("row-%s" % t, repo):
+        raise ValueError("the checkout has no local branch row-%s to bundle: nothing bundled, nothing moved" % t)
+
+
 def plan_stop(t, ent, since, bundle_dir):
     """PURE. -> the gate_fail_orders.plan_bundle plan {path, argv} of one stop. Raises ValueError (the caller says NOT CHECKED) for an absent or unreadable branch or no bundle dir."""
     if not bundle_dir:
         raise ValueError("a stop needs --bundle-dir, the folder of the bundle")
-    branch = ent.get("branch")
-    if not isinstance(branch, str) or not branch:
-        raise ValueError("a stop needs `branch`, the row branch to bundle")
+    branch = ent.get("branch", "row-%s" % t) if isinstance(ent, dict) else "row-%s" % t      # row 2362: no `branch` key = row-<t> (a PR row's entry has none); any other value is NOT CHECKED
+    if branch != "row-%s" % t:
+        raise ValueError("a stop needs `branch` to be row-%s or absent, not %r" % (t, branch if isinstance(branch, (str, int, float, bool, type(None))) else type(branch).__name__))
     try:
         plan = gate_fail_orders.plan_bundle({"type": "BUILD_STOPPED", "ticket": t}, bundle_dir, branch, since)
     except ValueError:
@@ -419,6 +434,7 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None, ctx=None):
                     out("would write: " + tag)
                     try:
                         plan = plan_stop(t, ent, since, a.bundle_dir)
+                        need_local_branch(t, a.repo)
                     except ValueError as e:
                         bad += 1
                         out("ticket %s NOT CHECKED: %s" % (t, e))
@@ -433,6 +449,7 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None, ctx=None):
                     out("already written: " + tag)      # the once-key <t>:BUILD_STOPPED:<since> is recorded: nothing written, no second bundle, no second move
                     continue
                 plan = plan_stop(t, ent, since, a.bundle_dir)      # every refusal comes BEFORE the ledger write
+                need_local_branch(t, a.repo)
                 if kv is None:
                     kv = (kv_open or open_kv_for_write)()
                 stage, first = kv_stage(kv, t)      # the ONE read the move is pinned to, taken before the event is written

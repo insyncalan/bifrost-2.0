@@ -18,13 +18,14 @@ import build_progress_tick  # noqa: E402
 import exit_tick_run  # noqa: E402
 from bifrost import back_move  # noqa: E402
 
+REAL_LOCAL_BRANCH_EXISTS = build_progress_tick.local_branch_exists      # the setUp patches the module's name; this keeps the real read for its own test
 NAMED = ["tests/t.py::A", "tests/t.py::B", "tests/t.py::C", "tests/t.py::D"]
 ROWS = {"10": {"stage": 2, "stage_numbering": 2}}
 SINCE = 1_700_000_000
 NOW = 1_700_050_000
 
 
-def entry(hour=5, branch="team-x-10", since=SINCE):
+def entry(hour=5, branch=None, since=SINCE):      # row 2362: no `branch` key = row-<ticket>
     e = {"named": NAMED, "results": {t: "pass" for t in NAMED[:3]}, "hour": hour, "history": [3], "since": since}
     if branch is not None:
         e["branch"] = branch
@@ -67,6 +68,9 @@ class FakeKV:
 
 class Base(unittest.TestCase):
     def setUp(self):
+        _p = mock.patch.object(build_progress_tick, "local_branch_exists", lambda b, repo=None: True)      # row 2362: the checkout of these tests has no local row-<t> branch
+        _p.start()
+        self.addCleanup(_p.stop)
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.dir = d.name
@@ -134,7 +138,7 @@ class BuildStoppedKvMove(Base):
         self.assertEqual(rc, 0, self.lines)
         self.assertEqual(len(self.ran), 1)
         self.assertEqual(self.ran[0][:3], ["git", "bundle", "create"])
-        self.assertEqual(self.ran[0][-1], "team-x-10")
+        self.assertEqual(self.ran[0][-1], "row-10")
         self.assertEqual(self.ran[0][3], "--")      # row 2136b review: the path and the branch follow `--`
         self.assertIn("build-stop-10-%d.bundle" % SINCE, self.ran[0][4])
         self.assertEqual(rk.call_count, 1)
@@ -192,8 +196,8 @@ class BuildStoppedKvMove(Base):
         self.assertEqual(self.kv.moves, [])
         self.assertTrue(any("NOT CHECKED" in l and "10" in l and "bundle" in l for l in self.lines), self.lines)
 
-    def test_branch_absent_or_unreadable_is_not_checked_no_move(self):
-        for ent_branch in (None, "", "bad..branch", "x.lock", 7, "has space"):
+    def test_a_branch_that_is_not_row_t_is_not_checked_no_move(self):      # row 2362: was test_branch_absent_or_unreadable_...: an ABSENT branch is now row-<t> (see test_an_absent_branch_is_row_t...)
+        for ent_branch in ("", "bad..branch", "x.lock", 7, "has space", "team-x-10", "row-11"):
             with self.subTest(branch=ent_branch):
                 self.lines.clear(), self.ran.clear()
                 with self.spy() as rk:
@@ -201,6 +205,34 @@ class BuildStoppedKvMove(Base):
                 self.assertEqual(rc, 2, self.lines)
                 self.assertEqual((self.ran, rk.call_count, self.kv.moves), ([], 0, []))
                 self.assertTrue(any("NOT CHECKED" in l and "branch" in l for l in self.lines), self.lines)
+
+    def test_an_absent_branch_is_row_t_and_the_local_branch_is_bundled(self):      # row 2362 AP1
+        with self.spy() as rk:
+            rc = self.run_main(entry(branch=None), extra=("--apply",))
+        self.assertEqual(rc, 0, self.lines)
+        self.assertEqual(self.ran[0][-1], "row-10")
+        self.assertEqual(rk.call_count, 1)
+
+    def test_no_local_row_t_branch_is_not_checked_dry_and_apply_nothing_bundled_nothing_moved(self):      # row 2362 AP3
+        for extra in ((), ("--apply",)):
+            with self.subTest(extra=extra):
+                self.lines.clear(), self.ran.clear()
+                with mock.patch.object(build_progress_tick, "local_branch_exists", lambda b, repo=None: False), self.spy() as rk:
+                    rc = self.run_main(entry(), extra=extra)
+                self.assertEqual(rc, 2, self.lines)
+                self.assertEqual((self.ran, rk.call_count, self.kv.moves), ([], 0, []))
+                self.assertEqual([l for l in self.lines if "no local branch row-10" in l].__len__(), 1, self.lines)
+                self.assertFalse(any(l.startswith("would bundle") or l.startswith("bundled") for l in self.lines), self.lines)
+
+    def test_local_branch_exists_on_a_real_repo(self):      # row 2362 AP3: the read itself
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            g = ["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            subprocess.run(g + ["init", "-q", "-b", "row-10"], check=True)
+            subprocess.run(g + ["commit", "-q", "--allow-empty", "-m", "a"], check=True)
+            self.assertTrue(REAL_LOCAL_BRANCH_EXISTS("row-10", d))
+            self.assertFalse(REAL_LOCAL_BRANCH_EXISTS("row-11", d))
+            self.assertFalse(REAL_LOCAL_BRANCH_EXISTS("row-10", "/nonexistent-dir"))
 
     def test_rerun_is_duplicate_no_second_move(self):
         with self.spy() as rk:
@@ -372,14 +404,14 @@ class ReviewFixes(Base):
         self.assertEqual(a[:4], ["git", "bundle", "create", "--"], a)
         self.assertEqual(len(a), 6, a)
         self.assertFalse(a[4].startswith("-"), a)
-        self.assertEqual(a[5], "team-x-10")
+        self.assertEqual(a[5], "row-10")
 
     def test_d_real_git_makes_the_bundle_with_the_double_dash_argv(self):
         import subprocess
         repo = os.path.join(self.dir, "repo")
         os.makedirs(repo)
         g = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-        subprocess.run(g + ["init", "-q", "-b", "team-x-10"], cwd=repo, check=True)
+        subprocess.run(g + ["init", "-q", "-b", "row-10"], cwd=repo, check=True)
         subprocess.run(g + ["commit", "-q", "--allow-empty", "-m", "c"], cwd=repo, check=True)
         argv = ["--results", self.results({"10": entry()}), "--bundle-dir=-dash", "--repo", repo, "--apply", "--kv", "--runlog", self.runlog, "--switch", self.switch]
         cwd = os.getcwd()

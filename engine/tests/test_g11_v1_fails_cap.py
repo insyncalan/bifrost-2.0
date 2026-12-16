@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -37,7 +38,7 @@ class FakeKV:
 
 
 def entry(hour=5):
-    return {"named": NAMED, "results": {t: "pass" for t in NAMED[:1]}, "hour": hour, "history": [1], "branch": "team-x-10", "since": SINCE}
+    return {"named": NAMED, "results": {t: "pass" for t in NAMED[:1]}, "hour": hour, "history": [1], "since": SINCE}
 
 
 class MergeTick(unittest.TestCase):
@@ -59,6 +60,9 @@ class MergeTick(unittest.TestCase):
 
 class BuildStoppedKv(unittest.TestCase):
     def setUp(self):
+        _p = mock.patch.object(build_progress_tick, "local_branch_exists", lambda b, repo=None: True)      # row 2362: the checkout of these tests has no local row-<t> branch
+        _p.start()
+        self.addCleanup(_p.stop)
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.dir = d.name
