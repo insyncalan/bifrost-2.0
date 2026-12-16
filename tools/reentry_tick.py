@@ -18,6 +18,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import entry_check, kv_ledger, kv_pickup_plan as kv_plan, pickup  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kv_write_open  # noqa: E402
 import exit_tick  # noqa: E402
 
 BAD_STOP = "ticket %s: the `stopped` field of its KV row is malformed (needs at, reason, by)"
@@ -175,7 +177,9 @@ def main(argv=None):
     kvl = None
     try:
         queue, facts = _load(a.queue) or [], _load(a.facts)
-        kvl = kv_ledger.open_live("reentry-tick")
+        kvl = kv_write_open.open_for_write("reentry-tick") if a.apply else kv_ledger.open_live("reentry-tick")      # row 2361: --apply moves stages: the Dum-E stage_sender
+        if kvl is None:      # the tower client could not be loaded: NOT CHECKED printed, nothing opened
+            return 2
         code, out = run_kv(kvl, queue, facts, a.lead, a.have, a.limit, apply=a.apply)
     except (OSError, ValueError, kv_ledger.NotChecked) as e:
         print("not checked: %s" % e, file=sys.stderr)

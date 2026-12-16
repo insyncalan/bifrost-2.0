@@ -12,6 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 from bifrost import kv_ledger  # noqa: E402
 import release_tick as rt  # noqa: E402
+import ready_fix_tick  # noqa: E402  # row 2361: the apply path loads the dume client
 
 SHA, SHA2, RC = "939b6575" + "a" * 32, "b" * 40, "v1.5.4-rc1"
 CUT = {"tag": RC, "ubuntu": "pass", "macos": "pass", "published": False, "skipped": False, "actor": "bot", "when": "2026-12-06T11:00:00+04:00"}
@@ -66,7 +67,7 @@ class RcCut(unittest.TestCase):
 
     def run_main(self, args, git, stub):
         out, err = [], io.StringIO()
-        with contextlib.redirect_stderr(err), mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub):
+        with contextlib.redirect_stderr(err), mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None, stage_sender=None: stub), mock.patch.object(ready_fix_tick, "load_dume", lambda *a, **k: (lambda *x, **y: {"status": "done"})):  # row 2361: stage_sender + dume stub
             rc = rt.main(args, out=out.append, git=git)
         return rc, out, err.getvalue()
 

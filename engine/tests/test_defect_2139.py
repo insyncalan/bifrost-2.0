@@ -1,12 +1,15 @@
 """Defect 2139 part 1: tools/exit_facts_run.py, the scheduled producer of DIR/exit-facts.json (gh_facts_collect, then exit_facts --write).
 Fixtures only: temp folders, an injected runner, stubbed readers. No ~/wo/state, no network, no KV, no Dum-E."""
+import contextlib
 import fcntl
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -238,6 +241,7 @@ class RunlogContract(unittest.TestCase):
 # ---- part 2 (AP2, AP3, AP4): the exit tick on the ticks-main state, dry first, --apply only by hand ----
 import exit_tick  # noqa: E402
 import exit_tick_run  # noqa: E402
+from bifrost import kv_ledger  # noqa: E402
 from tests import test_g11_v1_n1a_exit_kv as n1a  # noqa: E402  (FakeKV, facts, trig, Base: the KV double the exit tick tests use)
 
 OLD_STATE = "/home/x/wo/state/bifrost-ticks"
@@ -284,6 +288,18 @@ class ExitTickState(unittest.TestCase):
 
 
 class ExitTickKv(n1a.Base):
+    def run_main(self, kv, args, opened=None):      # row 2361: --kv --apply opens with stage_sender and loads the tower client: fake both
+        import ready_fix_tick
+        def opener(by, wo_dir=None, stage_sender=None):      # row 2361: accept stage_sender
+            if opened is not None:
+                opened.append(by)
+            return kv
+        err = io.StringIO()
+        with mock.patch.object(kv_ledger, "open_live", opener), mock.patch.object(ready_fix_tick, "load_dume", lambda *a, **k: (lambda *x, **y: {"status": "done"})), contextlib.redirect_stderr(err):
+            rc = exit_tick.main(args, out=self.out.append)
+        self.err = err.getvalue()
+        return rc
+
     def two_rows(self):
         kv = n1a.FakeKV({"1990": dict(n1a.NEW2), "1991": dict(n1a.NEW2, gh_state={"head_sha": n1a.H2}), "1992": {"stage": 3, "stage_numbering": 2}})
         log = self.runlog(n1a.trig("1990", n1a.H1, 7), n1a.trig("1991", n1a.H2, 8), n1a.trig("1992", n1a.H1, 9))

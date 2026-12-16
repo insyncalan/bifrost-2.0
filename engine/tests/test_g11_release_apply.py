@@ -14,6 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 from bifrost import kv_ledger, release_driver  # noqa: E402
 import release_tick as rt  # noqa: E402
+import ready_fix_tick  # noqa: E402  # row 2361: the apply path loads the dume client
 from fake_stage_sender import FakeStageSender  # noqa: E402
 
 SHA1, SHA2, SHA3, TAG = "a" * 40, "b" * 40, "c" * 40, "v2.0.1"
@@ -91,7 +92,7 @@ class Base(unittest.TestCase):
         out, err = [], io.StringIO()
         kvl = kvl or self.live
         args = ["--kv", "--cut", cut or self.cut(), "--state", self.state, "--send", self.send, "--apply"] + list(extra)
-        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: kvl), contextlib.redirect_stderr(err):
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None, stage_sender=None: kvl), mock.patch.object(ready_fix_tick, "load_dume", lambda *a, **k: (lambda *x, **y: {"status": "done"})), contextlib.redirect_stderr(err):
             rc = rt.main(args, out=out.append, git=git or Git())
         return rc, out, err.getvalue()
 
@@ -245,7 +246,7 @@ class Cli(Base):
     def test_dry_is_the_default_and_writes_nothing(self):
         self.kvl({"1": row(5)})
         out = []
-        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: self.live):
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None, stage_sender=None: self.live):  # row 2361: open_live takes stage_sender
             rc = rt.main(["--kv", "--cut", self.cut(), "--state", self.state], out=out.append, git=Git())
         self.assertEqual((rc, self.guard.writes, os.path.exists(self.state), os.path.exists(self.send)), (0, [], False, False))
         self.assertIn("dry-run", out[-1])

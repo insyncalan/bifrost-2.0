@@ -37,6 +37,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 from bifrost import kv_ledger, release_trigger  # noqa: E402
 from bifrost import release_cut_tick, release_driver  # noqa: E402
+sys.path.insert(0, HERE)
+import kv_write_open  # noqa: E402
 from release import in_tag  # noqa: E402
 sys.path.insert(0, HERE)
 import exit_tick  # noqa: E402      # the one open_regular + _load: a FIFO input file is refused, never opened
@@ -517,7 +519,7 @@ def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=(), rsent=(), rtag
     if a.apply and c.get("skipped") is not True and not (isinstance(c.get("when"), str) and WHEN.fullmatch(c["when"])):
         out("NOT CHECKED: the --cut file has no read time (when): nothing written")
         return 2
-    kvl = kv_ledger.cli_open("release-tick")
+    kvl = (kv_write_open.open_for_write if a.apply else kv_ledger.cli_open)("release-tick")      # row 2361: --apply moves stages: the Dum-E stage_sender
     if kvl is None:
         return 2
     if is_rc(c.get("tag")) and c.get("skipped") is not True:

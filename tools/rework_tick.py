@@ -28,6 +28,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import controls as ctl_mod, db, held_row, kv_ledger, ledger, notifier, rework, rework_driver  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kv_write_open  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "rework_tick"
@@ -317,7 +319,7 @@ def main_kv(a):
     except (OSError, ValueError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
-    kvl = kv_ledger.cli_open("rework_tick")
+    kvl = (kv_write_open.open_for_write if a.apply else kv_ledger.cli_open)("rework_tick")      # row 2361: --apply moves stages: the Dum-E stage_sender
     if kvl is None:
         return 2
     try:

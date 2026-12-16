@@ -394,6 +394,13 @@ def run_reverts(kvl, events, apply=False, requester=None, done=()):
     return out
 
 
+def _open_for_write(by):
+    """Row 2361: --kv --apply opens the live KV with the Dum-E stage_sender (the one helper of the tools folder, tools/kv_write_open.py); None = NOT CHECKED printed, exit 2."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+    import kv_write_open
+    return kv_write_open.open_for_write(by)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db")
@@ -409,7 +416,7 @@ def main(argv=None):
     if rc is not None:
         return rc
     if a.kv:
-        kvl = kv_ledger.cli_open("back-move")
+        kvl = (_open_for_write if a.apply else kv_ledger.cli_open)("back-move")      # row 2361: --apply moves stages: the Dum-E stage_sender
         if kvl is None:
             return 2
         worst = 0

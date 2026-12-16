@@ -14,6 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 from bifrost import kv_ledger  # noqa: E402
 import rework_tick as rt  # noqa: E402
+import ready_fix_tick  # noqa: E402  # row 2361: open_live now gets a dume stage sender
 
 H, OLD = "a" * 40, "b" * 40
 GOOD = {"honesty": H, "named_tests": H, "affected_tests": H}
@@ -71,7 +72,8 @@ class Kv(unittest.TestCase):
     def main(self, kv, argv, patch_sqlite=False):
         out, err = io.StringIO(), io.StringIO()
         ctx = mock.patch.object(sqlite3, "connect", boom) if patch_sqlite else contextlib.nullcontext()
-        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: kv), ctx, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        # row 2361: fake accepts stage_sender; load_dume patched
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None, stage_sender=None: kv), mock.patch.object(ready_fix_tick, "load_dume", lambda *a, **k: (lambda *a, **k: {"status": "done"})), ctx, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = rt.main(argv)
         return rc, out.getvalue(), err.getvalue()
 
@@ -180,7 +182,8 @@ class Kv(unittest.TestCase):
         self.assertEqual(self.outbox(), [])
         op = mock.Mock(side_effect=kv_ledger.NotChecked("NOT CHECKED: live KV not reachable: test"))     # the KV cannot be reached: exit 2, no fallback
         out_, err_ = io.StringIO(), io.StringIO()
-        with mock.patch.object(kv_ledger, "open_live", op), mock.patch.object(sqlite3, "connect", boom), contextlib.redirect_stdout(out_), contextlib.redirect_stderr(err_):
+        # row 2361: load_dume patched
+        with mock.patch.object(kv_ledger, "open_live", op), mock.patch.object(ready_fix_tick, "load_dume", lambda *a, **k: (lambda *a, **k: {"status": "done"})), mock.patch.object(sqlite3, "connect", boom), contextlib.redirect_stdout(out_), contextlib.redirect_stderr(err_):
             rc = rt.main(["--kv", "--apply", "--outbox", self.out, "--prs", self.prs])
         self.assertEqual((rc, out_.getvalue()), (2, ""))
 

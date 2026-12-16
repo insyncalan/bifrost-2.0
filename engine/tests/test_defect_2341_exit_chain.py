@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 from bifrost import kv_ledger  # noqa: E402
 import exit_tick  # noqa: E402
 import exit_tick_run  # noqa: E402
+import ready_fix_tick  # noqa: E402  (row 2361)
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 NOW = datetime.datetime(2026, 12, 15, 9, 14, tzinfo=DUBAI)       # the :14 cron minute
@@ -104,7 +105,7 @@ class Chain(unittest.TestCase):
             calls.append(list(cmd))
             lines = []
             err = io.StringIO()
-            with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: kv), contextlib.redirect_stderr(err):
+            with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None, stage_sender=None: kv), mock.patch.object(ready_fix_tick, "load_dume", lambda *a, **k: (lambda *x, **y: {"status": "done"})), contextlib.redirect_stderr(err):
                 rc = exit_tick.main(cmd[2:], out=lines.append)
             return rc, "\n".join(lines)
         rc = exit_tick_run.main(["--state-dir", self.sd, "--kv", "--runlog", self.p("feed-runlog.jsonl"), "--apply"],
