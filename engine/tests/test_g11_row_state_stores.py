@@ -21,15 +21,11 @@ FEED = (ROOT / "tower-patch" / "fixtures" / "bifrost_feed.live-01-12.py").read_t
 
 SQLITE_OPENERS = {          # file: why it opens sqlite (read from the open site)
     "engine/bifrost/audit_ready.py": "read-only open of a ledger copy to audit it",
-    "engine/bifrost/back_move.py": "migrates a copy of the ledger to plan a move back",
-    "engine/bifrost/cutover.py": "reads a ledger file, or builds a new one from rows",
     "engine/bifrost/db.py": "the one connect and migrate of the old sqlite ledger",
     "engine/bifrost/entry_facts.py": "read-only open of a ledger file for entry facts",
     "engine/bifrost/intake_check.py": "read-only open of a ledger file for the intake check",
     "engine/bifrost/notifier.py": "opens the notifier outbox file",
     "engine/bifrost/panel.py": "opens a ledger file for the panel",
-    "engine/bifrost/rederive.py": "migrates a copy of the ledger to rederive",
-    "engine/bifrost/seed_stage.py": "read-only open of a ledger file to seed stages",
     "tools/board_apply.py": "calls db.connect for the board apply path",
     "tools/build_progress_tick.py": "migrates a ledger file for the BUILD_STOPPED writer",
     "tools/daily_digest.py": "the notifier outbox, opened read only (mode=ro)",

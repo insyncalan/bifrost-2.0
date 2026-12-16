@@ -11,7 +11,8 @@ bifrost.ready.five_items_hash of it (the same call ready_passed_event makes). Th
 takes body_hash = whole_body_hash(body), the sha256 hexdigest of the WHOLE stored body (utf-8), and its evidence adds hash_basis "no five-item section; whole-body hash" (coordinator ruling (a), 29-11 18:11); a body with a section has no hash_basis key.
 Each step is one ledger.submit: source "back-move" (backward rows) or "forward-move" (MERGED), source_id <ticket>:<STEP>:<ts>, so a repeat is a duplicate. A back step given --done-check TEXT writes it in its evidence too ({back_move, done_check}); without it the evidence is {back_move} as before.
 Default: a dry run on a COPY. --apply first replays the plan on a copy and writes only if the copy ends at the target.
-  python3 -m bifrost.back_move --db ledger.sqlite --ts SECONDS --ticket ID --to 0|1|2|3|4|4R|5|6 [--done-check TEXT] [--bodies FILE [--skip-ready-lint]] [--apply]      (from engine/)
+  python3 -m bifrost.back_move --kv --ticket ID --to 0|1|2|3|4|4R|5|6 [--done-check TEXT] [--apply]      (from engine/)
+Row 2336 slice 6: the SQLite --db path (run, the copy replay, --ts, --bodies, --skip-ready-lint) is retired: --db is REFUSED (one line on stderr, exit 2, nothing opened); the older text above that describes it is history.
 --kv: the stage move runs against a kv_ledger.KVLedger (run_kv(kvl, ticket, to, apply, done_check)); the CLI opens the live bucket (kv_ledger.open_live) and prints NOT CHECKED, exit 2, when it cannot be reached. To 1 only engine stage 2 moves: engine 0, 3, 4, 4R, 5, 6 are refused (exit 1), nothing written; the write carries the key back_move_key and if_rev.
 Exit: 0 done or nothing to do, 1 refused (no legal path, a step not accepted, or the copy does not end at the target), 2 bad input or not checked (no ticket, no db, no --done-check for a forward target, engine failure). Standard library only."""
 import argparse
@@ -20,14 +21,13 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
 import sys
-import tempfile
 from collections import deque
 from pathlib import Path
 
-from . import regfile, db, kv_ledger, ledger, ready
-from .decide import EngineError
+from . import regfile, kv_ledger
+
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"
 
 BACK_EVENTS = ("PR_REVERTED", "QA_FAILED", "BUILD_STOPPED", "BODY_CHANGED")
 FORWARD_EVENTS = ("MERGED",)         # the only forward row with no `when`/`ctx` that is a fact of the ticket's own done-check, not a verdict (T27)
@@ -127,109 +127,6 @@ def blockers(rules, frm, to):
 def whole_body_hash(body):
     """sha256 hexdigest (utf-8) of the whole stored body: the body_hash of a body with no five-item section (same family and encoding as ready.five_items_hash, which stays unchanged)."""
     return hashlib.sha256(body.encode()).hexdigest()
-
-
-def _replay(con, ticket, steps, ts, done_check=None, body=None, skip_lint=False):
-    """Submit each step. -> (lines, ok). Stops at the first step that is not accepted."""
-    lines = []
-    for before, ev, after in steps:
-        sid = "%s:%s:%d" % (ticket, ev, ts)
-        fwd = ev in FORWARD_EVENTS or ev == "READY_CHECK_PASSED"
-        evidence = {"forward_move": sid, "done_check": done_check} if fwd else {"back_move": sid}
-        if not fwd and isinstance(done_check, str) and done_check.strip():
-            evidence["done_check"] = done_check      # a back step records the done-check it was given too: {back_move, done_check}
-        if ev == "READY_CHECK_PASSED" and skip_lint:
-            codes = ready.ready_lint(body)[2]
-            if codes:
-                evidence = {**evidence, "ready_lint_skipped": codes}      # the skip is visible in the ledger; a passing body carries no such key
-        if ev == "READY_CHECK_PASSED" and skip_lint and ready.five_items_hash(body) is None:
-            evidence = {**evidence, "hash_basis": WHOLE_BODY_BASIS}
-            event = ready.ready_passed_event(body, evidence=evidence)
-            event["body_hash"] = whole_body_hash(body)      # no section: the hash of the whole stored body, said so in the evidence
-        else:
-            event = ready.ready_passed_event(body, evidence=evidence) if ev == "READY_CHECK_PASSED" else {"type": ev, "evidence": evidence}      # the seed_stage call: body_hash from the stored body
-        env = {"ticket": ticket, "source": FWD_SOURCE if fwd else SOURCE, "source_id": sid, "event": event, "actor": ACTOR, "role": ROLE, "ts": ts}
-        got = ledger.submit(con, env, now=ts)
-        now = (ledger.load_state(con, ticket) or {}).get("state")
-        lines.append("%s: %s -[%s]-> %s (%s%s)" % (ticket, before, ev, now, got["status"], ", " + got["reason"] if got.get("reason") else ""))
-        if got["status"] != "accepted":
-            return lines, False
-    return lines, True
-
-
-def _copy_open(path, d):
-    copy = os.path.join(d, "copy.db")
-    fd = regfile.open_fd(path)      # opened once, no size cap: a FIFO swapped in after the isfile check is refused; sqlite reads THIS file, not the path again
-    con = None
-    try:
-        src = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
-        try:
-            con = db.connect(copy)
-            src.backup(con)
-            return db.migrate(con)
-        except BaseException:
-            if con is not None:
-                con.close()      # the copy connection is closed on the error path too
-            raise
-        finally:
-            src.close()
-    finally:
-        os.close(fd)
-
-
-def run(path, ts, ticket, to, apply=False, done_check=None, bodies=None, skip_lint=False):
-    """-> (exit code, output lines)."""
-    if to in FWD_TARGETS and not (isinstance(done_check, str) and done_check.strip()):
-        return 2, ["not checked: a forward target (--to %s) needs --done-check TEXT (the done-check comment id or time)" % to]
-    if to not in ("0", "1") + FWD_TARGETS or isinstance(ts, bool) or not isinstance(ts, int) or ts <= 0 or not ticket or not os.path.isfile(path):
-        return 2, ["not checked: needs an existing --db, --ts whole seconds above 0, a ticket and --to 0, 1, 2, 3, 4, 4R, 5 or 6"]
-    if skip_lint and (bodies is None or not (isinstance(done_check, str) and done_check.strip())):
-        return 2, ["not checked: --skip-ready-lint needs --bodies FILE and --done-check TEXT"]
-    try:
-        with tempfile.TemporaryDirectory() as d:
-            con = _copy_open(path, d)
-            try:
-                st = ledger.load_state(con, ticket)
-                if st is None:
-                    return 2, ["not checked: ticket %s is not in the ledger" % ticket]
-                rules = load_rules()
-                steps = plan(rules, st["state"], to, ready_ok=bodies is not None)
-                body = (bodies or {}).get(ticket)
-                if steps and any(e == "READY_CHECK_PASSED" for _, e, _ in steps):
-                    why = None
-                    if not isinstance(body, str):
-                        why = "no stored body for %s in --bodies, so no body_hash: the ready check is not made up" % ticket
-                    else:
-                        ok_lint, _n, codes = ready.ready_lint(body)
-                        if not ok_lint and not skip_lint:
-                            why = "the stored body of %s fails the ready lint (%s)" % (ticket, ", ".join(codes))
-                    if why:
-                        return 1, blockers(rules, st["state"], to) + ["refused: %s (the ticket was not touched)" % why]
-                    if not (isinstance(done_check, str) and done_check.strip()):
-                        return 2, ["not checked: the ready step needs --done-check TEXT"]
-                if steps is None:
-                    return 1, blockers(rules, st["state"], to) + ["refused: no legal path from %s to %s with %s in the transition table (the ticket was not touched)" % (st["state"], to, ", ".join(BACK_EVENTS + FORWARD_EVENTS))]
-                if not steps:
-                    return 0, ["%s already at %s: nothing to do" % (ticket, to)]
-                lines, ok = _replay(con, ticket, steps, ts, done_check, body, skip_lint)
-                end = (ledger.load_state(con, ticket) or {}).get("state")
-            finally:
-                con.close()
-            if not ok or end != to:
-                return 1, lines + ["refused: the copy does not end at %s (ends at %s%s); nothing was written to the db" % (to, end, "" if ok else ", a step was not accepted")]
-        if not apply:
-            return 0, lines + ["dry run %s: %d step(s), the copy ends at %s; the db was not touched (add --apply)" % (ticket, len(steps), to)]
-        con = db.migrate(db.connect(path))
-        try:
-            lines, ok = _replay(con, ticket, steps, ts, done_check, body, skip_lint)
-            end = (ledger.load_state(con, ticket) or {}).get("state")
-        finally:
-            con.close()
-        if not ok or end != to:
-            return 1, lines + ["refused: the db ends at %s, not %s (a step was not accepted)" % (end, to)]
-        return 0, lines + ["applied %s: %d step(s), now at %s" % (ticket, len(steps), to)]
-    except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict) as e:
-        return 2, ["not checked: %s" % e]
 
 
 def _kv_refusal(kvl, e):
@@ -500,12 +397,10 @@ def run_reverts(kvl, events, apply=False, requester=None, done=()):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db")
-    ap.add_argument("--ts")
+    ap.add_argument("--ts", help="unused since the SQLite path went (row 2336); still accepted so an old command line parses")
     ap.add_argument("--ticket", required=True)
     ap.add_argument("--to", required=True)
     ap.add_argument("--done-check", default=None, help="forward targets only: the done-check reference (comment id or time) written into the evidence")
-    ap.add_argument("--bodies", default=None, help="JSON {ticket: issue body}, the seed_stage bodies file: lets a ticket at stage 0 take READY_CHECK_PASSED from its stored body")
-    ap.add_argument("--skip-ready-lint", action="store_true", help="only for tickets already merged under the old ledger; needs --bodies and --done-check. The lint verdict is not required; body_hash is the five-item hash of the stored body, or, when it has no five-item section, the sha256 of the WHOLE stored body with evidence hash_basis 'no five-item section; whole-body hash'")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--event-id", default=None, help="--kv --to 1 only: the stop event id, part of the idempotency key, so a new stop is not a duplicate (build_progress_tick passes <ticket>:BUILD_STOPPED:<since>)")
     ap.add_argument("--kv", action="store_true", help="move on the live KV ledger (the NATS bucket ITEMS; dry unless --apply); NOT CHECKED, exit 2, when it cannot be reached; no --db is opened")
@@ -527,28 +422,11 @@ def main(argv=None):
         finally:
             kvl.close()
         return worst
-    if not (a.db and a.ts):
-        ap.error("--db and --ts are required without --kv")
-    try:
-        ts = int(a.ts)
-    except ValueError:
-        ts = 0
-    bodies = None
-    if a.bodies:
-        try:
-            bodies = regfile.read_json(a.bodies)
-            if not isinstance(bodies, dict):
-                raise ValueError("the bodies file is not a JSON object {ticket: body}")
-        except (OSError, ValueError) as e:
-            print("not checked: --bodies: %s" % e, file=sys.stderr)
-            return 2
-    worst = 0
-    for t in [x.strip() for x in a.ticket.split(",") if x.strip()] or [a.ticket]:      # --ticket 1485,1534: one run per ticket, each on its own copy; the exit code is the worst (2 over 1 over 0)
-        code, lines = run(a.db, ts, t, a.to, apply=a.apply, done_check=a.done_check, bodies=bodies, skip_lint=a.skip_ready_lint)
-        for ln in lines:
-            print(ln, file=sys.stderr if code == 2 else sys.stdout)
-        worst = max(worst, code)
-    return worst
+    if a.db:
+        print(DB_RETIRED, file=sys.stderr)
+        return 2
+    print("NOT CHECKED: --kv is required (the SQLite --db path is retired, row 2336), nothing opened, nothing written", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

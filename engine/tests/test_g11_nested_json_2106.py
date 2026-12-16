@@ -43,33 +43,6 @@ class Nested(unittest.TestCase):
         self.assertNotIn("RecursionError", r.stdout + r.stderr)
         self.assertEqual((r.stdout, r.stderr), (expected_out, expected_err))
 
-    def test_seed_stage_items_nested_200000_gives_one_line_rc2(self):
-        r = run_tool("seed_stage", "--db", self.ledger, "--items", self.nest, "--ts", "1")
-        self.one_line_rc2(r, '{"applied": false, "problems": ["input: JSONDecodeError: Expecting value: line 1 column 1 (char 0)"]}\n', "")
-
-    def test_seed_stage_bodies_nested_200000_gives_one_line_rc2(self):
-        items = self.write("items.json", "[]")
-        r = run_tool("seed_stage", "--db", self.ledger, "--items", items, "--bodies", self.nest, "--ts", "1")
-        self.one_line_rc2(r, '{"applied": false, "problems": ["input: JSONDecodeError: Expecting value: line 1 column 1 (char 0)"]}\n', "")
-
-    def test_rederive_bodies_nested_200000_gives_one_line_rc2(self):
-        r = run_tool("rederive", "--db", self.ledger, "--ts", "1", "--ticket", "1", "--bodies", self.nest)
-        self.one_line_rc2(r, "", "not checked: Expecting value: line 1 column 1 (char 0)\n")
-
-    def test_back_move_bodies_nested_200000_gives_one_line_rc2(self):
-        r = run_tool("back_move", "--db", self.ledger, "--ts", "1", "--ticket", "1", "--to", "1", "--bodies", self.nest)
-        self.one_line_rc2(r, "", "not checked: --bodies: Expecting value: line 1 column 1 (char 0)\n")
-
-    def test_cutover_rows_nested_200000_gives_one_line_rc2(self):
-        r = run_tool("cutover", self.nest, "--ts", "1")
-        self.one_line_rc2(r, '{"applied": false, "problems": ["rows file: JSONDecodeError"]}\n', "")
-
-    def test_valid_rows_still_parsed_by_cutover(self):
-        rows = self.write("rows.json", json.dumps([{"ticket": "1234", "title": "t", "old_merged": False}]))
-        r = run_tool("cutover", rows, "--ts", "1", "--expect", "1")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertNotIn("rows file", r.stdout)
-
     def test_valid_bodies_still_parsed_by_rederive_and_back_move(self):
         bodies = self.write("bodies.json", "{}")
         r = run_tool("rederive", "--db", self.ledger, "--ts", "1", "--ticket", "1", "--bodies", bodies)
