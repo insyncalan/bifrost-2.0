@@ -86,7 +86,8 @@ def once_path(bundle_dir, t, since):
 
 BIFROST_REPO = "insyncalan/bifrost-2.0"
 MIRROR_REPO_DIR = "insyncalan__bifrost-2.0.git"
-FETCH_TIMEOUT = 120      # row 2363: the same wait the junit producer gives `dume git fetch`
+FETCH_TIMEOUT = 30      # row 2364 (was 120, row 2363): 90 s TICK_DEADLINE + one 30 s fetch fits the cron's `timeout -k 10 120`
+TICK_DEADLINE = 90      # row 2364: seconds after the start of the tick, read from the injected clock; later tickets are NOT CHECKED, nothing runs for them
 MIRROR_PREFIX = "refs/mirror/heads/"      # READ 12-16 21:21 on the tower: `dume git fetch row-2347 --repo insyncalan/bifrost-2.0` -> refs/mirror/heads/row-2347
 
 
@@ -428,8 +429,11 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None, ctx=None):
     try:
         if a.apply and a.kv and tickets:
             out("build_progress_tick writer=" + KV_WRITER_NAME)
+        t_start = clock()
         for t in tickets:
             try:
+                if clock() - t_start > TICK_DEADLINE:      # row 2364: no fetch, no bundle, no move, no once-record for a ticket handled after the deadline; the rc is 2 (a NOT CHECKED line)
+                    raise ValueError("tick deadline, next tick")
                 if results is None:
                     if a.runlog:
                         out(STEP_LINE % (t, "NOT CHECKED"))
