@@ -20,8 +20,6 @@ import release_tick  # noqa: E402
 LITERAL = '{"tried": {"g": ["t1"]}, "done": [["1", "a"]], "moved": [], "decided": [["publish", "v1"]], "owed": [], "requests_sent": [], "released_tags": {}, "cuts": {}, "tsha": {"g": {"t1": "s"}}}'
 DRIVER = ("import sys; sys.path.insert(0, %r); import release_tick as r\n"
           "r.save_state(sys.argv[1], {('1', 'a')}, set(), {('publish', 'v1')}, tried={'g': {'t1'}}, tsha={'g': {'t1': 's', 'x': 'y'}})\n") % str(ROOT / "tools")
-MAIN = ("import sys; sys.path.insert(0, %r); import release_tick as r\n"
-        "sys.exit(r.main(['--db', sys.argv[1], '--state', sys.argv[2], '--repo', sys.argv[3], '--apply']))\n") % str(ROOT / "tools")
 
 
 KV = ("import sys, os, json; sys.path.insert(0, %r); sys.path.insert(0, %r); sys.path.insert(0, %r)\n"
@@ -130,35 +128,6 @@ class SaveState(Base):
         self.assertFalse(os.path.exists(self.state))
 
 
-class MainApply(Base):
-    def setUp(self):
-        super().setUp()
-        from bifrost import db
-        self.db = os.path.join(self.d.name, "l.db")
-        db.migrate(db.connect(self.db)).close()
-
-    def test_8_main_end_of_run_fifo_tmp_prints_the_approved_line(self):
-        os.mkfifo(self.tmp)
-        rc, out, err = run(MAIN, [self.db, self.state, self.d.name])
-        self.assertEqual(rc, 2, err)
-        self.assertIn("NOT CHECKED: state.json.tmp is not a regular file\n", out)
-        self.assertNotIn("Traceback", err)
-
-    def test_9_main_end_of_run_symlink_tmp_not_overwritten(self):
-        target = os.path.join(self.d.name, "victim")
-        Path(target).write_text("keep")
-        os.symlink(target, self.tmp)
-        rc, out, err = run(MAIN, [self.db, self.state, self.d.name])
-        self.assertEqual(rc, 2, err)
-        self.assertEqual(Path(target).read_text(), "keep")
-
-    def test_10_main_end_of_run_valid_and_stale_tmp(self):
-        Path(self.tmp).write_text("stale")
-        rc, out, err = run(MAIN, [self.db, self.state, self.d.name])
-        self.assertEqual(Path(self.state).read_text(), '{"done": [], "moved": []}', (rc, out, err))
-        self.assertFalse(os.path.exists(self.tmp))
-
-
 KV_LINE = "NOT CHECKED: the --state file was not written: a rerun may repeat the send file items"
 KINDS = ("fifo", "folder", "symlink", "dangling")
 
@@ -201,25 +170,6 @@ class Layout(Base):
                 self.assertLess(time.monotonic() - t0, 5)
                 self.assertNotEqual(rc, 0)
                 self.assertIn("NotRegular", err)
-                self.untouched(kind)
-
-    def test_12_non_kv_end_of_run_refuses_each_kind(self):
-        from bifrost import db
-        dbp = os.path.join(self.d.name, "l.db")
-        db.migrate(db.connect(dbp)).close()
-        for kind in KINDS:
-            with self.subTest(kind=kind):
-                for n in os.listdir(self.d.name):
-                    if n != "l.db":
-                        p = os.path.join(self.d.name, n)
-                        os.rmdir(p) if os.path.isdir(p) and not os.path.islink(p) else os.unlink(p)
-                self.plant(kind)
-                t0 = time.monotonic()
-                rc, out, err = run(MAIN, [dbp, self.state, self.d.name])
-                self.assertLess(time.monotonic() - t0, 5)
-                self.assertEqual(rc, 2, err)
-                self.assertIn("NOT CHECKED: state.json.tmp is not a regular file\n", out)
-                self.assertNotIn("Traceback", err)
                 self.untouched(kind)
 
     def test_13_kv_apply_refuses_each_kind_with_the_existing_line(self):

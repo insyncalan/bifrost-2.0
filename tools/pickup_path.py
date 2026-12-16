@@ -761,7 +761,7 @@ def main(argv=None):
     ap.add_argument("--quote", help="the pickup words and time as relayed (required)")
     ap.add_argument("--actor", default="relay")
     ap.add_argument("--time", dest="when")
-    ap.add_argument("--submit", action="store_true", help="write to the ledger and order the branch (default: dry run)")
+    ap.add_argument("--submit", action="store_true", help="retired with the SQLite path (row 2336): refused with --kv, use --apply")
     for k in INPUTS:
         ap.add_argument("--" + k.replace("_", "-"), dest=k)
     a = ap.parse_args(argv)
