@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """G13 F4 caller (row 1826): ONE release tick, for cron. Reads the ledger, builds the inputs of bifrost.release_trigger.release_tick and, with --apply, lets it move stage-5 tickets of the newest published tag to 6.
 
-    python3 tools/release_tick.py --db LEDGER --state FILE [--repo GITDIR] [--lock-file FILE] [--apply] [--json]
+    python3 tools/release_tick.py --kv [--state FILE] [--repo GITDIR] [--lock-file FILE] [--published FILE | --cut FILE [--send FILE]] [--apply] [--json]
+Row 2336 slice 5: the SQLite --db path is retired: --db is REFUSED (one named line on stderr, exit 2, nothing opened, no lock taken). The paragraphs below that speak of the ledger file, --db and --state as required describe the retired path; only --kv remains.
 
 Inputs, all from the ledger (read-only unless --apply): tickets = every ticket_state row with its events (kind, evidence); events = the NEWEST RELEASE_PUBLISHED only (event_log, and the feed's inbox: the ledger refuses it, it has no ticket row) (an older tag is never re-checked: a ticket merged after it would be written as failed);
 newest_tag_fact = the same row, so the backstop and the event path agree. checked_for = engine/release/in_tag.check_tag on --repo (default: the repo this file is in), git injected (`git=`).
@@ -27,7 +28,6 @@ import io
 import json
 import os
 import re
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -35,45 +35,18 @@ import sys
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import db, feed, kv_ledger, ledger, release_trigger  # noqa: E402
-from bifrost.collector import Collector  # noqa: E402
+from bifrost import kv_ledger, release_trigger  # noqa: E402
 from bifrost import release_cut_tick, release_driver  # noqa: E402
 from release import in_tag  # noqa: E402
 sys.path.insert(0, HERE)
 import exit_tick  # noqa: E402      # the one open_regular + _load: a FIFO input file is refused, never opened
 
 
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"
+
+
 def not_wired(item):
     raise RuntimeError("not wired: NOT CHECKED (%s)" % item["kind"])
-
-
-def read_inputs(path):
-    """-> (events, tickets, newest_tag_fact) from a read-only ledger."""
-    con = sqlite3.connect("file:%s?mode=ro" % os.path.abspath(path), uri=True)
-    con.row_factory = sqlite3.Row
-    try:
-        tickets = {}
-        for r in con.execute("SELECT ticket, stage FROM ticket_state ORDER BY ticket"):
-            tickets[r["ticket"]] = {"stage": r["stage"], "events": []}
-        for r in con.execute("SELECT ticket, kind, evidence FROM event_log WHERE kind = 'MERGED' ORDER BY id"):
-            if r["ticket"] in tickets:
-                tickets[r["ticket"]]["events"].append({"kind": r["kind"], "evidence": r["evidence"]})
-        pubs = [(r["ts"], r["id"], r["evidence"], r["actor"], r["time_dubai"]) for r in con.execute(
-            "SELECT id, ts, evidence, actor, time_dubai FROM event_log WHERE kind = 'RELEASE_PUBLISHED' AND evidence IS NOT NULL")]
-        for r in con.execute("SELECT id, payload FROM inbox WHERE payload LIKE '%RELEASE_PUBLISHED%'"):      # the ledger refuses it (no ticket row): the feed's inbox still holds the envelope
-            try:
-                e = json.loads(r["payload"])
-                ev = e["event"]
-                if ev.get("type") == "RELEASE_PUBLISHED" and isinstance(ev.get("evidence"), str) and ev["evidence"]:
-                    pubs.append((int(e["ts"]), r["id"], ev["evidence"], e.get("actor"), datetime.datetime.fromtimestamp(int(e["ts"]), DUBAI).isoformat()))
-            except (ValueError, KeyError, TypeError):
-                continue
-        p = max(pubs, key=lambda x: (x[0], x[1])) if pubs else None
-    finally:
-        con.close()
-    if not p:
-        return [], tickets, None
-    return ([{"type": "RELEASE_PUBLISHED", "evidence": p[2], "actor": p[3], "when": p[4]}], tickets, {"tag": p[2], "published": True, "actor": p[3], "when": p[4]})
 
 
 def kv_tickets(rows):
@@ -784,29 +757,6 @@ def main_kv(a, out, git):
     return 2 if nc else (1 if rep["not_checked"] or rep["failed"] else 0)
 
 
-def ledger_writer(path, board, close):
-    state = {}
-
-    def write(item):
-        if item["kind"] == "ledger":
-            if "con" not in state:
-                state["con"] = db.migrate(db.connect(path))
-            evs = Collector().ingest(item["item"])
-            if not evs:
-                raise RuntimeError("the collector took no event from the release check")
-            for e in evs:
-                res = ledger.submit(state["con"], feed.envelope(e), 1)
-                if res["status"] not in ("accepted", "duplicate"):
-                    raise RuntimeError("ledger refused: %s" % (res,))
-        elif item["kind"] == "board":
-            board(item)
-        elif item["kind"] == "issue_close":
-            close(item)
-        else:
-            raise RuntimeError("unknown step %r" % item["kind"])
-    return write, state
-
-
 def line(rep, applied):
     return "release_tick trigger=%s tag=%s writes=%d done=%d moved=%d listed=%d not_checked=%d %s" % (
         rep["trigger"], rep["tag"], rep["writes"], len(rep["done"]), len(rep["moved"]), len(rep["listed"]), len(rep["not_checked"]), "applied" if applied else "dry-run")
@@ -828,10 +778,11 @@ def main(argv=None, out=print, git=subprocess, board=not_wired, close=not_wired)
     rc = kv_ledger.refuse_cli(a.kv, a.db)
     if rc is not None:
         return rc
-    if not a.kv and not (a.db and a.state):
-        ap.error("--db and --state are required (or --kv)")
-    if (a.published or a.cut) and not a.kv:
-        ap.error("--published and --cut are for --kv")
+    if a.db:      # row 2336 slice 5: the SQLite ledger path is gone; nothing is opened, no lock taken
+        print(DB_RETIRED, file=sys.stderr)
+        return 2
+    if not a.kv:
+        ap.error("--kv is required (the SQLite --db path is retired, row 2336)")
     lock = None
     if a.lock_file:
         try:
@@ -848,37 +799,7 @@ def main(argv=None, out=print, git=subprocess, board=not_wired, close=not_wired)
             except OSError:
                 out("release_tick skipped: another run holds the lock")
                 return 0
-        if a.kv:
-            return main_kv(a, out, git)
-        if not os.path.isfile(a.db):
-            out("release_tick not_checked (the ledger file is not there)")
-            return 2
-        try:
-            st = {}
-            if os.path.lexists(a.state):
-                st = exit_tick._load(a.state)
-            if not isinstance(st, dict):
-                raise ValueError("state")
-            done, moved = {tuple(x) for x in st.get("done", [])}, {tuple(x) for x in st.get("moved", [])}
-        except (OSError, ValueError, TypeError):
-            out("release_tick not_checked (the state file is not readable)")
-            return 2
-        events, tickets, fact = read_inputs(a.db)
-        write, wstate = ledger_writer(a.db, board, close) if a.apply else (None, {})
-        rep = release_trigger.release_tick(events, tickets, fact, done, lambda tag, rows: in_tag.check_tag(rows, tag, a.repo, run=git), live=a.apply, write=write, moved=moved)
-        if a.apply:
-            done |= set(map(tuple, rep["done"]))
-            moved = (moved | set(map(tuple, rep["moved"]))) - done
-            tmp = a.state + ".tmp"
-            with open_tmp(tmp) as f:
-                json.dump({"done": sorted(done), "moved": sorted(moved)}, f)
-            os.replace(tmp, a.state)
-        if a.json:
-            out(json.dumps(rep, sort_keys=True, default=list))
-        for n in rep["not_checked"]:
-            out("not_checked: %s %s" % (n.get("ticket"), n.get("why")))
-        out(line(rep, a.apply))
-        return 1 if rep["not_checked"] or rep["failed"] else 0
+        return main_kv(a, out, git)
     except NotRegular as e:
         out("NOT CHECKED: %s is not a regular file" % e)
         return 2
