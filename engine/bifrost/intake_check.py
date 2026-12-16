@@ -2,7 +2,7 @@
   (a) a READY_CHECK_PASSED event with no body_hash (the ledger itself);
   (b) the five-item hash of the LIVE issue body differs from the ledger's last ready hash (the last READY_CHECK_PASSED with a hash); at stage 2+ this is only reported, no event is made;
   (c) the ledger stage differs from the board Status, or the issue is closed while the ledger says stage 0 to 4.
-  python3 -m bifrost.intake_check --db ledger.sqlite [--bodies FILE] [--board-json FILE] [--json]      (from engine/)
+  python3 -m bifrost.intake_check --kv [--bodies FILE] [--board-json FILE] [--json]      (from engine/)
 --db is opened mode=ro; --bodies = {ticket: live issue body}; --board-json = {"tickets": {t: {"project_fields": {"Status": {"raw": "2 Build"}}, "issue_state": "open"}}}. No network, no gh, nothing is written.
 A missing input or a ticket missing from it is listed as 'not checked: reason', never as clean. Board Status -> ledger stage comes from the stage list of rules/transitions.json plus the old names seed_stage knows; '3 PR open' (draft or not decides) and unknown names are not compared.
 --kv (stage reads from the KV ledger, kv_ledger.KVLedger; run_kv(kvl, ...) is the function the tests call): the CLI opens the live KV (kv_ledger.open_live; NOT CHECKED, exit 2, when it cannot be reached). In KV mode (a) and (b) read event bodies, which the KV does not hold: each ticket says NOT CHECKED, never a pass. A provisional stage is named so.
@@ -165,6 +165,9 @@ def _load(path, what):
     return data
 
 
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"      # row 2358, the row 2336 text
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db")
@@ -201,36 +204,8 @@ def main(argv=None):
                 print(x)
             print("%d flags, %d not checked" % (len(flags), len(nc)))
         return 1 if flags else (2 if nc else 0)
-    if not a.db:
-        print("not checked: --db is required", file=sys.stderr)
-        return 2
-    try:
-        try:
-            fd = regfile.open_fd(a.db)      # open once: a symlink, a FIFO, a folder is refused; sqlite reads this file, not the path again
-        except OSError:
-            raise OSError("--db %s is not a file" % a.db) from None
-        try:
-            bodies = _load(a.bodies, "--bodies") if a.bodies else None
-            board = _load(a.board_json, "--board-json") if a.board_json else None
-            con = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
-            try:
-                flags, nc = check(con, bodies, board)
-            finally:
-                con.close()
-        finally:
-            os.close(fd)
-    except (OSError, ValueError, sqlite3.Error) as e:
-        print("not checked: %s" % e, file=sys.stderr)
-        return 2
-    if a.json:
-        print(json.dumps({"flags": flags, "not_checked": nc}, sort_keys=True))
-    else:
-        for f in flags:
-            print("%s (%s) %s" % (f["ticket"], f["flag"], json.dumps({k: v for k, v in f.items() if k not in ("ticket", "flag")}, sort_keys=True)))
-        for x in nc:
-            print(x)
-        print("%d flags, %d not checked" % (len(flags), len(nc)))
-    return 1 if flags else 0
+    print(DB_RETIRED if a.db else "NOT CHECKED: --kv is required (the SQLite --db path is retired, row 2336)", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

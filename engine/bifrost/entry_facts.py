@@ -6,7 +6,7 @@ The board is read ONLY from --board-json, a file someone else made: {"queue_top"
 facts.json keys (PROPOSED shape, the entry check's own keys plus evidence): ticket, ts, head, pickup, queue_top, depends_on, files, busy, claim, five_hash{now,ready}, files_on_main{path: sha256}, lint{pass,codes}, stamp, tests, already_on_main, board, ledger{state, last_events, body_hash}, summary.
 tests, lint and already_on_main come from the body: the names after `| test:` in the Five items, ready.ready_lint, and the test files of the cases marked (NEW) that already exist on origin/main.
 
-    python3 -m bifrost.entry_facts --repo <git dir or worktree> (--ledger <db> | --kv) [--board-json FILE] [--bodies FILE] [--stamps FILE] --ticket 1233,1252 --out DIR --ts "29-11-2026 18:30"
+    python3 -m bifrost.entry_facts --repo <git dir or worktree> --kv [--board-json FILE] [--bodies FILE] [--stamps FILE] --ticket 1233,1252 --out DIR --ts "29-11-2026 18:30"
     exit 0 every fact read, 1 some not checked, 2 usage"""
 import argparse
 import hashlib
@@ -465,6 +465,9 @@ def _merged(con, dep, why_db):
     return NC + "ticket %s is not in the ledger" % dep if st is None else st >= 5
 
 
+DB_RETIRED = "REFUSED: --ledger is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"      # row 2358: the row 2336 text, for this tool's SQLite flag --ledger
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="entry_facts")
     for a in ("repo", "ticket", "out", "ts"):
@@ -481,8 +484,11 @@ def main(argv=None):
     rc = kv_ledger.refuse_cli(a.kv, a.ledger)
     if rc:
         return rc
-    if not a.kv and not a.ledger:
-        print("usage: --ledger is required (or --kv)", file=sys.stderr)
+    if a.ledger:
+        print(DB_RETIRED, file=sys.stderr)
+        return 2
+    if not a.kv:
+        print("NOT CHECKED: --kv is required (the SQLite --ledger path is retired, row 2336)", file=sys.stderr)
         return 2
     tickets = a.ticket.split(",")
     if not all(re.fullmatch(r"[0-9]+", t) for t in tickets) or not a.ts.strip():
@@ -500,21 +506,6 @@ def main(argv=None):
         if lines:
             print("\n".join(lines), file=sys.stderr)
             return 2
-    else:
-        fd = None
-        try:
-            fd = regfile.open_fd(a.ledger)      # opened once, never blocks; a symlink, a FIFO, a folder is refused; sqlite reads THIS file, not the path again
-            con = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
-            con.execute("SELECT 1 FROM event_log LIMIT 1")
-        except FileNotFoundError:
-            con, why_db = None, "ledger file not found"
-        except (sqlite3.Error, OSError) as e:
-            con, why_db = None, "ledger not read (%s)" % type(e).__name__
-            if type(e) is OSError:
-                print("NOT CHECKED: ledger file not read (OSError)", file=sys.stderr)
-        finally:
-            if fd is not None:
-                os.close(fd)
     bodies, why_bodies = read_json(a.bodies, "bodies")
     board, why_board = read_json(a.board_json, "board")
     stamps, why_stamps = read_json(a.stamps, "stamps")

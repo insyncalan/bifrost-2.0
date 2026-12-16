@@ -48,31 +48,6 @@ class Queue(unittest.TestCase):
         self.assertEqual([s["ticket"] for s in got["skipped"]], ["1418"])
 
 
-class Facts(unittest.TestCase):
-    setUp, board, go = qr.QueueRows.setUp, qr.QueueRows.board, qr.QueueRows.go      # the helpers only: the tests of QueueRows are not run again here
-    run_, facts = tef.Facts.run_, tef.Facts.facts
-
-    def test_an_unknown_dependency_of_the_top_row_is_not_checked_from_ledger_and_kv_facts(self):
-        bodies = json.load(open(self.bodies))
-        bodies["1230"] = "Depends on: #555\n" + CLEAN
-        json.dump(bodies, open(self.bodies, "w"))
-        board = json.load(open(self.board(["1230", "1232"])))
-        f = self.go("1232", ["1230", "1232"])      # ledger facts
-        self.assert_not_checked_top(f)
-        kv = kvrows({"1230": 1, "1232": 1})      # KV facts: 555 is not in the KV
-        fk = ef.gather("1232", "ts", self.repo, None, None, bodies, None, board, None, json.load(open(self.stamps)), None, kv=kv)
-        self.assert_not_checked_top(fk)
-
-    def assert_not_checked_top(self, f):
-        dep = f["queue_rows"][0]["depends_on"][0]
-        self.assertEqual(dep["ticket"], "555")
-        self.assertTrue(dep["merged"].startswith("not checked: "), dep)
-        got = e.entry_check(dict(f, pickup={"by": "Alan"}, claim={"owners": ["cap"]}))
-        self.assertEqual((why(got, "queue_order"), got["skipped"]), ([], []))      # row 2200: 1230 is skipped, never picked
-        self.assertEqual([u["ticket"] for u in got["unread_skipped"]], ["1230"])
-        self.assertTrue(any(x.startswith(e.NC + "queue row 1230 skipped") for x in got["not_checked_lines"]), got["not_checked_lines"])      # the skipped row is named
-
-
 class Kv(unittest.TestCase):
     def run_kv(self, tickets, r, d, failed=()):
         """kv_run with apply on, the inputs as files and a recording mover -> (result rows, mover calls)."""

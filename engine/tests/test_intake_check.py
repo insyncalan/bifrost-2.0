@@ -64,59 +64,11 @@ class Intake(unittest.TestCase):
     def test_the_edit_changes_the_hash(self):
         self.assertNotEqual(ready.five_items_hash(EDITED), H)
 
-    def test_all_clean_exit_zero(self):
-        to_stage(self.con, "1252", 2)
-        code, rep = self.run_cli(self.files({"1252": GOOD}, board(**{"1252": ("2 Build", "open")})))
-        self.assertEqual((code, rep["flags"]), (0, []))
-
-    def test_a_ready_event_without_hash(self):
-        hashless_at_one(self.path, "7").close()
-        code, rep = self.run_cli(self.files({}, board(**{"7": ("1 Ready for Build", "open")})))
-        self.assertEqual(code, 1)
-        self.assertEqual([(f["ticket"], f["flag"]) for f in rep["flags"]], [("7", "a")])
-
-    def test_1252_shape_live_hash_differs_from_the_ready_hash_at_stage_two(self):
-        to_stage(self.con, "1252", 2)
-        code, rep = self.run_cli(self.files({"1252": EDITED}, board(**{"1252": ("2 Build", "open")})))
-        self.assertEqual(code, 1)
-        (f,) = rep["flags"]
-        self.assertEqual((f["ticket"], f["flag"], f["stage"]), ("1252", "b", 2))
-        self.assertEqual((f["ledger_ready_hash"], f["live_hash"]), (H, ready.five_items_hash(EDITED)))
-
-    def test_live_body_without_a_five_item_section_is_flagged_b(self):
-        to_stage(self.con, "1", 2)
-        code, rep = self.run_cli(self.files({"1": "no section"}, board(**{"1": ("2 Build", "open")})))
-        self.assertEqual([(f["flag"], f["live_hash"]) for f in rep["flags"]], [("b", None)])
-
-    def test_stage_mismatch_with_the_board_and_a_closed_issue(self):
-        to_stage(self.con, "5", 2)
-        to_stage(self.con, "6", 1)
-        code, rep = self.run_cli(self.files({"5": GOOD, "6": GOOD}, board(**{"5": ("3 QA", "open"), "6": ("1 Ready for Build", "closed")})))
-        got = sorted((f["ticket"], f["flag"]) for f in rep["flags"])
-        self.assertEqual(got, [("5", "c"), ("6", "c")])
-        five = [f for f in rep["flags"] if f["ticket"] == "5"][0]
-        self.assertEqual((five["ledger_stage"], five["board_stage"]), (2, 3))
-
     def test_old_board_names_and_rework_map_to_the_ledger_stages(self):
         for raw, st in (("1 Not started", 1), ("1 Ready for Build", 1), ("2 Build", 2), ("3 QA", 3), ("4 Ready to Merge", 4), ("4 Rework", 4), ("5 Merged", 5), ("6 Released", 6), ("0 Backlog", 0), ("6 Merge ready", 4), ("7 Merged", 5), ("8 Released", 6), ("0 Ticket review", 0)):
             self.assertEqual(intake_check.board_stage(raw), st, raw)
         self.assertIsNone(intake_check.board_stage("3 PR open"))      # draft or not decides 2 or 3: not comparable
         self.assertIsNone(intake_check.board_stage("nonsense"))
-
-    def test_missing_inputs_say_not_checked_and_never_clean(self):
-        to_stage(self.con, "1252", 2)
-        code, rep = self.run_cli(["--db", self.path])
-        self.assertEqual(code, 0)
-        text = json.dumps(rep["not_checked"])
-        self.assertIn("not checked: no --bodies", text)
-        self.assertIn("not checked: no --board-json", text)
-
-    def test_a_ticket_missing_from_bodies_or_board_is_not_checked(self):
-        to_stage(self.con, "1252", 2)
-        code, rep = self.run_cli(self.files({"9": GOOD}, board(**{"9": ("2 Build", "open")})))
-        self.assertEqual(rep["flags"], [])
-        self.assertEqual(len(rep["not_checked"]), 2)
-        self.assertTrue(all(x.startswith("not checked: 1252") for x in rep["not_checked"]))
 
     def test_read_only_not_one_byte_changes(self):
         hashless_at_one(self.path, "7").close()

@@ -170,39 +170,6 @@ class Audit(unittest.TestCase):
                 code = e.code
         return code, out.getvalue()
 
-    def test_clean_ledger_exit_zero(self):
-        con = fresh(self.path)
-        ledger.submit(con, env("T1", "c", {"type": "TICKET_CREATED"}, 1))
-        ledger.submit(con, env("T1", "r", ready.ready_passed_event(GOOD), 2))
-        con.close()
-        code, out = self.run_cli("--db", self.path)
-        self.assertEqual(code, 0)
-        self.assertIn("0 ready events without a body_hash", out)
-
-    def test_lists_every_hashless_ready_event_with_ticket_source_writer_ts_and_stage_now(self):
-        con = hashless_at_one(self.path, "T1")
-        for t in ("T2", "T3"):
-            ledger.submit(con, env(t, "c" + t, {"type": "TICKET_CREATED"}, 1))
-            ledger.submit(con, env(t, "r" + t, ready.ready_passed_event(GOOD), 2))
-        con.close()
-        before = open(self.path, "rb").read()
-        code, out = self.run_cli("--db", self.path)
-        self.assertEqual(code, 1)
-        self.assertIn("1 ready events without a body_hash", out)
-        line = [ln for ln in out.splitlines() if "T1" in ln][0]
-        for part in ("T1", "seed-stage", "Dum-E", "stage 1"):
-            self.assertIn(part, line)
-        self.assertNotIn("T2", out.replace("1 ready events", ""))
-        self.assertEqual(open(self.path, "rb").read(), before)      # read-only: not one byte changed
-
-    def test_every_ticket_is_listed_not_a_sample(self):
-        for i in range(39):
-            hashless_at_one(self.path, "T%d" % i).close()
-        code, out = self.run_cli("--db", self.path)
-        self.assertEqual(code, 1)
-        self.assertIn("39 ready events without a body_hash", out)
-        self.assertEqual(len([ln for ln in out.splitlines() if ln.startswith("T")]), 39)
-
     def test_usage_exit_two(self):
         self.assertEqual(self.run_cli()[0], 2)
         self.assertEqual(self.run_cli("--db", os.path.join(self.d, "none.sqlite"))[0], 2)
