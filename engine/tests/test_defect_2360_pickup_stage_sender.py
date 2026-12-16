@@ -51,7 +51,8 @@ class Rig(unittest.TestCase):
         """main_kv with every outside call stubbed except the open: -> (rc, the KVLedger that run_kv was handed)."""
         seen = {}
 
-        def fake_run_kv(kvl, *a, **kw):      # the one stage move pickup_path's default mover makes, made while the handle is still open
+        def fake_run_kv(kvl, *a, **kw):
+            seen["behind"] = kw.get("behind_reader")      # the one stage move pickup_path's default mover makes, made while the handle is still open
             seen["kvl"] = kvl
             try:
                 seen["res"] = kvl.move("10", "2", cmd="pickup", reason="entry check passed", apply=True) if apply else None
@@ -80,6 +81,10 @@ class StageSender(Rig):
         self.assertEqual((c["op"], c["target"], c["payload"]["stage"], c["requester"]), ("ledger.correct", "10", 2, build_progress_tick.REQUESTER))
         self.assertEqual(self.bucket.row("10")["stage"], 2)
 
+    def test_main_kv_wires_the_git_reader_under_apply_only(self):
+        self.assertTrue(callable(self.main_kv(True)[1]["behind"]))
+        self.assertIsNone(self.main_kv(False)[1]["behind"])
+
     def test_dry_run_opens_with_no_sender_and_loads_no_client(self):
         rc, _seen, _ = self.main_kv(False)
         self.assertEqual((rc, self.opened, self.loaded, self.dume_calls), (0, [("pickup-path", None)], [], []))
@@ -104,7 +109,7 @@ class RerunWithExistingBranch(unittest.TestCase):
     MAIN, ENTRY, OTHER = "b" * 40, "a" * 40, "d" * 40
     REPO = "insyncalan/bifrost-2.0"
 
-    def run_pick(self, branch_head, descends):
+    def run_pick(self, branch_head, descends, behind=None):
         log, moves = [], []
 
         def client(op, payload, key, repo="DEFAULT"):
@@ -122,7 +127,7 @@ class RerunWithExistingBranch(unittest.TestCase):
         mover = lambda t, step, cmd, reason, fields=None: moves.append((t, step)) or {"frm": 1, "to": 2, "applied": True, "rev": 5}      # noqa: E731
         with mock.patch.object(pickup_path, "kv_decide", decide), mock.patch.object(pickup_path, "_load", lambda inputs, key: data.get(key)):
             out = pickup_path.kv_run({"10": {"stage": 1}}, [], ["10"], self.MAIN, "q (07-12-2026 10:00)", {}, apply=True, mover=mover, client=client,
-                                     commit_reader=commit_reader, ancestor_reader=lambda repo, base, head: descends)
+                                     commit_reader=commit_reader, ancestor_reader=lambda repo, base, head: descends, behind_reader=behind)
         return out, log, moves
 
     def test_ap3_a_stage_1_pick_adopts_an_existing_branch_whose_head_is_bh_and_moves(self):
@@ -148,6 +153,53 @@ class RerunWithExistingBranch(unittest.TestCase):
         out, log, moves = self.run_pick(None, None)
         self.assertEqual((out["rows"][0]["action"], moves), ("skip", []))
         self.assertTrue(out["rows"][0]["skipped"].startswith("NOT CHECKED:"))
+
+    def test_ap7_a_branch_behind_main_read_positively_is_adopted_and_moved(self):      # Romanoff v1bed2b6f: ancestor of main, 0 unique commits
+        asked = []
+
+        def behind(repo, branch_head, bh):
+            asked.append((repo, branch_head, bh))
+            return True
+        out, log, moves = self.run_pick(self.OTHER, None, behind=behind)
+        r = out["rows"][0]
+        self.assertEqual(r.get("branch"), "row-10", r)
+        self.assertNotIn("skipped", r)
+        self.assertEqual(moves, [("10", 2)])
+        self.assertEqual(asked, [(self.REPO, self.OTHER, self.MAIN)])
+
+    def test_ap8_a_branch_with_a_unique_commit_or_an_unreadable_place_is_one_not_checked_and_no_move(self):
+        def boom(repo, branch_head, bh):
+            raise OSError("no git")
+        for behind in (lambda *a: False, lambda *a: None, boom):
+            out, log, moves = self.run_pick(self.OTHER, None, behind=behind)
+            r = out["rows"][0]
+            self.assertEqual((r["action"], moves, out["stuck_lines"]), ("skip", [], ["stuck rows: 10"]))
+            self.assertEqual(r["skipped"].count("NOT CHECKED"), 1)
+            self.assertNotIn("branch", r)
+
+
+class GitBehindReader(unittest.TestCase):
+    """The production reader on a REAL temp git repo: ancestor True, a branch with a unique commit False, an unknown object None."""
+    def test_real_git(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            def git(*a):
+                return subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *a], capture_output=True, text=True, check=True).stdout.strip()
+            git("init", "-q", "-b", "main")
+            git("commit", "-q", "--allow-empty", "-m", "a")
+            a = git("rev-parse", "HEAD")
+            git("commit", "-q", "--allow-empty", "-m", "b")
+            b = git("rev-parse", "HEAD")
+            git("checkout", "-q", "-b", "side", a)
+            git("commit", "-q", "--allow-empty", "-m", "c")
+            c = git("rev-parse", "HEAD")
+            rd = pickup_path.git_behind_reader(d)
+            self.assertIs(rd("r", a, b), True)
+            self.assertIs(rd("r", c, b), False)
+            self.assertIs(rd("r", "e" * 40, b), None)
+            self.assertIs(rd("r", "junk", b), None)
+            self.assertIs(pickup_path.git_behind_reader("/nonexistent-dir")("r", a, b), None)
 
 
 if __name__ == "__main__":
