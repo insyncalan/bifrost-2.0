@@ -260,7 +260,7 @@ class BuildStoppedKvMove(Base):
             return mock.Mock(returncode=0)
         with mock.patch.object(build_progress_tick.subprocess, "run", fake_run):
             self.assertEqual(REAL_FETCH_BRANCH("row-10"), 0)
-        self.assertEqual(seen, [(["dume", "git", "fetch", "row-10", "--repo", "insyncalan/bifrost-2.0"], 120)])
+        self.assertEqual(seen, [(["dume", "git", "fetch", "row-10", "--repo", "insyncalan/bifrost-2.0"], 30)])
         with mock.patch.object(build_progress_tick.subprocess, "run", side_effect=OSError("no dume")):
             self.assertEqual(REAL_FETCH_BRANCH("row-10"), 1)
 
