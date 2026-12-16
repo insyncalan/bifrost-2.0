@@ -97,7 +97,7 @@ class ExitRun(unittest.TestCase):
             self.assertEqual((rc, r.calls), (2, []), (kw, self.out))
             self.assertTrue(any(x.startswith("NOT CHECKED") for x in self.out), (kw, self.out))
 
-    def test_a_dry_run_with_nothing_checkable_is_never_clean(self):
+    def test_a_dry_run_with_not_checked_is_never_clean(self):
         # row 2365: ALL rows NOT CHECKED (checked=0) = rc 2, never clean
         self.inputs()
         for text in ("exit_tick tickets=2 checked=0 jobs=0 written=0 not_checked=2", "NOT CHECKED: ticket 1: x\nexit_tick tickets=1 checked=0 jobs=0 written=0 not_checked=1"):
