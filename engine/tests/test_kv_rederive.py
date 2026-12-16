@@ -49,8 +49,10 @@ class Kv(unittest.TestCase):
         self.assertEqual((code, err.getvalue().strip()), (2, "NOT CHECKED: live KV not reachable: x"))
 
     def test_main_without_kv_still_needs_its_arguments(self):
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            MOD.main(["--ticket", "1233"])
+        err = io.StringIO()      # row 2336 slice 6: was SystemExit (--db, --ts, --bodies required); now one NOT CHECKED line, exit 2, nothing opened
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(MOD.main(["--ticket", "1233"]), 2)
+        self.assertIn("NOT CHECKED: --kv is required", err.getvalue())
 
 
 if __name__ == "__main__":

@@ -72,14 +72,5 @@ class KvCutover(unittest.TestCase):
         self.assertEqual((code, err.getvalue().strip()), (2, "NOT CHECKED: live KV not reachable: x"))
 
 
-class SqliteUnchanged(unittest.TestCase):
-    def test_run_and_check_still_write_to_sqlite(self):
-        from bifrost import db
-        con = db.migrate(db.connect())
-        self.assertEqual(cutover.check(con, ROWS), [])
-        out = cutover.run(con, ROWS, 1000)
-        self.assertEqual((out["created"], out["old_merged"]), (2, 1))
-
-
 if __name__ == "__main__":
     unittest.main()

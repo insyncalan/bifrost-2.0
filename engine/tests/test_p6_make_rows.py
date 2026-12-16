@@ -75,8 +75,7 @@ class T(unittest.TestCase):
         side = open(out + ".merged.txt").read()
         self.assertIn("1534 -> 10 12", side)
         self.assertIn("1600 -> 11", side)
-        con = db.migrate(db.connect())
-        self.assertEqual(cutover.check(con, got, expect=len(got)), [])
+        self.assertEqual(cutover.check(got, expect=len(got)), [])      # row 2336 slice 6: check is the pure list check now (no ledger argument)
 
     def test_duplicate_refused(self):
         out = os.path.join(self.d, "o.json")
