@@ -18,11 +18,11 @@ import ledger_recompute_daily as rd  # noqa: E402
 
 REMAINING = set()      # callers of ledger.submit / ledger.recompute still to be retired: none left (row 2336 slices 1-8); a new caller fails the test
 DEFINERS = {"engine/bifrost/ledger.py", "engine/bifrost/envelope.py"}      # where submit and recompute are defined (not callers)
-DB_TOOLS_DONE = ("ledger_recompute_daily", "qa_submit", "rework_tick", "exit_tick", "exit_facts", "feed_events", "build_progress_tick", "pickup_path", "release_tick")      # tools whose --db is refused (slices 1, 2); grows per slice
+DB_TOOLS_DONE = ("ledger_recompute_daily", "qa_submit", "rework_tick", "exit_tick", "exit_facts", "feed_events", "build_progress_tick", "keeper_off", "pickup_path", "release_tick")      # tools whose --db is refused (slices 1, 2); grows per slice
 ENGINE_DB_DONE = {"back_move": ["--ticket", "1", "--to", "1"], "cutover": ["/nonexistent/rows.json"], "rederive": ["--ticket", "1"], "seed_stage": ["--items", "/nonexistent/items.json"]}      # engine modules whose --db is refused (slice 6) and the args their parser needs
 STDOUT_REFUSERS = ("exit_tick", "exit_facts", "feed_events", "build_progress_tick")
 EXTRA_ARGS = {"pickup_path": ["1"], "build_progress_tick": ["--results", "/nonexistent/r.json"], "rework_tick": ["--prs", "/nonexistent/prs.json"], "exit_facts": ["--gh-facts", "/nonexistent/g", "--bodies", "/nonexistent/b", "--runlog", "/nonexistent/r", "--out", "/nonexistent/o"]}      # a tool whose parser needs more than --db to reach the refusal
-KV_TOOLS = ("ledger_recompute_daily", "qa_submit", "rework_tick", "exit_tick", "exit_facts", "feed_events", "build_progress_tick", "pickup_path", "release_tick")      # tools that must keep their --kv flag
+KV_TOOLS = ("ledger_recompute_daily", "qa_submit", "rework_tick", "exit_tick", "exit_facts", "feed_events", "build_progress_tick", "keeper_off", "pickup_path", "release_tick")      # tools that must keep their --kv flag
 REMOVED_TESTS = {      # R4: a removed test, its file, its reason (the PR body lists the same)
     "engine/tests/test_g13_release_tick_cli.py": "6 tests (1 to 6), every one drives release_tick --db on a SQLite ledger (dry run, apply 5 -> 6, second run, no tag, failing check, exit codes); --db is refused now; KV twins: test_kv_release_tick, test_g11_release_apply, test_g11_cut_run",
     "engine/tests/test_forward_move_skip.py": "12 tests (test_dry_run_leaves_db_bytes_unchanged, test_failing_body_with_a_section_goes_0_1_5_with_its_real_hash_and_skipped_codes, test_flag_without_bodies_or_done_check_exits_2, test_no_body_in_the_file_is_refused_with_the_flag, test_no_section_body_missing_from_bodies_is_refused_with_the_flag, test_no_section_body_same_hash_on_two_runs ... (all 12 in git history)): SQLite-only: drove back_move.run --skip-ready-lint on a SQLite ledger; the KV move writes no ready event, so no KV twin mapped",
@@ -286,6 +286,11 @@ for _file, _names in {
     },
 }.items():      # R4, slice 7: removed tests, the files stay
     REMOVED_TEST_NAMES.setdefault(_file, {}).update(_names)
+
+
+REMOVED_TEST_NAMES["engine/tests/test_p6_keeper_off_go.py"] = {      # R4, slice 8
+    "test_h_ok_path_runs_back_move_once_and_reads_ledger_back": "SQLite-only: ran bifrost.back_move --db with --ts and --bodies and read the stage with the SQLite snippet; KV twin: test_p6_keeper_off_go Ask2KvOnly test_back_move_runs_with_kv_and_no_db_the_stage_is_read_from_the_kv",
+}
 
 
 def callers():
