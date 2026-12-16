@@ -28,6 +28,9 @@ def facts(**more):
     return dict(f, **more)
 
 
+EMPTY_KV = {"rows": {}, "top": None, "passed": (), "failed": ()}      # row 2336 slice 5: gather needs the KV rows (the SQLite path is gone); these two checks read only the inputs
+
+
 class Src:
     def __init__(self, docs, states, prs=(), complete=True):
         self.docs, self.states, self.calls, self.prs, self.complete = docs, states, [], list(prs), complete
@@ -198,10 +201,10 @@ class AlreadyMerged(unittest.TestCase):
                 with open(path, "w") as fh:
                     fh.write(text)
                 data = {"merged_prs": pp._load({"merged_prs": path}, "merged_prs"), "ready_hash": {"1456": "h"}}
-                facts_ = pp.gather(None, "1456", HEAD, {"by": "Alan"}, data, _row=True)
+                facts_ = pp.gather(None, "1456", HEAD, {"by": "Alan"}, data, kv=EMPTY_KV, _row=True)
                 self.assertIn("work_on_main", facts_, text)
                 self.assertEqual(reason(e.entry_check(dict(facts(), **{"work_on_main": facts_["work_on_main"]}))), ["not checked: PR state of the cited PRs not read"], text)
-        self.assertNotIn("work_on_main", pp.gather(None, "1456", HEAD, {"by": "Alan"}, {"ready_hash": {"1456": "h"}}, _row=True))      # not given: the check is not run
+        self.assertNotIn("work_on_main", pp.gather(None, "1456", HEAD, {"by": "Alan"}, {"ready_hash": {"1456": "h"}}, kv=EMPTY_KV, _row=True))      # not given: the check is not run
 
     def test_review5_cited_urls_are_capped_and_split_none_is_not_a_split(self):
         urls = " ".join("%s%d" % (U, 3000 + i) for i in range(5000))
