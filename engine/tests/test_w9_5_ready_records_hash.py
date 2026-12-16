@@ -26,11 +26,6 @@ class ReadyRecordsHash(unittest.TestCase):
         self.assertEqual(ev["body_hash"], ready.five_items_hash(GOOD))
         self.assertTrue(ev["body_hash"])
 
-    def test_seed_stage_sends_the_ready_event_with_the_hash_when_it_has_the_body(self):
-        e = seed_stage._envelope("7", "READY_CHECK_PASSED", 1, "1 Not started", 5, GOOD)
-        self.assertEqual(e["event"]["body_hash"], ready.five_items_hash(GOOD))
-        self.assertNotIn("body_hash", seed_stage._envelope("7", "READY_CHECK_PASSED", 1, "1 Not started", 5)["event"])
-        self.assertNotIn("body_hash", seed_stage._envelope("7", "BUILD_ENTRY_CHECKED", 2, "3 PR open", 5, GOOD)["event"])
 
 
 if __name__ == "__main__":

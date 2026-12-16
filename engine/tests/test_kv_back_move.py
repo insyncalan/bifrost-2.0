@@ -82,13 +82,14 @@ class KvBackMove(unittest.TestCase):
 
 class SqliteUnchanged(unittest.TestCase):
     def test_without_kv_the_db_is_still_required(self):
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as c:
-            bm.main(["--ticket", "1", "--to", "1", "--ts", "5"])
-        self.assertEqual(c.exception.code, 2)
-
-    def test_without_kv_a_missing_db_is_not_checked(self):
-        self.assertEqual(bm.run("/nonexistent.db", 5, "1", "1")[0], 2)
-
+        err = io.StringIO()      # row 2336 slice 6: was SystemExit 2 (--db and --ts required); now a NOT CHECKED line, exit 2, nothing opened
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(bm.main(["--ticket", "1", "--to", "1", "--ts", "5"]), 2)
+        self.assertIn("NOT CHECKED: --kv is required", err.getvalue())
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(bm.main(["--db", "/nonexistent/l.db", "--ticket", "1", "--to", "1"]), 2)
+        self.assertEqual(err.getvalue().strip(), bm.DB_RETIRED)
 
 if __name__ == "__main__":
     unittest.main()

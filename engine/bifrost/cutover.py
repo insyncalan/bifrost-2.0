@@ -2,24 +2,20 @@
 The WHOLE list is checked first and nothing is written if any row is bad. A dry run checks and counts only (an existing --db is opened read-only); `--apply` writes, and only into a ledger that is new
 or holds only cutover events, and never twice for a ticket. One event per row, id = cutover + the row id. rows.json: [{"ticket": "1234", "title": "...", "old_merged": true|false}].
 `--add` (needs --db) puts new rows into a LIVE ledger that already holds non-cutover events (seed-stage, back-to-backlog): it skips only the "not cutover events" refusal; a ticket that has any event is still refused. A hand step on the live ledger.
-Usage: python3 -m bifrost.cutover rows.json --ts N [--expect N] [--db ledger.sqlite [--add] [--apply]]. Exit 0 = ok, 1 = rows refused or the created count is not --expect, 2 = nothing written (bad list, wrong count, bad ledger).
+Row 2336 slice 6: the SQLite --db path (check, run, --add) is retired: --db is REFUSED (one line on stderr, exit 2, nothing opened); the SQLite text above is history.
+Usage: python3 -m bifrost.cutover rows.json --kv [--ts N] [--expect N] [--apply]. Exit 0 = ok, 1 = rows refused or the created count is not --expect, 2 = nothing written (bad list, wrong count, bad ledger).
 The count check (plan W9: count equals the rows) is run with --apply on an EMPTY scratch ledger; --apply on the live ledger is a hand step for the owner, never a test."""
 import argparse
 import json
-import os
-import sqlite3
 import sys
 
-from . import regfile, db, kv_ledger, ledger
+from . import regfile, kv_ledger
+
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"
 
 
-def _envelope(row, ts):
-    return {"ticket": str(row["ticket"]).strip(), "source": "cutover", "source_id": str(row["ticket"]).strip(), "actor": "cutover", "role": "Dum-E", "ts": ts,
-            "event": {"type": "TICKET_CREATED", "title": row.get("title"), "old_merged": bool(row.get("old_merged"))}}
-
-
-def check(con, rows, expect=None, add=False):
-    """-> the problems of the whole list against ledger `con` (read only). Empty = fine."""
+def check(rows, expect=None):
+    """PURE: the problems of the whole list (row 2336 slice 6: the SQLite ledger half, `con` and --add, is gone). Empty = fine."""
     if not isinstance(rows, list) or not rows:
         return ["the list is empty or not a list"]
     bad, seen = [], set()
@@ -33,35 +29,13 @@ def check(con, rows, expect=None, add=False):
             seen.add(str(t).strip())
     if expect is not None and len(rows) != expect:
         bad.append(f"the list has {len(rows)} rows, --expect says {expect}")
-    if con is not None:
-        have = {r[0] for r in con.execute("SELECT DISTINCT ticket FROM event_log")}
-        bad += [f"ticket {t} already has events in the ledger" for t in sorted(seen & have)]
-        other = con.execute("SELECT COUNT(*) FROM event_log WHERE source != 'cutover'").fetchone()[0]
-        if other and not add:
-            bad.append(f"the ledger holds {other} events that are not cutover events")
     return bad
 
 
-def run(con, rows, ts):
-    """Write the rows (the list was checked). -> {"rows", "created", "duplicate", "refused", "old_merged", "stages"}."""
-    out = {"rows": len(rows), "created": 0, "duplicate": 0, "refused": [], "old_merged": sum(1 for r in rows if r.get("old_merged")), "stages": {}}
-    for r in rows:
-        o = ledger.submit(con, _envelope(r, ts), ts)
-        if o["status"] == "accepted":
-            out["created"] += 1
-        elif o["status"] == "duplicate":
-            out["duplicate"] += 1
-        else:
-            out["refused"].append((str(r["ticket"]), o["reason"]))
-    for s, n in con.execute("SELECT stage, COUNT(*) FROM ticket_state GROUP BY stage"):
-        out["stages"][s] = n
-    return out
-
-
 def plan_kv(rows, kv_rows, expect=None):
-    """PURE decision of --kv: the list is checked first (check(None, ...)); each ticket is a move to KV stage 0 (from its row in kv_rows = {ticket: row dict}), already there, or NOT CHECKED (no KV row: this tool creates none).
+    """PURE decision of --kv: the list is checked first (check(rows, expect)); each ticket is a move to KV stage 0 (from its row in kv_rows = {ticket: row dict}), already there, or NOT CHECKED (no KV row: this tool creates none).
     -> (bad lines or None, entries); entry = dict(ticket, kind 'move'|'same'|'nc', frm, to, msg)."""
-    bad = check(None, rows, expect)
+    bad = check(rows, expect)
     if bad:
         return ["problem: %s" % b for b in bad], []
     entries = []
@@ -135,12 +109,6 @@ def run_kv(kvl, rows, ts=None, apply=False, expect=None):
     return report_kv(entries, apply, failed)
 
 
-def _read_only(fd):
-    con = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
-    con.row_factory = sqlite3.Row
-    return con
-
-
 def main(argv=None):
     a = argparse.ArgumentParser()
     a.add_argument("rows")
@@ -171,40 +139,11 @@ def main(argv=None):
         for ln in lines:
             print(ln, file=sys.stderr if code == 2 else sys.stdout)
         return code
-    if n.ts is None:
-        a.error("--ts is required without --kv")
-    if n.apply and not n.db:
-        sys.exit("--apply needs --db")
-    if n.add and not n.db:
-        sys.exit("--add needs --db")
-    try:
-        rows = regfile.read_json(n.rows)
-    except (OSError, ValueError) as e:
-        print(json.dumps({"applied": False, "problems": [f"rows file: {type(e).__name__}"]}))
+    if n.db:
+        print(DB_RETIRED, file=sys.stderr)
         return 2
-    exists = bool(n.db) and os.path.exists(n.db)
-    fd = None
-    try:
-        if exists:
-            fd = regfile.open_fd(n.db)      # opened once, no size cap: a FIFO, a symlink, a folder is refused; sqlite reads THIS file
-        look = _read_only(fd) if exists else db.migrate(db.connect())
-        problems = check(look, rows, n.expect, n.add)
-        look.close()
-    except (sqlite3.Error, OSError, ValueError) as e:
-        problems = [f"ledger: {e}"]
-    finally:
-        if fd is not None:
-            os.close(fd)
-    if problems:
-        print(json.dumps({"applied": False, "problems": problems}))
-        return 2
-    if not n.apply:
-        out = run(db.migrate(db.connect()), rows, n.ts) if not exists else {"rows": len(rows), "created": 0, "checked_only": True}
-        print(json.dumps(dict(out, applied=False), sort_keys=True))
-        return 0
-    out = run(db.migrate(db.connect(n.db)), rows, n.ts)
-    print(json.dumps(dict(out, applied=True), sort_keys=True))
-    return 0 if not out["refused"] and (n.expect is None or out["created"] == n.expect) else 1
+    print("NOT CHECKED: --kv is required (the SQLite --db path is retired, row 2336), nothing opened, nothing written", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

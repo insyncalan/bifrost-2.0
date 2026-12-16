@@ -76,86 +76,6 @@ class WriterGuard(unittest.TestCase):
         self.assertEqual(ledger.load_state(self.con, "T1")["state"], "0")
 
 
-class SeedStageNeedsBody(unittest.TestCase):
-    def setUp(self):
-        self.d = tempfile.mkdtemp()
-        self.path = os.path.join(self.d, "l.sqlite")
-        con = fresh(self.path)
-        cutover.run(con, [{"ticket": t, "title": "r", "old_merged": False} for t in ("201", "202", "203")], 1000)
-        con.close()
-        self.items = [{"type": "Issue", "content": {"number": int(t), "type": "Issue", "repository": seed_stage.PLAN_REPO}, "status": "7 Merged"} for t in ("201", "202", "203")]
-
-    def run_cli(self, bodies):
-        for n, data in (("items.json", self.items), ("bodies.json", bodies)):
-            json.dump(data, open(os.path.join(self.d, n), "w"))
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = seed_stage.main(["--db", self.path, "--items", os.path.join(self.d, "items.json"), "--bodies", os.path.join(self.d, "bodies.json"), "--ts", "2000", "--apply"])
-        return code, json.loads(out.getvalue())
-
-    def test_a_ticket_with_no_body_or_no_section_is_not_checked_others_continue_exit_nonzero(self):
-        code, rep = self.run_cli({"201": GOOD, "202": "no section"})
-        self.assertEqual(code, 1)
-        con = db.connect(self.path)
-        st = {r["ticket"]: r["stage"] for r in con.execute("SELECT ticket, stage FROM ticket_state")}
-        hashes = [json.loads(r["body"]).get("body_hash") for r in con.execute("SELECT body FROM event_log WHERE kind = 'READY_CHECK_PASSED'")]
-        con.close()
-        self.assertEqual((st["201"], st["202"], st["203"]), (5, 0, 0))
-        self.assertEqual(hashes, [H])
-        text = json.dumps(rep)
-        self.assertTrue(all(w.startswith("not checked: no body, no hash") for _, w in rep["not_checked"]), text)
-        self.assertEqual(sorted(t for t, _ in rep["not_checked"]), ["202", "203"])
-
-    def test_every_ticket_with_a_body_exits_zero(self):
-        code, rep = self.run_cli({"201": GOOD, "202": GOOD, "203": GOOD})
-        self.assertEqual((code, rep["not_checked"]), (0, []))
-
-    def test_run_itself_never_writes_a_hashless_ready_event(self):
-        con = db.migrate(db.connect())
-        cutover.run(con, [{"ticket": "9", "title": "r", "old_merged": False}], 1000)
-        out = seed_stage.run(con, [("9", 1, "1 Ready for Build")], 2000, {})
-        self.assertEqual(out["moved"], 0)
-        self.assertIn("body_hash", out["refused"][0][2])
-
-
-class BackStepEvidence(BackMove):
-    def test_back_step_with_done_check_puts_it_in_the_evidence(self):
-        self.ticket_at("1")
-        code, lines = bm.run(self.path, TS, "T1", "0", apply=True, done_check="comment 4711")
-        self.assertEqual(code, 0, lines)
-        con = db.connect(self.path)
-        r = con.execute("SELECT kind, evidence FROM event_log ORDER BY seq DESC LIMIT 1").fetchone()
-        con.close()
-        sid = "T1:BODY_CHANGED:%d" % TS
-        self.assertEqual((r["kind"], json.loads(r["evidence"])), ("BODY_CHANGED", {"back_move": sid, "done_check": "comment 4711"}))
-
-    def test_back_step_without_done_check_is_unchanged(self):
-        self.ticket_at("1")
-        code, lines = bm.run(self.path, TS, "T1", "0", apply=True)
-        self.assertEqual(code, 0, lines)
-        con = db.connect(self.path)
-        ev = json.loads(con.execute("SELECT evidence FROM event_log ORDER BY seq DESC LIMIT 1").fetchone()[0])
-        con.close()
-        self.assertEqual(ev, {"back_move": "T1:BODY_CHANGED:%d" % TS})
-
-    def test_every_back_step_of_a_chain_carries_it(self):
-        self.ticket_at("3")
-        code, lines = bm.run(self.path, TS, "T1", "0", apply=True, done_check="dc")
-        self.assertEqual(code, 0, lines)
-        con = db.connect(self.path)
-        evs = [json.loads(r[0]) for r in con.execute("SELECT evidence FROM event_log WHERE source = 'back-move'")]
-        con.close()
-        self.assertTrue(evs and all(e.get("done_check") == "dc" for e in evs), evs)
-
-    def test_blank_done_check_is_not_written(self):
-        self.ticket_at("1")
-        bm.run(self.path, TS, "T1", "0", apply=True, done_check="  ")
-        con = db.connect(self.path)
-        ev = json.loads(con.execute("SELECT evidence FROM event_log ORDER BY seq DESC LIMIT 1").fetchone()[0])
-        con.close()
-        self.assertNotIn("done_check", ev)
-
-
 class Audit(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
@@ -227,51 +147,6 @@ class Rederive(unittest.TestCase):
     def test_row_t39_exists_stage_one_to_itself(self):
         rows = [r for r in json.loads((Path(__file__).resolve().parents[2] / "rules" / "transitions.json").read_text())["rows"] if r["event"] == "READY_CHECK_PASSED"]
         self.assertEqual([(r["id"], r["from"], r["to"], r["when"], r["ctx"]) for r in rows], [("T03", ["0"], "1", {}, {}), ("T39", ["1"], "=", {}, {})])
-
-    def test_logs_a_truthful_ready_event_with_the_real_hash_and_stays_at_one(self):
-        code, lines = self.go({"T1": GOOD})
-        self.assertEqual(code, 0, lines)
-        self.assertEqual(state_of(self.path), "1")
-        rows = self.rows()
-        self.assertEqual([r["kind"] for r in rows], ["TICKET_CREATED", "READY_CHECK_PASSED", "READY_CHECK_PASSED"])
-        self.assertEqual(rows[2]["stage"], 1)
-        self.assertNotIn("BODY_CHANGED", [r["kind"] for r in rows])
-        ev = json.loads(rows[2]["body"])
-        self.assertEqual(ev["body_hash"], H)
-        self.assertEqual(rows[2]["source"], "rederive")
-        self.assertEqual(ev["evidence"]["rederive"], "T1:READY_CHECK_PASSED:rederive:5000")
-        self.assertEqual(ev["evidence"]["replaces"], "seed-stage:T1:READY_CHECK_PASSED")
-
-    def test_dry_run_writes_nothing(self):
-        n = count(self.path)
-        code, lines = self.go({"T1": GOOD}, apply=False)
-        self.assertEqual((code, count(self.path)), (0, n))
-        self.assertIn("dry run", "\n".join(lines))
-
-    def test_no_body_or_failing_lint_or_not_stage_one_is_refused_and_writes_nothing(self):
-        n = count(self.path)
-        for bodies in ({}, {"T1": BAD}, {"T1": "no section"}):
-            code, lines = self.go(bodies)
-            self.assertEqual((code, count(self.path)), (1, n), (bodies, lines))
-        con = fresh(os.path.join(self.d, "z.sqlite"))
-        ledger.submit(con, env("T5", "c", {"type": "TICKET_CREATED"}, 1))
-        con.close()
-        code, lines = rederive.run(os.path.join(self.d, "z.sqlite"), 5000, "T5", {"T5": GOOD}, apply=True)
-        self.assertEqual(code, 1, lines)
-        self.assertEqual(rederive.run(self.path, 5000, "T404", {}, apply=True)[0], 2)
-
-    def test_a_ticket_whose_ready_event_has_a_hash_has_nothing_to_do(self):
-        self.go({"T1": GOOD})
-        n = count(self.path)
-        code, lines = rederive.run(self.path, 6000, "T1", {"T1": GOOD}, apply=True)
-        self.assertEqual((code, count(self.path)), (0, n), lines)
-        self.assertIn("nothing to do", "\n".join(lines))
-
-    def test_repeat_with_the_same_ts_is_a_duplicate(self):
-        self.go({"T1": GOOD})
-        n = count(self.path)
-        self.assertEqual(rederive.run(self.path, 5000, "T1", {"T1": GOOD}, apply=True)[0], 0)
-        self.assertEqual(count(self.path), n)
 
 
 if __name__ == "__main__":
