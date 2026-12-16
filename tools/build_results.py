@@ -164,6 +164,9 @@ def branch_head(head_reader, t, row):
         raise Cannot(NO_HEAD + "the reader gave no 40-hex head")
     return head
 
+MARKED_WHY = "marked "      # the start of exit_facts._named's reason for a NOT CHECKABLE HERE line (row 2356)
+
+
 def one_ticket(t, row, sweep, events, bodies, runs, now, head_reader=None):
     pr, gs = row.get("pr"), row.get("gh_state")
     head = gs.get("head_sha") if isinstance(gs, dict) else None
@@ -183,14 +186,16 @@ def one_ticket(t, row, sweep, events, bodies, runs, now, head_reader=None):
         named = exit_facts._named(bodies[t], unchecked)
     except exit_facts.NotChecked:
         raise Cannot("the ticket body names no test") from None
-    if unchecked:      # a skipped DoD line (NOT CHECKABLE HERE, id over 300) is UNCHECKED: never a green row on the rest
-        raise Cannot("UNCHECKED: %d DoD line(s) skipped (%s)" % (len(unchecked), unchecked[0]["why"]))
+    other = [u for u in unchecked if not u["why"].startswith(MARKED_WHY)]
+    if other:      # row 2356: a skipped line that is NOT a NOT CHECKABLE HERE marker (an id over 300 characters) is UNCHECKED: never a green row on the rest, the ticket gets no entry
+        raise Cannot("UNCHECKED: %d DoD line(s) skipped (%s)" % (len(unchecked), other[0]["why"]))
+    extra = {"unchecked": len(unchecked)} if unchecked else {}      # row 2356: marker lines are declared live checks (every ticket ends with one): the entry is for the named tests only, with the count; a skipped line is never named, so never passed
     if branch_only:
         # no pr, so no run folder is named by a pr: row-<t>-<head8> with ref row-<t>
         ref = "row-%s" % t
         root = read_junit(runs, ref, head, name="%s-%s" % (ref, head[:8]))      # an absent folder raises NoRunFolder: NOT CHECKED "no run started on that head", no entry (PM ruling 10:40)
-        return {"named": named, "results": results_of(root, named), "hour": hour, "since": since, "head": head, "branch": ref}
-    return {"named": named, "results": results_of(read_junit(runs, pr, head), named), "hour": hour, "since": since, "head": head}
+        return dict({"named": named, "results": results_of(root, named), "hour": hour, "since": since, "head": head, "branch": ref}, **extra)
+    return dict({"named": named, "results": results_of(read_junit(runs, pr, head), named), "hour": hour, "since": since, "head": head}, **extra)
 
 def load_history(path):
     try:
@@ -465,6 +470,8 @@ def _main(argv, reader, clock, out, head_reader=None, body_reader=None):
             nc += 1
             out("NOT CHECKED: ticket %s: %s" % (t, e))
             continue
+        if ent.get("unchecked"):
+            out("UNCHECKED: ticket %s: %d line(s) marked NOT CHECKABLE HERE, entry written for %d named test(s)" % (t, ent["unchecked"], len(ent["named"])))
         count = build_progress.passing(ent["named"], ent["results"])
         ent["history"], log[t] = next_history(old, t, ent["since"], ent["hour"], count)
         entries[t] = ent
