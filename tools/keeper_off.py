@@ -20,6 +20,7 @@ from bifrost import kv_ledger  # noqa: E402
 import keeper_off_env  # noqa: E402
 
 REFUSAL_KV_DB = kv_ledger.REFUSAL
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"
 STEPS = {
     "A": "Blockers W9-4a, W9-4b, W9-4c, W9-4i are on origin/main (git log origin/main --oneline)",
     "B": "Keeper cron lines saved under the state folder with their md5 beside them (never overwritten)",
@@ -107,8 +108,7 @@ def _c(env, c):
     return _r("ok", "both feed lines present, both last log lines exit 0", cmd)
 
 
-def _cut_args(c):
-    return [c["rows"], "--ts", str(c["ts"]), "--expect", str(c["expect"]), "--db", c["db"]]
+SQL_RETIRED = "the SQLite --db cutover is retired (row 2336): use --kv; nothing was run"
 
 
 def _kv_args(c):
@@ -135,13 +135,7 @@ def _d_kv(env, c):
 def _d(env, c):
     if c.get("kv"):
         return _d_kv(env, c)
-    args = _cut_args(c)
-    cmd = "python3 -m bifrost.cutover " + " ".join(args)
-    code, out = env.cutover(args)
-    j = _json(out)
-    if code != 0 or j is None or j.get("rows") != c["expect"]:
-        return _r("not_checked", f"exit {code}, output {out!r}, expect {c['expect']}", cmd)
-    return _r("ok", f"exit 0, count {j['rows']} = expect {c['expect']}", cmd)
+    return _r("not_checked", SQL_RETIRED, "python3 -m bifrost.cutover (not run)")
 
 
 def _saved_ok(env, path):
@@ -205,15 +199,7 @@ def _e(env, c):
 def _f(env, c):
     if c.get("kv"):
         return _f_kv(env, c)
-    args = _cut_args(c) + ["--apply"]
-    cmd = "python3 -m bifrost.cutover " + " ".join(args)
-    code, out = env.cutover(args)  # once; never retried
-    j = _json(out) or {}
-    if code == 0 and j.get("created") == c["expect"]:
-        return _r("ok", f"exit 0, created {j['created']} = rows", cmd)
-    if "already has events" in out:
-        return _r("already_applied", f"refused by the cutover, exit {code}: {out}", cmd)
-    return _r("not_checked", f"exit {code}, output {out!r}", cmd)
+    return _r("not_checked", SQL_RETIRED, "python3 -m bifrost.cutover --apply (not run)")
 
 
 def _f_kv(env, c):
@@ -627,8 +613,8 @@ def main(argv=None, env_factory=None):
     a.add_argument("--ts", type=int)
     a.add_argument("--state-dir", default="~/wo/state")
     a.add_argument("--rows", default="rows.json")
-    a.add_argument("--db", default=None, help="the sqlite ledger for step D (default ledger.sqlite); refused with --kv")
-    a.add_argument("--kv", action="store_true", help="step D checks the KV ledger (bifrost.cutover --kv, dry) instead of the sqlite file")
+    a.add_argument("--db", default=None, help="retired (row 2336): REFUSED, use --kv")
+    a.add_argument("--kv", action="store_true", help="step D checks the KV ledger (bifrost.cutover --kv, dry); required for --run, --go and --rollback")
     a.add_argument("--test-ticket", help="step H: id of the hand-made TEST ticket to move one stage (without it step H is not_checked: no test ticket given)")
     a.add_argument("--bodies", help="step H: bodies file for back_move (JSON {ticket: body}), only for a test ticket at stage 0")
     a.add_argument("--test-to", help="step H: target stage of the test ticket (default: its next stage; ok needs from+1)")
@@ -649,6 +635,9 @@ def main(argv=None, env_factory=None):
     if n.kv and n.db:
         print(REFUSAL_KV_DB, file=sys.stderr)
         return 2
+    if n.db and n.go is None and not n.rollback:
+        print(DB_RETIRED, file=sys.stderr)
+        return 2
     if not (n.run or n.go is not None or n.rollback or n.expect is not None or n.ts is not None):
         print(plan_text())
         return 0
@@ -661,6 +650,9 @@ def main(argv=None, env_factory=None):
         return 2
     if not goes and (n.expect is None or n.ts is None):
         print("keeper_off: NOT CHECKED: the real adapters need --run with --expect N and --ts N; nothing was run.")
+        return 2
+    if not goes and not n.kv:
+        print("keeper_off: NOT CHECKED: --kv is required (the SQLite --db path is retired, row 2336); nothing was run.")
         return 2
     if goes and (not n.kv or n.db):
         print("keeper_off: REFUSED: --go and --rollback need --kv and do not take --db (the sqlite ledger is not used on a live apply); nothing was run.")

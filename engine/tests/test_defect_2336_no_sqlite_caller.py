@@ -22,10 +22,10 @@ REMAINING = {      # callers of ledger.submit / ledger.recompute still to be ret
     "tools/pickup_path.py", "tools/release_tick.py",
 }
 DEFINERS = {"engine/bifrost/ledger.py", "engine/bifrost/envelope.py"}      # where submit and recompute are defined (not callers)
-DB_TOOLS_DONE = ("ledger_recompute_daily", "qa_submit", "rework_tick", "exit_tick", "exit_facts")      # tools whose --db is refused (slices 1, 2); grows per slice
+DB_TOOLS_DONE = ("ledger_recompute_daily", "qa_submit", "rework_tick", "exit_tick", "exit_facts", "keeper_off")      # tools whose --db is refused (slices 1, 2); grows per slice
 STDOUT_REFUSERS = ("exit_tick", "exit_facts")
 EXTRA_ARGS = {"rework_tick": ["--prs", "/nonexistent/prs.json"], "exit_facts": ["--gh-facts", "/nonexistent/g", "--bodies", "/nonexistent/b", "--runlog", "/nonexistent/r", "--out", "/nonexistent/o"]}      # a tool whose parser needs more than --db to reach the refusal
-KV_TOOLS = ("ledger_recompute_daily", "qa_submit", "rework_tick", "exit_tick", "exit_facts")      # tools that must keep their --kv flag
+KV_TOOLS = ("ledger_recompute_daily", "qa_submit", "rework_tick", "exit_tick", "exit_facts", "keeper_off")      # tools that must keep their --kv flag
 REMOVED_TESTS = {      # R4: a removed test, its file, its reason (the PR body lists the same)
     "engine/tests/test_w3_3b_recompute_daily.py": "8 tests, every one builds a SQLite ledger and runs ledger_recompute_daily --db; the recompute they pin has no KV form (the KV holds no event log: --kv is NOT CHECKED, pinned by test_kv_ledger_recompute_daily.py)",
 }
@@ -48,6 +48,11 @@ REMOVED_TEST_NAMES = {      # R4, slice 4: a removed test (the file stays), its 
         "test_doc_names_the_writer_and_the_wrapper_limit": "SQLite-only: pins the ledger_writer function and the --db text in exit_tick.py and its doc; both are gone (the doc now says --db is retired)",
         "test_doc_does_not_contradict_the_writer": "SQLite-only: needs ledger_writer in exit_tick.py; gone",
     },
+}
+
+
+REMOVED_TEST_NAMES["engine/tests/test_p6_keeper_off_go.py"] = {      # R4, slice 8
+    "test_h_ok_path_runs_back_move_once_and_reads_ledger_back": "SQLite-only: ran bifrost.back_move --db with --ts and --bodies and read the stage with the SQLite snippet; KV twin: test_p6_keeper_off_go Ask2KvOnly test_back_move_runs_with_kv_and_no_db_the_stage_is_read_from_the_kv",
 }
 
 
