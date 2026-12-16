@@ -716,8 +716,19 @@ def emit(out):
     return True
 
 
+def open_kv_for_write():
+    """Row 2360: the write handle of --kv --apply = kv_ledger.open_live with the Dum-E stage_sender (the same one build_progress_tick uses since row 2328): the stage move of a passing ticket
+    is ONE ledger.correct request, not QueueUnreachable (kv_ledger refuses a stage change without a sender, row 2276). The tower client is the one ready_fix_tick loads; when it cannot be
+    loaded this raises kv_ledger.NotChecked BEFORE anything is opened or moved. A dry run does not call it."""
+    from bifrost import kv_ledger
+    import build_progress_tick      # lazy: one sender, no second copy
+    import ready_fix_tick      # lazy: one loader of the tower client
+    send = ready_fix_tick.load_dume()
+    return kv_ledger.open_live(by="pickup-path", stage_sender=build_progress_tick.dume_stage_sender(send))
+
+
 def main_kv(a):
-    """--kv: the live KV through kv_ledger.open_live; a NotChecked prints its one line and exits 2 (no fallback to --db)."""
+    """--kv: the live KV through kv_ledger.open_live (with the Dum-E stage_sender under --apply, row 2360); a NotChecked prints its one line and exits 2 (no fallback to --db)."""
     from bifrost import kv_ledger
     if a.db or a.submit:
         print("not checked: --kv takes no --db and no --submit (use --apply)", file=sys.stderr)
@@ -731,7 +742,7 @@ def main_kv(a):
     from build_results import live_head_reader, load_repos      # row 2333: the one live reader (read only, Dum-E commit.get), imported here as kv_ledger is
     head_reader = live_head_reader(repos=load_repos(a.repos)) if a.repos else live_head_reader()
     try:
-        kvl = kv_ledger.open_live(by="pickup-path")
+        kvl = open_kv_for_write() if a.apply else kv_ledger.open_live(by="pickup-path")
     except kv_ledger.NotChecked as e:
         print(str(e))
         return 2
