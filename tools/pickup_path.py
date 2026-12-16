@@ -435,7 +435,7 @@ def check_inputs(tickets, head):
         raise ValueError("head %r is not a full 40-hex sha" % str(head)[:60])
 
 
-def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, controls=None, gate_writer=True, commit_reader=None, ancestor_reader=None, head_reader=None):
+def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, controls=None, gate_writer=True, commit_reader=None, ancestor_reader=None, head_reader=None, behind_reader=None):
     """I/O wrapper: the one read is kvl.rows() (keys it could not read come back as NOT CHECKED lines), then kv_run. mover defaults to the guarded KVLedger.move."""
     check_inputs(tickets, head)
     rows = kvl.rows()
@@ -443,7 +443,7 @@ def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None,
         mover = lambda t, step, cmd, reason, fields=None: kvl.move(t, step, cmd=cmd, reason=reason, apply=True, fields=fields)      # noqa: E731
     if gate_writer is True:      # #2121: the gate results of the move are left on the row through the guarded writer
         gate_writer = lambda t, results: gate_results.write_gate_results(kvl, t, results, by="pickup-path", cmd="pickup-path", reason="gate results of the pickup move", apply=True)      # noqa: E731
-    return kv_run(rows, kv_ledger_failed(kvl), tickets, head, quote, inputs, actor, when, pr, now, apply, client, mover, limit, failed=tuple(getattr(kvl, "failed", None) or ()), controls=controls, gate_writer=gate_writer or None, commit_reader=commit_reader, ancestor_reader=ancestor_reader, **_hr(head_reader))
+    return kv_run(rows, kv_ledger_failed(kvl), tickets, head, quote, inputs, actor, when, pr, now, apply, client, mover, limit, failed=tuple(getattr(kvl, "failed", None) or ()), controls=controls, gate_writer=gate_writer or None, commit_reader=commit_reader, ancestor_reader=ancestor_reader, behind_reader=behind_reader, **_hr(head_reader))
 
 
 def leave_results(gate_writer, row, status, branch, repo):
@@ -478,7 +478,7 @@ def leave_fail_results(gate_writer, row):
         log.warning("gate results for %s: %s", row["ticket"], row["gate_results_note"])
 
 
-def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, failed=(), controls=None, gate_writer=None, commit_reader=None, ancestor_reader=None, head_reader=None):
+def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, failed=(), controls=None, gate_writer=None, commit_reader=None, ancestor_reader=None, head_reader=None, behind_reader=None):
     """The --kv path. mover(ticket, engine step, cmd, reason) does the one guarded move (default: KVLedger.move with apply=True); tests pass a recording one. rows = {ticket: row} as read; the decision is kv_decide (pure). apply False (default): nothing is written. apply True: for a ticket that passes the entry check, ONE guarded stage move 1 -> 2 (KVLedger.move, the one thing the
     sqlite mode records as events: PICKUP_REQUESTED + BUILD_ENTRY_CHECKED), then the branch order through `client` (as in the sqlite mode; None = NOT DONE). A ticket at stage 2 with an entry_head in its row
     gets the branch order only. A failed, skipped or not checked ticket is listed with its reason and the next one goes on."""
@@ -516,6 +516,14 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
                 if row["action"] == "pick":
                     # #2117: the branch is ordered FIRST; the KV move to stage 2 happens only when the order was done or noop (a failed order leaves the row at stage 1)
                     res = order_ref(client, branch, bh, repo)
+                    if (res or {}).get("status") == "conflict" and commit_reader is not None:      # row 2360: the rerun after a failed move: adopt the branch that is already there ONLY when its head is bh (no ancestry guess), else one NOT CHECKED line
+                        nc = adopt_conflict(commit_reader, None, repo, branch, bh, None, behind_reader=behind_reader)
+                        if nc:
+                            row["action"], row["skipped"] = "skip", nc
+                            stuck.append(t)
+                            log.warning("skipped %s: %s", t, nc)
+                            continue
+                        res = {"status": "done", "detail": {"adopted": branch}}      # the branch exists at bh: as if the order was done
                     if (res or {}).get("status") not in ("done", "noop"):
                         row["action"], row["note"] = "skip", not_done(client, branch, res, repo, bh, False)
                         row["skipped"] = row["note"]
@@ -595,7 +603,7 @@ def entry_head_unchecked(commit_reader, repo, sha):
     return "NOT CHECKED: entry_head %s is not a commit of %s (Dum-E answered %r): no order was sent" % (sha, repo, res.get("status") if isinstance(res, dict) else None)
 
 
-def adopt_conflict(commit_reader, ancestor_reader, repo, branch, entry_head, main_sha):
+def adopt_conflict(commit_reader, ancestor_reader, repo, branch, entry_head, main_sha, behind_reader=None):
     """row 2171 AP2: a conflict on a resume order. None = adopt (the branch head equals entry_head, or ancestor_reader(repo, main_sha, head) says it descends from main); else the one NOT CHECKED line."""
     try:
         res = commit_reader(repo, branch)
@@ -607,6 +615,14 @@ def adopt_conflict(commit_reader, ancestor_reader, repo, branch, entry_head, mai
         return "NOT CHECKED: Dum-E answered conflict for %s in %s and its head was not read: a person decides" % (branch, repo)
     if bhead == entry_head:
         return None
+    behind = None      # row 2360 (pick only): the branch head is an ancestor of entry_head (main) = it holds no commit main lacks; adopted ONLY when READ positively, else NOT CHECKED
+    if callable(behind_reader):
+        try:
+            behind = behind_reader(repo, bhead, entry_head)
+        except Exception:
+            behind = None
+    if behind is True:
+        return None
     desc = None
     if callable(ancestor_reader) and isinstance(main_sha, str):
         try:
@@ -616,7 +632,8 @@ def adopt_conflict(commit_reader, ancestor_reader, repo, branch, entry_head, mai
     if desc is True:
         return None
     return "NOT CHECKED: Dum-E answered conflict for %s in %s: head %s is not entry_head %s and %s: a person decides" % (
-        branch, repo, bhead[:8], entry_head[:8], "does not descend from main" if desc is False else "its descent from main was not read")
+        branch, repo, bhead[:8], entry_head[:8], "does not descend from main" if desc is False else "its descent from main was not read") + (
+        "" if behind is None and not callable(behind_reader) else "; %s" % ("it holds a commit main lacks" if behind is False else "its place behind main was not read (git merge-base --is-ancestor)"))
 
 
 KEY_BAD = re.compile(r"[^A-Za-z0-9\-_.:]")
@@ -670,6 +687,20 @@ def kv_exit(out):
     return 0 if all((r.get("check", {}).get("result") == "pass" or "resumed" in r) and not r.get("lead_refused") and "NOT DONE" not in r.get("note", "") for r in rows) else 1
 
 
+def git_behind_reader(repo_dir):
+    """Row 2360: behind_reader(repo, branch_head, bh) from `git -C repo_dir merge-base --is-ancestor <branch_head> <bh>` (the tower checkout): True = rc 0 (the branch holds no commit bh lacks), False = rc 1,
+    None = anything else (an object the checkout does not have, git missing, a timeout): NOT CHECKED, never adopted. Read only; the checkout must hold both commits."""
+    def behind(repo, branch_head, bh):
+        if not (HEX40.fullmatch(branch_head or "") and HEX40.fullmatch(bh or "")):
+            return None
+        try:
+            rc = subprocess.run(["git", "-C", repo_dir, "merge-base", "--is-ancestor", branch_head, bh], capture_output=True, timeout=30).returncode
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return True if rc == 0 else False if rc == 1 else None
+    return behind
+
+
 def _dume_readers():
     """row 2171: the Dum-E READ side of the resume check: (commit_reader(repo, ref) through commit.get, ancestor_reader None: Dum-E has no compare op, so a conflict is adopted only when the branch head equals entry_head).
     When dume_client cannot be imported the reader raises, so a resume is NOT CHECKED (never unchecked)."""
@@ -716,8 +747,19 @@ def emit(out):
     return True
 
 
+def open_kv_for_write():
+    """Row 2360: the write handle of --kv --apply = kv_ledger.open_live with the Dum-E stage_sender (the same one build_progress_tick uses since row 2328): the stage move of a passing ticket
+    is ONE ledger.correct request, not QueueUnreachable (kv_ledger refuses a stage change without a sender, row 2276). The tower client is the one ready_fix_tick loads; when it cannot be
+    loaded this raises kv_ledger.NotChecked BEFORE anything is opened or moved. A dry run does not call it."""
+    from bifrost import kv_ledger
+    import build_progress_tick      # lazy: one sender, no second copy
+    import ready_fix_tick      # lazy: one loader of the tower client
+    send = ready_fix_tick.load_dume()
+    return kv_ledger.open_live(by="pickup-path", stage_sender=build_progress_tick.dume_stage_sender(send))
+
+
 def main_kv(a):
-    """--kv: the live KV through kv_ledger.open_live; a NotChecked prints its one line and exits 2 (no fallback to --db)."""
+    """--kv: the live KV through kv_ledger.open_live (with the Dum-E stage_sender under --apply, row 2360); a NotChecked prints its one line and exits 2 (no fallback to --db)."""
     from bifrost import kv_ledger
     if a.db or a.submit:
         print("not checked: --kv takes no --db and no --submit (use --apply)", file=sys.stderr)
@@ -731,13 +773,14 @@ def main_kv(a):
     from build_results import live_head_reader, load_repos      # row 2333: the one live reader (read only, Dum-E commit.get), imported here as kv_ledger is
     head_reader = live_head_reader(repos=load_repos(a.repos)) if a.repos else live_head_reader()
     try:
-        kvl = kv_ledger.open_live(by="pickup-path")
+        kvl = open_kv_for_write() if a.apply else kv_ledger.open_live(by="pickup-path")
     except kv_ledger.NotChecked as e:
         print(str(e))
         return 2
     try:
         head = a.head or subprocess.run(["git", "-C", a.repo, "rev-parse", "origin/main"], capture_output=True, text=True, check=True).stdout.strip()
         out = run_kv(kvl, a.tickets, head, a.quote, {k: getattr(a, k) for k in INPUTS}, actor=a.actor, when=a.when, apply=a.apply, client=_dume_client() if a.apply else None, controls=ctl, head_reader=head_reader,
+                     behind_reader=git_behind_reader(a.repo) if a.apply else None,
                      **dict(zip(("commit_reader", "ancestor_reader"), _dume_readers() if a.apply else (None, None))))
     except (OSError, ValueError, kv_ledger.NotChecked, EngineError, subprocess.CalledProcessError) as e:
         print("not checked: %s" % e, file=sys.stderr)

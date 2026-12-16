@@ -116,7 +116,8 @@ class Defect2171(unittest.TestCase):
         from bifrost import kv_ledger
         a = pickup_path.argparse.Namespace(db=None, submit=False, controls=None, apply=apply, head=MAIN, quote=QUOTE, actor="relay", when=None, tickets=["7"], repo=".", **{k: None for k in pickup_path.INPUTS})
         rd, anc, seen = (lambda repo, ref: None), None, {}
-        with mock.patch.object(kv_ledger, "open_live", lambda by=None: SimpleNamespace(close=lambda: None)), \
+        with mock.patch.object(kv_ledger, "open_live", lambda by=None, stage_sender=None: SimpleNamespace(close=lambda: None)), \
+                mock.patch("ready_fix_tick.load_dume", lambda: (lambda *a, **k: {"status": "done"})), \
                 mock.patch.object(pickup_path.ctl_mod, "pause_view", lambda ctl, name: ("run", [])), \
                 mock.patch.object(pickup_path, "_dume_client", lambda: "client"), \
                 mock.patch.object(pickup_path, "_dume_readers", lambda: (rd, anc)), \
