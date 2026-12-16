@@ -84,22 +84,45 @@ def once_path(bundle_dir, t, since):
     return os.path.join(bundle_dir, "build-stop-%s-%s.done" % (t, since))
 
 
-def local_branch_exists(branch, repo=None):
-    """I/O. row 2362: True only when the checkout holds a LOCAL branch <branch> (git rev-parse --verify refs/heads/<branch>, exit 0); a missing branch, git, a timeout or any OS error is False (never raises)."""
+BIFROST_REPO = "insyncalan/bifrost-2.0"
+MIRROR_REPO_DIR = "insyncalan__bifrost-2.0.git"
+FETCH_TIMEOUT = 120      # row 2363: the same wait the junit producer gives `dume git fetch`
+MIRROR_PREFIX = "refs/mirror/heads/"      # READ 12-16 21:21 on the tower: `dume git fetch row-2347 --repo insyncalan/bifrost-2.0` -> refs/mirror/heads/row-2347
+
+
+def mirror_git(mirror=None):
+    """PURE. the bare mirror of bifrost-2.0 that Dum-E fills: $DUME_MIRROR or ~/wo/mirror, then insyncalan__bifrost-2.0.git."""
+    return os.path.join(mirror or os.environ.get("DUME_MIRROR") or os.path.expanduser("~/wo/mirror"), MIRROR_REPO_DIR)
+
+
+def fetch_branch(branch):
+    """I/O. row 2363: `dume git fetch <branch> --repo insyncalan/bifrost-2.0` (the Dum-E READ op git.fetch, no GitHub call here), at most FETCH_TIMEOUT s -> its exit code; a missing dume, a timeout or any OS error is 1 (never raises)."""
     try:
-        return subprocess.run(["git", "rev-parse", "--verify", "--quiet", "refs/heads/%s" % branch], cwd=repo or CHECKOUT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=30).returncode == 0
+        return subprocess.run(["dume", "git", "fetch", branch, "--repo", BIFROST_REPO], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=FETCH_TIMEOUT).returncode
+    except (OSError, subprocess.SubprocessError):
+        return 1
+
+
+def branch_in_mirror(branch, mirror=None):
+    """I/O. True only when the mirror holds refs/mirror/heads/<branch> as a commit (git --git-dir <mirror> rev-parse --verify --quiet <ref>^{commit}, exit 0); anything else is False (never raises)."""
+    try:
+        return subprocess.run(["git", "--git-dir", mirror_git(mirror), "rev-parse", "--verify", "--quiet", "%s%s^{commit}" % (MIRROR_PREFIX, branch)], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
 
-def need_local_branch(t, repo=None):
-    """row 2362: a stop bundles the LOCAL branch row-<t> of the checkout; without it the line is NOT CHECKED (dry and apply), nothing is bundled or moved. Raises ValueError."""
-    if not local_branch_exists("row-%s" % t, repo):
-        raise ValueError("the checkout has no local branch row-%s to bundle: nothing bundled, nothing moved" % t)
+def need_branch(t, mirror=None):
+    """row 2363: a stop bundles row-<t> FROM THE MIRROR (no --repo checkout needed): `dume git fetch row-<t>` first, then the mirror must hold refs/mirror/heads/row-<t>. A failed fetch, or a ref still missing after it,
+    is NOT CHECKED (dry and apply): nothing is bundled or moved. Raises ValueError."""
+    branch = "row-%s" % t
+    if fetch_branch(branch) != 0:
+        raise ValueError("the fetch of %s through Dum-E failed or timed out: nothing bundled, nothing moved" % branch)
+    if not branch_in_mirror(branch, mirror):
+        raise ValueError("the mirror has no %s%s after the fetch: nothing bundled, nothing moved" % (MIRROR_PREFIX, branch))
 
 
-def plan_stop(t, ent, since, bundle_dir):
+def plan_stop(t, ent, since, bundle_dir, mirror=None):
     """PURE. -> the gate_fail_orders.plan_bundle plan {path, argv} of one stop. Raises ValueError (the caller says NOT CHECKED) for an absent or unreadable branch or no bundle dir."""
     if not bundle_dir:
         raise ValueError("a stop needs --bundle-dir, the folder of the bundle")
@@ -111,7 +134,7 @@ def plan_stop(t, ent, since, bundle_dir):
     except ValueError:
         raise ValueError("the branch %r cannot be bundled (not a branch name)" % branch[:60])
     path = os.path.abspath(plan["path"])      # absolute: the bundle runs in the checkout, and a path can then never start with '-'
-    return {"path": path, "argv": ["git", "bundle", "create", "--", path, branch]}
+    return {"path": path, "argv": ["git", "--git-dir", mirror_git(mirror), "bundle", "create", "--", path, MIRROR_PREFIX + branch]}      # row 2363: the bundle is made in the mirror, from the fetched ref
 
 
 class PinnedRev:
@@ -434,7 +457,7 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None, ctx=None):
                     out("would write: " + tag)
                     try:
                         plan = plan_stop(t, ent, since, a.bundle_dir)
-                        need_local_branch(t, a.repo)
+                        need_branch(t)
                     except ValueError as e:
                         bad += 1
                         out("ticket %s NOT CHECKED: %s" % (t, e))
@@ -449,7 +472,7 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None, ctx=None):
                     out("already written: " + tag)      # the once-key <t>:BUILD_STOPPED:<since> is recorded: nothing written, no second bundle, no second move
                     continue
                 plan = plan_stop(t, ent, since, a.bundle_dir)      # every refusal comes BEFORE the ledger write
-                need_local_branch(t, a.repo)
+                need_branch(t)
                 if kv is None:
                     kv = (kv_open or open_kv_for_write)()
                 stage, first = kv_stage(kv, t)      # the ONE read the move is pinned to, taken before the event is written
