@@ -242,13 +242,6 @@ class Rederive(unittest.TestCase):
         self.assertEqual(ev["evidence"]["rederive"], "T1:READY_CHECK_PASSED:rederive:5000")
         self.assertEqual(ev["evidence"]["replaces"], "seed-stage:T1:READY_CHECK_PASSED")
 
-    def test_the_hash_now_feeds_the_readers(self):
-        from bifrost import feed
-        self.go({"T1": GOOD})
-        con = db.connect(self.path)
-        self.assertEqual(feed.last_body_hash(con, "T1"), H)
-        con.close()
-
     def test_dry_run_writes_nothing(self):
         n = count(self.path)
         code, lines = self.go({"T1": GOOD}, apply=False)

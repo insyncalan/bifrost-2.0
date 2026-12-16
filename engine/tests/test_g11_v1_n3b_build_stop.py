@@ -1,6 +1,7 @@
 """Row NEW-N3b (G11 V1): tools/build_progress_tick.py --apply --db LEDGER --switch FILE writes BUILD_STOPPED through red_marker.send_back for a stage 2 ticket the step says to stop.
 Without the switch file a person makes it stays REFUSED. The KV reader is an injected fake, the ledger is a temp sqlite file, the clock is a fake: no live KV, no GitHub, no wo.py, no crontab, no real clock.
 LIMIT: whether a BUILD_STOPPED in the sqlite ledger moves the live KV row is NOT CHECKED. No test is skipped."""
+import datetime
 import json
 import os
 import re
@@ -13,6 +14,7 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import build_progress_tick  # noqa: E402
+import exit_tick_run  # noqa: E402
 from bifrost import db, heartbeat, ledger  # noqa: E402
 from tests import derived_pins as dp  # noqa: E402
 
@@ -64,6 +66,13 @@ class Base(unittest.TestCase):
         with open(self.switch, "w") as f:
             f.write("on\n")
 
+    def fresh_log(self):      # row 2336 slice 7: --kv --apply needs 3 clean dry runs in the run log (row 2342)
+        p = os.path.join(self.dir, "run.jsonl")
+        with open(p, "w") as f:
+            for m in (3, 2, 1):
+                f.write(json.dumps({"ts": datetime.datetime.fromtimestamp(NOW - 60 * m, exit_tick_run.DUBAI).strftime(exit_tick_run.TS_FORMAT), "mode": "dry", "rc": 0}) + "\n")
+        return p
+
     def seed(self, *tickets):
         con = db.migrate(db.connect(self.dbpath))
         for t in tickets:
@@ -82,7 +91,7 @@ class Base(unittest.TestCase):
         return build_progress_tick.main(argv, reader=reader or (lambda: (rows, [])), out=self.lines.append, clock=lambda: NOW, runner=lambda argv: 0, kv_open=FakeKV)
 
     def apply(self, p, rows=ROWS):
-        return self.run_main(["--results", p, "--apply", "--db", self.dbpath, "--switch", self.switch], rows=rows)
+        return self.run_main(["--results", p, "--apply", "--kv", "--switch", self.switch], rows=rows)
 
     def events(self, ticket=None):
         con = db.connect(self.dbpath)
@@ -132,7 +141,7 @@ class Refusal(Base):
         for extra in cases:
             self.lines.clear()
             calls = []
-            rc = self.run_main(["--results", p, "--apply", "--db", self.dbpath, *extra], reader=lambda: calls.append(1) or (ROWS, []))
+            rc = self.run_main(["--results", p, "--apply", "--kv", *extra], reader=lambda: calls.append(1) or (ROWS, []))
             self.assertEqual(rc, 2, extra)
             want = REFUSED_SWITCH % (extra[1] if extra else "(none)")
             self.assertEqual(self.lines[0], want, extra)
@@ -166,7 +175,7 @@ class Dry(Base):
     def test_dry_says_would_write_and_writes_nothing(self):
         p = self.results({"10": entry(hour=5), "20": entry(4, hour=2, history=(1,)), "40": entry(hour=6)})
         before = sorted(os.listdir(self.dir))
-        for extra in ([], ["--db", self.dbpath, "--switch", self.switch]):
+        for extra in ([], ["--kv", "--switch", self.switch]):
             self.lines.clear()
             rc = self.run_main(["--results", p, *extra])
             self.assertEqual(rc, 0)
@@ -179,86 +188,13 @@ class Dry(Base):
         self.assertFalse(os.path.lexists(self.dbpath))
 
 
-class Apply(Base):
-    def test_stop_is_written_once_per_ticket_with_red_at_hour_5(self):
-        self.seed("10", "20", "40")
-        p = self.results({"10": entry(hour=5), "20": entry(4, hour=2, history=(1,)), "40": entry(hour=6)})
-        rc = self.apply(p, {"10": {"stage": 2, "stage_numbering": 2}, "20": {"stage": 2, "stage_numbering": 2}, "40": {"stage": 2, "stage_numbering": 2}})
-        self.assertEqual(rc, 0)
-        b = os.path.join(self.dir, "state", "build-stop-%s-%d.bundle" % ("%s", SINCE))
-        self.assertEqual(self.lines, ["build_progress_tick writer=ledger-event", "ticket 10 no movement count 3 last 3", "bundled: ticket 10 " + b % "10",
-                                      "applied 10: KV stage 2 -> 1", "written: ticket 10 BUILD_STOPPED hour 5", "ticket 20 movement count 4 last 1", "ticket 40 no movement count 3 last 3",
-                                      "bundled: ticket 40 " + b % "40", "applied 40: KV stage 2 -> 1", "written: ticket 40 BUILD_STOPPED hour 6", "build-progress tickets=3 not_checked=0"])
-        ev = self.events()
-        self.assertEqual([t for t, _ in ev], ["10", "40"])
-        self.assertEqual(ev[0][1]["red"], {"hour": 5, "reason": "no movement: count 3, last 3"})
-        self.assertNotIn("red", ev[1][1])
-        self.assertEqual(self.orders(), 1)      # the BOARD_SET marker order exists for the hour 5 ticket only
-        con = db.connect(self.dbpath)
-        try:
-            row = con.execute("SELECT ts, source_id FROM event_log WHERE ticket = '10' AND kind = 'BUILD_STOPPED'").fetchone()
-        finally:
-            con.close()
-        self.assertEqual(row["ts"], SINCE)      # the window start, never the wall clock
-        self.assertEqual(row["source_id"], "stop:10:5:%d" % SINCE)
-
-    def test_a_second_run_writes_nothing_new(self):
-        self.seed("10")
-        p = self.results({"10": entry(hour=5)})
-        one = {"10": {"stage": 2, "stage_numbering": 2}}
-        self.assertEqual(self.apply(p, one), 0)
-        n = self.all_count()
-        self.lines.clear()
-        self.assertEqual(self.apply(p, one), 0)
-        self.assertEqual(self.lines[:3], ["build_progress_tick writer=ledger-event", "ticket 10 no movement count 3 last 3", "already written: ticket 10 BUILD_STOPPED hour 5"])
-        self.assertIn("already written: ticket 10 BUILD_STOPPED hour 5", self.lines)
-        self.assertEqual(self.all_count(), n)
-        self.assertEqual(len(self.events()), 1)
-        self.assertEqual(self.orders(), 1)
-
-    def test_only_a_stop_is_written_and_a_refusal_is_not_checked(self):
-        self.seed("10", "20", "40")
-        rows = {"10": {"stage": 2, "stage_numbering": 2}, "20": {"stage": 2, "stage_numbering": 2}, "30": {"stage": 1, "stage_numbering": 2}, "40": {"stage": 2, "stage_numbering": 2}, "50": {"stage": 2, "stage_numbering": 2}, "60": {"stage": 2, "stage_numbering": 2}, "70": {"stage": 2, "stage_numbering": 2}, "80": {"stage": 2, "stage_numbering": 2}}
-        p = self.results({"10": entry(hour=5),                                  # stop: written
-                          "20": entry(4, hour=2, history=(1,)),                 # keep (moved)
-                          "30": entry(hour=5),                                  # not at stage 2: never read
-                          "40": entry(hour=5, since=None),                      # stop but no whole since
-                          "50": entry(2, hour=0, history=()),                   # baseline
-                          "60": entry(4, hour=0, history=()),                   # already done
-                          "70": {"named": NAMED, "results": "x", "hour": 5, "history": [3], "since": SINCE}})      # not checked; 80 has no entry
-        rc = self.apply(p, rows)
-        self.assertEqual(rc, 2)
-        self.assertEqual([t for t, _ in self.events()], ["10"])
-        self.assertIn("written: ticket 10 BUILD_STOPPED hour 5", self.lines)
-        self.assertEqual([l for l in self.lines if l.startswith("written")], ["written: ticket 10 BUILD_STOPPED hour 5"])
-        for t in ("40", "70", "80"):
-            self.assertTrue([l for l in self.lines if l.startswith("ticket %s NOT CHECKED" % t)], t)
-        self.assertEqual(self.lines[-1], "build-progress tickets=7 not_checked=3")
-        # a ticket the ledger does not know: the ledger refuses, NOT CHECKED with the reason, the others still handled
-        self.lines.clear()
-        p2 = self.results({"10": entry(hour=5), "99": entry(hour=5), "40": entry(hour=5)}, "r2.json")
-        rc = self.run_main(["--results", p2, "--apply", "--db", self.dbpath, "--switch", self.switch], rows={"10": {"stage": 2, "stage_numbering": 2}, "99": {"stage": 2, "stage_numbering": 2}, "40": {"stage": 2, "stage_numbering": 2}})
-        self.assertEqual(rc, 2)
-        got = [l for l in self.lines if l.startswith("NOT CHECKED: ticket 99: the ledger refused BUILD_STOPPED (")]
-        self.assertEqual(len(got), 1, self.lines)
-        self.assertTrue(got[0].endswith(")"))
-        self.assertIn("already written: ticket 10 BUILD_STOPPED hour 5", self.lines)
-        self.assertIn("written: ticket 40 BUILD_STOPPED hour 5", self.lines)
-        con = db.connect(self.dbpath)
-        try:
-            self.assertEqual(con.execute("SELECT COUNT(*) FROM event_log WHERE ticket = '99' AND kind = 'BUILD_STOPPED'").fetchone()[0], 0)
-        finally:
-            con.close()
-
-
 class Hostile(Base):
     def run_file(self, path):
         self.lines.clear()
-        rc = self.run_main(["--results", path, "--apply", "--db", self.dbpath, "--switch", self.switch], rows={"10": {"stage": 2, "stage_numbering": 2}})
+        rc = self.run_main(["--results", path, "--apply", "--kv", "--runlog", self.fresh_log(), "--switch", self.switch], rows={"10": {"stage": 2, "stage_numbering": 2}})
         self.assertEqual(rc, 2, self.lines)
         self.assertEqual(self.lines[-1], "build-progress tickets=1 not_checked=1", self.lines)
         self.assertFalse([l for l in self.lines if "crashed" in l or "Traceback" in l], self.lines)
-        self.assertEqual(self.events(), [])
 
     def test_hostile_results_and_since_are_not_checked(self):
         self.seed("10")
@@ -291,7 +227,6 @@ class Hostile(Base):
             e = entry()
             e["hour"] = h
             self.run_file(self.results({"10": e}, "h.json"))
-        self.assertEqual(self.events(), [])
         for exc in (KeyboardInterrupt, SystemExit):
             def boom():
                 raise exc()
@@ -314,7 +249,7 @@ class Doc(unittest.TestCase):
         text = read_text(DOC)
         self.assertEqual(text.count("\n## The stop switch\n"), 1)
         sec = text.split("\n## The stop switch\n")[1].split("\n## ")[0]
-        self.assertIn("--apply --db LEDGER --switch FILE", sec)
+        self.assertIn("--apply --kv --runlog FILE --switch FILE", sec)      # row 2336 slice 7: was "--apply --db LEDGER --switch FILE"
         self.assertIn("a person", sec)
         self.assertIn("never carries", sec)
         self.assertIn("remove the file", sec)

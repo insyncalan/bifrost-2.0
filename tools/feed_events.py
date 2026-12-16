@@ -8,6 +8,7 @@ A second run while the lock is held does nothing and says so (exit 0). Exit 0 ok
 --kv --apply --state-file FILE (row 1918, live ticket intake): polls events.list (GET) with the state file, reads the title with ONE issue.get per NEW ticket, and creates the stage 0 KV row (stage, stage_numbering 2, title, src, by, ts; no owner) through the guarded write (mode create) ONLY, by feed-intake; a key that is there is `exists`, never touched; a failed read or write is NOT CHECKED for that ticket (the next is still done, exit 2, the poll state is kept so the event is read again); an events.list gap is NOT CHECKED. OPT-IN (row 1945): --apply creates rows ONLY when the env BIFROST_FEED_INTAKE_LIVE is exactly 1 (after strip); unset or any other text = dry: nothing polled, read or written, `intake: live switch not set, dry`, exit 0. No cron line with --apply is installed by anyone until this row is merged and the tower owner has set BIFROST_FEED_INTAKE_LIVE=1 on purpose. --max-creates N (default 20, below 1 is REFUSED, exit 1) caps the creates of one run: the rest are `deferred: ticket T` lines and the poll state is NOT advanced, so the next run reads them again. The stored title has control characters replaced by a space and is cut at 256 (NOT CHECKED note, the row is still created). The last line is `intake: created=N deferred=M not_checked=K`. KNOWN LIMIT (poison ticket): a ticket whose issue.get or write keeps failing keeps the poll state at the old last_id, so every run reads again from the same id and exits 2 until it is fixed; the tickets after it are still created (idempotent); a retry cap per ticket is a later row. Lock: STATE.lock (held = nothing done, exit 0). --apply with --events is not built (exit 2). --repo defaults to --plan-repo. Reads on a dry run: the events file and the KV rows (0 issue.get, 0 writes); it prints one `feed intake` shadow line (events, kinds, new, exists, not_checked, the first new ticket numbers).
 --kv without --apply: the live KV (bucket ITEMS, kv_ledger.cli_open('feed-events'); tower python) instead of --db, DRY ONLY: --kv --events FILE (a json list of Collector events, made by the caller from GitHub: the tool never polls or calls GitHub) prints the plan it would make as guarded KV moves, one `plan:` line each, and writes nothing (no ledger, no state file, no lock, no run log, no closed log, no refresh). --kv with --db is REFUSED (exit 2); no readable --events is NOT CHECKED (exit 2). A failed-read key and a row with a stage outside 0..8 or a pair outside the rules are NOT CHECKED (exit 2). The move of an event is read from rules/transitions.json by the engine stage of the row (kv_ledger.row_engine_stage; sub_state rework = 4R): one target = a move (kv_ledger.plan_move), '=' or the same stage = no move, no matching row stage = outside the pipeline (feed.py: github_fact, no move), several targets = NOT CHECKED. The KV holds no event log: the event record itself is not written, a BODY_CHANGED is compared with the row's ready_hash (absent = NOT CHECKED), a TICKET_CREATED with no row is planned as a stage 0 create (row 1918; kv_plan without intake= keeps the old NOT CHECKED).
 --kv --apply --live-flag FILE (row 2209, live intake with an explicit allow-list): the flag FILE is the live switch (a regular file, not empty; a missing file, a symlink, a directory or an empty file = dry: `intake: live flag not set, dry`, nothing polled, read or written; checked at EVERY run, so removing the file stops the writes at the next tick). Row 2261: the entry rule is ONE config value, --entry-config FILE (json, optional keys min_number and labels; min_number is REQUIRED, from the file or --floor N: no file and no --floor = NOT CHECKED, nothing polled, nothing written; ruling 08-12); no label and no floor is in code. A MERGED event of CODE_REPO goes to --merge-events FILE, the file merge_tick reads, and no KV row is moved here. Every new row is made ONLY by the Dum-E op ledger.create (requester feed-intake, key ledger-create-N) and read back; nothing is written in this process. `--kv --replay N1,N2,...` (row 2261): a one-off list of issue numbers, dry plan first (one line each: create, exists or refused; 0 sent), `--replay-apply --live-flag FILE` sends one ledger.create per `create` line; a closed issue is refused, a number with a row is `exists` and not sent. Anything else is skipped and named with its reason. A short page, a count that is not the page size, an unreadable source, or items with no readable event are NOT CHECKED (exit 2, nothing written). ONE `feed live events=N writes=W skipped=...` line per run. The legacy env switch of --apply is unchanged and is not read when --live-flag is given.
+Row 2336 slice 7: the SQLite --db path (feed.run_once, the inbox, the ledger append) is retired: --db is REFUSED (one line, exit 2, nothing opened); the --db text above is history, only --kv remains.
 LIMIT: the live KV path is NOT CHECKED here (no NATS access); the live ledger path, the requester's allow rule and a real events.list reply are NOT CHECKED here (tests use fakes)."""
 import argparse
 import datetime
@@ -23,10 +24,12 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHECKOUT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import db, feed, heartbeat, kv_intake, kv_ledger, poller  # noqa: E402
+from bifrost import feed, heartbeat, kv_intake, kv_ledger, poller  # noqa: E402
 from bifrost.collector import Collector  # noqa: E402
 import poll_events  # noqa: E402
 import exit_tick  # noqa: E402
+
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"
 
 
 with open(os.path.join(HERE, "..", "rules", "transitions.json")) as _f:
@@ -276,24 +279,6 @@ def _reset_write(a, state, line):
                 pass
         return "a write failed (%s)" % type(e).__name__
     return None
-
-
-def ledger_pending(path):
-    """None when every migration of the folder is applied, else a short text (read only: mode=ro and query_only, nothing is made, nothing migrated). A file that cannot be read this way counts as pending."""
-    import sqlite3
-    from urllib.parse import quote
-    try:
-        con = sqlite3.connect("file:%s?mode=ro" % quote(os.path.realpath(path)), uri=True)
-        try:
-            con.execute("PRAGMA query_only = ON")
-            listed = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").fetchone()
-            done = {r[0] for r in con.execute("SELECT name FROM schema_migrations")} if listed else set()
-        finally:
-            con.close()
-    except sqlite3.Error as e:
-        return "no readable schema (%s)" % type(e).__name__
-    todo = sorted(f.name for f in db.MIGRATIONS.glob("*.sql") if f.name not in done)
-    return "%d migrations" % len(todo) if todo else None
 
 
 def not_seen_text(old_id, oldest):
@@ -1152,55 +1137,11 @@ def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None, send=N
         return rc
     if a.kv:
         return main_kv(a, out, fetch, send, clock, store_reader)
-    if a.apply or a.events:
-        ap.error("--apply and --events are for --kv")
-    for k in ("repo", "db", "state_file", "lock_file", "run_log"):
-        if not getattr(a, k):
-            ap.error("--%s is required (or --kv)" % k.replace("_", "-"))
-    lock = open(a.lock_file, "a")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        out("feed skipped: another run holds the lock")
-        return 0
-    try:
-        if not os.path.isfile(a.db):
-            out("feed poll=not_checked (the ledger file is not there)")
-            return 2
-        try:
-            state = _read_json(a.state_file) if os.path.isfile(a.state_file) else {}
-            if not isinstance(state, dict):
-                raise ValueError("state")
-        except (OSError, ValueError):
-            out("feed poll=not_checked (the state file is not readable)")
-            return 2
-
-        def save(s):
-            tmp = a.state_file + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump(s, f)
-            os.replace(tmp, a.state_file)
-        pending = ledger_pending(a.db)      # row 2237 (Q3): read-only look first; this run never migrates
-        if pending:
-            out("NOT CHECKED: the ledger %s has %s not applied: this run does not migrate, nothing written" % (a.db, pending))
-            return 2
-        con = db.connect(a.db)
-        now = int(clock())
-        c = feed.run_once(con, fetch or poll_events.dume_fetch(a.requester), a.repo, state, now, save, a.plan_repo, refresh or dume_refresh(a.plan_repo, a.requester), reset=a.reset_cursor is not None)
-        closed_log = a.closed_log or os.path.join(os.path.dirname(os.path.abspath(a.run_log)), "closed-by-hand.jsonl")
-        append_closed(closed_log, c["closed_by_hand"], now)
-        with open(a.run_log, "a") as f:
-            f.write(json.dumps(dict(c, ts=now), sort_keys=True) + "\n")
-        if c["poll"] in ("gap", "ahead", "reset", "refused"):      # row 2237 (ahead: row 2335): ONE named line (no counters line before it), the same rules as --kv --apply
-            g = c["gap_ids"]
-            return gap_gate(a, out, state, {"status": c["poll"], "old_id": g["old_id"], "newest_id": g["newest_id"], "oldest_id": g["oldest_id"]}, clock)
-        out(feed.line(c))
-        return 2 if c["poll"] == "not_checked" or c["engine_error"] else 0
-    except Exception as e:      # noqa: BLE001  (a crash is not_checked, never "no change")
-        out("feed poll=not_checked (crash: %s)" % type(e).__name__)
+    if a.db:
+        out(DB_RETIRED)
         return 2
-    finally:
-        lock.close()
+    out("NOT CHECKED: --kv is required (the SQLite --db path is retired, row 2336), nothing opened, nothing written")
+    return 2
 
 
 if __name__ == "__main__":

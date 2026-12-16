@@ -12,22 +12,19 @@ The file must be a regular file (exit_tick.open_regular: lstat, O_NONBLOCK|O_NOF
 Row 2314: `--kv --apply --switch FILE --bundle-dir DIR` (no --db) writes BUILD_STOPPED to the KV ledger ONLY: the one existing guarded path back_move.run_kv moves the stage 2 row to 1 and carries the key <t>:BUILD_STOPPED:<since> in the row (Dum-E, no new write path); one write per stopped row, the once-record makes a rerun write nothing, and no sqlite event and no red order are made (add --db for those, as before). Without --apply, --kv is dry; with --apply and no switch file it is REFUSED (exit 2, nothing written).
 Row 2328: the default write handle of --kv --apply is kv_ledger.open_live with a Dum-E stage_sender (open_kv_for_write, requester tower, op ledger.correct), so the BUILD_STOPPED move 2 -> 1 leaves the tick as ONE queue request; the tower client not loadable = NOT CHECKED, exit 2, before the bundle. An injected kv_open is used as before.
 Dry is the default: nothing is written; a ticket the step says to stop gets a `would write` line. --apply alone is REFUSED (exit 2): no writer is named.
---apply --db LEDGER --switch FILE (row NEW-N3b) writes BUILD_STOPPED for each stage 2 ticket whose step is "stop", through bifrost.red_marker.send_back (red and its BOARD_SET order at hour 5 only),
-with ts = the entry's `since` (the window start, a whole number: never the wall clock), so a second run is a duplicate and writes nothing. It is REFUSED unless the switch is a regular file a person made
-(exit_tick.open_regular: never blocks, no symlink). The cron line never carries --apply.
+Row 2336 slice 7: the SQLite --db path (the BUILD_STOPPED event through bifrost.red_marker.send_back, the SPLIT line) is retired: --db is REFUSED (one line, exit 2, nothing opened); only --kv writes. --apply needs a switch that is a regular file a person made (exit_tick.open_regular: never blocks, no symlink). The cron line never carries --apply.
 Row 2136b: with --bundle-dir DIR a stop then (1) reads the KV row ONCE, before the event is written (engine stage must be exactly 2, else NOT CHECKED, nothing written; that read's revision is the pin); (2) runs gate_fail_orders.plan_bundle's `git bundle create -- DIR/build-stop-<t>-<since>.bundle <branch>` (DIR made absolute)
 (the entry's `branch`; absent or junk = NOT CHECKED); (3) only when that exited 0, back_move.run_kv(kvl, t, "1", apply=True, event_id="<t>:BUILD_STOPPED:<since>") (given the first read, so its if_rev is that revision) moves the row 2 -> 1 (guarded path, no direct KV write). The once-key <t>:BUILD_STOPPED:<since> is the file
 DIR/build-stop-<t>-<since>.done, made after (2) and (3) both succeeded (O_CREAT|O_EXCL|O_NOFOLLOW; anything of any type already at that path, a folder or a link even dangling, is NOT CHECKED and never rewritten): a rerun is "already written", a failed bundle or move may be retried. Row 2155: the order is bundle, KV move, THEN the sqlite event, then the once-record: a KV that refuses the move (the row turned stage 3 after the read) leaves sqlite and the outbox untouched. Two stores cannot share one transaction: a ledger failure AFTER the move is a NOT CHECKED line (exit 2, KV at 1, sqlite at 2, the install doc says what to do).
-A stage that is not 2 at the check while the ledger already holds BUILD_STOPPED for the ticket (a split the old order made) prints one line `SPLIT: sqlite stage 1, KV stage <s>, ticket <t>` and a NOT CHECKED line naming the install doc; nothing is written. --apply needs a usable --bundle-dir: made with os.makedirs(exist_ok) when missing, then it must be a folder with os.access W_OK|X_OK, else REFUSED exit 2 and nothing is written (only a failure of the bundle or the move itself: the bundle dir, the branch and the KV stage 2 are all checked BEFORE the event is written, so a misconfigured run or a stage 3 row writes nothing). Dry prints `would bundle:` and `would move:` lines. Not checked: that run_kv is the Dum-E identity, the live KV, a real bundle on a live branch.
 An entry that stops needs `since` (a whole number of seconds, 0 to 4102444800); without it the ticket is NOT CHECKED and stops nothing.
 Row 2195 AP3: a `since` after the clock, or a stop hour above the whole hours since `since` plus one, is also NOT CHECKED and stops nothing.
 Output, one result line per ticket (a stop adds its would write / written / already written line), then one summary line:
     ticket <t> movement count <n> last <m>          the count rose
     ticket <t> no movement count <n> last <m>       the count did not rise (at the stop hour the step says stop)
     would write: ticket <t> BUILD_STOPPED hour <h>  dry, the step says stop
-    written: ticket <t> BUILD_STOPPED hour <h>      --apply, the event is in the ledger
+    written: ticket <t> BUILD_STOPPED hour <h>      --kv --apply, the bundle and the KV move went through
     already written: ticket <t> BUILD_STOPPED hour <h>   --apply, the same stop was written before: nothing new
-    build_progress_tick writer=ledger-event         --apply, before the ticket lines
+    build_progress_tick writer=kv-ledger            --kv --apply, before the ticket lines
     ticket <t> baseline count <n>                   hour 0 or no history: the first count
     ticket <t> already done count <n>               hour 0 and every named test passes
     ticket <t> NOT CHECKED: <why>
@@ -39,7 +36,6 @@ LIMIT: not run against the live KV, GitHub, Dum-E or the tower crontab (NOT CHEC
 import argparse
 import datetime
 import os
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -51,7 +47,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 import exit_tick  # noqa: E402  (the one copy of open_regular, safe_line and _load)
 import exit_tick_run  # noqa: E402  (row 2342: the one copy of the 3-clean-dry-runs rule, its 30 minutes and the run log writer)
 from exit_tick import safe_line  # noqa: E402
-from bifrost import back_move, db, gate_fail_orders, kv_ledger, ledger, red_marker, sweep_readers  # noqa: E402
+from bifrost import back_move, gate_fail_orders, kv_ledger, sweep_readers  # noqa: E402
 
 WRITER = None          # no callable writer: --apply alone writes nothing; the named writers are --db (ledger-event) and --kv (the KV through back_move.run_kv)
 STAGE = 2
@@ -65,14 +61,12 @@ REFUSED_RUNLOG = "REFUSED: --kv --apply needs --runlog FILE (the run log of this
 REFUSED_CLEAN = "REFUSED: --kv --apply needs 3 clean dry runs in a row in the run log, each younger than %d minutes (NOT CHECKED, nothing written)"
 STEP_LINE = "build_progress %s step=%s"
 REFUSED_BUNDLE = "REFUSED: --apply needs --bundle-dir, a folder that exists or can be made and that is writable and enterable (NOT CHECKED, nothing written)"
-WRITER_NAME = "ledger-event"
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"
 KV_WRITER_NAME = "kv-ledger"
 MAX_SINCE = 4102444800      # year 2100: a larger time is not a time
 MAX_HOUR = 100000           # a stop at a larger hour is not a build hour
 MAX_RESULTS_AGE = 24 * 3600    # row 2195: a results file whose own `written_at` is older than this (seconds) is NOT CHECKED for every ticket; no `written_at` = input age NOT CHECKED (LIMIT), never the file time
 SUMMARY = "build-progress tickets=%s not_checked=%s"
-SPLIT = "SPLIT: sqlite stage 1, KV stage %s, ticket %s"
-SPLIT_DOC = "docs/build-progress-install.md, section The SPLIT line"
 BUNDLE_TIMEOUT = 120
 CHECKOUT = os.path.abspath(os.path.join(HERE, ".."))
 
@@ -258,17 +252,6 @@ def switch_ok(path):
         os.close(fd)
 
 
-def has_stop_event(con, t, since):
-    """I/O (read only). True when the ledger holds the BUILD_STOPPED event of THIS stop: ticket t and ts = since (an earlier stop of the same ticket at another since is not this one)."""
-    return con.execute("SELECT 1 FROM event_log WHERE ticket = ? AND kind = 'BUILD_STOPPED' AND ts = ? LIMIT 1", (str(t), since)).fetchone() is not None
-
-
-def ledger_refusal(con, t):
-    """I/O (read only). -> the reason the ledger engine would refuse BUILD_STOPPED for ticket t now (it knows no such ticket, or the state does not take it), or None."""
-    got = ledger.decide(ledger.load_state(con, str(t)), {"type": "BUILD_STOPPED", "result": "fail"})
-    return None if got["ok"] else str(got["refused"])
-
-
 def once_state(path):
     """I/O (lstat, never follows a link). -> None (nothing at that path), "done" (a regular file) or "other" (a folder, a symlink even dangling, anything else: NOT CHECKED, never rewritten, never counted as not done)."""
     try:
@@ -344,7 +327,11 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None, ctx=None):
         a = ap.parse_args(argv)
     except SystemExit:
         return 2
-    if a.apply and not callable(WRITER) and not a.db and not a.kv:
+    if a.db:
+        out(DB_RETIRED)
+        out(SUMMARY % ("-", "-"))
+        return 2
+    if a.apply and not callable(WRITER) and not a.kv:
         out(REFUSED_APPLY)
         out(SUMMARY % ("-", "-"))
         return 2
@@ -399,17 +386,9 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None, ctx=None):
             if not isinstance(w, int) or isinstance(w, bool) or w <= 0 or w > clock() or clock() - w > MAX_RESULTS_AGE:
                 why, results = "the results file's written_at is not a past whole number of seconds within %d hours: input age NOT CHECKED" % (MAX_RESULTS_AGE // 3600), None
         # LIMIT (named in the PR body): a results file with no written_at has an input age that is NOT CHECKED; it is decided on as before, never judged by its file time
-    bad, con, kv = 0, None, None
+    bad, kv = 0, None
     try:
-        if a.apply and a.db and tickets:
-            try:
-                con = db.migrate(db.connect(a.db))
-            except (sqlite3.Error, OSError) as e:
-                out("NOT CHECKED: the ledger was not opened (%s)" % type(e).__name__)
-                out(SUMMARY % (len(tickets), len(tickets)))
-                return 2
-            out("build_progress_tick writer=" + WRITER_NAME)
-        elif a.apply and a.kv and tickets:
+        if a.apply and a.kv and tickets:
             out("build_progress_tick writer=" + KV_WRITER_NAME)
         for t in tickets:
             try:
@@ -458,40 +437,13 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None, ctx=None):
                     kv = (kv_open or open_kv_for_write)()
                 stage, first = kv_stage(kv, t)      # the ONE read the move is pinned to, taken before the event is written
                 if stage != STAGE:
-                    if con is not None and isinstance(stage, int) and stage > STAGE and has_stop_event(con, t, since):      # row 2155: sqlite already holds BUILD_STOPPED (the old order wrote it before the move): a split, named, never repaired here
-                        out(SPLIT % (stage, t))
-                        raise ValueError("the KV row is at engine stage %r, not %d and sqlite is at stage 1: a SPLIT, nothing written, nothing bundled, nothing moved (what to do: %s)" % (stage, STAGE, SPLIT_DOC))
                     raise ValueError("the KV row is at engine stage %r, not %d: nothing written, nothing bundled, nothing moved" % (stage, STAGE))
 
-                if con is not None and not has_stop_event(con, t, since):      # row 2155: a refusal the ledger is sure to give is found BEFORE the bundle and the move (the KV must not move for a ticket the ledger cannot stop)
-                    refused = ledger_refusal(con, t)
-                    if refused:
-                        bad += 1
-                        out("NOT CHECKED: ticket %s: the ledger refused BUILD_STOPPED (%s)" % (t, refused))
-                        continue
-
-                def write_event():
-                    """row 2155: the event follows the confirmed KV move; the KV row is then at stage 1, so a ledger failure here is named, never silent"""
-                    try:
-                        res = red_marker.send_back(con, t, ent["hour"], got, since, int(clock()))
-                    except sqlite3.Error as e:
-                        raise ValueError("the KV row moved to stage 1 and the bundle is made, but the BUILD_STOPPED event was not written (%s): sqlite stays at stage 2, see the install doc, nothing recorded" % type(e).__name__)
-                    if res["status"] == "rejected":
-                        raise ValueError("the KV row moved to stage 1 and the bundle is made, but the ledger refused BUILD_STOPPED (%s): sqlite stays at stage 2, see the install doc, nothing recorded" % res.get("reason"))
-                    out(("already written: " if res["status"] == "duplicate" else "written: ") + tag)
-                if con is None:      # row 2314: --kv without --db: the guarded KV move is the whole write; no sqlite event, no red order
-                    move_row(t, plan, PinnedRev(kv, first), runner, a.bundle_dir, since, out, a.repo, lambda: out("written: " + tag))
-                    continue
-                move_row(t, plan, PinnedRev(kv, first), runner, a.bundle_dir, since, out, a.repo, write_event)
+                move_row(t, plan, PinnedRev(kv, first), runner, a.bundle_dir, since, out, a.repo, lambda: out("written: " + tag))      # row 2314: the guarded KV move is the whole write; no sqlite event, no red order
             except (ValueError, TypeError, kv_ledger.NotChecked) as e:
                 bad += 1
                 out("ticket %s NOT CHECKED: %s" % (t, e))
-            except sqlite3.Error as e:
-                bad += 1
-                out("ticket %s NOT CHECKED: the ledger failed (%s)" % (t, type(e).__name__))
     finally:
-        if con is not None:
-            con.close()
         if kv is not None:
             try:
                 kv.close()
