@@ -45,7 +45,7 @@ def cli(argv, **o):
     return rc, out.getvalue(), err.getvalue(), r
 
 
-RUN = ad.RUN + ["--kv"]
+RUN = ad.RUN_NOKV + ["--kv"]
 
 
 class KvStepD(unittest.TestCase):
@@ -101,13 +101,14 @@ class KvRefusals(unittest.TestCase):
         self.assertEqual(r.calls, [])
 
     def test_default_without_kv_unchanged(self):
-        rc, out, err, r = cli(ad.RUN)
-        self.assertEqual(rc, 0, out)
-        self.assertIn(["python3", "-m", "bifrost.cutover", "rows.json", "--ts", "7", "--expect", "5", "--db", "ledger.sqlite"], [c for c, _ in r.calls])
+        rc, out, err, r = cli(ad.RUN_NOKV)      # row 2336 slice 8: without --kv the SQLite cutover is retired, so nothing runs
+        self.assertEqual(rc, 2, out)
+        self.assertIn("NOT CHECKED: --kv is required", out)
+        self.assertEqual(r.calls, [])
 
     def test_go_with_kv_still_not_built(self):
         # old intent kept (--go with --kv did not run); now it runs only with --ts and --expect and never with --db; without --kv it is refused
-        for argv in (["--go", "x", "--kv", "--expect", "5"], ["--go", "x"] + RUN + ["--db", "x.sqlite"], ["--go", "x"] + ad.RUN):
+        for argv in (["--go", "x", "--kv", "--expect", "5"], ["--go", "x"] + RUN + ["--db", "x.sqlite"], ["--go", "x"] + ad.RUN_NOKV):
             rc, out, err, r = cli(argv)
             self.assertEqual(rc, 2, argv)
             self.assertEqual(r.calls, [], argv)

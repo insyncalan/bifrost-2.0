@@ -14,7 +14,7 @@ NOT CHECKED = not run here: the live tower crontab, the live ledger, the live NA
 
 ## Before you start (hand steps, outside the tool)
 
-Run from the repo root of a bifrost-2.0 checkout on the tower. `--engine-dir` defaults to `engine` and is the cwd of the cutover, so `--rows` and a sqlite `--db` are paths relative to `engine/`.
+Run from the repo root of a bifrost-2.0 checkout on the tower. `--engine-dir` defaults to `engine` and is the cwd of the cutover, so `--rows` is a path relative to `engine/`.
 
 ```
 cd ~/bifrost-2.0
@@ -75,7 +75,7 @@ Use one `--ts N` (a number, the timestamp the cutover stamps) and the `--expect 
 python3 tools/keeper_off.py --run --expect N --ts TS --state-dir ~/wo/state --rows rows.json
 ```
 
-Without `--kv` step D uses the sqlite ledger (`--db`, default `ledger.sqlite`, relative to `engine/`). To check the live KV ledger instead (dry, `bifrost.cutover --kv`), add `--kv` and leave `--db` out (`--kv` with `--db` prints `REFUSED: --kv reads the live KV; --db is not used with it` and exits 2):
+Row 2336: the sqlite path is gone. `--run`, `--go` and `--rollback` need `--kv` (without it: `keeper_off: NOT CHECKED: --kv is required (the SQLite --db path is retired, row 2336); nothing was run.`, exit 2) and `--db` is refused (`REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written`, exit 2). Step D checks the live KV ledger (dry, `bifrost.cutover --kv`); `--kv` with `--db` prints `REFUSED: --kv reads the live KV; --db is not used with it` and exits 2):
 
 ```
 python3 tools/keeper_off.py --run --kv --expect N --ts TS --state-dir ~/wo/state --rows rows.json
@@ -108,9 +108,9 @@ Both feed cron lines are live (not commented out) and the last log line of each 
 
 ## Step D
 
-Cutover dry run, never `--apply`. The tool runs `python3 -m bifrost.cutover <rows> --ts TS --expect N --db ledger.sqlite` in `engine/` (with `--kv` instead of `--db`: `... --kv`).
+Cutover dry run, never `--apply`. The tool runs `python3 -m bifrost.cutover <rows> --ts TS --expect N --kv` in `engine/`.
 
-- ok line: `D: ok | exit 0, count N = expect N | python3 -m bifrost.cutover rows.json --ts TS --expect N --db ledger.sqlite | <time>`
+- ok line: `D: ok | exit 0, count N = expect N | python3 -m bifrost.cutover rows.json --ts TS --expect N --kv | <time>`
 - not_checked: exit not 0, output that is not JSON with `rows`, or `rows` different from `--expect`. The cutover itself exits 2 with nothing written on a bad list or an `--expect` mismatch.
 - With `--kv`: ok needs exit 0 and a last output line `dry run: <moved> moved, <same> already at 0, 0 not checked, 0 refused` with moved + same = `--expect`. Exit 1 from the cutover is recorded `refused`; any other failure is `not_checked`. NOT CHECKED here: a real `--kv` run (needs the live NATS bucket).
 
@@ -140,7 +140,7 @@ Step E: Gate text: `docs/keeper-off-runbook.md` step E. In the tool (`--go`): sa
 
 ## Step F: cutover --apply
 
-needs Alan's go, not run by this runbook. Once only: `bifrost.cutover ... --apply` (with `--db`, or `--kv` when given). A refusal "already has events" is recorded `already_applied` and never retried; the record file makes that hold after a restart.
+needs Alan's go, not run by this runbook. Once only: `bifrost.cutover ... --apply` (with `--kv`). A refusal "already has events" is recorded `already_applied` and never retried; the record file makes that hold after a restart.
 
 ## Step G: ledger_verify.py, I18 and I21 retired
 

@@ -264,8 +264,9 @@ class Source_only(unittest.TestCase):
     """sites inside long methods that need a live KV, a runner or a goal table: the changed expression is pinned in the file and tested here as an expression"""
     def test_keeper_off_env_refuses_unicode_digits(self):
         s = src("tools/keeper_off_env.py")
-        self.assertIn("not (before.isascii() and before.isdigit())", s)
-        self.assertIn("not (after.isascii() and after.isdigit())", s)
+        self.assertIn("not isinstance(before, int)", s)      # row 2336 slice 8: the SQLite stage read (text digits) is gone; the KV read must be an int, never text
+        self.assertIn("not isinstance(after, int)", s)
+        self.assertNotIn("before.isdigit()", s)
         for v in ("１２", "٣", "²"):
             self.assertTrue(not (v.isascii() and v.isdigit()), v)
 
