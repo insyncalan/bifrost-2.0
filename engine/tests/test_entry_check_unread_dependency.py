@@ -48,7 +48,7 @@ class Queue(unittest.TestCase):
         self.assertEqual([s["ticket"] for s in got["skipped"]], ["1418"])
 
 
-class FactsHelpers:      # kept for the assert count (honesty_check), remove with the follow-up row for honesty_check (a), clark-plan #2358 Q2 ruling
+class FactsHelpers:      # kept for the assert count (honesty_check), remove with the follow-up row for honesty_check (a), clark-plan #2358 Q4 ruling
     def assert_not_checked_top(self, f):
         dep = f["queue_rows"][0]["depends_on"][0]
         self.assertEqual(dep["ticket"], "555")

@@ -29,7 +29,7 @@ class UnreadHash(unittest.TestCase):
             self.assertTrue(w and w[0].startswith(ec.NC), w)
 
 
-class QueueRowsHelpers:      # kept for the assert count (honesty_check), remove with the follow-up row for honesty_check (a), clark-plan #2358 Q2 ruling
+class QueueRowsHelpers:      # kept for the assert count (honesty_check), remove with the follow-up row for honesty_check (a), clark-plan #2358 Q4 ruling
     def setUp(self):
         tef.Facts.setUp(self)
         con = db.connect(self.db)
