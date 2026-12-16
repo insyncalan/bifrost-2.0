@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """W9-2c: the daily shadow runner. One run = one day: it reads the engine's ledger and the board, compares them with the Keeper side, writes the day file and prints ONE verdict line.
 
-    python3 tools/shadow_daily.py --db LEDGER [--day YYYY-MM-DD] [--keeper-json FILE] [--board-json FILE] [--state-dir DIR]
+    python3 tools/shadow_daily.py --kv [--day YYYY-MM-DD] [--keeper-json FILE] [--board-json FILE] [--state-dir DIR]
 
 It writes NOTHING to the board and NOTHING to the ledger (the ledger is opened read-only); its only write is the day file in the state dir (reasons.json and drills.json are only read).
 Exit 0 = the day is clean (explained differences only), 1 = an unexplained difference, 2 = NOT CHECKED (a side could not be read; the clean-day count restarts, as for a diff).
@@ -342,6 +342,9 @@ def _day(v):
     return v
 
 
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"      # row 2358, the row 2336 text
+
+
 def main(argv=None):
     rc = heartbeat.print_cron_if_asked("shadow_daily", argv, CHECKOUT)      # row 2033
     if rc is not None:
@@ -358,8 +361,8 @@ def main(argv=None):
         if a.kv:
             rc = kv_ledger.refuse_cli(True, a.db)
             return main_kv(a) if rc is None else rc
-        a.db = a.db or os.environ.get("BIFROST_DB")
-        return run(a)
+        print(DB_RETIRED if a.db else "NOT CHECKED: --kv is required (the SQLite --db path is retired, row 2336)", file=sys.stderr)
+        return 2
     except SystemExit:
         raise
     except Exception as e:      # noqa: BLE001  (a crash is NOT CHECKED, never a clean or a diff)

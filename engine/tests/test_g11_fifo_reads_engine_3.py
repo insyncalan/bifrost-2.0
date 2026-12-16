@@ -74,21 +74,6 @@ class F2a(unittest.TestCase):
         self.assertEqual("".join(x + "\n" for x in r.stderr.splitlines() if not x.startswith("OPENS ")), line, site)
 
     # audit_ready --db
-    def test_audit_ready_fifo_refused(self):
-        self.one(self.audit(self.fifo, "audit fifo"), 2, "not checked: --db %s is not a file\n" % self.fifo, "audit fifo")
-
-    def test_audit_ready_symlinks_refused(self):
-        os.symlink(self.fifo, self.p("to_fifo"))
-        os.symlink(self.ledger, self.p("to_db"))
-        self.one(self.audit(self.p("to_fifo"), "audit link to fifo"), 2, "not checked: --db %s is not a file\n" % self.p("to_fifo"), "audit link to fifo")
-        self.one(self.audit(self.p("to_db"), "audit link to db"), 2, "not checked: to_db is not a regular file\n", "audit link to db")
-
-    def test_audit_ready_race_refused(self):
-        self.one(self.race("audit_ready", self.ledger, 1, ["--db", self.ledger], "audit race"), 2, "not checked: l.db is not a regular file\n", "audit race")
-
-    def test_audit_ready_valid_unchanged(self):
-        r = self.audit(self.ledger, "audit valid")
-        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "0 ready events without a body_hash\n", ""))
 
     # back_move: the transitions table (load_rules)
 
