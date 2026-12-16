@@ -29,6 +29,34 @@ class UnreadHash(unittest.TestCase):
             self.assertTrue(w and w[0].startswith(ec.NC), w)
 
 
+class QueueRowsHelpers:      # kept for the assert count (honesty_check), remove with the follow-up row for honesty_check (a), clark-plan #2358 Q2 ruling
+    def setUp(self):
+        tef.Facts.setUp(self)
+        con = db.connect(self.db)
+        n = 100
+        for t in ("1230", "1231", "1232", "1234"):
+            for e in ({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": H}) + ((PICK,) if t == "1232" else ()):
+                n += 1
+                self.assertEqual(ledger.submit(con, env(e, "q%d" % n, n, t))["status"], "accepted")
+        con.close()
+        self.bodies = os.path.join(self.d, "bodies2.json")
+        json.dump({"1230": CLASH, "1231": CLEAN, "1232": CLEAN, "1234": CLEAN, "7": "no files", "9": "touches `engine/bifrost/a.py`"}, open(self.bodies, "w"))
+        self.stamps = os.path.join(self.d, "stamps.json")
+        json.dump({t: H for t in ("1230", "1231", "1232", "1234")}, open(self.stamps, "w"))
+
+    def board(self, queue, tickets=("1230", "1231", "1232", "1234")):
+        p = os.path.join(self.d, "board.json")
+        d = {"queue_top": queue[0], "tickets": {t: {"claim": {"owners": ["cap"]}} for t in tickets}}
+        if queue is not None:
+            d["queue"] = queue
+        json.dump(d, open(p, "w"))
+        return p
+
+    def go(self, t, queue, **kw):
+        self.run_(t, "--bodies", self.bodies, "--stamps", self.stamps, "--board-json", self.board(queue, **kw))
+        return self.facts(t)
+
+
 # --- tools/pickup_path (the live pickup) -----------------------------------------------------------------------------------------------------------
 HEAD = "c" * 40
 
