@@ -134,4 +134,5 @@ class ParentheticalMarker(unittest.TestCase):
             with mock.patch.object(build_results, "read_junit", return_value=None), mock.patch.object(build_results, "results_of", return_value={}):      # row 2356 changed ONLY these asserts (name kept): a marker line no longer drops the ticket, its entry counts the marker lines
                 ent = build_results.one_ticket("1", row, {}, {}, {"1": OK + PAREN}, "/nonexistent", 10)
         self.assertEqual(ent["unchecked"], 1)
+        self.assertEqual((ent["hour"], ent["since"], ent["head"]), (2, 1, "a" * 40))
         self.assertNotIn("NOT CHECKABLE HERE", " ".join(ent["named"]))      # the marker line is never a named test, so never passed
