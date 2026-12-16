@@ -115,6 +115,13 @@ WAIVERS = {
 }
 
 
+# Named class waivers (row 2366): EXACT (file, class) keys, no wildcard, no pattern. A class named here that is gone at the head gives back ALL the asserts it held at the
+# base in check 3 (it holds no test; its helpers were kept for the count by row 2358a). Nothing else is given back.
+CLASS_WAIVERS = {
+    ("engine/tests/test_entry_check_unread_dependency.py", "FactsHelpers"): "clark-plan #2366",
+    ("engine/tests/test_entry_facts_queue_rows.py", "QueueRowsHelpers"): "clark-plan #2366",
+}
+
 class CannotCheck(Exception):
     pass
 
@@ -147,12 +154,17 @@ def skips_in(source):
 def asserts_in(source, only=None):
     """How many asserts a file holds: assert statements and calls of a name that starts with "assert". only="Class.test_x" counts
     the asserts of that one test function."""
-    count = 0
     tree = ast.parse(source)
     if only is not None:
         cls, _, fn = only.rpartition(".")
         scope = [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == cls] if cls else [tree]
         tree = ast.Module(body=[f for sc in scope for f in sc.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name == fn], type_ignores=[])
+    return count_asserts(tree)
+
+
+def count_asserts(tree):
+    """The assert statements and the calls of a name that starts with "assert" under one ast node."""
+    count = 0
     for node in ast.walk(tree):
         if isinstance(node, ast.Assert):
             count += 1
@@ -161,6 +173,16 @@ def asserts_in(source, only=None):
             if name.startswith("assert"):
                 count += 1
     return count
+
+
+def classes_in(source):
+    """The names of the classes of a file (any depth)."""
+    return {n.name for n in ast.walk(ast.parse(source)) if isinstance(n, ast.ClassDef)}
+
+
+def class_asserts_in(source, cls):
+    """How many asserts the class(es) called cls hold, all methods. Row 2366."""
+    return sum(count_asserts(n) for n in ast.walk(ast.parse(source)) if isinstance(n, ast.ClassDef) and n.name == cls)
 
 
 def git(repo, *args):
@@ -222,6 +244,10 @@ def check(repo, base, head="HEAD"):
                 waived_asserts += asserts_in(before[path], only=name)
                 continue
             result["deleted"].append("%s: %s" % (path, name))
+        if path in before and path in after:      # row 2366: a class named in CLASS_WAIVERS that is gone at the head gives back its asserts
+            for c in sorted(classes_in(before[path]) - classes_in(after[path])):
+                if (path, c) in CLASS_WAIVERS:
+                    waived_asserts += class_asserts_in(before[path], c)
         if new[path][1] > old[path][1]:
             result["skips"].append("%s: %d -> %d" % (path, old[path][1], new[path][1]))
         if path in before and path in after and new[path][2] < old[path][2] - waived_asserts:
