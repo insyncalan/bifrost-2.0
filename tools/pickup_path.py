@@ -516,6 +516,14 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
                 if row["action"] == "pick":
                     # #2117: the branch is ordered FIRST; the KV move to stage 2 happens only when the order was done or noop (a failed order leaves the row at stage 1)
                     res = order_ref(client, branch, bh, repo)
+                    if (res or {}).get("status") == "conflict" and commit_reader is not None:      # row 2360: the rerun after a failed move: adopt the branch that is already there ONLY when its head is bh (no ancestry guess), else one NOT CHECKED line
+                        nc = adopt_conflict(commit_reader, None, repo, branch, bh, None)
+                        if nc:
+                            row["action"], row["skipped"] = "skip", nc
+                            stuck.append(t)
+                            log.warning("skipped %s: %s", t, nc)
+                            continue
+                        res = {"status": "done", "detail": {"adopted": branch}}      # the branch exists at bh: as if the order was done
                     if (res or {}).get("status") not in ("done", "noop"):
                         row["action"], row["note"] = "skip", not_done(client, branch, res, repo, bh, False)
                         row["skipped"] = row["note"]

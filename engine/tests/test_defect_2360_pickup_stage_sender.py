@@ -99,8 +99,8 @@ class StageSender(Rig):
 
 class RerunWithExistingBranch(unittest.TestCase):
     """The rerun after QueueUnreachable (row 2360 AP3/AP4): the first run ordered branch row-10 but the stage move failed, so the row is still at stage 1 (action pick) and the second run's
-    git.ref.create answers `conflict` (the branch exists). CURRENT behaviour, pinned here as it is (found while building; NOT a fix, see the PR body): a stage-1 PICK does not adopt an
-    existing branch (only a stage-2 RESUME does, row 2171 AP2, pickup_path.py conflict block): it is skipped with one NOT DONE line, no move, whatever the branch head is."""
+    git.ref.create answers `conflict` (the branch exists). Romanoff's amendment of #2360: a stage-1 PICK adopts the existing branch ONLY when its head equals bh
+    (the same adopt_conflict as a resume, with no ancestor reader: no ancestry guess); any other head, or a head that cannot be read, is one NOT CHECKED line (a person decides), no move."""
     MAIN, ENTRY, OTHER = "b" * 40, "a" * 40, "d" * 40
     REPO = "insyncalan/bifrost-2.0"
 
@@ -112,34 +112,42 @@ class RerunWithExistingBranch(unittest.TestCase):
             return {"status": "conflict", "detail": {"err": "refs/heads/row-10 exists"}}
 
         def commit_reader(repo, ref):
-            sha = branch_head if ref.startswith("row-") else ref
-            return {"status": "done", "detail": {"sha": sha}}
+            if ref.startswith("row-") and branch_head is None:
+                return {"status": "failed", "detail": {"err": "HTTP 404"}}
+            return {"status": "done", "detail": {"sha": branch_head if ref.startswith("row-") else ref}}
 
         def decide(rows, tickets_, hd, pickup, dt, apply=False, limit=None, stopped=(), failed=()):
             return [{"ticket": t, "stage": 1, "action": "pick", "head": self.MAIN, "check": {"ok": True}} for t in tickets_]
         data = {"repos": {"10": self.REPO}, "heads": {self.REPO: self.MAIN}}
-        mover = lambda t, step, cmd, reason, fields=None: moves.append((t, step)) or {"applied": True, "from": 1, "to": 2}      # noqa: E731
+        mover = lambda t, step, cmd, reason, fields=None: moves.append((t, step)) or {"frm": 1, "to": 2, "applied": True, "rev": 5}      # noqa: E731
         with mock.patch.object(pickup_path, "kv_decide", decide), mock.patch.object(pickup_path, "_load", lambda inputs, key: data.get(key)):
             out = pickup_path.kv_run({"10": {"stage": 1}}, [], ["10"], self.MAIN, "q (07-12-2026 10:00)", {}, apply=True, mover=mover, client=client,
                                      commit_reader=commit_reader, ancestor_reader=lambda repo, base, head: descends)
         return out, log, moves
 
-    def test_ap3_a_stage_1_pick_with_an_existing_branch_is_not_adopted_even_when_it_descends_from_main(self):
-        out, log, moves = self.run_pick(self.OTHER, True)
+    def test_ap3_a_stage_1_pick_adopts_an_existing_branch_whose_head_is_bh_and_moves(self):
+        out, log, moves = self.run_pick(self.MAIN, None)
         r = out["rows"][0]
         self.assertEqual(log, [("git.ref.create", self.REPO, "refs/heads/row-10")])
-        self.assertEqual(r["action"], "skip")
-        self.assertTrue(r["skipped"].startswith("NOT DONE:"), r)
-        self.assertEqual(r["skipped"].count("NOT DONE"), 1)
-        self.assertNotIn("branch", r)
-        self.assertEqual(moves, [])      # the row stays at stage 1: no move without an adopted branch
-        self.assertEqual(pickup_path.kv_exit(out), 2)
+        self.assertEqual(r.get("branch"), "row-10", r)
+        self.assertNotIn("skipped", r)
+        self.assertEqual(moves, [("10", 2)], moves)
 
-    def test_ap4_the_same_when_the_branch_does_not_descend_from_main_and_no_ancestor_read_is_made(self):
-        out, log, moves = self.run_pick(self.OTHER, False)
-        r = out["rows"][0]
-        self.assertEqual((r["action"], r["skipped"].startswith("NOT DONE:"), "branch" in r, moves), ("skip", True, False, []))
-        self.assertEqual(len(log), 1)
+    def test_ap4_a_branch_at_another_head_is_one_not_checked_line_no_move_and_no_ancestry_guess(self):
+        for descends in (True, None):      # even a branch that DESCENDS from main is not adopted on a pick
+            out, log, moves = self.run_pick(self.OTHER, descends)
+            r = out["rows"][0]
+            self.assertEqual(r["action"], "skip")
+            self.assertTrue(r["skipped"].startswith("NOT CHECKED:"), r)
+            self.assertEqual(r["skipped"].count("NOT CHECKED"), 1)
+            self.assertIn("a person decides", r["skipped"])
+            self.assertNotIn("branch", r)
+            self.assertEqual((moves, out["stuck_lines"], pickup_path.kv_exit(out)), ([], ["stuck rows: 10"], 2))
+
+    def test_ap4b_a_branch_head_that_cannot_be_read_is_not_adopted(self):
+        out, log, moves = self.run_pick(None, None)
+        self.assertEqual((out["rows"][0]["action"], moves), ("skip", []))
+        self.assertTrue(out["rows"][0]["skipped"].startswith("NOT CHECKED:"))
 
 
 if __name__ == "__main__":
