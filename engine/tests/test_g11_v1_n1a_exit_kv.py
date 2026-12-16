@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 from bifrost import kv_ledger  # noqa: E402
 import exit_tick  # noqa: E402
+import ready_fix_tick  # noqa: E402  # row 2361
 
 H1, H2 = "a" * 40, "b" * 40
 URL = "https://github.com/insyncalan/bifrost-2.0/pull/%d"
@@ -89,12 +90,13 @@ class Base(unittest.TestCase):
         return self.p("runs.jsonl")
 
     def run_main(self, kv, args, opened=None):
-        def opener(by, wo_dir=None):
+        def opener(by, wo_dir=None, stage_sender=None):  # row 2361: open_live now takes stage_sender
             if opened is not None:
                 opened.append(by)
             return kv
         err = io.StringIO()
-        with mock.patch.object(kv_ledger, "open_live", opener), contextlib.redirect_stderr(err):
+        # row 2361: load_dume patched, the tower dume client is absent
+        with mock.patch.object(ready_fix_tick, "load_dume", lambda *a, **k: (lambda *x, **y: {"status": "done"})), mock.patch.object(kv_ledger, "open_live", opener), contextlib.redirect_stderr(err):
             rc = exit_tick.main(args, out=self.out.append)
         self.err = err.getvalue()
         return rc

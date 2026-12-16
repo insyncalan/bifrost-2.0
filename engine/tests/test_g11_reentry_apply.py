@@ -11,6 +11,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import kvfake_merge  # noqa: E402
+import ready_fix_tick  # noqa: E402  # row 2361: --apply now loads the tower Dum-E client
 import reentry_tick  # noqa: E402
 
 STOP = {"at": 1000, "reason": "waiting on a ruling", "by": "builder-x"}
@@ -82,7 +83,8 @@ class Apply(unittest.TestCase):
     def test_the_cli_has_an_apply_flag_and_dry_is_the_default(self):
         k = kv({"7": row(1, True)})
         seen = []
-        with mock.patch.object(reentry_tick.kv_ledger, "open_live", return_value=k), \
+        with mock.patch.object(ready_fix_tick, "load_dume", lambda *a, **kw: (lambda *x, **y: {"status": "done"})), \
+                mock.patch.object(reentry_tick.kv_ledger, "open_live", return_value=k), \
                 mock.patch.object(reentry_tick, "run_kv", side_effect=lambda *a, **kw: seen.append(kw.get("apply")) or (0, {})), \
                 contextlib.redirect_stdout(io.StringIO()):
             reentry_tick.main(["--kv"])
@@ -190,7 +192,8 @@ class LostWrite(unittest.TestCase):
         with open(fp, "w", encoding="utf-8") as fh:
             json.dump({"7": F, "9": F}, fh)
         buf, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(reentry_tick.kv_ledger, "open_live", return_value=k), \
+        with mock.patch.object(ready_fix_tick, "load_dume", lambda *a, **kw: (lambda *x, **y: {"status": "done"})), \
+                mock.patch.object(reentry_tick.kv_ledger, "open_live", return_value=k), \
                 mock.patch.object(reentry_tick.entry_check, "entry_check", return_value=PASS), \
                 contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
             code = reentry_tick.main(["--kv", "--apply", "--facts", fp, "--lead", "cap"])

@@ -29,7 +29,8 @@ KV = ("import sys, os, json; sys.path.insert(0, %r); sys.path.insert(0, %r); sys
       "json.dump(T.CUT, open(cut, 'w'))\n"
       "b, g = T.Bucket({'1': T.row(7)}), T.Guard()\n"
       "live = kv_ledger.KVLedger(b, g, by='release-tick')\n"
-      "with mock.patch.object(kv_ledger, 'open_live', lambda by, wo_dir=None: live):\n"
+      "import ready_fix_tick\n"  # row 2361: dume client is absent here, so load_dume is patched too
+      "with mock.patch.object(ready_fix_tick, 'load_dume', lambda *a, **k: (lambda *x, **y: {'status': 'done'})), mock.patch.object(kv_ledger, 'open_live', lambda by, wo_dir=None, stage_sender=None: live):\n"
       "    sys.exit(r.main(['--kv', '--cut', cut, '--state', state, '--send', send, '--apply'], git=T.Git()))\n") % (str(ROOT / "tools"), str(ROOT / "engine" / "tests"), str(ROOT / "engine"))
 
 

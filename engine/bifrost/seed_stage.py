@@ -15,6 +15,7 @@ lint.json = {"<ticket>": {"pass": true|false, "codes": ["L8"], "stamp": "current
 Exit 0 = ok, 1 = a move was refused by the engine (nothing written), or a ticket was 'not checked: no body, no hash' (listed in not_checked; the other tickets are still moved), 2 = bad input or nothing written."""
 import argparse
 import json
+import os
 import sys
 
 from . import regfile, kv_ledger, ready
@@ -178,6 +179,13 @@ def run_kv(kvl, items, prs=None, bodies=None, skip=(), lint=None, apply=False, o
     return exit_kv(out), out
 
 
+def _open_for_write(by):
+    """Row 2361: --kv --apply opens the live KV with the Dum-E stage_sender (the one helper of the tools folder, tools/kv_write_open.py); None = NOT CHECKED printed, exit 2."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+    import kv_write_open
+    return kv_write_open.open_for_write(by)
+
+
 def main(argv=None):
     a = argparse.ArgumentParser()
     a.add_argument("--db")
@@ -194,7 +202,7 @@ def main(argv=None):
     if rc is not None:
         return rc
     if n.kv:
-        kvl = kv_ledger.cli_open("seed-stage")
+        kvl = (_open_for_write if n.apply else kv_ledger.cli_open)("seed-stage")      # row 2361: --apply moves stages: the Dum-E stage_sender
         if kvl is None:
             return 2
         try:
