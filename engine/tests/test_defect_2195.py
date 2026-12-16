@@ -161,7 +161,7 @@ class Cut(unittest.TestCase):
             res = b.results({"10": n3b.entry(hour=2, history=(1,)), "20": [1, 2]}, "r3.json")
             lines = []
             rc = bpt.main(["--results", res], reader=lambda: (rows, []), out=lines.append, clock=lambda: n3b.NOW)
-            self.assertEqual(rc, 2)
+            self.assertEqual(rc, 0)      # row 2365: ticket 10 was checked, ticket 20 is skipped
             self.assertTrue(any(x.startswith("ticket 10 ") and "NOT CHECKED" not in x for x in lines), lines)
             self.assertTrue(any(x.startswith("ticket 20 NOT CHECKED") for x in lines), lines)
             def written(w):

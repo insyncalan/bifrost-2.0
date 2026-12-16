@@ -138,9 +138,13 @@ class Gate(unittest.TestCase):
         self.assertEqual([x for x in self.lines if x.startswith("build_progress ")], ["build_progress 10 step=stop", "build_progress 20 step=stop"])
         self.lines.clear()
         with open(self.results, "w") as f:
-            json.dump({"10": entry()}, f)      # no entry for ticket 20: NOT CHECKED, still one line, rc 2 in the log
-        self.assertEqual(self.run_main([]), 2)
+            json.dump({"10": entry()}, f)      # no entry for ticket 20: NOT CHECKED, still one line, rc 0 in the log (row 2365: ticket 10 was checked)
+        self.assertEqual(self.run_main([]), 0)
         self.assertIn("build_progress 20 step=NOT CHECKED", self.lines)
+        self.assertEqual(self.log()[-1], {"ts": stamp(), "mode": "dry", "rc": 0})
+        with open(self.results, "w") as f:
+            json.dump({}, f)      # row 2365: no entry for any ticket = nothing checkable, rc 2 in the log
+        self.assertEqual(self.run_main([]), 2)
         self.assertEqual(self.log()[-1], {"ts": stamp(), "mode": "dry", "rc": 2})
 
     def test_a_row_not_at_stage_2_is_not_written(self):
