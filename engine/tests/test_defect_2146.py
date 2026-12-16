@@ -129,7 +129,7 @@ class Ap(unittest.TestCase):
         self.assertEqual(failing(out, "branch_head"), [])
         # pickup_path (run_kv / kv_run take it too)
         import inspect
-        for fn in (pickup_path.run_kv, pickup_path.kv_run, pickup_path.kv_decide, pickup_path.one_kv, pickup_path.one, pickup_path.run, pickup_path.gather):
+        for fn in (pickup_path.run_kv, pickup_path.kv_run, pickup_path.kv_decide, pickup_path.one_kv, pickup_path.gather):      # row 2336 slice 5: one and run (SQLite) are gone
             self.assertIn("head_reader", inspect.signature(fn).parameters, fn.__name__)
         # reentry_tick.plan
         facts = {"5": dict(GOOD_FACTS, branch="row-5")}
@@ -328,7 +328,7 @@ class Second(unittest.TestCase):
 
     def test_writer_references_are_pinned_per_file(self):      # finding 1: submit/mover/move are pinned in pickup_path too
         got = {fn: writer_refs(Path(self.ROOT, fn).read_text()) for fn in ("tools/pickup_path.py", "tools/reentry_tick.py", "tools/digest_tick.py")}
-        self.assertEqual(got, {"tools/pickup_path.py": {"submit": 6, "mover": 4, "move": 1, "write_gate_results": 1}, "tools/reentry_tick.py": {"move": 1}, "tools/digest_tick.py": {}})
+        self.assertEqual(got, {"tools/pickup_path.py": {"submit": 1, "mover": 4, "move": 1, "write_gate_results": 1}, "tools/reentry_tick.py": {"move": 1}, "tools/digest_tick.py": {}})
 
     def test_ticks_drop_branch_when_fact_ticket_differs(self):      # finding 2
         rows5 = {"5": {"row": 5, "stage": 1, "stage_numbering": 2, "stopped": {"at": 100, "reason": "r", "by": "Stark"}}}

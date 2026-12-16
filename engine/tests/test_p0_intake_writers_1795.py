@@ -106,6 +106,9 @@ def holds(p, etype):
     return emits(text, etype) if p.suffix == ".py" else holds_text(text, etype)
 
 
+NO_WRITER_NOW = ("BRANCH_CREATED", "PICKUP_REQUESTED")      # row 2336 slice 5: tools/pickup_path.py no longer builds it (SQLite path gone); the name stays in feed.ENGINE_WRITERS until the feed slice
+
+
 class Writers(unittest.TestCase):
     def engine_types(self):
         return sorted(n for n, w in feed.WRITER.items() if w == "engine")
@@ -119,6 +122,8 @@ class Writers(unittest.TestCase):
             self.assertTrue(p.is_file(), "%s: %s is not a file" % (etype, rel))
             self.assertNotEqual(p, Path(feed.__file__).resolve(), etype)          # feed.py only lists the type: it is no writer
             text = p.read_text()
+            if etype in NO_WRITER_NOW:      # row 2336 slice 5: the only builder was the SQLite path; the KV path records no such event; feed.py is retired in a later slice
+                continue
             if etype in VARIABLE_FORMS:
                 var, source, caller = VARIABLE_FORMS[etype]
                 self.assertTrue(builds_from_variable(text, var), "%s: %s does not build {\"type\": %s}" % (etype, rel, var))
