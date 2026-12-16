@@ -154,15 +154,32 @@ def move_row(t, plan, pinned, runner, bundle_dir, since, out, repo=None, write_e
     return True
 
 
+REFUSAL_CHARS = 200
+
+
+def refusal_text(res):
+    """PURE. Row 2354: the client's own words for a refusal: the first non-empty string of detail.error, detail.reason, error; escaped (safe_line), then cut to REFUSAL_CHARS. '' when there is none."""
+    det = res.get("detail") if isinstance(res, dict) else None
+    det = det if isinstance(det, dict) else {}
+    for v in (det.get("error"), det.get("reason"), res.get("error") if isinstance(res, dict) else None):
+        if isinstance(v, str) and v.strip():
+            return safe_line(v)[:REFUSAL_CHARS]
+    return ""
+
+
 def dume_stage_sender(send, requester=REQUESTER, wait=90):
     """Row 2328. -> the stage_sender of kv_ledger.KVLedger: stage_sender(op, row, payload, key, by, reason) = ONE send of the tower Dum-E client, send(op, repo, target, payload, requester, key, reason, wait)
     (the call dume_queue.py accepts for ledger.correct: payload.stage, a reason, an allowed requester; the key and if_rev are the ones the move read). Only done or noop is a stage change; anything else
-    (queued, failed, conflict, no answer) is NOT CHECKED and nothing is recorded, so a rerun sends the same key again."""
+    (queued, failed, conflict, no answer) is NOT CHECKED (row 2354: error or queued with a client text keeps that text; no answer or no text is QueueUnreachable) and nothing is recorded, so a rerun sends the same key again."""
     def stage_sender(op, row, payload, key, by, reason):
         res = send(op, DUME_REPO, str(row), payload, requester, key, reason, wait=wait)
         status = res.get("status") if isinstance(res, dict) else None
         if status in DUME_DONE:
             return res
+        if status in ("queued", "error"):
+            text = refusal_text(res)
+            if text:      # row 2354: the client said why; keep it (nothing was recorded)
+                raise kv_ledger.NotChecked("NOT CHECKED: Dum-E answered %s for the stage change of ticket %s: %s, nothing recorded" % (status, row, text))
         if status in (None, "queued", "error"):
             raise kv_ledger.QueueUnreachable()
         raise kv_ledger.NotChecked("NOT CHECKED: Dum-E answered %s for the stage change of ticket %s, nothing recorded" % (str(status)[:30], row))
