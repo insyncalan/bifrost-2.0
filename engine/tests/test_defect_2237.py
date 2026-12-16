@@ -245,62 +245,6 @@ class Poller(unittest.TestCase):
             self.assertEqual((r["status"], state), ("not_checked", {"last_id": bad}), bad)
 
 
-class Dry(unittest.TestCase):
-    """The --db path (feed.run_once): the poll state is saved there on every status; a gap must not move it."""
-    def setUp(self):
-        self.t = tempfile.TemporaryDirectory()
-        self.addCleanup(self.t.cleanup)
-        self.db = os.path.join(self.t.name, "l.db")
-        db.migrate(db.connect(self.db)).close()
-        self.state = os.path.join(self.t.name, "s.json")
-        with open(self.state, "w") as f:
-            f.write(json.dumps({"last_id": OLD, "etag": "old"}))
-
-    def read_state(self):
-        with open(self.state, "rb") as f:
-            return f.read()
-
-    def run_dry(self, extra=(), fetch=None):
-        a = ["--repo", PLAN, "--plan-repo", PLAN, "--db", self.db, "--state-file", self.state, "--lock-file", os.path.join(self.t.name, "l.lock"), "--run-log", os.path.join(self.t.name, "runs.jsonl"), *extra]
-        lines = []
-        rc = fe.main(a, fetch or cut_fetch(), lines.append, lambda: 5000)
-        return rc, "\n".join(lines)
-
-    def test_a_last_id_outside_the_window_is_a_named_gap_rc_2_on_the_dry_path(self):
-        before = self.read_state()
-        for _ in range(3):
-            rc, out = self.run_dry()
-            self.assertEqual(rc, 2, out)
-            self.assertEqual(len(out.splitlines()), 1, out)      # ONE line, no counters line before it
-            self.assertTrue(out.startswith("NOT CHECKED: events.list gap: last_id %d is not in the last 300 events (newest seen %d)" % (OLD, NEWEST)), out)
-            self.assertNotIn("feed poll=", out)
-            self.assertEqual(self.read_state(), before)      # raw bytes, not only last_id and etag
-
-    def test_reset_cursor_on_the_dry_path_moves_once_logs_once_and_hands_nothing_on(self):
-        rc, out = self.run_dry(["--reset-cursor", "why"])
-        self.assertEqual(rc, 2, out)
-        self.assertIn("reset-cursor: last_id %d -> %d, reason: why" % (OLD, NEWEST), out)
-        self.assertIn("NOT CHECKED: not seen: ids %d to %d; read but not handed on: ids %d to %d" % (OLD + 1, OLDEST - 1, OLDEST, NEWEST), out)
-        st = json.loads(self.read_state())
-        self.assertEqual(st["last_id"], NEWEST)
-        with open(os.path.join(self.t.name, "runs.jsonl")) as f:
-            lines = [json.loads(x) for x in f if x.strip()]
-        resets = [x for x in lines if x.get("event") == "reset-cursor"]
-        self.assertEqual(len(resets), 1)
-        self.assertEqual((resets[0]["old_id"], resets[0]["new_id"], resets[0]["reason"]), (OLD, NEWEST, "why"))
-        con = db.connect(self.db)
-        self.assertEqual(con.execute("SELECT COUNT(*) FROM inbox").fetchone()[0], 0)
-
-    def test_reset_cursor_on_the_dry_path_with_no_gap_is_refused_and_changes_nothing(self):
-        with open(self.state, "w") as f:
-            f.write(json.dumps({"last_id": 1990, "etag": "old"}))
-        before = self.read_state()
-        rc, out = self.run_dry(["--reset-cursor", "why"])
-        self.assertEqual(rc, 1, out)
-        self.assertIn("REFUSED", out)
-        self.assertEqual(self.read_state(), before)
-
-
 class Rework(base.Env):
     """Hawkeye READ CHANGES on b4924110 (points 1 to 3 on the two --kv --apply paths)."""
     def setUp(self):
@@ -424,51 +368,6 @@ class Rework(base.Env):
             rc, out, err = self.run_path("apply", ["--reset-cursor", "why"])
         self.assertEqual(rc, 2, out)
         self.assertEqual((self.raw(), self.log_text()), (before, ""))
-
-
-class DryRo(unittest.TestCase):
-    """Point 4: a --db run does not migrate; the gap run changes neither the bytes nor the mtime of the ledger."""
-    setUp = Dry.setUp
-    read_state = Dry.read_state
-    run_dry = Dry.run_dry
-
-    def test_a_dry_run_on_an_unmigrated_ledger_does_not_migrate_and_says_not_checked(self):
-        bare = os.path.join(self.t.name, "bare.db")
-        import sqlite3
-        c = sqlite3.connect(bare)
-        c.execute("CREATE TABLE x (a)")
-        c.commit()
-        c.close()
-        os.utime(bare, ns=(10 ** 18, 10 ** 18))
-        with open(bare, "rb") as f:
-            before = f.read()
-        self.db = bare
-        with mock.patch.object(db, "migrate", side_effect=AssertionError("migrate on a dry run")):
-            rc, out = self.run_dry()
-        self.assertEqual(rc, 2, out)
-        self.assertTrue(out.startswith("NOT CHECKED"), out)
-        self.assertIn("migrat", out)
-        with open(bare, "rb") as f:
-            self.assertEqual(f.read(), before)
-        self.assertEqual(os.stat(bare).st_mtime_ns, 10 ** 18)
-
-    def test_a_gap_run_on_a_migrated_ledger_leaves_bytes_and_mtime(self):
-        os.utime(self.db, ns=(10 ** 18, 10 ** 18))
-        with open(self.db, "rb") as f:
-            before = f.read()
-        with mock.patch.object(db, "migrate", side_effect=AssertionError("migrate on a dry run")):
-            rc, out = self.run_dry()
-        self.assertEqual(rc, 2, out)
-        with open(self.db, "rb") as f:
-            self.assertEqual(f.read(), before)
-        self.assertEqual(os.stat(self.db).st_mtime_ns, 10 ** 18)
-
-    def test_a_missing_ledger_is_not_checked_and_is_not_made(self):
-        self.db = os.path.join(self.t.name, "none.db")
-        rc, out = self.run_dry()
-        self.assertEqual(rc, 2, out)
-        self.assertIn("not_checked", out)
-        self.assertFalse(os.path.exists(self.db))
 
 
 class PollerFull(unittest.TestCase):

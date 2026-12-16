@@ -2,7 +2,7 @@
 {field: marker, value: red} in the outbox (the board, sent by board_writer) and a chip on the Pipeline page (panel.chip). A passing BUILD_ENTRY_CHECKED after it clears all three:
 red is never stored apart from the ledger, it is read from it (the last BUILD_STOPPED with `red` that no later passing BUILD_ENTRY_CHECKED follows), and the board gets {marker: clear}.
 Shadow first (plan O8): this only writes the ledger and the outbox; sending is board_writer's. NOT CHECKED: the real board field and option ids."""
-from . import build_progress, ledger, notifier
+from . import ledger, notifier
 
 ROLE = "Engine"
 
@@ -32,38 +32,6 @@ def open_box(path):
 def box_rows(con):
     """The BOARD_SET rows of an outbox file, oldest first, as [{id, ticket, kind, payload}] (read only)."""
     return [dict(r) for r in con.execute("SELECT id, ticket, kind, payload FROM outbox WHERE kind = 'BOARD_SET' ORDER BY id")]
-
-
-def send_back(con, ticket, hour, got, ts, now):
-    """The sweep sends a ticket back (got = build_progress.step result). -> None when got is not a stop; else the ledger.submit result of BUILD_STOPPED. At RED_HOUR the event carries `red`
-    and the board order is queued in the same call. A retry after a crash between the ledger commit and the outbox write comes back "duplicate": the order is queued then too (the idem_key
-    holds the ledger seq, so one order exists however often this runs)."""
-    if not isinstance(got, dict) or got.get("action") != "stop":
-        return None
-    red = build_progress.red_flag(hour, got)
-    ev = {"type": "BUILD_STOPPED", "result": "fail"}
-    if red:
-        ev["red"] = red
-    out = ledger.submit(con, _env(str(ticket), "stop:%s:%s:%s" % (ticket, hour, ts), ev, ts), now)
-    if red and out["status"] in ("accepted", "duplicate"):
-        _order(con, str(ticket), "red", out["seq"], now)
-    return out
-
-
-def enter_build(con, ticket, ts, now, result="pass"):
-    """The ticket re-enters Build: BUILD_ENTRY_CHECKED with `result`. A pass clears a red flag (board order {marker: clear} queued when it was red). A retry after a crash is "duplicate":
-    red is then judged as it was just before that event, so the clear order is queued once (same idem_key)."""
-    ticket = str(ticket)
-    ev = {"type": "BUILD_ENTRY_CHECKED", "result": result}
-    if result == "fail":
-        ev["reason"] = "blocked"
-    was = is_red(con, ticket)
-    out = ledger.submit(con, _env(ticket, "enter:%s:%s" % (ticket, ts), ev, ts), now)
-    if out["status"] == "duplicate":
-        was = ticket in red_tickets(con, before=out["seq"])
-    if was and result == "pass" and out["status"] in ("accepted", "duplicate"):
-        _order(con, ticket, "clear", out["seq"], now)
-    return out
 
 
 def red_tickets(con, before=None):

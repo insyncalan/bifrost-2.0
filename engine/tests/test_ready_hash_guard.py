@@ -148,5 +148,6 @@ class Rederive(unittest.TestCase):
         rows = [r for r in json.loads((Path(__file__).resolve().parents[2] / "rules" / "transitions.json").read_text())["rows"] if r["event"] == "READY_CHECK_PASSED"]
         self.assertEqual([(r["id"], r["from"], r["to"], r["when"], r["ctx"]) for r in rows], [("T03", ["0"], "1", {}, {}), ("T39", ["1"], "=", {}, {})])
 
+
 if __name__ == "__main__":
     unittest.main()
