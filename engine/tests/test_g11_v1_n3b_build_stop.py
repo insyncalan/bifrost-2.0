@@ -8,6 +8,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -40,7 +41,7 @@ class FakeKV:
 
 
 def entry(passing=3, hour=5, history=(3,), since=SINCE):
-    e = {"named": NAMED, "results": {t: "pass" for t in NAMED[:passing]}, "hour": hour, "history": list(history), "branch": "team-x-10"}
+    e = {"named": NAMED, "results": {t: "pass" for t in NAMED[:passing]}, "hour": hour, "history": list(history)}
     if since is not None:
         e["since"] = since
     return e
@@ -57,6 +58,9 @@ def env(ticket, sid, typ, ts, **extra):
 
 class Base(unittest.TestCase):
     def setUp(self):
+        _p = mock.patch.object(build_progress_tick, "local_branch_exists", lambda b, repo=None: True)      # row 2362: the checkout of these tests has no local row-<t> branch
+        _p.start()
+        self.addCleanup(_p.stop)
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.dir = d.name

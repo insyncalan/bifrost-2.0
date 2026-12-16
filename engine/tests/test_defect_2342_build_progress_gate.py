@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -38,7 +39,7 @@ class FakeKV:
 
 
 def entry():
-    return {"named": NAMED, "results": {NAMED[0]: "pass"}, "hour": 5, "history": [1], "branch": "team-x", "since": SINCE}
+    return {"named": NAMED, "results": {NAMED[0]: "pass"}, "hour": 5, "history": [1], "since": SINCE}
 
 
 def stamp(minutes_ago=0):
@@ -47,6 +48,9 @@ def stamp(minutes_ago=0):
 
 class Gate(unittest.TestCase):
     def setUp(self):
+        _p = mock.patch.object(build_progress_tick, "local_branch_exists", lambda b, repo=None: True)      # row 2362: the checkout of these tests has no local row-<t> branch
+        _p.start()
+        self.addCleanup(_p.stop)
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.dir = d.name
