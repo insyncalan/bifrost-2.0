@@ -8,17 +8,18 @@ The live board names (the stage list of rules/transitions.json, exact "digit spa
 The rows the old ledger had merged (old_merged in their TICKET_CREATED) stay at 0 Backlog (ruled 28-11).   The rows the old ledger had merged (old_merged in their TICKET_CREATED) stay at 0 Backlog (ruled 28-11).
 Anything that cannot be proved from a fact stays at 0 Backlog and is LISTED with its reason. A ticket whose stage is not 0 Backlog is refused. Dry run is the default: the moves are tried on a COPY of the
 ledger and counted, nothing is written; `--apply` writes, and only if the whole dry run was accepted.
-Usage: python3 -m bifrost.seed_stage --db ledger.sqlite --items items.json --ts N [--prs prs.json] [--bodies bodies.json] [--lint lint.json] [--skip T1,T2] [--apply].
+Row 2336 slice 6: the SQLite --db path (plan, run, the copy) is retired: --db is REFUSED (one line on stderr, exit 2, nothing opened); the SQLite text above is history.
+Usage: python3 -m bifrost.seed_stage --kv --items items.json [--ts N] [--prs prs.json] [--bodies bodies.json] [--lint lint.json] [--skip T1,T2] [--apply].
 items.json = the stored project read (a list of items, or the Dum-E file whose "body" holds that list); prs.json = {"<ticket>": {"draft": true|false}}; bodies.json = {"<ticket>": "<issue body>"}.
 lint.json = {"<ticket>": {"pass": true|false, "codes": ["L8"], "stamp": "current"|"stale"|"none"}}: the board lint verdict, made on the tower by gates/ticket_lint.py (pass = L7+L8 pass; stamp current = the last REVIEW APPROVE stamp, in the body or a comment, matches the current hash). L7/L8 are not in this repo; a missing or malformed verdict keeps the ticket at 0 Backlog.
 Exit 0 = ok, 1 = a move was refused by the engine (nothing written), or a ticket was 'not checked: no body, no hash' (listed in not_checked; the other tickets are still moved), 2 = bad input or nothing written."""
 import argparse
 import json
-import os
-import sqlite3
 import sys
 
-from . import regfile, db, kv_ledger, ledger, ready
+from . import regfile, kv_ledger, ready
+
+DB_RETIRED = "REFUSED: --db is retired (row 2336): the SQLite ledger path is gone, use --kv; nothing opened, nothing written"
 
 PLAN_REPO = "insyncalan/clark-plan"      # the same filter as tools/shadow_daily.py: only an Issue of the plan repo is a ticket
 
@@ -85,61 +86,6 @@ def target(ticket, status, prs, bodies, lint=None):
     if status in DIRECT:
         return DIRECT[status], ""
     return None, f"board status {status!r} has no stage"
-
-
-def plan(con, items, prs, bodies, skip=(), lint=None):
-    """-> (moves, kept, refused): moves = [(ticket, stage, status)], kept = [(ticket, reason)] stays at Backlog, refused = [(ticket, reason)] not at Backlog."""
-    moves, kept, refused = [], [], []
-    old_merged = set()
-    for r in con.execute("SELECT ticket, body FROM event_log WHERE kind = 'TICKET_CREATED'"):
-        if json.loads(r["body"]).get("old_merged"):
-            old_merged.add(r["ticket"])
-    for (t,) in con.execute("SELECT DISTINCT ticket FROM event_log ORDER BY ticket").fetchall():
-        st = ledger.load_state(con, t)
-        stage = ledger.stage_of(st)[0] if st else None
-        if stage != 0:
-            refused.append((t, f"the ticket is at stage {stage}, not 0 Backlog"))
-        elif t in skip:
-            kept.append((t, "skipped by --skip: stays at Backlog"))
-        elif t in old_merged:
-            kept.append((t, "old_merged: stays at Backlog (ruled 28-11)"))
-        elif t not in items:
-            kept.append((t, "no row on the board read"))
-        else:
-            status = items[t].get("status") or ""
-            to, why = target(t, status, prs, bodies, lint)
-            b = bodies.get(t)
-            if to and not (isinstance(b, str) and ready.five_items_hash(b)):
-                to, why = None, NO_HASH + " (%s: every step chain starts with READY_CHECK_PASSED, which records the five-item hash of the stored body)" % status
-            (moves.append((t, to, status)) if to else kept.append((t, why)))
-    return moves, kept, refused
-
-
-def _envelope(ticket, step, stage, status, ts, body=None):
-    evidence = {"seed": f"board status {status} -> stage {stage}", "ts": ts}
-    ev = ready.ready_passed_event(body, evidence=evidence) if step == "READY_CHECK_PASSED" and isinstance(body, str) else {"type": step, "evidence": evidence}
-    if step in PASSES:
-        ev["result"] = "pass"
-    return {"ticket": ticket, "source": "seed-stage", "source_id": f"{ticket}:{step}", "actor": "seed-stage", "role": "Dum-E", "ts": ts, "event": ev}
-
-
-def run(con, moves, ts, bodies=None):
-    """Send every step of every move. -> {"moved", "steps", "refused", "stages"} (refused = [(ticket, step, reason)])."""
-    out = {"moved": 0, "steps": 0, "refused": [], "stages": {}}
-    for t, stage, status in moves:
-        ok = True
-        for step in CHAIN[stage]:
-            o = ledger.submit(con, _envelope(t, step, stage, status, ts, (bodies or {}).get(t)), ts)
-            if o["status"] == "accepted":
-                out["steps"] += 1
-            elif o["status"] != "duplicate":
-                out["refused"].append((t, step, o["reason"]))
-                ok = False
-                break
-        out["moved"] += ok
-    for s, n in con.execute("SELECT stage, COUNT(*) FROM ticket_state GROUP BY stage ORDER BY stage"):
-        out["stages"][str(s)] = n
-    return out
 
 
 def plan_kv(rows, items, prs, bodies, skip=(), lint=None, old_merged=()):
@@ -232,20 +178,6 @@ def run_kv(kvl, items, prs=None, bodies=None, skip=(), lint=None, apply=False, o
     return exit_kv(out), out
 
 
-def _copy(path):
-    fd = regfile.open_fd(path)      # opened once, no size cap: a FIFO, a symlink, a folder is refused; sqlite reads THIS file, not the path again
-    try:
-        src = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
-        try:
-            mem = db.connect()
-            src.backup(mem)
-        finally:
-            src.close()
-    finally:
-        os.close(fd)
-    return mem
-
-
 def main(argv=None):
     a = argparse.ArgumentParser()
     a.add_argument("--db")
@@ -278,30 +210,11 @@ def main(argv=None):
             kvl.close()
         print(json.dumps(out, sort_keys=True, default=str))
         return code
-    if not (n.db and n.ts is not None):
-        a.error("--db and --ts are required without --kv")
-    try:
-        items = load_items(regfile.read_json(n.items))
-        prs = regfile.read_json(n.prs) if n.prs else {}
-        bodies = regfile.read_json(n.bodies) if n.bodies else {}
-        lint = regfile.read_json(n.lint) if n.lint else {}
-        look = _copy(n.db)
-        moves, kept, refused = plan(look, items, prs, bodies, {x.strip() for x in n.skip.split(",") if x.strip()}, lint)
-        dry = run(look, moves, n.ts, bodies)
-    except (OSError, ValueError, sqlite3.Error) as e:
-        print(json.dumps({"applied": False, "problems": [f"input: {type(e).__name__}: {e}"]}))
+    if n.db:
+        print(DB_RETIRED, file=sys.stderr)
         return 2
-    not_checked = [(t, why) for t, why in kept if why.startswith(NO_HASH)]
-    report = {"moves": len(moves), "kept": kept, "not_checked": not_checked, "not_at_backlog": refused, "dry_run": dry}
-    if dry["refused"]:
-        print(json.dumps(dict(report, applied=False, problems=["the engine refused a step: nothing written"]), sort_keys=True))
-        return 1
-    if not n.apply:
-        print(json.dumps(dict(report, applied=False), sort_keys=True))
-        return 1 if not_checked else 0
-    out = run(db.migrate(db.connect(n.db)), moves, n.ts, bodies)
-    print(json.dumps(dict(report, applied=True, written=out), sort_keys=True))
-    return 0 if not out["refused"] and not not_checked else 1
+    print("NOT CHECKED: --kv is required (the SQLite --db path is retired, row 2336), nothing opened, nothing written", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":
