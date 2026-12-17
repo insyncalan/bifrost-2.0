@@ -98,12 +98,15 @@ class LiveOpenTriggerLog(unittest.TestCase):
 
     def test_a_fifo_run_log_is_refused_before_the_poll_and_never_blocks(self):
         import signal
-        if not hasattr(os, "mkfifo"):
-            self.skipTest("no mkfifo")
         signal.signal(signal.SIGALRM, lambda *x: (_ for _ in ()).throw(AssertionError("blocked on the FIFO")))
         signal.alarm(5)      # the guard: a missing pre-check would block in open(), the alarm turns the hang into a failure
         try:
-            self.refused(lambda p: os.mkfifo(p))
+            def make_fifo(p):
+                try:
+                    os.mkfifo(p)
+                except (AttributeError, OSError) as e:
+                    self.fail("cannot create a FIFO here (os.mkfifo unavailable: %r); this test needs a platform with mkfifo" % (e,))
+            self.refused(make_fifo)
         finally:
             signal.alarm(0)
 
