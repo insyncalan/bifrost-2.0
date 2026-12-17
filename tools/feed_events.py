@@ -722,6 +722,16 @@ def _live_open(a, out, fetch, send, clock, kvl, state, entry, store_reader=None)
     if closed_rc:      # row 2357: the closed log is not set or not writable (its NOT CHECKED line is printed above): the cursor stays, the poll is read again next run
         return closed_rc
     if not (ap["transient"] or transient or res["unread_hit"] or ap["deferred"]):
+        trig = [e for e in got if e.get("name") in feed.TRIGGERS]
+        if getattr(a, "run_log", None) and trig:      # defect (17-12): the live path counted a trigger and threw it away; the same ONE line as _apply_open, written BEFORE the cursor moves; no --run-log = unchanged
+            count = {}
+            for e in trig:
+                feed._bump(count, e["name"])
+            try:
+                _append_run_log(a.run_log, dict(poll=r["status"], trigger=count, trigger_log=[{k: e.get(k) for k in RUN_LOG_KEYS} for e in trig], ts=now))
+            except OSError as e:
+                out("NOT CHECKED: the run log %s could not be written (%s), the cursor did not move" % (a.run_log, type(e).__name__))
+                return 2
         try:
             tmp = a.state_file + ".tmp"
             with open(tmp, "w") as f:
