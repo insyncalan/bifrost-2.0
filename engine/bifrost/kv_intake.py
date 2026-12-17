@@ -138,6 +138,8 @@ def create_via_dume(send, ticket, row, requester, reason):
     payload = {"title": row.get("title"), "src": row.get("src"), "by": row.get("by", BY)}
     if type(row.get("ts")) is int:
         payload["ts"] = row["ts"]
+    if row.get("owner"):      # row 2371: the board Team of a Backlog card; the event path never sets one
+        payload["owner"] = row["owner"]
     try:
         res = send(op="ledger.create", repo="plan", target=str(ticket), payload=payload, requester=requester, key="ledger-create-%s" % ticket, reason=reason)
     except Exception as e:      # noqa: BLE001
