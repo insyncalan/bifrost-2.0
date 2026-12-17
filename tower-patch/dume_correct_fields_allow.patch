@@ -1,0 +1,13 @@
+--- a/dume_queue.py	2026-12-17 20:11:02
++++ b/dume_queue.py	2026-12-17 20:11:06
+@@ -218,8 +218,8 @@
+         if r["op"] == "ledger.correct":
+             if not isinstance(p.get("stage"), int) or isinstance(p.get("stage"), bool) or not 0 <= p["stage"] <= 8: raise Invalid("ledger.correct needs payload.stage 0..8")
+             if not str(p.get("reason") or r.get("reason") or "").strip(): raise Invalid("ledger.correct needs a reason (payload.reason or the request reason)")
+-            if p.get("fields") is not None:   # the move to Build records the sha the branch was cut on: the ONE field a stage move may carry is entry_head (a full 40-hex sha, stage 2 only); entered has its own op
+-                if not isinstance(p["fields"], dict) or set(p["fields"]) != {"entry_head"} or not re.fullmatch(r"[0-9a-f]{40}", str(p["fields"]["entry_head"])): raise Invalid("ledger.correct payload.fields is only {entry_head: a full 40-hex sha}")
++            if isinstance(p.get("fields"), dict) and "entry_head" in p["fields"]:   # entry_head, when sent, is checked strictly: a full 40-hex lowercase sha, the move to stage 2 only; every other key (entered, qa_assignee, stopped, rework, ...) is left to the pre-17-12 logic
++                if not re.fullmatch(r"[0-9a-f]{40}", str(p["fields"]["entry_head"])): raise Invalid("ledger.correct payload.fields.entry_head must be a full 40-hex lowercase sha")
+                 if p["stage"] != 2: raise Invalid("ledger.correct payload.fields.entry_head is for the move to stage 2 only")
+         if r["op"] == "ledger.sizereason":
+             if p.get("clear") is not None and p["clear"] is not True: raise Invalid("ledger.sizereason payload.clear must be true")
