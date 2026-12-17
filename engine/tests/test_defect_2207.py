@@ -123,7 +123,7 @@ class T(unittest.TestCase):
         self.assertEqual(len(g.writes), 1)
         key, new, kw = g.writes[0]
         self.assertEqual((key, kw["cmd"], kw["mode"], kw["by"], kw["last"]), ("1", "pickup", "update", "t", 7))
-        self.assertEqual((new["entry_head"], new["entered"]), ("a" * 40, T1))
+        self.assertEqual((new["entry_head"], new["entered"]), ("a" * 40, 5))      # the move to Build sends fields exactly {entry_head} (Dum-E rule): entered is not sent with it, the row keeps its own until the entered op sets it
         # a guard that rejects the extra field: NOT CHECKED with the guard's words, row unchanged, no retry without the field
         k, g = kvl_of(row(1), clock=T1, guard=FakeGuard(refuse="NOT CHECKED: guard says no field entered"))
         with self.assertRaises(kv_ledger.NotChecked) as c:

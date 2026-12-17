@@ -655,7 +655,7 @@ class KVLedger:
         res = dict(ticket=p["ticket"], frm=p["frm"], to=p["to"], sub=p["sub"], applied=False, rev=None)
         if p["changed"] and apply:
             sent = dict(fields) if fields else {}
-            if "entered" in p["new"] and p["new"].get("entered") != got[0].get("entered"):
+            if "entered" in p["new"] and p["new"].get("entered") != got[0].get("entered") and "entry_head" not in sent:      # Dum-E ledger.correct takes payload.fields EXACTLY {entry_head: 40-hex} for the move to Build (dume_queue.py:222, PR #1392): entered travels with no other field only
                 sent["entered"] = p["new"]["entered"]      # the move's time travels in the same request (row 2207)
             for k in drop:
                 if k in got[0] and k not in p["new"]:
