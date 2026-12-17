@@ -730,10 +730,12 @@ def _live_open(a, out, fetch, send, clock, kvl, state, entry, store_reader=None)
 BACKLOG_STATUS = "0 backlog"
 
 
-def _non_issue(c):
-    """PURE. True when the card content declares a type that is not Issue (real items.json: content.type is "Issue" or "PullRequest"). No type field = not declared = still an issue card."""
-    t = c.get("type")
-    return t is not None and not (isinstance(t, str) and t.strip().lower() == "issue")
+def _non_issue(it, c):
+    """PURE. True when the card declares a type that is not Issue, read at the item top level (board_read.py, shadow_daily.py) and under content (real items.json carries both: "Issue" or "PullRequest"). Either present value that is not Issue (case ignored) makes it non-Issue. No type anywhere = still an issue card."""
+    for t in (it.get("type") if isinstance(it, dict) else None, c.get("type")):
+        if t is not None and not (isinstance(t, str) and t.strip().lower() == "issue"):
+            return True
+    return False
 
 
 def count_non_issue_backlog(items):
@@ -742,7 +744,7 @@ def count_non_issue_backlog(items):
     for it in items if isinstance(items, list) else ():
         c = it.get("content") if isinstance(it, dict) else None
         st = it.get("status") if isinstance(it, dict) else None
-        if isinstance(c, dict) and isinstance(st, str) and st.strip().lower() == BACKLOG_STATUS and isinstance(c.get("repository"), str) and c["repository"].rstrip("/").endswith(kv_intake.PLAN_REPO) and _non_issue(c):
+        if isinstance(c, dict) and isinstance(st, str) and st.strip().lower() == BACKLOG_STATUS and isinstance(c.get("repository"), str) and c["repository"].rstrip("/").endswith(kv_intake.PLAN_REPO) and _non_issue(it, c):
             n += 1
     return n
 
@@ -764,7 +766,7 @@ def backlog_cards(items):
         repo = c.get("repository")
         if not (isinstance(repo, str) and repo.rstrip("/").endswith(kv_intake.PLAN_REPO)):
             continue
-        if _non_issue(c):
+        if _non_issue(it, c):
             continue
         n = c.get("number")
         if type(n) is not int or n < 1:

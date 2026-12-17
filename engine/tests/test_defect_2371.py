@@ -103,6 +103,27 @@ class Sweep(base.Env):
         self.assertIn("skipped_non_issue=1", out)
         self.assertEqual(rc, 0, out)
 
+    def test_a_pull_request_type_at_the_item_top_level_gets_no_row(self):
+        pr = card(42)
+        pr["type"] = "PullRequest"
+        self.assertNotIn("type", pr["content"])
+        iss = card(43)
+        iss["type"] = "Issue"
+        rc, out = self.run_tick([pr, iss])
+        self.assertEqual(self.sent, ["43"], out)
+        self.assertNotIn("42", self.store)
+        self.assertIn("skipped_non_issue=1", out)
+        self.assertEqual(rc, 0, out)
+
+    def test_top_level_issue_with_no_content_type_still_creates(self):
+        iss = card(44)
+        iss["type"] = "Issue"
+        self.assertNotIn("type", iss["content"])
+        rc, out = self.run_tick([iss])
+        self.assertEqual(self.sent, ["44"], out)
+        self.assertNotIn("skipped_non_issue", out)
+        self.assertEqual(rc, 0, out)
+
     def test_the_board_team_is_copied_lower_case_into_the_owner(self):
         from bifrost import kv_intake
         got = {}
