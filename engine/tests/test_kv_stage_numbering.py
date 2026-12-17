@@ -150,7 +150,7 @@ class DualRead(unittest.TestCase):
         self.assertEqual(sorted(side["tickets"]), ["1"])
         self.assertEqual(side["skip"], {"2", "3"})
         self.assertEqual(len(side["not_checked"]), 2)
-        t, nc = qa_tick._tickets({"1": row(3, "qa", numbering=2), "2": old5, "3": bad, "4": row(7, numbering=2), "5": row(4, "ready_to_merge", numbering=2)})
+        t, nc = qa_tick._tickets({"1": row(3, "qa", numbering=2, qa_assignee="hawkeye"), "2": old5, "3": bad, "4": row(7, numbering=2), "5": row(4, "ready_to_merge", numbering=2)})
         self.assertEqual((sorted(t), len(nc)), (["1"], 3))
         t, nc = release_tick.kv_tickets({"1": dict(new5, gh_state={"merge_sha": "a" * 40}), "2": dict(old5, gh_state={"merge_sha": "b" * 40}), "3": bad})
         self.assertEqual({k: v["stage"] for k, v in t.items()}, {"1": 5})

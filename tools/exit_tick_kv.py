@@ -15,6 +15,7 @@ import kv_write_open  # noqa: E402
 
 KV_BY, KV_CMD = "exit-tick", "exit-tick"
 KV_WRITER_NAME = "kv-move+outbox-job"
+QA_ASSIGNEE = "hawkeye"      # row 2374: the QA server, set on the row in the same move 2 -> 3
 KV_NO_MOVE = "the KV move 2 -> 3 wrote nothing"
 
 
@@ -36,7 +37,7 @@ def kv_writer(kvl, revs, put):
             put(item)
             return
         try:
-            got = kvl.move(t, "3", cmd=KV_CMD, reason="BUILD_EXIT_CHECKED pass head %s" % head[:8], apply=True, if_rev=revs.get(t))
+            got = kvl.move(t, "3", cmd=KV_CMD, reason="BUILD_EXIT_CHECKED pass head %s" % head[:8], apply=True, if_rev=revs.get(t), fields={"qa_assignee": QA_ASSIGNEE})      # row 2374: the QA server owns the row at stage 3; the builder owner is not touched
         except kv_ledger.NotChecked as e:
             msg = str(e)
             msg = msg[len("NOT CHECKED: "):] if msg.startswith("NOT CHECKED: ") else msg

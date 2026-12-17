@@ -27,7 +27,7 @@ CI_OK = [{"name": "engine", "status": "completed", "conclusion": "success"}]
 
 
 def row(n, pr, head=H, stage=3):
-    return {"row": int(n), "stage": stage, "stage_numbering": 2, "sub_state": "qa", "pr": pr, "gh_state": {"head_sha": head}}
+    return {"row": int(n), "stage": stage, "stage_numbering": 2, "sub_state": "qa", "qa_assignee": "hawkeye", "pr": pr, "gh_state": {"head_sha": head}}
 
 
 class Handle:

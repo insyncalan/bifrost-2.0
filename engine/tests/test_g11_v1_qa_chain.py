@@ -31,7 +31,7 @@ NUMSTAT = "3\t1\ttools/x.py\n"
 
 def row(head=H):
     """the READY_FOR_QA entry of a ticket is a TRIGGER with no KV field (feed.py): in the KV it is the row at engine stage 3"""
-    return {"row": int(T), "stage": 3, "stage_numbering": 2, "sub_state": "qa", "pr": PR, "owner": "Owner-x", "gh_state": {"head_sha": head}}
+    return {"row": int(T), "stage": 3, "stage_numbering": 2, "sub_state": "qa", "qa_assignee": "hawkeye", "pr": PR, "owner": "Owner-x", "gh_state": {"head_sha": head}}
 
 
 class Handle:
