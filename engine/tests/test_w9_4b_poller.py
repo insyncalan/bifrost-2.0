@@ -113,7 +113,7 @@ class Poller(unittest.TestCase):
         out = []
         col.emit = out.append
         r = poller.poll_once(fake, PLAN, state, col.ingest)
-        self.assertEqual((r["status"], r["new"], out, state), ("primed", 0, [], {"etag": "e1", "last_id": 103}))
+        self.assertEqual((r["status"], r["new"], out, state), ("primed", 0, [], {"etag": "e1", "last_id": 103, "seen": [100, 101, 102, 103]}))
         r = poller.poll_once(lambda *a: {"status": 200, "etag": "e2", "items": [], "next_page": None}, PLAN, state, col.ingest)
         self.assertEqual((r["status"], state["last_id"]), ("unchanged", 103))
         r = poller.poll_once(Fake([ev(300, "IssuesEvent", {"action": "opened", "issue": {"number": 9, "html_url": "x", "created_at": "2026-11-28T14:00:00Z"}})], etag="e3"), PLAN, state, col.ingest)
