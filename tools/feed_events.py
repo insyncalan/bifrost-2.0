@@ -619,6 +619,12 @@ def main_kv_live(a, out, fetch, send, clock, store_reader=None):
 
 
 def _live_open(a, out, fetch, send, clock, kvl, state, entry, store_reader=None):
+    run_log = getattr(a, "run_log", None)
+    if run_log:      # defect (17-12): the same pre-check as _apply_open, before anything is polled; a FIFO as --run-log would block the cron for ever while it holds the lock
+        why = _run_log_problem(run_log)
+        if why:
+            out("NOT CHECKED: the run log %s is refused (%s), nothing polled, nothing written" % (run_log, why))
+            return 2
     if send is None:
         sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
         import dume_client
