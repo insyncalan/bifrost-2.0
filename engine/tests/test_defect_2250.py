@@ -17,7 +17,7 @@ from tests.test_defect_2198 import HEAD, MSHA, feed_of, rec  # noqa: E402
 import merged_gh_state as mg  # noqa: E402
 import merged_to_5 as m5  # noqa: E402
 
-LINKED = dict(row=1, stage=2, pr=7, title="t", owner="o", stage_numbering=2)
+LINKED = dict(row=1, stage=4, pr=7, title="t", owner="o", stage_numbering=2)
 OTHER = "d" * 40
 
 
@@ -73,7 +73,7 @@ class Defect2250(unittest.TestCase):
         self.assertEqual((nc, w), (0, 1))
         self.assertEqual((g["pr"], g["head_sha"], g["merge_sha"], g["pr_state"]), (7, HEAD, MSHA, "merged"))
         self.assertEqual(g["checks"]["runs"], [["Tests passed", "success", 1], ["Scan", "success", 2]])      # R4 (was assertNotIn checks): the tool now writes the fetched Tests and Scan
-        self.assertEqual(k.bucket.row("1")["stage"], 2)      # the stage is never touched
+        self.assertEqual(k.bucket.row("1")["stage"], 4)      # the stage is never touched
         self.assertEqual(k.bucket.updates, ["1"])      # one write through the guard
         self.assertTrue(any("WROTE" in x for x in lines))
 

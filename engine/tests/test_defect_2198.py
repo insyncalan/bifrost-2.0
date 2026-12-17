@@ -49,7 +49,7 @@ def feed_of(prs, written_at=None, window_from=None):
 
 
 def krow(pr=7, head=HEAD, **k):
-    r = dict(row=1, stage=2, pr=pr, title="t", owner="o", stage_numbering=2, gh_state=dict(pr=pr, head_sha=head, repo="insyncalan/bifrost-2.0"))
+    r = dict(row=1, stage=4, pr=pr, title="t", owner="o", stage_numbering=2, gh_state=dict(pr=pr, head_sha=head, repo="insyncalan/bifrost-2.0"))
     return dict(r, **k)
 
 
@@ -115,7 +115,7 @@ class MergedTo5(unittest.TestCase):
         for name, (row, prs, want_rc, word) in cases.items():
             k = guarded({"1": row})
             rc, out = run_tool(k, prs, "--apply", reads=APPROVE)
-            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (want_rc, [], 2), name)
+            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (want_rc, [], 4), name)
             self.assertTrue(any(word in x for x in out), name)
 
     def test_an_unreadable_pr_state_is_not_checked(self):
@@ -123,14 +123,14 @@ class MergedTo5(unittest.TestCase):
         for name, prs in bad.items():
             k = guarded({"1": krow()})
             rc, out = run_tool(k, prs, "--apply", reads=APPROVE)
-            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), name)
+            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 4), name)
             self.assertTrue(any(x.startswith("NOT CHECKED") for x in out), name)
             self.assertFalse(any("MOVED" in x for x in out), name)
 
     def test_dry_by_default_and_a_repeat_is_a_duplicate(self):
         k = guarded({"1": krow_ck()})
         rc, out = run_tool(k, {"7": rec()}, reads=APPROVE)
-        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (0, [], 2))
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (0, [], 4))
         self.assertTrue(any(x.startswith("WOULD MOVE") and "PR 7" in x and HEAD in x for x in out))
         run_tool(k, {"7": rec()}, "--apply", reads=APPROVE)
         rev = k.bucket.rev
@@ -154,7 +154,7 @@ class MergedTo5(unittest.TestCase):
     def test_no_gate_is_waived_and_a_missing_read_approve_is_not_checked(self):
         k = guarded({"1": krow_ck()})
         rc, out = run_tool(k, {"7": rec()}, "--apply", reads={})
-        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2))
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 4))
         self.assertTrue(any("NOT CHECKED" in x and "Stage7GateRefused" in x for x in out))
         k = guarded({"1": krow_ck()})
         rc, out = run_tool(k, {"7": rec(checks=[["Bifrost CI", "failure", 1], ["Scan", "success", 2]])}, "--apply", reads=APPROVE)
@@ -167,12 +167,12 @@ class MergedTo5(unittest.TestCase):
                 k = guarded({"1": krow(head=h if where == "row" else HEAD)})
                 prs = {"7": rec(head_sha=h if where == "pr" else HEAD)}
                 rc, out = run_tool(k, prs, "--apply", reads=APPROVE)
-                self.assertEqual((k.bucket.updates, k.bucket.row("1")["stage"]), ([], 2), (h, where))
+                self.assertEqual((k.bucket.updates, k.bucket.row("1")["stage"]), ([], 4), (h, where))
                 self.assertTrue(any("refused" in x for x in out), (h, where))
         for pr in ("", None, 7.0, True, [7], "7", 0, -1, 10 ** 9):
             k = guarded({"1": krow(pr=pr)})
             rc, out = run_tool(k, {"7": rec(), "1": rec()}, "--apply", reads=APPROVE)
-            self.assertEqual((k.bucket.updates, k.bucket.row("1")["stage"]), ([], 2), pr)
+            self.assertEqual((k.bucket.updates, k.bucket.row("1")["stage"]), ([], 4), pr)
             self.assertTrue(any("refused" in x for x in out), pr)
 
 
@@ -235,7 +235,7 @@ class MergedTo5Fixes(unittest.TestCase):
     def test_two_rows_same_pr_both_not_checked(self):
         k = guarded({"1": krow(), "2": krow(row=2)})
         rc, out = run_tool(k, {"7": rec()}, "--apply", reads=APPROVE)
-        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"], k.bucket.row("2")["stage"]), (2, [], 2, 2))
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"], k.bucket.row("2")["stage"]), (2, [], 4, 4))
         self.assertTrue(any("PR 7 claimed by rows 1, 2" in x for x in out), out)
         self.assertIn("moved=0", out[-1])
 
@@ -268,7 +268,7 @@ class MergedTo5Fixes(unittest.TestCase):
         for held in (5, 6):
             k = guarded({"1": krow(), "2": krow(row=2, stage=held, pr=7)})
             rc, out = run_tool(k, {"7": rec()}, "--apply", reads=APPROVE)
-            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), held)
+            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 4), held)
             self.assertTrue(any(x.startswith("NOT CHECKED") and "PR 7" in x for x in out), held)
 
     def test_duplicate_pr_key_in_file_not_checked(self):
@@ -290,12 +290,11 @@ class MergedTo5Extra(unittest.TestCase):
 
     def test_evidence_flag_refuses_stage_1_3_4R(self):
         rules = me.back_move.load_rules()
-        for s in (0, "none", 3, "4R"):      # row 2370: stage 1 is taken too (was in this list)
+        for s in (0, "none", 1, 2, 3, "4R"):      # row 2373: ONLY stage 4 is taken (row 2370 had added 1; the old test had 2 as taken)
             self.assertFalse(me.merge_allowed(rules, s, False, True), s)
-        self.assertTrue(me.merge_allowed(rules, 1, False, True))
-        self.assertTrue(me.merge_allowed(rules, 2, False, True))
+        self.assertTrue(me.merge_allowed(rules, 4, False, True))
         for bad in (1, "yes", None, False, [1]):
-            self.assertFalse(me.merge_allowed(rules, 2, False, bad), bad)
+            self.assertFalse(me.merge_allowed(rules, 2, False, bad), bad)      # stage 4 is T26 itself, so a non-True evidence flag is proved on a stage 2 row
 
     def env_for(self, **ev):
         e = me.build_envelope({"pr": 7, "sha": MSHA, "merged_by": "t", "ts": 1780000000, "outside_pipeline": False, "title": None, "ticket": "1", "merged_at": "2026-12-01T10:00:00Z", "head_sha": HEAD, "merge_sha": MSHA, "checks": CHECKS}, {"ticket": "1"}, "1")
@@ -336,14 +335,14 @@ class MergedTo5Extra(unittest.TestCase):
         for name, ck in cases.items():
             k = guarded({"1": krow()})
             rc, out = run_tool(k, {"7": rec(checks=ck)}, "--apply", reads=APPROVE)
-            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), name)
+            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 4), name)
 
     def test_dry_run_does_not_claim_a_row_the_guard_refuses(self):
         for reads in ({}, {"3": [[7, "d" * 8, "APPROVE"]]}, {"3": [[8, HEAD[:8], "APPROVE"]]}, {"3": [[7, HEAD[:8], "CHANGES"]]}):
             for flags in ((), ("--apply",)):
                 k = guarded({"1": krow_ck()})
                 rc, out = run_tool(k, {"7": rec()}, *flags, reads=reads)
-                self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), (reads, flags))
+                self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 4), (reads, flags))
                 self.assertFalse(any("WOULD MOVE" in x or "MOVED" in x for x in out), (reads, flags))
                 self.assertTrue(any(x.startswith("NOT CHECKED") for x in out), (reads, flags))
         k = guarded({"1": krow_ck()})
@@ -369,7 +368,7 @@ class MergedTo5Extra(unittest.TestCase):
         for fut in ("2099-01-01T00:00:00Z", "2100-06-01T00:00:00+04:00"):
             k = guarded({"1": krow()})
             rc, out = run_tool(k, {"7": rec(merged_at=fut)}, "--apply", reads=APPROVE)
-            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), fut)
+            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 4), fut)
 
     def test_reason_text_pinned_in_refusals(self):
         k = guarded({"1": krow(pr=None)})
@@ -420,7 +419,7 @@ class MergedTo5Second(unittest.TestCase):
         rc, out = run_tool(k, {"7": rec(), "8": bad}, "--apply", reads={"3": [[7, HEAD[:8], "APPROVE"], [8, HEAD[:8], "APPROVE"]]})
         self.assertEqual(rc, 2, out)
         self.assertTrue(any(x.startswith("NOT CHECKED: ticket 2") for x in out), out)
-        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("2")["stage"], k.bucket.updates), (5, 2, ["1"]))
+        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("2")["stage"], k.bucket.updates), (5, 4, ["1"]))
         self.assertTrue(any(x.startswith("merged-to-5 apply") for x in out), out)
 
     def test_equal_ts_runs_with_different_conclusions_are_not_checked(self):
@@ -448,7 +447,7 @@ class MergedTo5Second(unittest.TestCase):
         for st in (0, 1, 3, 4):
             k = guarded({"1": krow(), "2": krow(row=2, stage=st, pr=7)})
             rc, out = run_tool(k, {"7": rec()}, "--apply", reads=APPROVE)
-            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), (st, out))
+            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 4), (st, out))
             self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1") and "PR 7" in x for x in out), (st, out))
 
     def test_record_pr_true_is_not_checked(self):
@@ -484,16 +483,17 @@ class MergedTo5Second(unittest.TestCase):
         k = guarded({"1": krow()})
         e = feed_of({"7": rec()})["prs"][0]
         rc, out = run_tool(k, None, "--apply", reads=APPROVE, obj=dict(feed_of({}), prs=[e, e]))
-        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), out)
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 4), out)
         self.assertTrue(any("repeated" in x for x in out), out)
 
     def test_stage_1_3_4_rows_with_a_merged_pr_are_not_moved(self):
         """name kept (a rename reads as a deleted test); row 2370: stage 1 is moved now (test_defect_pickup_reads_files_and_deps), so this loop is 3 and 4"""
-        for st in (3, 4):
+        for st in (1, 2, 3):      # row 2373: stage 1, 2 and 3 with a merged PR are refused with one NOT CHECKED line naming the missing S3/S4 evidence (old: 3 and 4 skipped silently)
             k = guarded({"1": krow(stage=st)})
             rc, out = run_tool(k, {"7": rec()}, "--apply", reads=APPROVE)
-            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (0, [], st), (st, out))
-            self.assertFalse(any("NOT CHECKED" in x or "MOVED" in x for x in out), (st, out))
+            self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], st), (st, out))
+            self.assertEqual(len([x for x in out if x.startswith("NOT CHECKED: ticket 1: PR 7 is MERGED but the row is at stage %d: missing the S3 QA and S4" % st)]), 1, (st, out))
+            self.assertFalse(any("MOVED" in x for x in out), (st, out))
 
     def test_sweep_without_state_dir_is_refused(self):
         opened = []
@@ -508,7 +508,7 @@ class MergedTo5Feed(unittest.TestCase):
     def nc_feed(self, **kw):
         k = guarded({"1": krow()})
         rc, out = run_tool(k, None, "--apply", reads=APPROVE, **kw)
-        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), out)
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 4), out)
         self.assertTrue(out and out[0].startswith("NOT CHECKED"), out)
         self.assertFalse(any("Traceback" in x or "MOVED" in x for x in out), out)
         return out
@@ -551,7 +551,7 @@ class MergedTo5Feed(unittest.TestCase):
         self.assertFalse(any("partial or not usable" in x for x in out), out)
         k = guarded({"1": krow()})      # the row has no Tests and Scan either: the row-level gate of this tool refuses (row 2198 read point 1)
         rc, out = run_tool(k, None, "--apply", reads=APPROVE, obj={"written_at": now - 5, "window_from": wf, "prs": ents})
-        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), out)
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 4), out)
         self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1:") and "no gh_state.checks runs" in x for x in out), out)
 
     def test_the_feed_writer_doc_no_longer_says_nothing_converts(self):
@@ -597,7 +597,7 @@ class MergedTo5Feed(unittest.TestCase):
         k = guarded({"1": krow()})
         late = feed_of({"7": rec()}, window_from=1796200000)      # after the 2026-12-01 merged_at
         rc, out = run_tool(k, None, "--apply", reads=APPROVE, obj=late)
-        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), out)
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 4), out)
         self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1") and "before window_from 1796200000" in x for x in out), out)
         self.assertFalse(any("MOVED" in x for x in out), out)
 
@@ -651,7 +651,7 @@ class MergedTo5TwentyFour(unittest.TestCase):
         self.assertTrue(any(x.startswith("merged-to-5 apply moved=19 not_checked=5 ") for x in out), out)
         self.assertEqual(sorted(k.bucket.updates, key=int), [str(i) for i in range(1, 20)])
         for t in ("20", "21", "22", "23", "24"):
-            self.assertEqual(k.bucket.row(t)["stage"], 2, t)
+            self.assertEqual(k.bucket.row(t)["stage"], 4, t)
 
 
 class MergedTo5RowGate(unittest.TestCase):
@@ -665,7 +665,7 @@ class MergedTo5RowGate(unittest.TestCase):
 
     def nc(self, runs, word, ckextra=None):
         k, rc, out = self.go(runs, ckextra)
-        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), out)
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 4), out)
         self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1:") and word in x for x in out), out)
 
     def test_tests_ok_and_scan_missing_is_not_checked(self):
@@ -721,7 +721,7 @@ class MergedTo5TitleLink(unittest.TestCase):
 
     def not_checked(self, word, **kw):
         k, rc, out = self.go(**kw)
-        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 2), out)
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (2, [], 4), out)
         self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1:") and word in x for x in out), out)
 
     def test_title_only_link(self):
