@@ -33,7 +33,7 @@ class Kv:
         self.rev, self.stage = rev, 0
 
     def get(self, t):
-        return ({"stage": self.stage, "stage_numbering": 2, "ready_hash": "h"}, self.rev)
+        return ({"stage": self.stage, "stage_numbering": 2, "ready_hash": "h", "owner": "owner-a"}, self.rev)      # row 2369: the fake row has an owner (the move now needs one, from the row or the card Team)
 
     def move(self, t, step, cmd, reason, apply=False, if_rev=None, **kw):
         self.stage = int(step)
