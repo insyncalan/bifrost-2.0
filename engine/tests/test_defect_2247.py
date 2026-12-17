@@ -71,7 +71,7 @@ class Defect2247(unittest.TestCase):
                 self.assertFalse(hasattr(mod, name), (mod.__name__, name))
         self.assertEqual(pr_link_merged.ROW_START.pattern.count("row"), 1)      # the one left reads the BODY (its title use is gone)
         kl, rcm, outm = mover("Row 0: x", ticket="5")      # row 0 is named but no row 0 exists: the mover moves nothing
-        self.assertEqual(kl.bucket.row("5")["stage"], 2, outm)
+        self.assertEqual(kl.bucket.row("5")["stage"], 4, outm)
 
     def test_defect_2196_and_2198_titles_that_worked_still_work(self):      # AP4
         for t, n in (("Row 12: x", "12"), ("Row 1626 part B2", "1626"), ("Row 2122: x", "2122"), ("Row 9001 no number here", "9001")):
@@ -91,7 +91,7 @@ class Defect2247(unittest.TestCase):
             k, rc, out, err = linker(t)
             self.assertEqual((k.bucket.updates, k.bucket.row("5")["pr"]), ([], None), (repr(t), out, err))
             kl, rcm, outm = mover(t)
-            self.assertEqual((kl.bucket.updates, kl.bucket.row("5")["stage"]), ([], 2), (repr(t), outm))
+            self.assertEqual((kl.bucket.updates, kl.bucket.row("5")["stage"]), ([], 4), (repr(t), outm))
 
 
     def test_a_second_row_after_a_hash_is_two_rows_for_both_callers(self):      # Hawkeye CHANGES e50ab3a8: 'Row 5 and #6' named row 5 only
@@ -103,7 +103,7 @@ class Defect2247(unittest.TestCase):
             k, rc, out, err = linker(t)
             self.assertEqual((k.bucket.updates, k.bucket.row("5")["pr"], rc), ([], None, 2), (t, out, err))
             kl, rcm, outm = mover(t)
-            self.assertEqual((kl.bucket.updates, kl.bucket.row("5")["stage"]), ([], 2), (t, outm))
+            self.assertEqual((kl.bucket.updates, kl.bucket.row("5")["stage"]), ([], 4), (t, outm))
 
 if __name__ == "__main__":
     unittest.main()

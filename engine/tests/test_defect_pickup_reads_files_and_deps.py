@@ -1,4 +1,4 @@
-"""Row 2370 (Bifrost Defect): the Ready check also runs the two pickup readers (entry_facts.files_status and depends_status), the pickup NOT CHECKED note names the fix, and a stage 1 row whose PR is MERGED on the row's exact head goes to 5 through the same guarded write as a stage 2 row.
+"""Row 2370 (Bifrost Defect): the Ready check also runs the two pickup readers (entry_facts.files_status and depends_status), the pickup NOT CHECKED note names the fix, and (row 2370; re-aimed by row 2373) a merged PR moves a row to 5 only from stage 4.
 Nothing is loosened: both readers stay fail-closed. No live KV, no GitHub, no tower files."""
 import sys
 import unittest
@@ -73,19 +73,23 @@ class PickupNote(unittest.TestCase):
 
 class StageOneMerged(unittest.TestCase):
     def test_a_stage_1_row_with_its_pr_merged_on_its_head_goes_to_merged(self):
+        """name kept (a rename reads as a deleted test). Row 2373 re-aims it: a merged PR moves a row to 5 only from stage 4, so the stage 1 row is refused with one NOT CHECKED line (old: moved 1 -> 5, rc 0)"""
         k = guarded({"1": krow_ck(stage=1)})
         rc, out = run_tool(k, {"7": rec()}, "--apply", reads=APPROVE)
-        self.assertEqual((rc, k.bucket.row("1")["stage"], k.bucket.updates), (0, 5, ["1"]), out)      # 1 move
-        self.assertEqual(len([x for x in out if x.startswith("MOVED ticket 1: stage 1 -> 5")]), 1, out)
-        cases = {"open": ({}, 2), "closed": ({}, 2), "merged on another head": ({"7": rec(head_sha="d" * 40)}, 0)}      # 3 refusals: an open or closed PR is not in the merged feed (NOT CHECKED, rc 2); another head is a listed refusal (rc 0)
+        self.assertEqual((rc, k.bucket.row("1")["stage"], k.bucket.updates), (2, 1, []), out)      # 0 moves
+        self.assertEqual(len([x for x in out if x.startswith("NOT CHECKED: ticket 1: PR 7 is MERGED but the row is at stage 1")]), 1, out)
+        k = guarded({"1": krow_ck(stage=4)})      # the same row at stage 4 still moves, and every other check of the guard stays
+        rc, out = run_tool(k, {"7": rec()}, "--apply", reads=APPROVE)
+        self.assertEqual((rc, k.bucket.row("1")["stage"], k.bucket.updates), (0, 5, ["1"]), out)
+        cases = {"open": ({}, 2), "closed": ({}, 2), "merged on another head": ({"7": rec(head_sha="d" * 40)}, 0)}      # 3 refusals at stage 4: an open or closed PR is not in the merged feed (NOT CHECKED, rc 2); another head is a listed refusal (rc 0)
         for name, (prs, want) in cases.items():
-            k = guarded({"1": krow_ck(stage=1)})
+            k = guarded({"1": krow_ck(stage=4)})
             rc, out = run_tool(k, prs, "--apply", reads=APPROVE)
-            self.assertEqual((rc, k.bucket.row("1")["stage"], k.bucket.updates), (want, 1, []), (name, out))
+            self.assertEqual((rc, k.bucket.row("1")["stage"], k.bucket.updates), (want, 4, []), (name, out))
             self.assertTrue(any(x.startswith(("NOT CHECKED: ticket 1", "ticket 1: refused")) for x in out), (name, out))
-        k = guarded({"1": krow_ck(stage=1)})
-        rc, out = run_tool(k, {"7": rec()}, "--apply")      # every other check of the guard stays: no counted READ APPROVE, no move
-        self.assertEqual((rc, k.bucket.row("1")["stage"], k.bucket.updates), (2, 1, []), out)
+        k = guarded({"1": krow_ck(stage=4)})
+        rc, out = run_tool(k, {"7": rec()}, "--apply")      # no counted READ APPROVE, no move
+        self.assertEqual((rc, k.bucket.row("1")["stage"], k.bucket.updates), (2, 4, []), out)
 
 
 if __name__ == "__main__":

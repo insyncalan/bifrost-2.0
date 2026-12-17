@@ -146,7 +146,7 @@ class AP5(Base):
         self.assertEqual(rc, 0, e)
         prs, wf = m5.feed_to_prs(F.read_list(self.out))
         self.assertEqual(sorted(prs), ["9"])                                             # PR 702 (merged 9 days ago) is not in the feed
-        row = {"stage": 2, "stage_numbering": 2, "sub_state": None, "pr": 702}
+        row = {"stage": 4, "stage_numbering": 2, "sub_state": None, "pr": 702}
         kind, env, line = m5.plan_row("1908", row, prs, window_from=wf)
         self.assertEqual(kind, "not_checked")
         self.assertIsNone(env)

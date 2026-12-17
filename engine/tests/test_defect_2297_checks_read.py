@@ -19,7 +19,7 @@ import merged_to_5 as m5  # noqa: E402
 
 class AP3(Base):
     def test_a_missing_checks_file_is_not_checked_for_that_ticket_only(self):
-        rows = {t: dict(row=int(t), stage=2, pr=100 + int(t), title="t", owner="o", stage_numbering=2) for t in ("1", "2")}
+        rows = {t: dict(row=int(t), stage=4, pr=100 + int(t), title="t", owner="o", stage_numbering=2) for t in ("1", "2")}
         k = fk.kvl(rows)
         prs, _wf = m5.feed_to_prs(feed_of({str(100 + i): rec(checks=None, title="Row %d" % i) for i in (1, 2)}))
 
