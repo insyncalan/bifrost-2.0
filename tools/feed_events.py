@@ -762,9 +762,16 @@ def backlog_cards(items):
     return cards, nc
 
 
+BOARD_MAX_AGE = 3 * 3600      # seconds; row 2371: an items.json older than this is a stale board cache
+
+
 def backlog_sweep(a, out, kvl, send, clock, store_reader=None):
     """I/O (row 2371). Reads the board feed FILE (--board-items) and creates a stage 0 row for every open Backlog card with no ledger row, through the same Dum-E ledger.create as the event path (kv_intake.create_via_dume, requester feed-intake) and reads it back. Idempotent: a row there is skipped. One bad card is one NOT CHECKED line, the next card is still done. At most --max-creates per tick. Prints ONE `feed backlog ...` line and the NOT CHECKED lines; never raises, never changes the exit code. Needs the live flag (checked by the caller)."""
     try:
+        age = clock() - os.stat(a.board_items).st_mtime      # the file mtime against the injectable clock
+        if age > BOARD_MAX_AGE:      # rule: exactly 3h old is fresh, any more is stale; a stale board cache is never swept
+            out("feed backlog NOT CHECKED: items.json is %dh old (>3h)" % (age // 3600))
+            return None
         with open(a.board_items) as f:
             data = json.load(f)
         items = data.get("items") if isinstance(data, dict) else data

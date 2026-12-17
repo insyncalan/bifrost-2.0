@@ -122,6 +122,40 @@ class Sweep(base.Env):
         self.assertEqual(rc, 0)
         self.assertIn("NOT CHECKED: feed backlog: the board feed", o.getvalue())
 
+    def aged_tick(self, age):
+        """Write the board file, then run the sweep with a clock `age` seconds after its mtime."""
+        with open(self.board, "w") as f:
+            json.dump({"items": [card(2301)]}, f)
+        m = os.stat(self.board).st_mtime
+        with open(self.state, "w") as f:
+            json.dump({"last_id": 1}, f)
+        o, e = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):
+            rc = fe.main(["--kv", "--apply", "--state-file", self.state, "--live-flag", self.flag, "--floor", "2196", "--board-items", self.board], fetch=self.fetch_of([]), clock=lambda: m + age, send=dume_create_fake.wrap(self.send_ok, self.kvl), store_reader=lambda t: None)
+        return rc, o.getvalue()
+
+    def test_a_board_file_older_than_3_hours_creates_nothing_and_is_not_checked(self):
+        rc, out = self.aged_tick(3 * 3600 + 3600)
+        self.assertEqual((rc, self.store), (0, {}))
+        self.assertIn("feed backlog NOT CHECKED: items.json is 4h old (>3h)", out)
+        self.assertNotIn("created=", out)
+
+    def test_a_board_file_younger_than_3_hours_still_creates(self):
+        rc, out = self.aged_tick(3600)
+        self.assertEqual(rc, 0)
+        self.assertIn("2301", self.store)
+        self.assertNotIn("items.json is", out)
+
+    def test_the_boundary_exactly_3h_is_fresh_and_just_above_is_stale(self):
+        # rule: age = clock - mtime; age <= 3h (10800 s) is fresh, age > 3h is stale
+        rc, out = self.aged_tick(3 * 3600)
+        self.assertIn("2301", self.store)
+        self.assertNotIn("NOT CHECKED: items.json", out)
+        self.store.clear()
+        rc, out = self.aged_tick(3 * 3600 + 1)
+        self.assertEqual((rc, self.store), (0, {}))
+        self.assertIn("feed backlog NOT CHECKED: items.json is 3h old (>3h)", out)
+
 
 if __name__ == "__main__":
     unittest.main()
