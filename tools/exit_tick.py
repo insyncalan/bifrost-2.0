@@ -17,7 +17,7 @@ latest READY_FOR_QA entry of each ticket at stage 2 is its signal: {head, pr (th
 --kv (row NEW-N1a, instead of --tickets; tower python): the tickets at engine stage 2 and their builder (the row field `builder`, None when absent or not text) come from the live KV (the KV opener, by "exit-tick"); the signal stays the feed run log. A pass with --apply is ONE kvl.move(ticket, "3", cmd="exit-tick", if_rev=<the revision read>), then the pair goes to the done file; a move that did not happen (not applied, revision changed, guard refused) is NOT CHECKED and no done pair. A fail with --apply is its job row only (EXIT_CHECK_JOB, one per ticket and head) in the --outbox file; the row stays at 2. --kv --apply needs --outbox and --done; a flag mix that breaks this is REFUSED before the KV is opened. Dry opens no file and moves nothing.
 Output: a NOT CHECKED line per ticket not checked, one line per event and job, then ONE summary line (the wrapper reads only stdout):
     exit_tick tickets=<n> checked=<n> jobs=<n> written=<n> not_checked=<n>        ('-' for a count that cannot be read)
-Exit 0 = ok (or nothing to do), 2 = anything NOT CHECKED, a bad argument or REFUSED.
+Exit 0 = ok (or nothing to do), or NOT CHECKED tickets beside at least one checked ticket (row 2365: logged and skipped); 2 = nothing checkable, a bad argument or REFUSED.
 LIMIT: not run against the live KV, GitHub, Dum-E, wo.py or the tower crontab (NOT CHECKED).
 LIMIT: the facts file is hand-made input: a hand-made facts file that says pass writes a pass event, and nothing produces the facts file yet (its producer is a separate row).
 """
@@ -328,8 +328,10 @@ def _report(rep, pre_nc, raw_lines, a, done, out, rc):
         except (OSError, ValueError) as e:
             out("NOT CHECKED: done file not written (%s: %s), these heads are taken again next run" % (type(e).__name__, e))
             rc = 2
-    if rep["not_checked"] or raw_lines:
-        rc = 2
+    nc_tickets = {str(n["ticket"]) for n in rep["not_checked"]}
+    good = [c for c in rep["checked"] if str(c[0] if isinstance(c, (tuple, list)) else c) not in nc_tickets]      # a ticket that is also NOT CHECKED (no builder named) is not a checked one
+    if (rep["not_checked"] or raw_lines) and not good:
+        rc = 2      # row 2365: a NOT CHECKED ticket is logged and skipped; only a run with nothing checkable is exit 2
     out("exit_tick tickets=%d checked=%d jobs=%d written=%d not_checked=%d" % (rep["tickets"], len(rep["checked"]), len(rep["jobs"]), rep["writes"], len(rep["not_checked"]) + len(raw_lines)))
     return rc
 

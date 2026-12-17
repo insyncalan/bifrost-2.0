@@ -127,7 +127,7 @@ class Source(Base):
         log = self.runlog(trig("1990", H1, 7), trig("1991", H1, 8), trig("1992", H1, 9))
         fp = self.wj("f.json", {"1990": facts("1990", H1, "dirty"), "1991": facts("1991", H1, "dirty", 8), "1992": facts("1992", H1, "dirty", 9)})
         opened = []
-        self.assertEqual(self.run_main(kv, ["--kv", "--runlog", log, "--facts", fp], opened), 2)
+        self.assertEqual(self.run_main(kv, ["--kv", "--runlog", log, "--facts", fp], opened), 0)      # row 2365: 1991/1992 NOT CHECKED beside a checked 1990
         self.assertEqual(opened, ["exit-tick"])
         self.assertIn("would write: ticket 1990 job exit_check_failed to Cap, failing scan_clean", self.out)
         text = "\n".join(self.out)
@@ -146,7 +146,7 @@ class Source(Base):
         kv = FakeKV(rows)
         log = self.runlog(*[trig(t, H1, 7) for t in rows])
         fp = self.wj("f.json", {t: facts(t, H1) for t in rows})
-        self.assertEqual(self.run_main(kv, self.apply_args(log, fp)), 2)       # rows outside the rules are listed NOT CHECKED
+        self.assertEqual(self.run_main(kv, self.apply_args(log, fp)), 0)       # rows outside the rules are listed NOT CHECKED and skipped (row 2365: 1990 was checked)
         self.assertEqual([c["ticket"] for c in kv.calls], ["1990"])
         text = "\n".join(self.out)
         self.assertIn("stage 99", text)

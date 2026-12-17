@@ -117,7 +117,7 @@ class Exit(unittest.TestCase):
 
     def test_a_refused_apply_with_a_bad_dry_run_does_not_open_the_gate(self):
         ex.fresh_inputs(self.sd)
-        for bad in (ex.FakeRunner(rc=2), ex.FakeRunner(text="exit_tick tickets=2 checked=1 jobs=1 written=0 not_checked=3")):
+        for bad in (ex.FakeRunner(rc=2), ex.FakeRunner(text="exit_tick tickets=2 checked=0 jobs=0 written=0 not_checked=2")):      # row 2365: nothing checkable
             Path(self.p("exit-tick-runs.jsonl")).write_text("")
             for _ in range(3):
                 self.go(["--apply"], runner=bad)
