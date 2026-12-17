@@ -1,0 +1,56 @@
+diff -ruN a/dume_consumer.py b/dume_consumer.py
+--- a/dume_consumer.py	2026-12-17 16:54:13
++++ b/dume_consumer.py	2026-12-17 16:54:13
+@@ -1358,7 +1358,7 @@
+     why = str(p.get("reason") or req.get("reason") or "").strip(); tag = " [dume %s]" % req["key"][:12]
+     if cmd == "release": a.append(str(p["release"]))
+     elif cmd == "own": a.append(str(p["owner"]).lower())
+-    elif cmd == "correct": a.append(str(int(p["stage"])))
++    elif cmd == "correct": a += [str(int(p["stage"]))] + (["--entry-head", str(p["fields"]["entry_head"])] if isinstance(p.get("fields"), dict) and p["fields"].get("entry_head") else [])   # the move to Build carries entry_head (the sha the branch was cut on) in the same write
+     elif cmd == "epic_split": a += ["--title", p["title"], "--parts", ",".join(str(x) for x in p["parts"])]   # row 1726
+     elif cmd == "dispose": a += [str(p["kind"]), "--ref", str(p["ref"])]   # row 2263: ledger_cmds dispose ROW KIND --ref R
+     elif cmd == "setpr": a += [str(p["pr"]), "--repo", str(p["repo"])] + (["--replace-closed", "--merged-only"] if p.get("replace_closed") is True else ["--replace-merged", "--merged-only"] if p.get("replace_merged") is True else ["--first-only"])   # row 2264: the first PR of a row only, no --replace-merged, no body override
+diff -ruN a/dume_queue.py b/dume_queue.py
+--- a/dume_queue.py	2026-12-17 16:54:13
++++ b/dume_queue.py	2026-12-17 16:54:13
+@@ -218,6 +218,9 @@
+         if r["op"] == "ledger.correct":
+             if not isinstance(p.get("stage"), int) or isinstance(p.get("stage"), bool) or not 0 <= p["stage"] <= 8: raise Invalid("ledger.correct needs payload.stage 0..8")
+             if not str(p.get("reason") or r.get("reason") or "").strip(): raise Invalid("ledger.correct needs a reason (payload.reason or the request reason)")
++            if p.get("fields") is not None:   # the move to Build records the sha the branch was cut on: the ONE field a stage move may carry is entry_head (a full 40-hex sha, stage 2 only); entered has its own op
++                if not isinstance(p["fields"], dict) or set(p["fields"]) != {"entry_head"} or not re.fullmatch(r"[0-9a-f]{40}", str(p["fields"]["entry_head"])): raise Invalid("ledger.correct payload.fields is only {entry_head: a full 40-hex sha}")
++                if p["stage"] != 2: raise Invalid("ledger.correct payload.fields.entry_head is for the move to stage 2 only")
+         if r["op"] == "ledger.sizereason":
+             if p.get("clear") is not None and p["clear"] is not True: raise Invalid("ledger.sizereason payload.clear must be true")
+             if p.get("clear"):
+diff -ruN a/ledger_cmds.py b/ledger_cmds.py
+--- a/ledger_cmds.py	2026-12-17 16:54:13
++++ b/ledger_cmds.py	2026-12-17 16:54:13
+@@ -1,6 +1,6 @@
+ #!/usr/bin/env python3
+ """ledger_cmds.py: the ledger fix subcommands (Wanda build 21-11; Alan approved ~18:10; plan gates/ledger-clean-plan-21-11.md section 4) and the CAS helper `sync` uses.
+-  correct <row> <stage 0..8> --reason TEXT --by NAME [--pin] [--apply]   set the stage; --pin records pin={stage,by,ts,reason} so `sync` skips the row
++  correct <row> <stage 0..8> [--entry-head SHA40] --reason TEXT --by NAME [--pin] [--apply]   set the stage; --pin records pin={stage,by,ts,reason} so `sync` skips the row
+   unpin   <row> --reason TEXT --by NAME [--apply]
+   dispose <row> superseded|not-planned|duplicate|shipped --ref <row/PR> --reason TEXT --by NAME [--apply]   sets disposition (I7)
+   verdict <row> DONE|PARTIAL --ref <check file> --by NAME [--apply]                                           sets verdict (I12)
+@@ -62,7 +62,7 @@
+     pos, o, i = [], dict(apply=False, pin=False, clear=False), 0
+     while i < len(a):
+         x = a[i]
+-        if x in ("--by", "--reason", "--ref", "--repo", "--why", "--body-verified-by", "--evidence", "--branch", "--head", "--tests", "--waiting-on", "--title", "--src", "--ts", "--entered", "--if-rev"):
++        if x in ("--by", "--reason", "--ref", "--repo", "--why", "--body-verified-by", "--evidence", "--branch", "--head", "--tests", "--waiting-on", "--title", "--src", "--ts", "--entered", "--if-rev", "--entry-head"):
+             if i + 1 >= len(a) or a[i + 1].startswith("--"): raise Refused("%s needs a value" % x)
+             o["reason" if x == "--why" else x[2:]] = a[i + 1]; i += 2; continue
+         if x in ("--apply", "--pin", "--clear", "--replace-merged", "--first-only", "--merged-only", "--replace-closed"): o[x[2:]] = True
+@@ -91,6 +91,10 @@
+         if d.get("pin") and not o["pin"]: raise Refused("row %d is pinned (by %s): give --pin to re-pin, or unpin it first" % (d["row"], (d["pin"] or {}).get("by")))
+         if st == d.get("stage") and not o["pin"]: raise Refused("row %d is already at stage %d, nothing to change" % (d["row"], st))
+         old["stage"] = d.get("stage"); new["stage"] = st
++        if o.get("entry-head") is not None:   # the move to Build records the sha the branch was cut on, in the same write as the stage; only the move to stage 2, only a full 40-hex sha
++            if st != 2: raise Refused("--entry-head is for the move to stage 2 only")
++            if not re.fullmatch(r"[0-9a-f]{40}", o["entry-head"]): raise Refused("--entry-head must be a full 40-hex lowercase sha")
++            old["entry_head"] = d.get("entry_head"); new["entry_head"] = d["entry_head"] = o["entry-head"]
+         d.update(stage=st, src="corrected by %s: %s" % (o["by"], o["reason"]), by=o["by"], ts=now)
+         if st == 8:  # Alan 22-11: Keeper/Dum-E and the ledger read ONE source. Stage 8 records the release tag from the release data and src 'release.json' (I6, I11); no tag = refused.
+             if tags is None: raise Refused("release data (_keeper_rel) not read: NOT CHECKED, stage 8 needs the release tag")
