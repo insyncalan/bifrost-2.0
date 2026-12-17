@@ -20,7 +20,7 @@ NEED = {"test_honesty": True, "scope": True, "ci": True, "read": False, "by_eye"
 BODY = "DoD-1 | x | engine/tests/test_p3_x.py::A::test_one\n"
 AT = "2026-11-30T01:00:00+00:00"
 LINES = [{"check": c, "ticket": "T1", "head": H, "result": "pass", "run_id": 1, "finished_at": AT} for c in ("test_honesty", "scope", "ci")]
-ROWS = {"1": {"row": 1, "stage": 3, "stage_numbering": 2, "sub_state": "qa"}, "2": {"row": 2, "stage": 2, "stage_numbering": 2}, "3": {"row": 3, "stage": 4, "stage_numbering": 2, "sub_state": "ready_to_merge"}}
+ROWS = {"1": {"row": 1, "stage": 3, "stage_numbering": 2, "sub_state": "qa", "qa_assignee": "hawkeye"}, "2": {"row": 2, "stage": 2, "stage_numbering": 2}, "3": {"row": 3, "stage": 4, "stage_numbering": 2, "sub_state": "ready_to_merge"}}
 
 
 def facts():

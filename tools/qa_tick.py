@@ -26,11 +26,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import exit_tick  # noqa: E402      # the one open_regular + _load: a FIFO input file is refused, never opened
 
 STEPS = qa_tick.STEPS
+QA_ASSIGNEE = "hawkeye"      # row 2374: the one QA server
 KV_LINE = "NOT CHECKED: --apply needs --state FILE (the apply_done keys of the apply step), nothing written"
 
 
 def _tickets(rows):
-    """PURE. ({ticket: {stage: 3}} of every ticket at engine stage 3 (QA), [NOT CHECKED line per row whose stage is outside 0..8 or whose (stage, sub_state) is outside the rules]) over {ticket: KV row dict}.
+    """PURE. ({ticket: {stage: 3}} of every ticket at engine stage 3 (QA) whose qa_assignee is hawkeye (row 2374; another stage 3 row is a NOT CHECKED line), [NOT CHECKED line per row whose stage is outside 0..8 or whose (stage, sub_state) is outside the rules]) over {ticket: KV row dict}.
     Per row via kv_ledger.row_engine_stage: a bad row never hides the others and is never silently dropped."""
     out, nc = {}, []
     for t in sorted(rows, key=lambda x: (len(str(x)), str(x))):
@@ -42,6 +43,9 @@ def _tickets(rows):
         if st is None:
             nc.append("NOT CHECKED: ticket %s: KV stage %r is not in 0..8" % (t, rows[t].get("stage") if isinstance(rows[t], dict) else None))
         elif st == 3:
+            if rows[t].get("qa_assignee") != QA_ASSIGNEE:      # row 2374: QA acts only on rows assigned to Hawkeye; any other stage 3 row is left alone, never silently stuck
+                nc.append("NOT CHECKED: ticket %s: the stage 3 row has no qa_assignee %s (found %s): left alone, nothing run" % (t, QA_ASSIGNEE, repr(rows[t].get("qa_assignee")) if isinstance(rows[t].get("qa_assignee"), str) else "none"))
+                continue
             out[t] = {"stage": 3}
     return out, nc
 

@@ -428,7 +428,7 @@ def check_release(v, known):
     raise NotChecked("NOT CHECKED: release %s is not one of the known releases, nothing written" % _shown(v))
 
 
-MOVE_FIELDS = ("entry_head", "rework_job", "merge_failed_seen", "back_move_key", "stopped")      # row 2186 AP1: the keys the callers send in move(fields=) (pickup_path, merge_failed_tick, back_move, reentry_tick); stopped only as None (re-entry clears it); never stage, stage_numbering, sub_state, rev, owner, hold, gate7, pr
+MOVE_FIELDS = ("entry_head", "rework_job", "merge_failed_seen", "back_move_key", "stopped", "qa_assignee")      # row 2374 added qa_assignee (exit_tick sets it to hawkeye on the 2 -> 3 move, qa_tick reads it); row 2186 AP1: the keys the callers send in move(fields=) (pickup_path, merge_failed_tick, back_move, reentry_tick); stopped only as None (re-entry clears it); never stage, stage_numbering, sub_state, rev, owner, hold, gate7, pr
 
 
 def check_move_args(cmd, reason, fields, if_rev):
@@ -444,6 +444,8 @@ def check_move_args(cmd, reason, fields, if_rev):
         for k, v in fields.items():
             if k not in MOVE_FIELDS:
                 raise Refused("REFUSED: move fields key %s is not allowed (allowed: %s)" % (_shown(k), ", ".join(MOVE_FIELDS)))
+            if k == "qa_assignee" and (not isinstance(v, str) or not v.strip() or not v.isprintable()):      # row 2374: non-blank one-line text (exit_tick sends "hawkeye")
+                raise Refused("REFUSED: move fields qa_assignee has a value that is not allowed: %s" % _shown(v))
             if (k == "stopped" and v is not None) or (k == "entry_head" and (not isinstance(v, str) or not v.strip() or not v.isprintable())):
                 raise Refused("REFUSED: move fields %s has a value that is not allowed: %s" % (k, _shown(v)))
 
