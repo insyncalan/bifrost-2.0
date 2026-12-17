@@ -730,6 +730,23 @@ def _live_open(a, out, fetch, send, clock, kvl, state, entry, store_reader=None)
 BACKLOG_STATUS = "0 backlog"
 
 
+def _non_issue(c):
+    """PURE. True when the card content declares a type that is not Issue (real items.json: content.type is "Issue" or "PullRequest"). No type field = not declared = still an issue card."""
+    t = c.get("type")
+    return t is not None and not (isinstance(t, str) and t.strip().lower() == "issue")
+
+
+def count_non_issue_backlog(items):
+    """PURE. How many Backlog cards of the plan repo are skipped because their content type is not Issue (for example PullRequest)."""
+    n = 0
+    for it in items if isinstance(items, list) else ():
+        c = it.get("content") if isinstance(it, dict) else None
+        st = it.get("status") if isinstance(it, dict) else None
+        if isinstance(c, dict) and isinstance(st, str) and st.strip().lower() == BACKLOG_STATUS and isinstance(c.get("repository"), str) and c["repository"].rstrip("/").endswith(kv_intake.PLAN_REPO) and _non_issue(c):
+            n += 1
+    return n
+
+
 def backlog_cards(items):
     """PURE (row 2371). -> (list of (ticket text, title or None, owner text), list of NOT CHECKED text). A card counts when its board status is "0 backlog" (case and spaces ignored), its content is an open issue of the plan repo with an int number. No event cursor, no number floor. Closed, other status and non-issue cards are left out without a line; a card that is not a dict or has no readable number is one NOT CHECKED line."""
     cards, nc, seen = [], [], set()
@@ -746,6 +763,8 @@ def backlog_cards(items):
             continue
         repo = c.get("repository")
         if not (isinstance(repo, str) and repo.rstrip("/").endswith(kv_intake.PLAN_REPO)):
+            continue
+        if _non_issue(c):
             continue
         n = c.get("number")
         if type(n) is not int or n < 1:
@@ -781,6 +800,7 @@ def backlog_sweep(a, out, kvl, send, clock, store_reader=None):
         out("NOT CHECKED: feed backlog: the board feed %s is not readable, nothing written" % a.board_items)
         return None
     cards, nc = backlog_cards(items)
+    skipped = count_non_issue_backlog(items)
     created, exists, deferred = [], 0, 0
     try:
         if send is None:
@@ -824,7 +844,7 @@ def backlog_sweep(a, out, kvl, send, clock, store_reader=None):
                 nc.append("NOT CHECKED: ticket %s: %s" % (t, type(e).__name__))
     except Exception as e:      # noqa: BLE001
         nc.append("NOT CHECKED: feed backlog crashed: %s" % type(e).__name__)
-    out("feed backlog cards=%d created=%d exists=%d deferred=%d not_checked=%d%s" % (len(cards), len(created), exists, deferred, len(nc), (" created: " + ",".join(created)) if created else ""))
+    out("feed backlog cards=%d created=%d exists=%d deferred=%d not_checked=%d%s%s" % (len(cards), len(created), exists, deferred, len(nc), (" skipped_non_issue=%d" % skipped) if skipped else "", (" created: " + ",".join(created)) if created else ""))
     for x in nc:
         out(x)
     return created

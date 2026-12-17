@@ -91,6 +91,18 @@ class Sweep(base.Env):
         self.assertTrue([l for l in out.splitlines() if l.startswith("NOT CHECKED: ticket 21")], out)
         self.assertIn("not_checked=3", out)
 
+    def test_a_pull_request_card_in_backlog_gets_no_row_but_an_issue_card_does(self):
+        pr = card(40)
+        pr["content"]["type"] = "PullRequest"
+        iss = card(41)
+        iss["content"]["type"] = "Issue"
+        rc, out = self.run_tick([pr, iss])
+        self.assertEqual(self.sent, ["41"], out)
+        self.assertNotIn("40", self.store)
+        self.assertIn("cards=1 created=1", out)
+        self.assertIn("skipped_non_issue=1", out)
+        self.assertEqual(rc, 0, out)
+
     def test_the_board_team_is_copied_lower_case_into_the_owner(self):
         from bifrost import kv_intake
         got = {}
