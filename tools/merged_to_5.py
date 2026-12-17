@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""merged_to_5 (row 2198): move a KV row at engine stage 2 (Build), or since row 2370 stage 1 (Ready), to 5 (Merged) when its PR is MERGED on the row's exact head.
+"""merged_to_5 (row 2198): move a KV row at engine stage 4 (Ready to Merge) to 5 (Merged) when its PR is MERGED on the row's exact head. Since row 2373 ONLY stage 4: a built row goes S3 QA, then S4 while Mergify queues, never straight 2 to 5 (row 2370 had added 1 and 2; they are refused again).
+A row at stage 1, 2 or 3 whose PR is MERGED (on a record that is in the feed and titled for the row) is refused and stays put: `NOT CHECKED: ticket T: PR n is MERGED but the row is at stage S: missing the S3 QA and S4 Ready to Merge evidence (QA_PASSED), nothing written`.
 
     python3 tools/merged_to_5.py --kv --prs FILE [--apply]
 
 Link key: a PR belongs to a row ONLY by its TITLE starting "Row N" (ruling 13:23), never by head ref; head.sha is the commit evidence. A title with no Row N, or two rows, or two merged PRs titled for one row: NOT CHECKED rc 2.
 --prs FILE is the merged-PR feed of row 2210 (tools/pr_merged_feed.py, the tool never calls GitHub): ONE json object {"written_at": int, "window_from": int, "prs": [{"number", "title", "head_sha", "merge_commit_sha", "merged_at", ...} (the shape #1032 writes; the old "head": {"sha"} / "merge_commit" form is still read)}, ...]}. It is read ONLY through the shared reader pr_merged_feed.read_list (imported, not copied): a bare array (the old shape), a non-regular or unreadable file, a missing or non-int written_at or window_from, a written_at in the future or over 2 hours old is NOT CHECKED, rc 2, nothing written. Every entry of the feed is a MERGED PR: the head is head.sha, merge_sha is merge_commit, the repo is insyncalan/bifrost-2.0 unless the entry says another (the feed file does not carry the repo). The feed has NO check runs and none are required of the entry (the ROW's gh_state.checks must show the last Tests and the last Scan success on the row head, ts order, else NOT CHECKED rc 2, row 2198): an entry MAY carry `checks` [[name, conclusion, ts], ...] (then they are read and must show Bifrost CI and Scan success) and `repo`; without them the guard reads Tests and Scan itself.
 A PR not in the feed is NOT CHECKED (open, closed or merged before window_from: the feed cannot say which); an entry merged before window_from is NOT CHECKED (not provable from this window; the window is the feeder's WINDOW_DAYS = 7 days since ticket 2297 (3 days since row 2248), so a PR merged earlier, e.g. rows 1908 and 2027, PRs 702 and 932, stays NOT CHECKED). A feed entry that is not an object, or a number repeated, makes the whole read NOT CHECKED.
-A row at stage 1 or 2 whose `pr` (row 2196 sets it) has a MERGED record on the row's own head (gh_state.head_sha, 40 lowercase hex) is moved to 5 by the ONE merge_event.kv_writer write (the guard's merge_gate checks pr, merged state, merged_at, head, Tests and Scan, and a counted READ APPROVE on that head: nothing is waived here; the table row is T42 MERGED_EXTERNAL, from 1 or 2 to 5, taken by kv_plan only with this tool's evidence flag).
-Dry by default: `WOULD MOVE` lines, nothing written; --apply writes. Lines: MOVED | WOULD MOVE ticket T: stage 1 or 2 -> 5, PR n MERGED on head <40 hex> | ticket T: refused: <reason> (no PR, head differs, hostile pr or head) | ticket T: duplicate (a row at 5 or 6 is not written again) | NOT CHECKED: <reason>.
+A row at stage 4 whose `pr` (row 2196 sets it) has a MERGED record on the row's own head (gh_state.head_sha, 40 lowercase hex) is moved to 5 by the ONE merge_event.kv_writer write (the guard's merge_gate checks pr, merged state, merged_at, head, Tests and Scan, and a counted READ APPROVE on that head: nothing is waived here; the table row is T42 MERGED_EXTERNAL, from 4 to 5, taken by kv_plan only with this tool's evidence flag).
+Dry by default: `WOULD MOVE` lines, nothing written; --apply writes. Lines: MOVED | WOULD MOVE ticket T: stage 4 -> 5, PR n MERGED on head <40 hex> | ticket T: refused: <reason> (no PR, head differs, hostile pr or head) | ticket T: duplicate (a row at 5 or 6 is not written again) | NOT CHECKED: <reason>.
 A MERGED record with no usable merged_at or merge_sha (or checks that are present but unreadable) is NOT CHECKED, never MERGED. A guard refusal is NOT CHECKED with the guard's words and `change for Alan`; nothing is bypassed and no guard file is edited.
 Exit 0 = every row moved, listed refused or duplicate; 2 = a row with no PR (counted in not_checked) or anything NOT CHECKED, the PR data or the KV not readable (nothing written then). Rows at other stages are not read.
 LIMIT: not run against the live KV (NOT CHECKED); the live guard's READ APPROVE evidence is read by the guard, not here."""
@@ -127,7 +128,7 @@ def row_old_why(row, window_from):
 
 
 def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None):
-    """PURE. -> ("candidate", env, line) | ("refused", None, line) | ("not_checked", None, line) | ("skip", None, None) for one KV row. claims {pr: [tickets at stage 1 or 2]}, held {pr numbers of rows at 5 or 6} and others {pr: [tickets at stage 0, 3, 4]} come from run()."""
+    """PURE. -> ("candidate", env, line) | ("refused", None, line) | ("not_checked", None, line) | ("skip", None, None) for one KV row. claims {pr: [tickets at stage 4]}, held {pr numbers of rows at 5 or 6} and others {pr: [tickets at stage 0, 1, 2, 3]} come from run()."""
     if not isinstance(row, dict):
         return "not_checked", None, "NOT CHECKED: ticket %s: the row is not an object (%s)" % (t, type(row).__name__)
     try:
@@ -139,7 +140,12 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
         if me._pr(pr) and str(pr) in prs:
             return "duplicate", None, "ticket %s: duplicate (already at stage %s, nothing written)" % (t, st)
         return "skip", None, None
-    if st not in (1, 2):      # row 2370: a stage 1 row whose PR was merged before it was ever picked up is moved by the same write and the same checks
+    if st in (1, 2, 3):      # row 2373: a merged PR alone never moves a row to 5 before S3 QA and S4: refuse, name the missing evidence, write nothing
+        rec = prs.get(str(pr)) if me._pr(pr) and isinstance(prs, dict) else None
+        if isinstance(rec, dict) and rec.get("state") == "MERGED" and (rec.get("title_row") or (None,))[0] == str(t):
+            return "not_checked", None, "NOT CHECKED: ticket %s: PR %s is MERGED but the row is at stage %d: missing the S3 QA and S4 Ready to Merge evidence (QA_PASSED), a merged PR moves a row to 5 only from stage 4, nothing written" % (t, pr, st)
+        return "skip", None, None
+    if st != 4:
         return "skip", None, None
     if pr is None:
         return "not_checked", None, "ticket %s: refused: no PR on the row" % t
@@ -148,7 +154,7 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
     if held and pr in held:
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s is already held by a row at stage 5 or 6" % (t, pr)
     if others and others.get(pr):
-        return "not_checked", None, "NOT CHECKED: ticket %s: PR %s is also on the row at stage 0, 3 or 4: %s" % (t, pr, ", ".join(others[pr]))
+        return "not_checked", None, "NOT CHECKED: ticket %s: PR %s is also on the row at stage 0, 1, 2 or 3: %s" % (t, pr, ", ".join(others[pr]))
     if claims and len(claims.get(pr, ())) > 1:
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s claimed by rows %s" % (t, pr, ", ".join(claims[pr]))
     g = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}
@@ -204,7 +210,7 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
     env = me.build_envelope(ev, {"ticket": t}, t)
     env["event"]["merged_pr_evidence"] = True
     env["event"]["gh_state_facts"]["repo"] = repo      # the Bifrost CI run becomes the Tests input
-    return "candidate", env, "stage %d -> 5, PR %s MERGED on head %s" % (st, pr, prhead)
+    return "candidate", env, "stage 4 -> 5, PR %s MERGED on head %s" % (pr, prhead)
 
 
 class _Missing(kv_ledger.NotChecked):
@@ -216,7 +222,7 @@ def _words(e):
 
 
 def _ties(rows):
-    """-> ({pr: [tickets at stage 1 or 2]}, {pr of rows at stage 5 or 6}, {pr: [tickets at stage 0, 3, 4]})"""
+    """-> ({pr: [tickets at stage 4]}, {pr of rows at stage 5 or 6}, {pr: [tickets at stage 0, 1, 2, 3]})"""
     claims, held, others = {}, set(), {}
     for t in sorted(rows, key=lambda x: (len(x), x)):
         r = rows[t]
@@ -226,11 +232,11 @@ def _ties(rows):
             st = kv_ledger.row_engine_stage(r, t)[0]
         except kv_ledger.NotChecked:
             continue
-        if st in (1, 2):
+        if st == 4:
             claims.setdefault(r["pr"], []).append(str(t))
         elif st in (5, 6):
             held.add(r["pr"])
-        elif st in (0, 3, 4):
+        elif st in (0, 1, 2, 3):
             others.setdefault(r["pr"], []).append(str(t))
     return claims, held, others
 

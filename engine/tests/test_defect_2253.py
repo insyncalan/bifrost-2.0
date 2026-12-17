@@ -119,7 +119,7 @@ class Modes(Base):
 def rows25(n=25):
     rows, prs = {}, {}
     for i in range(1, n + 1):
-        rows[str(i)] = dict(row=i, stage=2, pr=100 + i, title="t", owner="o", stage_numbering=2)
+        rows[str(i)] = dict(row=i, stage=4, pr=100 + i, title="t", owner="o", stage_numbering=2)
         prs[str(100 + i)] = rec(checks=None, title="Row %d" % i)
     return rows, prs
 

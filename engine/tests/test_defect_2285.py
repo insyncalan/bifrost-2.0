@@ -107,7 +107,7 @@ class AP1(Base):
 
 class AP2(unittest.TestCase):
     def rows(self, merged_at=None, where="gh_state"):
-        row = dict(row=5, stage=2, pr=77, title="t", owner="o", stage_numbering=2)
+        row = dict(row=5, stage=4, pr=77, title="t", owner="o", stage_numbering=2)
         if merged_at:
             row[where] = {"merged_at": merged_at} if where == "gh_state" else {"pr": 77, "merged_at": merged_at}
         return row

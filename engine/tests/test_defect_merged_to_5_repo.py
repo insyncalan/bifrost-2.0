@@ -21,7 +21,7 @@ def row(repo=None, **k):
     g = dict(pr=7, head_sha=HEAD, merged_at="2026-12-01T10:00:00Z", merge_sha=MSHA, pr_state="merged", checks={"runs": [r + [HEAD] for r in CLARK_RUNS]})
     if repo is not None:
         g["repo"] = repo
-    return dict(dict(row=1, stage=2, pr=7, title="t", owner="o", stage_numbering=2, gh_state=g), **k)
+    return dict(dict(row=1, stage=4, pr=7, title="t", owner="o", stage_numbering=2, gh_state=g), **k)
 
 
 def plan(r, **recs):
@@ -33,7 +33,7 @@ class Repo2292(unittest.TestCase):
     def test_a_clark_row_merged_on_its_head_is_a_candidate(self):
         for r in (row(), row(repo=CLARK)):      # the writer keeps no repo key for clark; an explicit clark repo is the same
             kind, env, line = plan(r, repo=CLARK, checks=None)
-            self.assertEqual((kind, line), ("candidate", "stage 2 -> 5, PR 7 MERGED on head %s" % HEAD))      # 1 clark row = 1 candidate
+            self.assertEqual((kind, line), ("candidate", "stage 4 -> 5, PR 7 MERGED on head %s" % HEAD))      # 1 clark row = 1 candidate
             self.assertEqual(env["event"]["gh_state_facts"]["repo"], CLARK)
         kind, env, line = plan(row(), repo=CLARK, checks=CLARK_RUNS)      # the record carries its own checks: Tests passed and Scan
         self.assertEqual(kind, "candidate", line)

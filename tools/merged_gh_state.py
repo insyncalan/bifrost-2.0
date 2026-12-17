@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""merged_gh_state (row 2250): write gh_state (pr, head_sha, merged_at, merge_sha) on a stage 2 row whose pr the linker set to a MERGED PR, so tools/merged_to_5.py can read it.
+"""merged_gh_state (row 2250): write gh_state (pr, head_sha, merged_at, merge_sha) on a stage 2 or 4 row whose pr the linker set to a MERGED PR, so tools/merged_to_5.py can read it.
 
     python3 tools/merged_gh_state.py --kv --prs FILE [--apply]
 
@@ -80,7 +80,7 @@ def plan_row(t, row, prs, reader=None, repo=REPO, window_from=None):
     except kv_ledger.NotChecked as e:
         return "not_checked", None, "NOT CHECKED: %s" % e
     pr = row.get("pr")
-    if st != 2 or not me._pr(pr):
+    if st not in (2, 4) or not me._pr(pr):      # row 2373: the mover takes stage 4 only now, so a stage 4 row gets its gh_state too (stage 2 as before)
         return "skip", None, None
     rec = prs.get(str(pr))
     if repo != REPO and (not isinstance(rec, dict) or rec.get("title_row", (None,))[0] != str(t)):

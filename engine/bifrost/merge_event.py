@@ -214,8 +214,8 @@ MERGE_STEP = "merged"      # engine 5; plan_move writes KV 7 on a numbering-1 ro
 
 
 def merge_allowed(rules, stage, hand, evidence=False):
-    """PURE. True when the transition table has a MERGED row to 5 from engine `stage` (T26 from 4; T27 from 1, 2, 3 only for a hand merge), or, only when `evidence` is True (row 2198: the merged PR on the row's exact head), the MERGED_EXTERNAL row (T42: merged PR to 5, no body_hash; taken from engine stage 1 or 2 ONLY (row 2370 added 1), though the table row lists more stages)."""
-    return any(r["event"] == "MERGED" and r["to"] == "5" and str(stage) in r["from"] and (not r["effect"].get("outside_pipeline") or hand) for r in rules["rows"]) or evidence is True and str(stage) in ("1", "2") and any(r["event"] == EXTERNAL and r["to"] == "5" and str(stage) in r["from"] for r in rules["rows"])
+    """PURE. True when the transition table has a MERGED row to 5 from engine `stage` (T26 from 4; T27 from 1, 2, 3 only for a hand merge), or, only when `evidence` is True (row 2198: the merged PR on the row's exact head), the MERGED_EXTERNAL row (T42: merged PR to 5, no body_hash; taken from engine stage 4 (Ready to Merge) ONLY since row 2373, though the table row lists more stages: a built row goes through S3 QA and S4, never straight 2 to 5)."""
+    return any(r["event"] == "MERGED" and r["to"] == "5" and str(stage) in r["from"] and (not r["effect"].get("outside_pipeline") or hand) for r in rules["rows"]) or evidence is True and str(stage) == "4" and any(r["event"] == EXTERNAL and r["to"] == "5" and str(stage) in r["from"] for r in rules["rows"])
 
 
 def _merged_at(ts):
