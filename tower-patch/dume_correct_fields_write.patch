@@ -1,0 +1,71 @@
+diff -ruN a/dume_consumer.py b/dume_consumer.py
+--- a/dume_consumer.py	2026-12-17 20:27:25
++++ b/dume_consumer.py	2026-12-17 20:27:25
+@@ -1350,6 +1350,18 @@
+     read.calls = 0
+     return read
+ NOOP_TEXT = re.compile(r"REFUSED: (?:row \d+: )?row \d+ (?:is already at stage \d+, nothing to change|already has pr \d+|size_reason is already null|is already owned by [^ |]+|is already release [^ |]+|already has entered \d+, left as it is)")   # row 2281: the exact ledger_cmds texts of 'the wanted value is already in the row'; the word 'already' in a title is not one
++def correct_field_args(fields):
++    """ledger.correct payload.fields -> the ledger_cmds correct options for the allowed keys only (entry_head, entered, qa_assignee, stopped, rework); an unknown key adds nothing. The value check is the ledger command's: a bad value is REFUSED there (loud), never dropped here."""
++    if not isinstance(fields, dict): return []
++    o = []
++    if fields.get("entry_head"): o += ["--entry-head", str(fields["entry_head"])]
++    if "entered" in fields: o += ["--entered", json.dumps(fields["entered"])]
++    if "qa_assignee" in fields: o += ["--qa-assignee", fields["qa_assignee"] if isinstance(fields["qa_assignee"], str) else ""]
++    if "stopped" in fields: o += ["--stopped", json.dumps(fields["stopped"])]
++    if "rework" in fields: o += ["--rework", json.dumps(fields["rework"])]
++    return o
++
++
+ async def execute_ledger(req, dry, opener=None, log_path=None, now=None, attempts=0, call=None):
+     """D2 (22-11): ledger.release / own / correct / sizereason / mirrorpr. Runs the SAME code as the CLI (ledger_cmds.run: validation, exact-version rule of correct at stage 8, compare-and-set, fix_log line, ledger_guard fixes log), writer = the requester id.
+     No GitHub call. Idempotent: 'already ...' (the wanted value is in the row) = noop. A refusal is final (failed); an unreadable ledger or a CAS conflict raises Transient (retried with the same key)."""
+@@ -1358,7 +1370,7 @@
+     why = str(p.get("reason") or req.get("reason") or "").strip(); tag = " [dume %s]" % req["key"][:12]
+     if cmd == "release": a.append(str(p["release"]))
+     elif cmd == "own": a.append(str(p["owner"]).lower())
+-    elif cmd == "correct": a += [str(int(p["stage"]))] + (["--entry-head", str(p["fields"]["entry_head"])] if isinstance(p.get("fields"), dict) and p["fields"].get("entry_head") else [])   # the move to Build carries entry_head (the sha the branch was cut on) in the same write
++    elif cmd == "correct": a += [str(int(p["stage"]))] + correct_field_args(p.get("fields"))   # the allowed fields (entry_head, entered, qa_assignee, stopped, rework) go to the ledger correct command and are written in the same write as the stage; any other key is left out as before
+     elif cmd == "epic_split": a += ["--title", p["title"], "--parts", ",".join(str(x) for x in p["parts"])]   # row 1726
+     elif cmd == "dispose": a += [str(p["kind"]), "--ref", str(p["ref"])]   # row 2263: ledger_cmds dispose ROW KIND --ref R
+     elif cmd == "setpr": a += [str(p["pr"]), "--repo", str(p["repo"])] + (["--replace-closed", "--merged-only"] if p.get("replace_closed") is True else ["--replace-merged", "--merged-only"] if p.get("replace_merged") is True else ["--first-only"])   # row 2264: the first PR of a row only, no --replace-merged, no body override
+diff -ruN a/ledger_cmds.py b/ledger_cmds.py
+--- a/ledger_cmds.py	2026-12-17 20:27:25
++++ b/ledger_cmds.py	2026-12-17 20:27:25
+@@ -1,6 +1,6 @@
+ #!/usr/bin/env python3
+ """ledger_cmds.py: the ledger fix subcommands (Wanda build 21-11; Alan approved ~18:10; plan gates/ledger-clean-plan-21-11.md section 4) and the CAS helper `sync` uses.
+-  correct <row> <stage 0..8> [--entry-head SHA40] --reason TEXT --by NAME [--pin] [--apply]   set the stage; --pin records pin={stage,by,ts,reason} so `sync` skips the row
++  correct <row> <stage 0..8> [--entry-head SHA40] [--entered N] [--qa-assignee NAME] [--stopped null] [--rework true|false] --reason TEXT --by NAME [--pin] [--apply]   set the stage; --pin records pin={stage,by,ts,reason} so `sync` skips the row
+   unpin   <row> --reason TEXT --by NAME [--apply]
+   dispose <row> superseded|not-planned|duplicate|shipped --ref <row/PR> --reason TEXT --by NAME [--apply]   sets disposition (I7)
+   verdict <row> DONE|PARTIAL --ref <check file> --by NAME [--apply]                                           sets verdict (I12)
+@@ -62,7 +62,7 @@
+     pos, o, i = [], dict(apply=False, pin=False, clear=False), 0
+     while i < len(a):
+         x = a[i]
+-        if x in ("--by", "--reason", "--ref", "--repo", "--why", "--body-verified-by", "--evidence", "--branch", "--head", "--tests", "--waiting-on", "--title", "--src", "--ts", "--entered", "--if-rev", "--entry-head"):
++        if x in ("--by", "--reason", "--ref", "--repo", "--why", "--body-verified-by", "--evidence", "--branch", "--head", "--tests", "--waiting-on", "--title", "--src", "--ts", "--entered", "--if-rev", "--entry-head", "--qa-assignee", "--stopped", "--rework"):
+             if i + 1 >= len(a) or a[i + 1].startswith("--"): raise Refused("%s needs a value" % x)
+             o["reason" if x == "--why" else x[2:]] = a[i + 1]; i += 2; continue
+         if x in ("--apply", "--pin", "--clear", "--replace-merged", "--first-only", "--merged-only", "--replace-closed"): o[x[2:]] = True
+@@ -95,6 +95,19 @@
+             if st != 2: raise Refused("--entry-head is for the move to stage 2 only")
+             if not re.fullmatch(r"[0-9a-f]{40}", o["entry-head"]): raise Refused("--entry-head must be a full 40-hex lowercase sha")
+             old["entry_head"] = d.get("entry_head"); new["entry_head"] = d["entry_head"] = o["entry-head"]
++        if o.get("entered") is not None:   # the move carries entered (whole seconds, not after now) in the same write
++            if not o["entered"].isdigit() or int(o["entered"]) >= 10 ** 11 or int(o["entered"]) > now + 60: raise Refused("--entered must be whole seconds, not after now")
++            old["entered"] = d.get("entered"); new["entered"] = d["entered"] = int(o["entered"])
++        if o.get("qa-assignee") is not None:   # the QA server owns the row at stage 3 (non-blank one-line text)
++            v = o["qa-assignee"]
++            if not v.strip() or not v.isprintable(): raise Refused("--qa-assignee must be non-blank one-line text")
++            old["qa_assignee"] = d.get("qa_assignee"); new["qa_assignee"] = d["qa_assignee"] = v
++        if o.get("stopped") is not None:   # only null: re-entry clears the stopped mark
++            if o["stopped"] != "null": raise Refused("--stopped must be null (clears the mark)")
++            old["stopped"] = d.get("stopped"); new["stopped"] = d["stopped"] = None
++        if o.get("rework") is not None:
++            if o["rework"] not in ("true", "false"): raise Refused("--rework must be true or false")
++            old["rework"] = d.get("rework"); new["rework"] = d["rework"] = o["rework"] == "true"
+         d.update(stage=st, src="corrected by %s: %s" % (o["by"], o["reason"]), by=o["by"], ts=now)
+         if st == 8:  # Alan 22-11: Keeper/Dum-E and the ledger read ONE source. Stage 8 records the release tag from the release data and src 'release.json' (I6, I11); no tag = refused.
+             if tags is None: raise Refused("release data (_keeper_rel) not read: NOT CHECKED, stage 8 needs the release tag")
