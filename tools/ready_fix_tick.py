@@ -23,7 +23,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import board_writer, drift, held_row, kv_ledger, notifier, poller, ready, ready_driver, ready_fix_live, review_stamp  # noqa: E402
+from bifrost import board_writer, drift, held_row, kv_ledger, kv_pickup_plan, notifier, poller, ready, ready_driver, ready_fix_live, review_stamp  # noqa: E402
 sys.path.insert(0, HERE)
 import board_apply  # noqa: E402
 import shadow_daily  # noqa: E402
@@ -41,6 +41,28 @@ READY_STATUS = drift.STATUS["1"]      # "1 Ready for Build"
 
 class NotWired(RuntimeError):
     pass
+
+
+class NoTeam(NotWired):
+    """Row 2369: no owner and no usable card Team: NOT CHECKED for that ticket (exit 1), not a failed KV write (exit 2)."""
+
+
+OWNER_CMD = "ready_fix.owner"
+NO_TEAM = "NOT CHECKED: ticket %s has no owner and no usable board Team (%s): no owner written, not moved to Ready"
+
+
+def owner_plan(row, team, ticket):
+    """PURE. Row 2369: what the move to Ready does about the row's owner. -> ("keep", None) the row has an owner (a person's owner always wins, whatever the Team says); ("set", name) no owner and the card Team is one roster name (name = the lower-case roster name); ("nc", text) no owner and no usable Team (no card, empty, not one roster name): the NOT CHECKED line."""
+    cur = row.get("owner") if isinstance(row, dict) else None
+    if cur is not None and not (isinstance(cur, str) and not cur.strip()):
+        return "keep", None
+    if team is None:
+        return "nc", NO_TEAM % (ticket, "no Team on the card")
+    if not isinstance(team, str) or not team.strip():
+        return "nc", NO_TEAM % (ticket, "Team is empty")
+    if not kv_pickup_plan.on_roster(team):
+        return "nc", NO_TEAM % (ticket, "Team is not one roster name")
+    return "set", kv_pickup_plan.roster_name(team)
 
 
 def not_wired_move(ticket):
@@ -62,7 +84,16 @@ def make_move(dume, a, load_json=None, kvl=None, kv_failed=None, hash_write=None
             if not isinstance(items, list) or not opt:
                 raise NotWired("NOT CHECKED: the move to Ready: the board items file or the option id of %r is not readable (nothing sent)" % READY_STATUS)
             cache["v"] = (board_apply.item_ids(items), opt)
+            cache["teams"] = board_apply.item_teams(items)      # row 2369: the card Team, read only
         return cache["v"]
+
+    def owner_write(ticket, got, name):
+        """Row 2369: ONE compare-and-set write of the row with `owner` = name, on the revision read (kvl.write_row = guard.write mode update, last=rev): a person's write in between makes it fail. True only when written."""
+        try:
+            kvl.write_row(str(ticket), dict(got[0], owner=name), got[1], got[0], OWNER_CMD, "ready fix: owner from the board card Team", by=BY)
+        except Exception:      # noqa: BLE001  (the row changed since the read, or the guard refused: nothing after it is written)
+            return False
+        return True
 
     def kv_first(ticket):
         """Row 2349: the KV row is the truth, so it is written FIRST: (1) the row's ready_hash (hash_write, the existing ready_fix_live restamp writer), (2) the stage 0 -> 1 (kv_move). A failure of either is NOT CHECKED and nothing after it is sent (no board op)."""
@@ -72,11 +103,18 @@ def make_move(dume, a, load_json=None, kvl=None, kv_failed=None, hash_write=None
                 raise NotWired("NOT CHECKED: ticket %s has no KV row, nothing written" % ticket)
             if kv_ledger.row_engine_stage(got[0], str(ticket))[0] != 0:      # no longer at stage 0 since the sweep read it (already 1, or further on): nothing is written, no move back
                 return False
+            kind, val = owner_plan(got[0], cache.get("teams", {}).get(str(ticket)), ticket)      # row 2369: the owner comes FIRST: owner, ready_hash, stage
+            if kind == "nc":
+                raise NoTeam(val)
+            if kind == "set" and not owner_write(ticket, got, val):
+                raise NotWired("NOT CHECKED: ticket %s: the owner %s was not written (the row changed or the write was refused), nothing after it written or sent" % (ticket, val))
             if callable(hash_write) and not (isinstance(got[0].get("ready_hash"), str) and got[0]["ready_hash"].strip()):
                 if hash_write(str(ticket)) is not True:
                     raise NotWired("NOT CHECKED: ticket %s: the ready_hash was not written, no stage and no board op sent" % ticket)
             if kv_move(kvl, ticket) is not True:      # the row is no longer at stage 0 (moved on, or found so at the retry): no board op, the board is never set from a row the ledger did not take to 1
                 return False
+        except NoTeam:
+            raise      # row 2369: NOT CHECKED, nothing written, not a failed KV write
         except (NotWired, kv_ledger.NotChecked, kv_ledger.Refused, kv_ledger.QueueUnreachable):
             if kv_failed is not None:
                 kv_failed.append(str(ticket))      # main: exit 2 (ticket 2340 AP3, a failed or refused KV write)
@@ -390,6 +428,7 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
         tickets, more = gather(rows, stored, board_of, skipped)
         rep = ready_driver.drive(tickets, now(), live=False, open_jobs=())
         rep["skipped"] = skipped
+        rep["owner_plan"] = dry_owner_plan(rep["moves"], rows, a)
         return rep, nc + more, None
     reader = Reader(dume, hist, a.requester, a.wait, clock)
     kv_failed = []
@@ -407,8 +446,29 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
     return rep, nc + more, live
 
 
+def dry_owner_plan(moves, rows, a, load=None):
+    """Row 2369, dry run: for each ticket the sweep would move, the owner step as lines, nothing written: "WOULD set owner T: name", or the NOT CHECKED line (no usable Team). A row that has an owner says nothing. The board items file is read only."""
+    items = None
+    path = getattr(a, "board_json", None)
+    try:
+        if path and os.path.isfile(path):
+            items = (load or shadow_daily.load_json)(path)
+    except Exception:      # noqa: BLE001
+        items = None
+    teams = board_apply.item_teams(items) if isinstance(items, list) else {}
+    ls = []
+    for t in moves:
+        kind, val = owner_plan(rows.get(str(t)) if isinstance(rows, dict) else None, teams.get(str(t)), t)
+        if kind == "set":
+            ls.append("WOULD set owner %s: %s (the card Team), before the ready_hash and the move" % (t, val))
+        elif kind == "nc":
+            ls.append(val)
+    return ls
+
+
 def lines_of(rep, applied):
     ls = []
+    ls.extend(rep.get("owner_plan", ()))
     for f in rep["fixes"]:
         ls.append("fix %s: %s (state %s, tries %s)%s" % (f["ticket"], f["outcome"], f["state"], f["tries"], (" " + "; ".join(f["notes"])) if f["notes"] else ""))
     for j in rep["jobs"]:
