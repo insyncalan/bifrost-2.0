@@ -36,6 +36,7 @@ LOG_TAIL_BYTES = 1 << 20      # the clean-run check reads at most this many byte
 CLEAN_NEEDED = 3
 MAX_AGE_MINUTES = 30          # row 2178: a clean dry line, the facts file and the tickets file must be younger than this to unlock --apply
 CLOCK_SKEW_SECONDS = 120      # a ts or file time this far ahead of the clock is a clock error, not fresh
+CHECKED_COUNT = re.compile(r"\bchecked=([0-9]+)\b")
 NOT_CHECKED_COUNT = re.compile(r"\bnot_checked=([0-9]+)\b")
 TS_FORMAT = "%Y-%m-%d %H:%M"
 DEFAULT_TIMEOUT = 540         # inside the cron line's `timeout -k 10 600`
@@ -61,9 +62,15 @@ def _fresh_line(e, now, max_age):
     if age > max_age * 60 or age < -CLOCK_SKEW_SECONDS:
         return False
     s = e.get("summary", "")
-    if not isinstance(s, str) or "NOT CHECKED" in s:
+    if not isinstance(s, str):
         return False
-    return all(int(n) == 0 for n in NOT_CHECKED_COUNT.findall(s))
+    if "NOT CHECKED" in s:
+        return False
+    ncs = NOT_CHECKED_COUNT.findall(s)
+    if all(int(n) == 0 for n in ncs):
+        return True
+    # row 2365: not_checked above 0 is clean only beside at least one checked ticket
+    return all(int(c) > 0 for c in CHECKED_COUNT.findall(s)) and bool(CHECKED_COUNT.findall(s))
 
 
 def clean_dry_runs(log_path, skip_applied=False, now=None, max_age=MAX_AGE_MINUTES):
@@ -330,8 +337,8 @@ def _main(argv, runner, now, out, ctx):
                 if ln.startswith(("REFUSED:", "NOT CHECKED:")):
                     out(ln)
             rc = crc
-            if rc == 0 and (counts[4] == "-" or int(counts[4]) > 0 or any(x.startswith("NOT CHECKED:") for x in lines)):
-                rc = 2      # row 2178: a run that says NOT CHECKED is never rc 0 (so never a clean dry run)
+            if rc == 0 and (counts[4] == "-" or counts[1] == "-" or ((int(counts[4]) > 0 or any(x.startswith("NOT CHECKED:") for x in lines)) and int(counts[1]) == 0)):
+                rc = 2      # row 2178, row 2365: a run that says NOT CHECKED with nothing checked is never rc 0 (so never a clean dry run); NOT CHECKED rows beside checked ones are skipped
         line = "exit-tick-run %s tickets=%s checked=%s jobs=%s written=%s not_checked=%s exit=%d" % ((ts,) + tuple(counts) + (rc,))
         out(line)
         if not log(mode, rc, line):

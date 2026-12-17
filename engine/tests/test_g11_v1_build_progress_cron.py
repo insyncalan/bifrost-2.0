@@ -56,10 +56,11 @@ class Caller(unittest.TestCase):
         self.assertEqual(rc, 0)
 
     def test_an_unread_result_map_is_not_checked_not_no_movement(self):
-        for argv in (["--results", os.path.join(self.dir, "missing.json")], ["--results", self.results({"10": entry(2)})]):
+        # row 2365: nothing checkable = rc 2; one checked ticket beside a NOT CHECKED one = rc 0
+        for argv, want in ((["--results", os.path.join(self.dir, "missing.json")], 2), (["--results", self.results({"10": entry(2)})], 0)):
             self.lines.clear()
             rc = self.run_main(argv)
-            self.assertEqual(rc, 2)
+            self.assertEqual(rc, want)
             self.assertFalse([l for l in self.lines if "no movement" in l], self.lines)
             self.assertTrue([l for l in self.lines if l.startswith("ticket 20 ") and "NOT CHECKED" in l], self.lines)
 
@@ -152,7 +153,7 @@ class BadInput(unittest.TestCase):
             with open(p, "w") as f:
                 json.dump({"10": bad, "20": entry(1), "40": entry(3)}, f)
             rc = self.run_main(["--results", p])
-            self.assertEqual(rc, 2, bad)
+            self.assertEqual(rc, 0, bad)      # row 2365: ticket 20 and 40 were checked, the corrupt row is skipped
             self.assertTrue([l for l in self.lines if l.startswith("ticket 10 NOT CHECKED")], (bad, self.lines))
             self.assertFalse([l for l in self.lines if l.startswith("ticket 10 ") and "NOT CHECKED" not in l], (bad, self.lines))
             self.assertTrue([l for l in self.lines if l.startswith("ticket 20 ") and "NOT CHECKED" not in l], (bad, self.lines))

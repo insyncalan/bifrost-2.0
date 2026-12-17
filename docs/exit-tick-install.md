@@ -68,6 +68,8 @@ State folder `DIR` (`--state-dir`, must exist). A relative `--state-dir`, `--tic
 
 Order of a run: (1) stop file: `exit-tick-run stopped: <stop file path> is present, nothing run`, logged as mode `stopped`, exit 0; (2) `--apply` without 3 clean dry runs at the end of the log: `REFUSED: --apply needs 3 clean dry runs in a row`, exit 2; (3) lock held: `exit-tick-run busy: another run holds the lock, nothing done`, exit 0; (4) the tool; (5) the tool's REFUSED and NOT CHECKED lines, then
 `exit-tick-run <date time Dubai> tickets=<n> checked=<n> jobs=<n> written=<n> not_checked=<n> exit=<code>`
+Row 2365 (Alan 17-12 ~01:05, "yes on row 2178"): a NOT CHECKED ticket is printed and skipped; `exit_tick.py` and the wrapper exit 0 when at least one ticket was checked and 2 only when nothing was checkable (checked=0), so such a dry run still counts as clean.
+
 A crash, a timeout, an exit code other than 0 or 2, or no summary line: `NOT CHECKED: exit_tick did not run (<reason>)`, counts `-`, exit 2. A clean dry run = mode dry and rc 0; the 3 must be the last 3 lines of the log (a stopped, apply or failed run breaks the streak).
 
 ## Hostile files

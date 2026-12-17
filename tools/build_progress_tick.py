@@ -29,7 +29,7 @@ Output, one result line per ticket (a stop adds its would write / written / alre
     ticket <t> already done count <n>               hour 0 and every named test passes
     ticket <t> NOT CHECKED: <why>
     build-progress tickets=<n> not_checked=<n>
-Exit 0 = every ticket checked (or none at stage 2), 2 = anything NOT CHECKED, a bad argument or REFUSED.
+Exit 0 = every ticket checked (or none at stage 2), or some NOT CHECKED rows beside at least one checked ticket (row 2365, Alan 17-12 ~01:05 "yes on row 2178": a NOT CHECKED row is logged and skipped, it never fails the run); 2 = nothing checkable (every row NOT CHECKED), a failed stop write or the tick deadline, a bad argument or REFUSED.
 Row 2342: `--runlog FILE` names the run log, one json line {ts, mode, rc} per run (mode dry or apply; ts as exit_tick_run, Dubai minute). `--kv --apply` is REFUSED (exit 2, nothing written) without --runlog, or unless the last 3 lines are dry runs
 with rc 0, each younger than exit_tick_run.MAX_AGE_MINUTES (exit_tick_run.clean_dry_runs, no second copy; a successful apply line does not close the gate). A run with --runlog also prints one line `build_progress <ticket> step=<step>` per stage 2 row (a run without it prints the old lines only).
 LIMIT: not run against the live KV, GitHub, Dum-E or the tower crontab (NOT CHECKED)."""
@@ -412,7 +412,7 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None, ctx=None):
         return 2
     for n in got[1]:
         out(str(n)[:300])
-    rc, results = (2 if got[1] else 0), None
+    rc, results, nc_read = 0, None, len(got[1])      # got is reused below
     try:
         results = exit_tick._load(a.results)
         if not isinstance(results, dict):
@@ -425,14 +425,16 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None, ctx=None):
             if not isinstance(w, int) or isinstance(w, bool) or w <= 0 or w > clock() or clock() - w > MAX_RESULTS_AGE:
                 why, results = "the results file's written_at is not a past whole number of seconds within %d hours: input age NOT CHECKED" % (MAX_RESULTS_AGE // 3600), None
         # LIMIT (named in the PR body): a results file with no written_at has an input age that is NOT CHECKED; it is decided on as before, never judged by its file time
-    bad, kv = 0, None
+    bad, kv, hard = 0, None, False      # row 2365: hard = the deadline or a failed stop write (rc 2 even when other rows were checked)
     try:
         if a.apply and a.kv and tickets:
             out("build_progress_tick writer=" + KV_WRITER_NAME)
         t_start = clock()
         for t in tickets:
+            writing = deadline = False
             try:
                 if clock() - t_start > TICK_DEADLINE:      # row 2364: no fetch, no bundle, no move, no once-record for a ticket handled after the deadline; the rc is 2 (a NOT CHECKED line)
+                    deadline = True
                     raise ValueError("tick deadline, next tick")
                 if results is None:
                     if a.runlog:
@@ -448,6 +450,7 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None, ctx=None):
                 got = decide(ent)
                 if got["action"] != "stop":
                     continue
+                writing = bool(a.apply)      # row 2365: from here an apply failure is a failed write, never a skipped row
                 since = window_start(ent)
                 if ent["hour"] > MAX_HOUR:
                     raise ValueError("a stop needs a build hour of at most %d" % MAX_HOUR)
@@ -486,6 +489,7 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None, ctx=None):
                 move_row(t, plan, PinnedRev(kv, first), runner, a.bundle_dir, since, out, a.repo, lambda: out("written: " + tag))      # row 2314: the guarded KV move is the whole write; no sqlite event, no red order
             except (ValueError, TypeError, kv_ledger.NotChecked) as e:
                 bad += 1
+                hard = hard or writing or deadline
                 out("ticket %s NOT CHECKED: %s" % (t, e))
     finally:
         if kv is not None:
@@ -494,7 +498,8 @@ def _main(argv, reader, out, clock, runner=None, kv_open=None, ctx=None):
             except Exception:      # noqa: BLE001
                 pass
     out(SUMMARY % (len(tickets), bad))
-    return 2 if bad or rc else 0
+    nc = bad + nc_read      # row 2365: NOT CHECKED rows (read, judged or planned) are logged above and skipped
+    return 2 if rc or hard or (nc and len(tickets) - bad <= 0) else 0
 
 
 if __name__ == "__main__":

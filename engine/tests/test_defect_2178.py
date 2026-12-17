@@ -98,9 +98,9 @@ class ExitRun(unittest.TestCase):
             self.assertTrue(any(x.startswith("NOT CHECKED") for x in self.out), (kw, self.out))
 
     def test_a_dry_run_with_not_checked_is_never_clean(self):
+        # row 2365: ALL rows NOT CHECKED (checked=0) = rc 2, never clean
         self.inputs()
-        # run 1: the tool says not_checked=3 and rc 0; run 2: a NOT CHECKED line and rc 0
-        for text in ("exit_tick tickets=2 checked=1 jobs=1 written=0 not_checked=3", "NOT CHECKED: ticket 1: x\n" + OK_TEXT):
+        for text in ("exit_tick tickets=2 checked=0 jobs=0 written=0 not_checked=2", "NOT CHECKED: ticket 1: x\nexit_tick tickets=1 checked=0 jobs=0 written=0 not_checked=1"):
             for _ in range(3):
                 rc, r = self.go([], Runner(0, text))
                 self.assertEqual(rc, 2, (text, self.out))
@@ -109,10 +109,26 @@ class ExitRun(unittest.TestCase):
             self.assertEqual(len(r.calls), 1)      # row 2346: a refused apply runs the DRY command once (it was: nothing run)
             self.assertNotIn("--apply", r.calls[0])
             os.remove(self.p("exit-tick-runs.jsonl"))
-        # the reader alone: a log line of a past version with not_checked>0 or a NOT CHECKED summary, rc 0, is not clean
-        for summary in ("exit-tick-run t tickets=2 checked=1 jobs=0 written=0 not_checked=3 exit=0", "NOT CHECKED: x"):
+        # the reader alone: a log line with not_checked>0 and checked=0, or a NOT CHECKED summary, rc 0, is not clean
+        for summary in ("exit-tick-run t tickets=2 checked=0 jobs=0 written=0 not_checked=3 exit=0", "NOT CHECKED: x"):
             self.seed([self.dry(), self.dry(), self.dry(summary=summary)])
             self.assertFalse(exit_tick_run.clean_dry_runs(self.p("exit-tick-runs.jsonl"), now=self.clock()), summary)
+
+    def test_one_not_checked_row_among_checked_ones_is_clean(self):
+        # row 2365 (Alan 17-12 ~01:05 "yes on row 2178"): a NOT CHECKED row is logged and skipped
+        self.inputs()
+        for text in ("exit_tick tickets=2 checked=1 jobs=1 written=0 not_checked=3", "NOT CHECKED: ticket 1: x\n" + OK_TEXT):
+            for _ in range(3):
+                rc, r = self.go([], Runner(0, text))
+                self.assertEqual(rc, 0, (text, self.out))
+                self.assertTrue(any("NOT CHECKED" in x or "not_checked=3" in x for x in self.out), self.out)
+            rc, r = self.go(["--apply"])
+            self.assertEqual(rc, 0, (text, self.out))
+            self.assertEqual(r.calls[-1][-1], "--apply")
+            os.remove(self.p("exit-tick-runs.jsonl"))
+        summary = "exit-tick-run t tickets=2 checked=1 jobs=0 written=0 not_checked=3 exit=0"
+        self.seed([self.dry(), self.dry(), self.dry(summary=summary)])
+        self.assertTrue(exit_tick_run.clean_dry_runs(self.p("exit-tick-runs.jsonl"), now=self.clock()))
 
     def test_fresh_clean_dry_lines_still_unlock_apply(self):
         self.inputs()

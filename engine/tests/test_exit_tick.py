@@ -316,7 +316,7 @@ class ToolHostile(Guard):
             with self.subTest(label):
                 self.out.clear()
                 rc = self.run_tool(tickets={"1": tk(), "2": tk()}, facts={"1": mk("1"), "2": good("2")})
-                self.assertEqual(rc, 2, self.out)
+                self.assertEqual(rc, 0, self.out)      # row 2365: a NOT CHECKED ticket beside a checked one is skipped
                 self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1: ") for x in self.out), self.out)
                 self.assertTrue(any("ticket 2 BUILD_EXIT_CHECKED pass" in x for x in self.out), self.out)         # the good ticket still ran
                 self.assertEqual(self.out[-1], "exit_tick tickets=2 checked=1 jobs=0 written=0 not_checked=1")
@@ -382,6 +382,13 @@ class ToolHostile(Guard):
         self.assertEqual(rc, 2, self.out)
         self.assertTrue(any(x.startswith("NOT CHECKED: done file not written") for x in self.out), self.out)
         self.assertTrue(self.out[-1].startswith("exit_tick tickets=1"))
+
+    def test_every_ticket_not_checked_is_exit_2(self):
+        # row 2365: nothing checkable = exit 2 (one NOT CHECKED ticket beside a checked one is exit 0, see the test above)
+        self.out.clear()
+        rc = self.run_tool(tickets={"1": tk(), "2": tk()}, facts={"1": dict(good("1"), tests_in_change=5), "2": dict(good("2"), tests_in_change=5)})
+        self.assertEqual(rc, 2, self.out)
+        self.assertEqual(self.out[-1], "exit_tick tickets=2 checked=0 jobs=0 written=0 not_checked=2")
 
 
 if __name__ == "__main__":

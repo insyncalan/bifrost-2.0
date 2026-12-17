@@ -13,6 +13,8 @@ One result line per stage 2 ticket (a stop adds its `would write:` / `written:` 
     ticket <t> NOT CHECKED: <why>
     build-progress tickets=<n> not_checked=<n>
 
+Row 2365 (Alan 17-12 ~01:05, "yes on row 2178"): a NOT CHECKED ticket is printed and skipped; the exit is 0 when at least one ticket was checked, and 2 only when nothing was checkable (every row NOT CHECKED), a stop write failed in `--apply`, or the tick deadline was hit.
+
 Other lines that start with `NOT CHECKED:` (exit 2): `NOT CHECKED: build_progress_tick crashed (<Name>), nothing more done`, `NOT CHECKED: KV not read (<Name>)`, `NOT CHECKED: the ledger was not opened (<Name>)`, `NOT CHECKED: ticket <t>: the ledger refused BUILD_STOPPED (<reason>)`, and `ticket <t> NOT CHECKED: the ledger failed (<Name>)`.
 
 A results file that cannot be read, a ticket with no entry in it, or a bad entry is `NOT CHECKED`, never `no movement`. Exit 0 = every ticket checked, 2 = anything not checked. Dry is the default: a ticket the step says to stop gets a `would write: ticket <t> BUILD_STOPPED hour <h>` line. `--apply` alone prints `REFUSED: --apply writes nothing: no writer is named` and exits 2.
