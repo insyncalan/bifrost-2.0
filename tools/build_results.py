@@ -334,29 +334,51 @@ def load_repos(path):
     return d if isinstance(d, dict) else {}
 
 
-def live_head_reader(repo=None, source=None, wo=None, repos=None):
+_BODIES = {}      # the --bodies file as _main read it (filled in place before the rows are read): the only per-row repo data this tool already has when no --repos file is given
+
+
+def repo_from_body(bodies, ticket):
+    """-> (repo name for Dum-E, True) when the stored body of the ticket has ONE `Repo: clark` / `Repo: bifrost-2.0` line (the pickup_inputs rule; "clark" is read as insyncalan/clark), else (None, False) = repo not told"""
+    import pickup_inputs as pi
+    body = bodies.get(str(ticket)) if isinstance(bodies, dict) else None
+    if not isinstance(body, str):
+        return None, False
+    lines = pi.REPO_LINE.findall(pi.outside_fences(body))
+    if len(lines) != 1 or lines[0] not in pi.REPO_VALUES:
+        return None, False
+    name = pi.REPO_VALUES[lines[0]]
+    return ("insyncalan/clark" if name == pi.CLARK_REPO else name), True
+
+
+def live_head_reader(repo=None, source=None, wo=None, repos=None, bodies=None):
     """Row 2288 AP1 + row 2128 part 2: head_reader(ticket, row) over Dum-E commit.get (READ only, no gh). source = a reader(repo, branch) for tests, none = the tower's Dum-E (tools/head_source.live_reader(wo)); repo default insyncalan/bifrost-2.0.
     Row 2312: repos = {ticket: Dum-E repo name} (pickup_inputs repos.json) reads each row from its own repo; a row it does not tell raises HeadNotRead("repo not told") and nothing is read; an explicit repo wins for every row.
+    Defect (clark rows 422): with no repo and no repos, bodies = {ticket: stored body} names the repo of a row by its `Repo:` line (clark -> insyncalan/clark); a row whose body names none keeps the old default insyncalan/bifrost-2.0 and, if its head cannot be read, the NOT CHECKED reason adds "repo not told" (never an error of its own).
     A head that cannot be read raises HeadNotRead with the reason (never a bare None, never a sha)."""
     import head_source as tool
     from bifrost import head_source as hs
     reader = source or tool.live_reader(wo)
+    repo_arg = repo
     if repos is None:
         repo = repo or tool.DEFAULT_REPO
 
     def head_reader(ticket, row=None):
         if isinstance(row, dict) and row.get("branch") is not None and row["branch"] != hs.branch_of(ticket):
             raise HeadNotRead("the row's branch is not %s" % hs.branch_of(ticket))
-        rrepo = repo
+        rrepo, told = repo, True
+        if repos is None and repo_arg is None and bodies is not None:
+            found, told = repo_from_body(bodies, ticket)
+            rrepo = found or tool.DEFAULT_REPO
         if repos is not None and repo is None:      # row 2312: no default repo for a row the repos input does not tell
             rrepo = repo_of_row(repos, ticket)
             if rrepo is None:
                 raise HeadNotRead("repo not told")
         r = hs.read_head(str(ticket), reader, rrepo)
+        why = "" if told else " (repo not told, read from the default %s)" % rrepo
         if r["sha"] is None and r.get("missing"):
-            raise NoBranch(str(r["note"]).replace(hs.NC, "", 1)[:200])
+            raise NoBranch(str(r["note"]).replace(hs.NC, "", 1)[:200 - len(why)] + why)
         if r["sha"] is None:
-            raise HeadNotRead(str(r["note"]).replace(hs.NC, "", 1)[:200])
+            raise HeadNotRead(str(r["note"]).replace(hs.NC, "", 1)[:200 - len(why)] + why)
         return r["sha"]
     return head_reader
 
@@ -399,7 +421,7 @@ def _main(argv, reader, clock, out, head_reader=None, body_reader=None):
             out(ln)
         return 0
     if a.repo or a.repos or (a.head_source and head_reader is None):      # --repo always wins over the reader the cron entry pre-wires (row 2288): it names the repo of the head source; --repos (row 2312) gives one repo per row
-        head_reader = live_head_reader(a.repo, repos=load_repos(a.repos) if a.repos and not a.repo else None)
+        head_reader = live_head_reader(a.repo, repos=load_repos(a.repos) if a.repos and not a.repo else None, bodies=_BODIES)
     runs = a.runs or DEFAULT_RUNS
     now = int((clock or time.time)())
 
@@ -454,6 +476,8 @@ def _main(argv, reader, clock, out, head_reader=None, body_reader=None):
     if a.refresh_bodies:      # row 2351: only the stage-2 rows this run counts; the rest of the file stays as it is
         if refresh_bodies(a, tickets, bodies, body_reader or live_body_reader(), out):
             rc = 2
+    _BODIES.clear()
+    _BODIES.update({str(k): v for k, v in bodies.items()})      # the per-row repo of the head reader (Repo: line)
     if a.write:
         try:
             os.makedirs(runs, mode=0o700, exist_ok=True)      # --write makes the facts folder first, so an absent --runs on the first run is not read as a wrong path
@@ -495,5 +519,5 @@ def _main(argv, reader, clock, out, head_reader=None, body_reader=None):
 if __name__ == "__main__":
     import functools
     from bifrost import heartbeat
-    main = functools.partial(main, head_reader=live_head_reader())      # row 2288 AP1: the cron entry reads heads through Dum-E
+    main = functools.partial(main, head_reader=live_head_reader(bodies=_BODIES))      # row 2288 AP1: the cron entry reads heads through Dum-E
     sys.exit(heartbeat.run("build_results", main, os.environ.get("BIFROST_HEARTBEATS")))
