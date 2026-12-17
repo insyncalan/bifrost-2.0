@@ -13,6 +13,7 @@ import hashlib
 import re
 
 MAX_CURSOR = 10 ** 15      # a saved last_id above this is not an event id (real ids are about 10 digits)
+SEEN_CAP = 2000      # defect (17-12): the seen-set keeps the newest 2000 processed event ids
 MAX_PAGES = 10      # 10 pages of 30 events = the Events API window of 300
 PAGE_SIZE = 30      # the events.list default per_page; a poll that never gets a 413 never sends per_page
 LADDER = (30, 10, 5, 1)      # after a 413 (page over 600000 bytes) the same events are asked again at the next size down
@@ -70,6 +71,11 @@ def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES, prime=True, reset
     etag, last = state.get("etag"), state.get("last_id")
     if last is not None and (type(last) is not int or not 0 <= last <= MAX_CURSOR):
         return _res("not_checked", why="the saved last_id is not a plain number (a bool, text, a negative or a huge value)")
+    seen_raw = state.get("seen")
+    seen_mode = seen_raw is not None      # defect (17-12): GitHub event ids are NOT monotonic across event types; one outlier id lifted max-id cursors above every real event. A state with a "seen" list takes every event of the window whose id is not in it; last_id is kept only for readers of the old key.
+    if seen_mode and (not isinstance(seen_raw, list) or any(type(i) is not int or i < 0 for i in seen_raw)):
+        return _res("not_checked", why="the saved seen list is not a list of plain numbers")
+    seen_set = set(seen_raw) if seen_mode else set()
     page, got, first_etag, reached, truncated = 1, [], None, False, False
     per = PAGE_SIZE      # the size in use; it only goes down, and only after a 413, for the rest of the poll
     while page and page <= max_pages * PAGE_SIZE // per:      # the window is max_pages x 30 EVENTS, so a smaller page size gets more pages
@@ -95,13 +101,19 @@ def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES, prime=True, reset
         if page == 1:
             first_etag = r.get("etag") if isinstance(r.get("etag"), str) else None
         got += items
-        if last is not None and any(_num(i["id"]) <= last for i in items):
+        if seen_mode:
+            if items and all(_num(i["id"]) in seen_set for i in items):      # a whole page already processed: everything older was too
+                reached = True
+                break
+        elif last is not None and any(_num(i["id"]) <= last for i in items):
             reached = True
             break
         nxt = r.get("next_page")
         page = nxt if isinstance(nxt, int) and not isinstance(nxt, bool) and nxt > page else 0
         truncated = bool(page) and page > max_pages * PAGE_SIZE // per
     ids = [_num(i["id"]) for i in got]
+    if seen_mode:
+        return _poll_seen(state, got, seen_raw, seen_set, reached, truncated, first_etag, repo, ingest, max_pages, reset)
     if last is not None and ids and last > max(ids):      # row 2335: the saved cursor is ABOVE every real id of page 1 (newest first): it is a wrong state, not a gap, and no event would ever be handed on. A NAMED stop, no silent clamp (Romanoff WO-M69052): nothing handed on, the state is not touched; one explicit --reset-cursor moves it to the newest id seen
         if reset:
             state["etag"], state["last_id"] = first_etag, max(ids)
@@ -121,6 +133,7 @@ def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES, prime=True, reset
         state["etag"] = first_etag
         if ids:
             state["last_id"] = max(ids)
+            state["seen"] = sorted(ids)[-SEEN_CAP:]      # a new state starts in seen-set mode
         return _res("primed")
     new = sorted({_num(i["id"]): i for i in got if last is None or _num(i["id"]) > last}.items())
     skipped, mapped, other, ignored = [], 0, 0, 0
@@ -142,6 +155,47 @@ def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES, prime=True, reset
     if last is not None and not got:
         return _res("unchanged")      # a 200 with no items: nothing new
     return dict(_res("ok", new=len(new), mapped=mapped, skipped=skipped, other_repo=other), ignored=ignored)
+
+
+def _poll_seen(state, got, seen_raw, seen_set, reached, truncated, first_etag, repo, ingest, max_pages, reset):
+    """Seen-set mode: hand on every event of the window whose id is not in state["seen"], oldest first (the list is newest first); then add their ids (capped). A non-empty seen that the window never reached (a full window or more pages than allowed, no page fully seen) is a gap, as before. An EMPTY seen is a deliberate fresh start: the whole window is handed on (the Collector and the ledger drop ids they already have)."""
+    ids = [_num(i["id"]) for i in got]
+    full = len(got) >= max_pages * PAGE_SIZE
+    if seen_raw and not reached and (truncated or full) and got:
+        old_id = state.get("last_id") or 0      # read BEFORE the reset moves it (Hawkeye CHANGES: the log showed old_id == newest_id)
+        if reset:
+            state["etag"], state["last_id"], state["seen"] = first_etag, max(ids), sorted(set(ids) | seen_set)[-SEEN_CAP:]
+            return _res("reset", why="no page of the last %d events was fully seen" % (max_pages * PAGE_SIZE), old_id=old_id, newest_id=max(ids), oldest_id=min(ids))
+        return _res("gap", why="no page of the last %d events was fully seen" % (max_pages * PAGE_SIZE), old_id=old_id, newest_id=max(ids), oldest_id=min(ids))
+    if reset:
+        return _res("refused", why="--reset-cursor given but there is no gap")
+    new, ordered = {}, []
+    for ev in reversed(got):
+        n = _num(ev["id"])
+        if n not in seen_set and n not in new:
+            new[n] = ev
+            ordered.append(n)
+    skipped, mapped, other, ignored = [], 0, 0, 0
+    for n in ordered:
+        ev = new[n]
+        if isinstance(ev.get("repo"), dict) and ev["repo"].get("name") != repo:
+            other += 1
+            continue
+        item = map_event(ev)
+        if item is None:
+            skipped.append((ev.get("type"), str(n)))
+            if ev.get("type") in IGNORED_TYPES:
+                ignored += 1
+            continue
+        ingest(item)
+        mapped += 1
+    state["etag"] = first_etag
+    if ordered:
+        state["seen"] = (list(seen_raw) + ordered)[-SEEN_CAP:]
+        state["last_id"] = max(ordered)      # kept for old readers only, never used to filter
+    if not got:
+        return _res("unchanged")
+    return dict(_res("ok", new=len(ordered), mapped=mapped, skipped=skipped, other_repo=other), ignored=ignored)
 
 
 def _res(status, new=0, mapped=0, skipped=(), why="", other_repo=0, old_id=None, newest_id=None, oldest_id=None):
