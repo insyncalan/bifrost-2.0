@@ -150,7 +150,15 @@ class Collector:
                     self._other_lines.append(line)
             return out
         if act == "ready_for_review":
-            return [self._ev("pr:%d:ready:%s:%s" % (n, head, dubai(pr["updated_at"])), "READY_FOR_QA", p["sender"]["login"], pr["updated_at"], ticket=self.pr_row.get(n),
+            if pr.get("draft") is True:      # row 2375: the read of the PR says it is a draft again: no signal
+                return []
+            when = pr.get("updated_at") or p.get("created_at")      # row 2375: the real Events API object has no updated_at; feed_events adds it with one pr.get, and the event time stands in when that read failed
+            if not isinstance(when, str):
+                line = "NOT CHECKED: PR %d marked ready without a readable time (no updated_at, no created_at): no READY_FOR_QA" % n
+                if line not in self._other_lines:
+                    self._other_lines.append(line)
+                return []
+            return [self._ev("pr:%d:ready:%s:%s" % (n, head, dubai(when)), "READY_FOR_QA", p["sender"]["login"], when, ticket=self.pr_row.get(n),
                              head=head, evidence=pr.get("html_url"), pr=n)]
         if act == "closed" and pr.get("merged") is not True and n not in self._merged:
             self.pr_row.pop(n, None)      # row 2042 ruling (a): a PR closed UNMERGED releases its ticket (a merged PR keeps it)
