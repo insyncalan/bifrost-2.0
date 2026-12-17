@@ -8,6 +8,7 @@ from test_ledger_setpr import KV, MODS, NOW, rd_b
 
 HERE = os.path.dirname(os.path.abspath(__file__)); TP = os.path.join(HERE, "..", "..", "tower-patch"); FX = os.path.join(TP, "fixtures")
 PATCH = os.path.join(TP, "dume_correct_entry_head.patch")
+PATCH2 = os.path.join(TP, "dume_correct_fields_allow.patch")   # applied second, on the tower state after the first (the tower is already patched with the first)
 BASE = {
     "dume_queue.py": (os.path.join(FX, "dume_queue.live-fddb996e.py"), "fddb996e2633a6ef"),
     "dume_consumer.py": (os.path.join(FX, "dume_consumer.live-91199b08.py"), "91199b08e2ada0df"),
@@ -30,13 +31,16 @@ def load(tmp, patched):
     if patched:
         r = subprocess.run(["patch", "-p1", "-i", PATCH], cwd=tmp, capture_output=True, text=True)
         assert r.returncode == 0 and "fuzz" not in r.stdout and "offset" not in r.stdout, r.stdout + r.stderr
+        if patched == 2:
+            r = subprocess.run(["patch", "-p1", "-i", PATCH2], cwd=tmp, capture_output=True, text=True)
+            assert r.returncode == 0 and "fuzz" not in r.stdout and "offset" not in r.stdout, r.stdout + r.stderr
     for m in MODS: sys.modules.pop(m, None)
     sys.path.insert(0, tmp); sys.modules["gh_shared"] = types.ModuleType("gh_shared")
     return importlib.import_module("dume_queue"), importlib.import_module("dume_consumer")
 
 
 class Base(unittest.TestCase):
-    patched = True
+    patched = 1
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(); self.saved = {m: sys.modules.get(m) for m in MODS}; self.path = list(sys.path)
@@ -62,7 +66,7 @@ class Base(unittest.TestCase):
 
 
 class Before(Base):
-    patched = False
+    patched = 0
 
     def test_unpatched_dume_drops_the_entry_head(self):   # the defect: done, stage 2, but no entry_head on the row
         kv = KV({2376: ROW1}); res = self.go(kv, self.req(fields={"entry_head": SHA}))
@@ -70,6 +74,7 @@ class Before(Base):
 
 
 class After(Base):
+    patched = 2   # both patches: the state the tower will have
     def test_the_move_to_build_records_entry_head_in_the_same_write(self):
         kv = KV({2376: ROW1}); res = self.go(kv, self.req(fields={"entry_head": SHA}))
         self.assertEqual((res["status"], kv.writes), ("done", 1), res); d = kv.row(2376)
@@ -80,7 +85,7 @@ class After(Base):
 
     def test_bad_fields_are_refused(self):
         Q = self.Q
-        for bad in ({"entry_head": "abc"}, {"entry_head": SHA.upper()}, {"entry_head": SHA, "entered": 5}, {"entered": 5}, {}, "x", {"entry_head": None}):
+        for bad in ({"entry_head": "abc"}, {"entry_head": SHA.upper()}, {"entry_head": None}):   # changed 17-12 (fields_allow): {entry_head, entered}, {entered}, {} and "x" were refused by the first patch and are now accepted, see AfterFieldsAllow
             with self.assertRaises(Q.Invalid, msg=str(bad)): self.req(fields=bad)
         with self.assertRaises(Q.Invalid): self.req(stage=3, fields={"entry_head": SHA})
 
@@ -90,6 +95,34 @@ class After(Base):
         for a in (["2376", "3", "--entry-head", SHA], ["2376", "2", "--entry-head", "zz"]):
             out = []; rc = asyncio.run(L.run("correct", a + ["--by", "tower", "--reason", "r", "--apply"], opener=opener, out=out.append, log_path=self.log, now=NOW))
             self.assertEqual((rc, kv.writes), (1, 0), out)
+
+
+class AfterFieldsAllow(Base):
+    """tower-patch/dume_correct_fields_allow.patch on top of the entry_head patch: entry_head is still strict, every other key is as before 17-12 (not refused)."""
+    patched = 2
+
+    def test_entry_head_alone_ok(self):
+        kv = KV({2376: ROW1}); res = self.go(kv, self.req(fields={"entry_head": SHA})); self.assertEqual(res["status"], "done"); self.assertEqual(kv.row(2376)["entry_head"], SHA)
+
+    def test_entry_head_with_entered_ok(self):
+        kv = KV({2376: ROW1}); res = self.go(kv, self.req(fields={"entry_head": SHA, "entered": 1700000000})); self.assertEqual(res["status"], "done"); self.assertEqual(kv.row(2376)["entry_head"], SHA)
+
+    def test_entered_alone_and_other_keys_ok_on_any_stage(self):
+        for stage, f in ((2, {"entered": 5}), (3, {"qa_assignee": "hawkeye"}), (2, {"qa_assignee": "hawkeye"}), (4, {"rework": True}), (1, {"stopped": True}), (2, {}), (2, {"made_up_key": 1})):
+            self.req(stage=stage, fields=f)   # validate does not raise; the consumer drops every key but entry_head as it did before 17-12
+
+    def test_entry_head_bad_sha_refused(self):
+        for bad in ("abc", SHA.upper(), SHA[:-1], None, ""):
+            with self.assertRaises(self.Q.Invalid, msg=str(bad)): self.req(fields={"entry_head": bad})
+            with self.assertRaises(self.Q.Invalid, msg=str(bad)): self.req(fields={"entry_head": bad, "entered": 5})
+
+    def test_entry_head_off_stage_2_refused(self):
+        for stage in (0, 1, 3, 8):
+            with self.assertRaises(self.Q.Invalid): self.req(stage=stage, fields={"entry_head": SHA})
+            with self.assertRaises(self.Q.Invalid): self.req(stage=stage, fields={"entry_head": SHA, "qa_assignee": "x"})
+
+    def test_a_stage_3_move_with_qa_assignee_runs(self):
+        kv = KV({2376: dict(ROW1, stage=2)}); res = self.go(kv, self.req(stage=3, fields={"qa_assignee": "hawkeye"})); self.assertEqual(res["status"], "done"); self.assertEqual(kv.row(2376)["stage"], 3)
 
 
 if __name__ == "__main__":
