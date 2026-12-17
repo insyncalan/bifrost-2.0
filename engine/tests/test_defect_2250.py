@@ -62,7 +62,7 @@ class Defect2250(unittest.TestCase):
         for f in os.listdir(os.path.join(ROOT, "tools")):
             if f.endswith(".py") and "write_gh_state" in text("tools", f):
                 callers.append(f)
-        self.assertEqual(sorted(callers), ["gh_state_write.py", "merged_gh_state.py"])      # the old CLI and this row's tool
+        self.assertEqual(sorted(callers), ["gh_state_write.py", "merged_gh_state.py", "pr_link.py"])      # the old CLI, this row's tool, and pr_link (PR 1397, needs Alan/Wanda approval R4)
 
     def test_a_linked_row_gets_its_gh_state(self):
         k, lines, nc, w = tool_rows({"1": srow()}, {"7": rec(checks=None)}, apply=True)
