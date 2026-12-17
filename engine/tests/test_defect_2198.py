@@ -290,8 +290,9 @@ class MergedTo5Extra(unittest.TestCase):
 
     def test_evidence_flag_refuses_stage_1_3_4R(self):
         rules = me.back_move.load_rules()
-        for s in (0, "none", 1, 3, "4R"):
+        for s in (0, "none", 3, "4R"):      # row 2370: stage 1 is taken too (was in this list)
             self.assertFalse(me.merge_allowed(rules, s, False, True), s)
+        self.assertTrue(me.merge_allowed(rules, 1, False, True))
         self.assertTrue(me.merge_allowed(rules, 2, False, True))
         for bad in (1, "yes", None, False, [1]):
             self.assertFalse(me.merge_allowed(rules, 2, False, bad), bad)
@@ -487,7 +488,8 @@ class MergedTo5Second(unittest.TestCase):
         self.assertTrue(any("repeated" in x for x in out), out)
 
     def test_stage_1_3_4_rows_with_a_merged_pr_are_not_moved(self):
-        for st in (1, 3, 4):
+        """name kept (a rename reads as a deleted test); row 2370: stage 1 is moved now (test_defect_pickup_reads_files_and_deps), so this loop is 3 and 4"""
+        for st in (3, 4):
             k = guarded({"1": krow(stage=st)})
             rc, out = run_tool(k, {"7": rec()}, "--apply", reads=APPROVE)
             self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["stage"]), (0, [], st), (st, out))
