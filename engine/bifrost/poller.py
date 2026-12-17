@@ -162,10 +162,11 @@ def _poll_seen(state, got, seen_raw, seen_set, reached, truncated, first_etag, r
     ids = [_num(i["id"]) for i in got]
     full = len(got) >= max_pages * PAGE_SIZE
     if seen_raw and not reached and (truncated or full) and got:
+        old_id = state.get("last_id") or 0      # read BEFORE the reset moves it (Hawkeye CHANGES: the log showed old_id == newest_id)
         if reset:
             state["etag"], state["last_id"], state["seen"] = first_etag, max(ids), sorted(set(ids) | seen_set)[-SEEN_CAP:]
-            return _res("reset", why="no page of the last %d events was fully seen" % (max_pages * PAGE_SIZE), old_id=state.get("last_id"), newest_id=max(ids), oldest_id=min(ids))
-        return _res("gap", why="no page of the last %d events was fully seen" % (max_pages * PAGE_SIZE), old_id=state.get("last_id") or 0, newest_id=max(ids), oldest_id=min(ids))
+            return _res("reset", why="no page of the last %d events was fully seen" % (max_pages * PAGE_SIZE), old_id=old_id, newest_id=max(ids), oldest_id=min(ids))
+        return _res("gap", why="no page of the last %d events was fully seen" % (max_pages * PAGE_SIZE), old_id=old_id, newest_id=max(ids), oldest_id=min(ids))
     if reset:
         return _res("refused", why="--reset-cursor given but there is no gap")
     new, ordered = {}, []

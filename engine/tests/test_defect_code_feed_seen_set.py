@@ -66,6 +66,14 @@ class SeenSet(unittest.TestCase):
         r, got = run(events, state, max_pages=10)
         self.assertEqual((r["status"], got), ("gap", []))
 
+    def test_the_reset_logs_the_old_cursor_not_the_new_one(self):      # Hawkeye probe: old 777, newest 1299
+        events = [push(1299 - n) for n in range(300)]
+        state = {"etag": None, "seen": [1], "last_id": 777}
+        r, got = run(events, state, max_pages=10, reset=True)
+        self.assertEqual((r["status"], r["old_id"], r["newest_id"], state["last_id"]), ("reset", 777, 1299, 1299))
+        r2, _ = run(events, {"etag": None, "seen": [1], "last_id": 777}, max_pages=10)
+        self.assertEqual((r2["status"], r2["old_id"]), ("gap", 777))
+
 
 if __name__ == "__main__":
     unittest.main()

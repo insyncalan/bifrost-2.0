@@ -642,7 +642,7 @@ def _live_open(a, out, fetch, send, clock, kvl, state, entry, store_reader=None)
     rc = gap_gate(a, out, state, r, clock)
     if rc is not None:
         return rc
-    nc = []
+    nc = list(col.not_checked)      # defect (17-12): the Collector's own NOT CHECKED lines (an opened PR whose pr.get failed: PR_OPENED only, no READY_FOR_QA) are printed and make the run exit 2, as in _apply_open
     skipped = []      # (text)
     writes = 0
     transient = False
