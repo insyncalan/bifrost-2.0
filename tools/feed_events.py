@@ -184,13 +184,13 @@ def _kinds(events):
     return d
 
 
-def _print_plan(res, out):
+def _print_plan(res, out, written="not written"):
     for x in res["not_checked"]:
         out(x)
     for m in res["moves"]:
         out("plan: ticket %s %s move KV %s -> %s%s (guarded move, not written)" % (m["ticket"], m["event"], m["frm"], m["to"], " sub_state=%s" % m["sub"] if m["sub"] else ""))
     for c in res["closed_by_hand"]:
-        out("closed_by_hand: ticket %s (%s) for the closed log, not written" % (c["ticket"], c["actor"]))
+        out("closed_by_hand: ticket %s (%s) for the closed log, %s" % (c["ticket"], c["actor"], written))
 
 
 GAP_LINE = "NOT CHECKED: events.list gap: last_id %s is not in the last %d events (newest seen %s), events may have been missed, nothing created, the cursor is kept; to move past it once: --kv --apply --reset-cursor REASON"
@@ -709,12 +709,15 @@ def _live_open(a, out, fetch, send, clock, kvl, state, entry, store_reader=None)
                 transient = True
         else:
             skipped += ["merged event %s: %s" % (str(e.get("event_id"))[:60], "repo %s is not on the source set" % repo if repo != CODE_REPO else "no --merge-events file") for e in merged]
+    closed_rc = record_closed(a, out, res["closed_by_hand"], now)      # row 2357: before the cursor moves
     skipped += ["ticket %s exists" % t for t in res["exists"] + ap["exists"]]
     skipped += ["ticket %s deferred" % t for t in ap["deferred"]]
     skipped += ["event %s not a ticket or merge" % n for n in sorted({e.get("name") for e in got if isinstance(e.get("name"), str)} - {"TICKET_CREATED", "MERGED"})]
     out("feed live events=%d writes=%d skipped=%d%s entry=%s%s" % (len(got), writes, len(skipped), (" (" + "; ".join(skipped) + ")") if skipped else "", json.dumps(entry, sort_keys=True) if entry else "every new issue", (" ignored=%d" % r["ignored"]) if r.get("ignored") else ""))
     for x in nc:
         out(x)
+    if closed_rc:      # row 2357: the closed log is not set or not writable (its NOT CHECKED line is printed above): the cursor stays, the poll is read again next run
+        return closed_rc
     if not (ap["transient"] or transient or res["unread_hit"] or ap["deferred"]):
         try:
             tmp = a.state_file + ".tmp"
@@ -1105,6 +1108,28 @@ def _append_run_log(path, line):
         os.close(fd)
 
 
+CLOSED_LOG_NAME = "closed-by-hand.jsonl"      # row 2357: the file drift.read_closed_log and sweep_tick read; the --kv --apply polls are its only writer since row 2336 slice 7
+
+
+def record_closed(a, out, closed, now):
+    """Row 2357. The plan issues closed by hand of one apply poll go to the closed log BEFORE the cursor moves (append_closed: once per event_id, so a poll read again adds nothing).
+    The path is --closed-log, else closed-by-hand.jsonl next to --run-log. -> None when nothing needed writing or it was written (a `closed_by_hand: ... recorded` line when something was), else 2 after ONE NOT CHECKED line:
+    a close with no path set is `closed log not set` (nothing written, the cursor kept, the close is read again next run); an OSError or a line that is not json is `could not be written`. No close in the poll: no line, no file."""
+    if not closed:
+        return None
+    path = a.closed_log or (os.path.join(os.path.dirname(os.path.abspath(a.run_log)), CLOSED_LOG_NAME) if a.run_log else None)
+    if path is None:
+        out("NOT CHECKED: closed log not set, %d close(s) not recorded" % len(closed))
+        return 2
+    try:
+        n = append_closed(path, closed, now)
+    except (OSError, ValueError) as e:
+        out("NOT CHECKED: the closed log %s could not be written (%s), the cursor did not move" % (path, type(e).__name__))
+        return 2
+    out("closed_by_hand: %d recorded in %s (%d new)" % (len(closed), path, n))
+    return None
+
+
 def add_pr_facts(item, send, requester, repo, nonce):
     """Row 2345: the Events API object of a PullRequestEvent has only base, head, id, number, url (Jarvis proof 16-12, Dum-E key evlist-probe-16-12-0035). For an `opened` PR ONE Dum-E pr.get adds the facts the Collector needs
     to the payload: draft and updated_at (and title) from detail.pr, and the author (the opener, the event's sender). A pr.get that fails or gives no boolean draft adds nothing: the Collector then makes PR_OPENED only plus one NOT
@@ -1174,6 +1199,7 @@ def _apply_open(a, out, fetch, send, clock, kvl, state, store_reader=None):
         out("NOT CHECKED: the KV read raised %s, nothing created" % type(e).__name__)
         return 2
     now = int(clock())
+    closed_rc = record_closed(a, out, res["closed_by_hand"], now)      # row 2357: before the cursor moves; the creates below are idempotent, so a kept cursor reads them again
     run = [0]
     read_store = store_reader or default_store_reader
     sent = {}      # ticket -> (request time, reply)
@@ -1198,7 +1224,7 @@ def _apply_open(a, out, fetch, send, clock, kvl, state, store_reader=None):
     ap = kv_intake.apply_creates(kvl, res["creates"], get_title, a.plan_repo, a.max_creates, from_store, create=dume_create(send, a.requester))
     lines = nc + res["not_checked"] + ap["not_checked"]      # exit 2 when any
     out(intake_line(len(got), _kinds(got), res, " poll=%s polled=%d mapped=%d" % (r["status"], r["new"], r["mapped"]), "apply created=%d" % len(ap["created"])))
-    _print_plan(res, out)
+    _print_plan(res, out, "not recorded" if closed_rc else "recorded")
     for t, rev in ap["created"]:
         out("created KV row %s stage 0 (rev %s); %s" % (t, rev, OWNER_NOTE))
     for t in res["exists"] + ap["exists"]:
@@ -1208,6 +1234,8 @@ def _apply_open(a, out, fetch, send, clock, kvl, state, store_reader=None):
     for x in nc + ap["not_checked"]:
         out(x)
     out("intake: created=%d deferred=%d not_checked=%d" % (len(ap["created"]), len(ap["deferred"]), len(lines)))
+    if closed_rc:      # row 2357: the closed log is not set or not writable: the cursor stays where it was
+        return closed_rc
     if not ap["transient"] and not res["unread_hit"] and not ap["deferred"]:      # a failed read or write, or an event skipped for an unread KV key, keeps the poll state: the event is read again next run (a create is idempotent)
         state["pr_row"] = {str(k): v for k, v in col.pr_row.items()}
         trig = [e for e in got if e.get("name") in feed.TRIGGERS]

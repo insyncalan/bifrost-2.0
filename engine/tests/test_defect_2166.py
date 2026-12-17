@@ -108,7 +108,7 @@ class Closed(unittest.TestCase):
         from bifrost import heartbeat
         w = heartbeat.writes()
         self.assertNotIn(FILE, w["sweep_tick"])
-        self.assertNotIn(FILE, w["feed_events"])      # row 2336 slice 7: only the SQLite feed path appended closed-by-hand.jsonl; with it gone no tool names the file (the KV path prints "for the closed log, not written")
+        self.assertIn(FILE, w["feed_events"])      # row 2357 (was assertNotIn after row 2336 slice 7 removed the SQLite writer): the --kv --apply polls of feed_events write the file again
         self.assertEqual([c for c in __import__("tests.test_g11_heartbeat_schedules", fromlist=["x"]).clashes(heartbeat.JOBS, w) if c[0] == FILE], [])
 
 
