@@ -628,8 +628,11 @@ def _live_open(a, out, fetch, send, clock, kvl, state, entry, store_reader=None)
     repo = a.repo or a.plan_repo
     got, bad = [], []
     col = Collector(emit=got.append, plan_repo=a.plan_repo)
+    def ingest(item):      # defect (17-12): the live path never called add_pr_facts, so an opened PR had no draft flag and gave PR_OPENED only, never READY_FOR_QA; same wrap as _apply_open
+        add_pr_facts(item, get_send, a.requester, repo, int(clock()))
+        return col.ingest(item)
     try:
-        r = poller.poll_once(checked_fetch(fetch or poll_events.dume_fetch(a.requester), bad), repo, state, col.ingest, reset=a.reset_cursor is not None)
+        r = poller.poll_once(checked_fetch(fetch or poll_events.dume_fetch(a.requester), bad), repo, state, ingest, reset=a.reset_cursor is not None)
     except Exception as e:      # noqa: BLE001
         out("NOT CHECKED: events.list raised %s, nothing written" % type(e).__name__)
         return 2
