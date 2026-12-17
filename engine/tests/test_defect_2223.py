@@ -38,7 +38,7 @@ CI_OK = [{"name": "engine", "status": "completed", "conclusion": "success"}]
 
 
 def row(n, pr, head=H, stage=3):
-    return {"row": int(n), "stage": stage, "stage_numbering": 2, "sub_state": "qa", "pr": pr, "gh_state": {"head_sha": head}, "title": "t%s" % n}
+    return {"row": int(n), "stage": stage, "stage_numbering": 2, "sub_state": "qa", "qa_assignee": "hawkeye", "pr": pr, "gh_state": {"head_sha": head}, "title": "t%s" % n}
 
 
 def make_run(runs, pr, head, verdict, honesty=GOOD, ci=CI_OK):

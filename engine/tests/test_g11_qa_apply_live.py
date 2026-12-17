@@ -35,7 +35,7 @@ def order(lines=None, need=NEED):
 
 
 def row(**kw):
-    return dict({"row": 1, "stage": 3, "sub_state": "qa", "stage_numbering": 2, "gh_state": {"head_sha": H}}, **kw)
+    return dict({"row": 1, "stage": 3, "sub_state": "qa", "qa_assignee": "hawkeye", "stage_numbering": 2, "gh_state": {"head_sha": H}}, **kw)
 
 
 def put(k, apply=True, o=None, ev=None, now=NOW):

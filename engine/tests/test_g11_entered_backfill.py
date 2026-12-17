@@ -157,7 +157,7 @@ class Backfill(unittest.TestCase):
         for bad in ("guard", "update", "correct", "send_stage", "'w'", "ledger.py"): self.assertNotIn(bad, src, bad)
 
     def test_the_existing_entered_rules_are_unchanged(self):
-        self.assertEqual(kv_ledger.MOVE_FIELDS, ("entry_head", "rework_job", "merge_failed_seen", "back_move_key", "stopped"))
+        self.assertEqual(kv_ledger.MOVE_FIELDS, ("entry_head", "rework_job", "merge_failed_seen", "back_move_key", "stopped", "qa_assignee"))
         for v, why in ((None, True), (5, False), (True, True), (-1, True), (1.5, True), (NOW + 1, True), (10 ** 11, True)):
             self.assertEqual(sweep_runner.entered_why(v, NOW) is not None, why, v)
 
