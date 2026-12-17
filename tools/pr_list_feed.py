@@ -86,7 +86,10 @@ def entries_of(d):
         seen.add(p["number"])
         sha = (hd.get("sha") if isinstance(hd, dict) else None) or p.get("head_sha")      # the head sha, kept when it is 40 lowercase hex (pr_link records it as gh_state.head_sha); absent or odd = not kept, never guessed
         head = {"ref": ref, "sha": sha} if isinstance(sha, str) and re.match(r"\A[0-9a-f]{40}\Z", sha) else {"ref": ref}
-        out.append({"number": p["number"], "title": p.get("title", "")[:300], "head": head})
+        item = {"number": p["number"], "title": p.get("title", "")[:300], "head": head}
+        if isinstance(p.get("updated_at"), str) and re.match(r"\A\d{4}-\d\d-\d\dT[\d:]+Z\Z", p["updated_at"]):
+            item["updated_at"] = p["updated_at"]      # PR 1397: carried so pr_link can tell a newer head from a stale list
+        out.append(item)
     if not out:
         raise NotChecked("the open PR list read is empty: an empty window never replaces a list")
     return sorted(out, key=lambda x: x["number"])

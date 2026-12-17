@@ -57,6 +57,27 @@ class Heads(unittest.TestCase):
         self.assertEqual((rc, k.bucket.updates), (0, []))
         self.assertFalse([x for x in out if "RECORD" in x], out)
 
+    def test_stale_list_does_not_overwrite_a_newer_head_and_keeps_checks(self):
+        ck = {"runs": [["Tests passed", "success", 1]]}
+        g0 = {"pr": 77, "head_sha": H2, "repo": "insyncalan/bifrost-2.0", "checks": ck}
+        k = fk.kvl({"9201": row(pr=77, gh_state=dict(g0))})
+        rc, out, err = run(k, [pr(77, "row-9201", H1)])
+        self.assertEqual((rc, k.bucket.updates), (0, []))
+        self.assertEqual(k.bucket.row("9201")["gh_state"], g0)
+
+    def test_provably_newer_list_replaces_the_head(self):
+        g0 = {"pr": 77, "head_sha": H2, "repo": "insyncalan/bifrost-2.0", "head_time": "2026-12-01T10:00:00Z"}
+        k = fk.kvl({"9201": row(pr=77, gh_state=g0)})
+        p = pr(77, "row-9201", H1)
+        p["updated_at"] = "2026-12-02T10:00:00Z"
+        run(k, [p])
+        self.assertEqual(k.bucket.row("9201")["gh_state"]["head_sha"], H1)
+
+    def test_row_with_no_head_still_gets_one(self):
+        k = fk.kvl({"9201": row(pr=77, gh_state={"pr": 77, "repo": "insyncalan/bifrost-2.0"})})
+        run(k, [pr(77, "row-9201", H1)])
+        self.assertEqual(k.bucket.row("9201")["gh_state"]["head_sha"], H1)
+
     def test_second_run_after_the_write_writes_nothing(self):
         k = fk.kvl({"9201": row(pr=77)})
         run(k, [pr(77, "row-9201", H1)])
@@ -64,9 +85,11 @@ class Heads(unittest.TestCase):
         self.assertEqual(len(k.bucket.updates), 1)
 
     def test_head_change_gets_one_write_and_drops_old_checks(self):
-        old = {"pr": 77, "head_sha": H1, "repo": "insyncalan/bifrost-2.0", "checks": {"runs": [["Tests passed", "success", 1]]}}
+        old = {"pr": 77, "head_sha": H1, "repo": "insyncalan/bifrost-2.0", "head_time": "2026-12-01T10:00:00Z", "checks": {"runs": [["Tests passed", "success", 1]]}}
         k = fk.kvl({"9201": row(pr=77, gh_state=old)})
-        rc, out, err = run(k, [pr(77, "row-9201", H2)])
+        p = pr(77, "row-9201", H2)
+        p["updated_at"] = "2026-12-02T10:00:00Z"      # PR 1397: a head change is written only when provably newer
+        rc, out, err = run(k, [p])
         self.assertEqual(rc, 0, err)
         g = k.bucket.row("9201")["gh_state"]
         self.assertEqual((g["head_sha"], "checks" in g), (H2, False))

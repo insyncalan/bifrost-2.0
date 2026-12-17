@@ -48,6 +48,16 @@ def _sha_of(p):
     return v if isinstance(v, str) and re.match(r"\A[0-9a-f]{40}\Z", v) else None
 
 
+def _may_record(r, sha, updated_at):
+    """PR 1397 change 1: a listed head is written only when the row has no recorded head_sha yet, or when it is provably newer (the list's updated_at is later than the recorded gh_state.head_time). The same head is a no-op (the writer plans no change). No ordering information = keep the recorded head and its checks; the list never overwrites checks."""
+    g = r.get("gh_state") if isinstance(r.get("gh_state"), dict) else {}
+    old = g.get("head_sha")
+    if not old or old == sha:
+        return True
+    ot, nt = g.get("head_time"), updated_at
+    return isinstance(ot, str) and isinstance(nt, str) and nt > ot      # ISO-8601 UTC strings compare in time order
+
+
 def plan(rows, prs, heads=None):
     """-> (links [(row, pr)], listed [lines]) PURE. `heads` (a list, optional): gets (row, pr, head_sha or None) for each row that ALREADY has this PR (the gh_state head step, main()). A link is listed only when pr_set.plan would write it (same refusal text as --apply); raises kv_ledger.NotChecked for a named row without stage_numbering 2 or with a bad stage."""
     by_row, listed = {}, []
@@ -64,6 +74,7 @@ def plan(rows, prs, heads=None):
         else:
             by_row.setdefault(t, []).append(p["number"])
     sha = {x["number"]: _sha_of(x) for x in prs if isinstance(x, dict) and _ok(x.get("number"))}
+    upd = {x["number"]: x.get("updated_at") for x in prs if isinstance(x, dict) and _ok(x.get("number"))}
     links, bad = [], []
     for t, ns in sorted(by_row.items(), key=lambda kv: (len(kv[0]), kv[0])):
         r = rows.get(t)
@@ -82,7 +93,7 @@ def plan(rows, prs, heads=None):
                 links.append((t, ns[0]))
             elif p["result"] == "unchanged":
                 listed.append("PR %d: not linked: row %s already has PR %d" % (ns[0], t, ns[0]))
-                if heads is not None and not r.get("pin"):
+                if heads is not None and not r.get("pin") and _may_record(r, sha.get(ns[0]), upd.get(ns[0])):
                     heads.append((t, ns[0], sha.get(ns[0])))
             else:
                 listed.append("PR %d: not linked: %s" % (ns[0], "; ".join(p["lines"])))
