@@ -1135,11 +1135,11 @@ def add_pr_facts(item, send, requester, repo, nonce):
     to the payload: draft and updated_at (and title) from detail.pr, and the author (the opener, the event's sender). A pr.get that fails or gives no boolean draft adds nothing: the Collector then makes PR_OPENED only plus one NOT
     CHECKED line, never READY_FOR_QA. Other actions and other events are not touched. -> True when the PR facts were added."""
     pl = item.get("payload") if isinstance(item, dict) and item.get("event") == "pull_request" else None
-    pr = pl.get("pull_request") if isinstance(pl, dict) and pl.get("action") == "opened" else None
+    pr = pl.get("pull_request") if isinstance(pl, dict) and pl.get("action") in ("opened", "ready_for_review") else None      # row 2375: a draft marked ready (ready_for_review) carries the same slim object, so it gets the same ONE read
     if not isinstance(pr, dict) or not isinstance(pr.get("number"), int) or "updated_at" in pr:      # a full object (not the slim Events API one) already carries its facts: no read
         return False
     try:
-        res = send("pr.get", repo, str(pr["number"]), {}, requester, poller.dume_key("feed-prget", repo, pr["number"], nonce), "feed: the draft state of an opened PR", wait=90)
+        res = send("pr.get", repo, str(pr["number"]), {}, requester, poller.dume_key("feed-prget", repo, pr["number"], nonce), "feed: the draft state of an opened or ready PR", wait=90)
     except Exception:      # noqa: BLE001  (a failed read is NOT CHECKED in the Collector, never a crash of the poll)
         res = None
     d = res.get("detail") if isinstance(res, dict) and res.get("status") in kv_intake.OK else None
