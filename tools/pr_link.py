@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "engine"))
 sys.path.insert(0, str(HERE))
-from bifrost import kv_ledger, pr_set  # noqa: E402
+from bifrost import gh_state_writer, kv_ledger, pr_set  # noqa: E402
 BRANCH_ROW = re.compile(r"^row-([0-9]+)\Z", re.ASCII)
 
 NAME = "pr-link"
@@ -41,8 +41,15 @@ def read_prs(path):
     return data if isinstance(data, list) else None
 
 
-def plan(rows, prs):
-    """-> (links [(row, pr)], listed [lines]) PURE. A link is listed only when pr_set.plan would write it (same refusal text as --apply); raises kv_ledger.NotChecked for a named row without stage_numbering 2 or with a bad stage."""
+def _sha_of(p):
+    """the PR's head sha (Dum-E state form head_sha, webhook form head.sha): 40 lowercase hex or None."""
+    head = p.get("head")
+    v = p.get("head_sha") or (head.get("sha") if isinstance(head, dict) else None)
+    return v if isinstance(v, str) and re.match(r"\A[0-9a-f]{40}\Z", v) else None
+
+
+def plan(rows, prs, heads=None):
+    """-> (links [(row, pr)], listed [lines]) PURE. `heads` (a list, optional): gets (row, pr, head_sha or None) for each row that ALREADY has this PR (the gh_state head step, main()). A link is listed only when pr_set.plan would write it (same refusal text as --apply); raises kv_ledger.NotChecked for a named row without stage_numbering 2 or with a bad stage."""
     by_row, listed = {}, []
     for i, x in enumerate(prs):
         if not (isinstance(x, dict) and _ok(x.get("number"))):
@@ -56,6 +63,7 @@ def plan(rows, prs):
             listed.append("PR %d: not linked: no row-N head branch" % p["number"])
         else:
             by_row.setdefault(t, []).append(p["number"])
+    sha = {x["number"]: _sha_of(x) for x in prs if isinstance(x, dict) and _ok(x.get("number"))}
     links, bad = [], []
     for t, ns in sorted(by_row.items(), key=lambda kv: (len(kv[0]), kv[0])):
         r = rows.get(t)
@@ -74,11 +82,34 @@ def plan(rows, prs):
                 links.append((t, ns[0]))
             elif p["result"] == "unchanged":
                 listed.append("PR %d: not linked: row %s already has PR %d" % (ns[0], t, ns[0]))
+                if heads is not None and not r.get("pin"):
+                    heads.append((t, ns[0], sha.get(ns[0])))
             else:
                 listed.append("PR %d: not linked: %s" % (ns[0], "; ".join(p["lines"])))
     if bad:
         raise kv_ledger.NotChecked("; ".join(bad))
     return links, listed
+
+
+def record_heads(kvl, heads, apply, err=None):
+    """row (the exit tick reads gh_state.head_sha, tools/exit_tick_kv.py:69): a row that already has its PR gets gh_state {pr, head_sha, repo} through gh_state_writer.write_gh_state (the writer of tools/gh_state_write.py; compare-and-set on the row revision, as the link). Once per head: the same head is 'no change' and writes nothing; a new head replaces the old (the writer drops what was recorded for the old head). No head sha in the list = one line, nothing written. -> lines."""
+    out = []
+    for t, n, sha in heads:
+        if sha is None:      # a list without shas (an old feed file): said on stderr so the stdout lines stay as they were
+            print("row %s: head not recorded: the PR list has no head sha for PR %d" % (t, n), file=err or sys.stderr)
+            continue
+        try:
+            r = gh_state_writer.write_gh_state(kvl, t, {"pr": n, "head_sha": sha, "repo": gh_state_writer.BIFROST_REPO}, by=NAME, cmd=NAME, reason="PR %d head %s: gh_state from the open PR list" % (n, sha[:8]), apply=apply)
+        except Exception as e:
+            out.append("row %s: head not recorded: %s" % (t, str(e) or type(e).__name__))
+            continue
+        if r["refused"]:
+            out.append("row %s: head not recorded: %s" % (t, "; ".join(r["notes"])))
+        elif r["applied"]:
+            out.append("RECORDED head row %s PR %d %s" % (t, n, sha[:8]))
+        elif r["changed"]:
+            out.append("WOULD RECORD head row %s PR %d %s" % (t, n, sha[:8]))
+    return out
 
 
 def main(argv=None, kvl=None, prs=None):
@@ -106,7 +137,8 @@ def main(argv=None, kvl=None, prs=None):
             print("NOT CHECKED: KV rows not read (%s): nothing linked" % (str(e) or type(e).__name__), file=sys.stderr)
             return 2
         try:
-            links, listed = plan(rows, prs)
+            heads = []
+            links, listed = plan(rows, prs, heads)
         except kv_ledger.NotChecked as e:
             print("NOT CHECKED: %s: nothing linked" % e, file=sys.stderr)
             return 2
@@ -121,6 +153,7 @@ def main(argv=None, kvl=None, prs=None):
                 out.append("LINKED row %s -> PR %d" % (t, n))
             else:
                 listed.append("PR %d: not linked: %s" % (n, "; ".join(res["lines"]) or "the write did not happen"))
+        out += record_heads(kvl, heads, a.apply)
         print("\n".join(out + listed))
         return 0
     finally:
