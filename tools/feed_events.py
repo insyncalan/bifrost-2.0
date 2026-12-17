@@ -605,7 +605,10 @@ def main_kv_live(a, out, fetch, send, clock, store_reader=None):
         if kvl is None:
             return 2
         try:
-            return _live_open(a, out, fetch, send, clock, kvl, state, entry, store_reader)
+            rc = _live_open(a, out, fetch, send, clock, kvl, state, entry, store_reader)
+            if a.board_items:      # row 2371: the Backlog sweep runs on every tick, whatever the event path answered; its NOT CHECKED lines never change the exit code
+                backlog_sweep(a, out, kvl, send, clock, store_reader)
+            return rc
         finally:
             _close(kvl)
     except Exception as e:      # noqa: BLE001
@@ -722,6 +725,102 @@ def _live_open(a, out, fetch, send, clock, kvl, state, entry, store_reader=None)
             out("NOT CHECKED: the state file could not be written")
             return 2
     return 2 if nc else 0
+
+
+BACKLOG_STATUS = "0 backlog"
+
+
+def backlog_cards(items):
+    """PURE (row 2371). -> (list of (ticket text, title or None, owner text), list of NOT CHECKED text). A card counts when its board status is "0 backlog" (case and spaces ignored), its content is an open issue of the plan repo with an int number. No event cursor, no number floor. Closed, other status and non-issue cards are left out without a line; a card that is not a dict or has no readable number is one NOT CHECKED line."""
+    cards, nc, seen = [], [], set()
+    for it in items if isinstance(items, list) else ():
+        if not isinstance(it, dict):
+            nc.append("NOT CHECKED: a board card is not an object")
+            continue
+        st = it.get("status")
+        if not (isinstance(st, str) and st.strip().lower() == BACKLOG_STATUS):
+            continue
+        c = it.get("content")
+        if not isinstance(c, dict):
+            nc.append("NOT CHECKED: a Backlog card has no content")
+            continue
+        repo = c.get("repository")
+        if not (isinstance(repo, str) and repo.rstrip("/").endswith(kv_intake.PLAN_REPO)):
+            continue
+        n = c.get("number")
+        if type(n) is not int or n < 1:
+            nc.append("NOT CHECKED: a Backlog card has no readable issue number")
+            continue
+        if not (isinstance(c.get("state"), str) and c["state"].strip().lower() == "open"):
+            continue
+        if n in seen:
+            continue
+        seen.add(n)
+        team = it.get("team")
+        title = c.get("title")
+        cards.append((str(n), title if kv_intake._title_ok(title) else None, team.strip().lower() if isinstance(team, str) else ""))
+    return cards, nc
+
+
+def backlog_sweep(a, out, kvl, send, clock, store_reader=None):
+    """I/O (row 2371). Reads the board feed FILE (--board-items) and creates a stage 0 row for every open Backlog card with no ledger row, through the same Dum-E ledger.create as the event path (kv_intake.create_via_dume, requester feed-intake) and reads it back. Idempotent: a row there is skipped. One bad card is one NOT CHECKED line, the next card is still done. At most --max-creates per tick. Prints ONE `feed backlog ...` line and the NOT CHECKED lines; never raises, never changes the exit code. Needs the live flag (checked by the caller)."""
+    try:
+        with open(a.board_items) as f:
+            data = json.load(f)
+        items = data.get("items") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            raise ValueError("items")
+    except (OSError, ValueError, RecursionError):
+        out("NOT CHECKED: feed backlog: the board feed %s is not readable, nothing written" % a.board_items)
+        return None
+    cards, nc = backlog_cards(items)
+    created, exists, deferred = [], 0, 0
+    try:
+        if send is None:
+            sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
+            import dume_client
+            send = dume_client.send
+        get_send = _GetOnly(send)
+        now = int(clock())
+        for t, title, owner in cards:
+            try:
+                if kvl.get(t) is not None:
+                    exists += 1
+                    continue
+                if len(created) >= a.max_creates:
+                    deferred += 1
+                    continue
+                if title is None:
+                    reply = get_send("issue.get", a.plan_repo, t, {}, a.requester, poller.dume_key("backlog-get", a.plan_repo, t, now), "feed backlog: the title of a Backlog card", wait=90)
+                    title = kv_intake.title_of(reply, t)
+                    if title is None:
+                        nc.append("NOT CHECKED: ticket %s: no readable title" % t)
+                        continue
+                clean = kv_intake.clean_title(title)
+                if not clean:
+                    nc.append("NOT CHECKED: ticket %s: no readable title" % t)
+                    continue
+                ev = {"ticket": t, "evidence": "https://github.com/%s/issues/%s" % (a.plan_repo, t), "time": datetime.datetime.fromtimestamp(now, datetime.timezone.utc).isoformat()}
+                row = dict(kv_intake.new_row(ev, clean), owner=owner)
+                state, info = kv_intake.create_via_dume(send, t, row, kv_intake.BY, "backlog card %s has no ledger row" % t)
+                if state == "created":
+                    rb, _ = kv_intake.read_back(kvl, t, row)
+                    if rb:
+                        nc.append("NOT CHECKED: ticket %s: %s" % (t, rb))
+                    else:
+                        created.append(t)
+                elif state == "exists":
+                    exists += 1
+                else:
+                    nc.append("NOT CHECKED: ticket %s: %s" % (t, info))
+            except Exception as e:      # noqa: BLE001  (one bad card never stops the next)
+                nc.append("NOT CHECKED: ticket %s: %s" % (t, type(e).__name__))
+    except Exception as e:      # noqa: BLE001
+        nc.append("NOT CHECKED: feed backlog crashed: %s" % type(e).__name__)
+    out("feed backlog cards=%d created=%d exists=%d deferred=%d not_checked=%d%s" % (len(cards), len(created), exists, deferred, len(nc), (" created: " + ",".join(created)) if created else ""))
+    for x in nc:
+        out(x)
+    return created
 
 
 def dume_create(send, requester=None):
@@ -1117,6 +1216,7 @@ def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None, send=N
     ap.add_argument("--live-flag", help="with --kv --apply (row 2209): the live switch FILE (regular, not empty, checked each run) and the allow-list gate: FLOOR, label, source set; see the docstring")
     ap.add_argument("--floor", type=int, help="with --live-flag: sets min_number of the entry rule for this run (default: none; with no --entry-config either, the run is NOT CHECKED)")
     ap.add_argument("--entry-config", help="with --live-flag (row 2261): json file with the entry rule, keys min_number (required here or by --floor) and labels (optional); no min_number = NOT CHECKED, nothing sent")
+    ap.add_argument("--board-items", help="with --live-flag (row 2371): the board feed json (items.json of the board tick); every open plan issue whose board status is '0 backlog' and that has no ledger row gets a stage 0 row each tick (no cursor, no floor)")
     ap.add_argument("--replay", metavar="N1,N2,...", help="with --kv (row 2261): a one-off list of issue numbers: dry plan (create / exists / refused per number, 0 sent) unless --replay-apply")
     ap.add_argument("--replay-apply", action="store_true", help="with --replay and --live-flag: send one ledger.create per planned number (key ledger-create-N)")
     ap.add_argument("--merge-events", help="with --live-flag: the json list FILE merge_tick reads; a MERGED event of the code repo is added once")
