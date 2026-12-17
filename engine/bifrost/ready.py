@@ -17,6 +17,9 @@ FIELD = re.compile(r"^\s*(?:[-*]\s*)?[*_]*(size|split|risk)[*_]*\s*:\s*[*_]*\s*(
 PART = re.compile(r"^\s*(?:#{1,6}\s*|\*\*\s*)part\b", re.I)
 CASE = Numbered(r"^\s*\d+[.)]\s+(.*\S)\s*$", True, True)
 HOLD_TEXT = "HOLD_TEXT"
+FILES_UNREADABLE, DEPENDS_UNREADABLE = "FILES_UNREADABLE", "DEPENDS_UNREADABLE"      # row 2370: the pickup readers refuse the body, so it is not ready
+FILES_FIX = "write the Files line as paths only"
+DEPENDS_FIX = "start the dependency line with the words and the number"
 HOLD_WORDS = re.compile(r"\b(?:on\s+hold|hold\s+until|blocked\s+until|no\s+build)\b", re.I)
 NAMED = re.compile(r"\|\s*test\s*:\s*[\w./:#\[\]-]+\s*$", re.I)
 
@@ -67,8 +70,20 @@ def ready_passed_event(body, **more):
     return {"type": "READY_CHECK_PASSED", "body_hash": five_items_hash(body), **more}
 
 
+def entry_reads(body):
+    """Row 2370. [(code, text)] for each of the two pickup readers (entry_facts.files_status, depends_status) that refuses the body: FILES_UNREADABLE, DEPENDS_UNREADABLE. The text is the reader's own words and the one fix.
+    Nothing is loosened: the readers stay fail-closed (a path hidden in prose would hide a file clash); the body is what gets fixed, before it reaches stage 1. Imported here, not at the top: entry_facts imports this module."""
+    from . import entry_facts as ef
+    out = []
+    for code, (_found, why), fix in ((FILES_UNREADABLE, ef.files_status(body), FILES_FIX), (DEPENDS_UNREADABLE, ef.depends_status(body), DEPENDS_FIX)):
+        if why:
+            out.append((code, "%s; fix: %s" % (why.replace(ef.NC, "", 1), fix)))
+    return out
+
+
 def ready_lint(body):
-    """-> (ok, case_count, failing_codes): NO_SECTION, SIZE, PART_SECTION, SPLIT_L, CASES_COUNT, CASE_TEST, RISK, HOLD_TEXT (hold words in the five items: on hold, hold until, blocked until, no build)."""
+    """-> (ok, case_count, failing_codes): NO_SECTION, SIZE, PART_SECTION, SPLIT_L, CASES_COUNT, CASE_TEST, RISK, HOLD_TEXT (hold words in the five items: on hold, hold until, blocked until, no build),
+    FILES_UNREADABLE and DEPENDS_UNREADABLE (row 2370: a Files or Depends on line the pickup readers refuse; entry_reads gives the text and the fix)."""
     lines = section_lines(body)
     if lines is None:
         return False, 0, ["NO_SECTION"]
@@ -95,4 +110,5 @@ def ready_lint(body):
         codes.append("RISK")
     if any(HOLD_WORDS.search(ln) for ln in lines):
         codes.append(HOLD_TEXT)
+    codes.extend(c for c, _t in entry_reads(body))
     return not codes, len(cases), codes
