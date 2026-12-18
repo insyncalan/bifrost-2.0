@@ -47,7 +47,7 @@ class Base(unittest.TestCase):
     def go(self, poll, k=None, extra=()):
         def tick(argv, out=print):
             self.ticks.append(list(argv))
-            return mft.main(argv, opener=lambda name: k, out=out, clock=lambda: NOW)
+            return mft.main(argv, opener=lambda name: k, out=out, clock=lambda: NOW, sender=lambda to, text, key: True)      # row 2389: the run also sends fix orders; this file hands in a sender that sends nothing
         return tool().main(["--repo", REPO, "--state-dir", self.state, *extra], poll=poll, tick=tick, out=self.lines.append, now=STAMP)
     def last(self):
         return self.lines[-1]
@@ -81,7 +81,7 @@ class Runner(Base):
         self.assertTrue(self.last().endswith("exit=2 not run clean"), self.last())
     def test_poll_failure_is_not_clean(self):
         self.assertEqual(self.go(FakePoll(rc=2, status="not_checked"), kvl({"1": row4()})), 2)
-        self.assertTrue(any(x.startswith("NOT CHECKED: poll") for x in self.lines), self.lines)
+        self.assertTrue(any(x.startswith("NOT CHECKED: repo %s: poll" % REPO) for x in self.lines), self.lines)
         self.assertIn("not run clean", self.last())
     def test_bad_arguments_refused_before_anything(self):
         poll = FakePoll()
