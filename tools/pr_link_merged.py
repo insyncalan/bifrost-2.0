@@ -149,11 +149,12 @@ def row_of(p):
 def plan(rows, prs, window_from=None):
     """PURE. -> (links [(row, pr)], listed [lines], fatal [NOT CHECKED lines]). A fatal line means nothing is to be written. A listed line `NOT CHECKED: PR n: row t not linked: ...` is a link pr_set would refuse (pinned row, PR number outside 1..99999999): the same line in dry and --apply."""
     listed, fatal, by_row, rows_of, uncovered = [], [], {}, {}, {}
+    skipped = []      # row 2400: a case the linker cannot decide is NOT CHECKED for THOSE rows and PRs only; `fatal` keeps only a feed that is not a feed (the whole run stops)
     for i, x in enumerate(prs):
         if not (isinstance(x, dict) and _ok(x.get("number"))):
             fatal.append("NOT CHECKED: entry %d of the PR list is not a PR with a whole number" % i)
     if fatal:
-        return [], listed, fatal
+        return [], listed, fatal, []
     for p in sorted(prs, key=lambda x: x["number"]):
         n = p["number"]
         ms = merged_state(p)
@@ -168,7 +169,7 @@ def plan(rows, prs, window_from=None):
             continue
         kind, t, why = row_of(p)
         if kind == "fatal":
-            fatal.append("NOT CHECKED: PR %d: %s" % (n, why))
+            skipped.append("NOT CHECKED: PR %d: %s" % (n, why))
             continue
         if kind != "ok":
             listed.append("NOT CHECKED: PR %d: %s, not linked" % (n, why))
@@ -189,7 +190,11 @@ def plan(rows, prs, window_from=None):
         rows_of.setdefault(n, set()).add(t)
     for n, ts in sorted(rows_of.items()):
         if len(ts) > 1:
-            fatal.append("NOT CHECKED: PR %d names %d rows (%s)" % (n, len(ts), ", ".join("row " + _c(x) for x in sorted(ts, key=lambda s: (len(s), s)))))
+            skipped.append("NOT CHECKED: PR %d names %d rows (%s)" % (n, len(ts), ", ".join("row " + _c(x) for x in sorted(ts, key=lambda s: (len(s), s)))))
+            for x in ts:
+                by_row[x] = [m for m in by_row.get(x, []) if m != n]      # none of its rows is linked from this PR
+                if not by_row[x]:
+                    del by_row[x]
     links = []
     for t, ns in sorted(by_row.items(), key=lambda kv: (len(kv[0]), kv[0])):
         multi = None
@@ -198,7 +203,7 @@ def plan(rows, prs, window_from=None):
             held = r0.get("pr") if isinstance(r0, dict) else None
             names = ", ".join("PR %d" % n for n in ns)
             if held is None or t in uncovered:      # no PR held: fatal as before; the window check keeps priority over the already-linked reading (Romanoff WO-M68870)
-                fatal.append("NOT CHECKED: row %s: %d merged PRs name it (%s)" % (_c(t), len(ns), names))
+                skipped.append("NOT CHECKED: row %s: %d merged PRs name it (%s)" % (_c(t), len(ns), names))
                 continue
             if _ok(held) and held in ns:
                 multi, ns = "one of " + names, [held]      # a row that holds one of its 2+ named merged PRs is already linked (Romanoff WO-M68862); the single-PR stage rule below still applies
@@ -210,10 +215,10 @@ def plan(rows, prs, window_from=None):
                 if hp is not None and row_of(hp)[:2] == ("ok", t):      # (a) in the feed and its own title names this row: linked; the stage rule below still applies
                     multi, ns = "holds PR %d, one of %s" % (held, names), [held]
                 else:      # (b) in the feed and its title names another row or none, or the held value is not a PR number: fatal as before
-                    fatal.append("NOT CHECKED: row %s: the row holds PR %s, not one of the PRs that name it (%s)" % (_c(t), _c(repr(held)), names))
+                    skipped.append("NOT CHECKED: row %s: the row holds PR %s, not one of the PRs that name it (%s)" % (_c(t), _c(repr(held)), names))
                     continue
         if t in uncovered:
-            fatal.append("NOT CHECKED: row %s: merged PR %s is not covered by the feed window, so the row cannot be told apart from PR %s" % (_c(t), ", ".join("%d" % x for x in uncovered[t]), ", ".join("%d" % x for x in ns)))
+            skipped.append("NOT CHECKED: row %s: merged PR %s is not covered by the feed window, so the row cannot be told apart from PR %s" % (_c(t), ", ".join("%d" % x for x in uncovered[t]), ", ".join("%d" % x for x in ns)))
             continue
         n = ns[0]
         r = rows.get(t)
@@ -235,8 +240,8 @@ def plan(rows, prs, window_from=None):
         elif have == n and _ok(have):
             listed.append("PR %d: row %s already linked (%s)" % (n, _c(t), multi) if multi else "PR %d: row %s already linked (duplicate)" % (n, _c(t)))
         else:
-            fatal.append("NOT CHECKED: PR %d row %s: the row already holds PR %s" % (n, _c(t), _c(repr(have))))
-    return links, listed, fatal
+            skipped.append("NOT CHECKED: PR %d row %s: the row already holds PR %s" % (n, _c(t), _c(repr(have))))
+    return links, listed, fatal, skipped
 
 
 def _refused(line):
@@ -283,7 +288,7 @@ def main(argv=None, kvl=None, prs=None):
         except Exception as e:
             print("NOT CHECKED: KV rows not read (%s): nothing linked" % (str(e) or type(e).__name__), file=sys.stderr)
             return 2
-        links, listed, fatal = plan(rows, prs, window_from)
+        links, listed, fatal, skipped = plan(rows, prs, window_from)
         if fatal:
             print("\n".join(fatal), file=sys.stderr)
             print("NOT CHECKED: nothing written", file=sys.stderr)
@@ -307,11 +312,16 @@ def main(argv=None, kvl=None, prs=None):
             else:
                 listed.append("NOT CHECKED: PR %d: row %s not linked: %s" % (n, _c(t), "; ".join(res["lines"])))
         print("\n".join(out + listed))
+        if skipped:
+            print("\n".join(skipped), file=sys.stderr)      # stderr as before: the fatal lines are the same lines, only the run goes on
+            print("NOT CHECKED: %d row or PR case(s) skipped, never written, never guessed" % len(skipped), file=sys.stderr)
         if any(_refused(l) for l in listed):
             if a.apply:
                 print("NOT CHECKED: a planned link was not written; rows written in this run: %s" % (", ".join(_c(x) for x in written) or "none"), file=sys.stderr)
             else:
                 print("NOT CHECKED: a planned link would be refused (--apply would not write it)", file=sys.stderr)
+            return 2
+        if skipped and not links:      # row 2400: rc 2 only when the skipped cases are the only outcome
             return 2
         return 0
     finally:
