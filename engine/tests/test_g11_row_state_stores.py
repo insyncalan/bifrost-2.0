@@ -71,6 +71,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "tools/heartbeat_tick.py": "the heartbeat tick live gate counter: a JSON file {clean_dry: n} in --state, written tmp + os.replace; it holds no row state",
     "tools/keeper_off_env.py": "Keeper-off step record and save",
     "tools/make_rows.py": "rows file made from the ledger rows",
+    "tools/merged_to_5.py": "row 2391: the --flag-stuck SEEN file, {stuck|ticket|pr|lead: sent-at} of the stuck-row flags already sent; never the ledger, read before it joined",
     "tools/merge_failed_run.py": "tick state keyed by event",
     "tools/merge_tick_run.py": "tick state keyed by event",
     "tools/merged_gh_state.py": "the failed-rows file gstate-failed.json (--state, tickets whose read failed, so the next run orders them last; not row state)",
