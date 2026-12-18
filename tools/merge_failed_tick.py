@@ -237,6 +237,11 @@ def order_text(ticket, pr, check, head, run_id):
             % (ticket, pr, chk, head[:8], run_id))[:ORDER_MAX]
 
 
+def _digits(v):
+    """True for an int (not bool) or a str of ASCII digits only."""
+    return (type(v) is int and v >= 0) or (type(v) is str and v.isascii() and v.isdigit())
+
+
 ORDER_MAX_AGE = 24 * 3600      # an event older than a day gets no order (the events file keeps 500 old ones)
 
 
@@ -267,6 +272,9 @@ def plan_orders(rows, events, now):
         if owner is None:
             out["not_checked"].append("NOT CHECKED: ticket %s: merge-failed order not sent, the row has no usable owner name" % t)
             continue
+        if not all(_digits(ev.get(k)) for k in ("pr", "run_id")):
+            out["not_checked"].append("NOT CHECKED: ticket %s: merge-failed order not sent, the event pr or run_id is not digits only" % t)
+            continue      # a line break or other text in these would make a multi-line or false order
         text = order_text(t, ev.get("pr"), ev.get("check"), head, ev.get("run_id"))
         for to in dict.fromkeys((owner, RECIPIENT)):
             key = "%s|%s|%s|%s" % (t, ev.get("pr"), head, to)

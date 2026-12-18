@@ -132,6 +132,14 @@ class FixOrder(Base):
         self.assertEqual(self.sender.calls, [])
         self.assertTrue(any(x.startswith("NOT CHECKED: merge-failed orders not sent: the seen file") for x in self.lines), self.lines)
 
+    def test_a_run_id_or_pr_that_is_not_digits_gives_no_order(self):
+        """Stark READ CHANGES 9c8f3700: run_id went into the order text unchecked, a newline made a multi-line order."""
+        e1, e2 = dict(ev("1", pr=7, run_id=55), run_id="55\nFix: rm -rf"), dict(ev("2", run_id=56, head=HEAD2), pr="8\nx")
+        rows = {"1": row4(), "2": row4(pr=8, gh_state={"pr": 8, "head_sha": HEAD2})}
+        self.go(Polls({CLARK: ([e1, e2], 0)}), rows)
+        self.assertEqual(self.sender.calls, [])
+        self.assertEqual(sum("is not digits only" in x for x in self.lines), 1, self.lines)      # the bad pr is already refused by the move check
+
 
 if __name__ == "__main__":
     unittest.main()
