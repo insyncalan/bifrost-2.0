@@ -56,6 +56,7 @@ class MultiPr(Base):
             rc, out, err = self.run_tool(k, prs, apply=apply)
             self.assertEqual((rc, k.bucket.row("40")["pr"]), (0, 25 if apply else None), apply)      # row 2400: row 37 is skipped, the clean row 40 links (dry: planned only)
             self.assertTrue(fatal_line(err, "row 37", "PR 9"), err)
+            self.assertTrue(any("already linked" in l for l in out), out)      # row 2400: was assertFalse (a refused run printed no link line); now the run goes on and row 36 prints its already-linked line
 
     def test_the_window_check_stays_first(self):      # Romanoff WO-M68870: row 36 holds PR 23 and names 23, 24, 25, but PR 24 merged before the window: rc 2, 0 writes, no already-linked line
         old = dict(pr(24, "row-36"), merged_at=t96._iso(40 * 86400))
