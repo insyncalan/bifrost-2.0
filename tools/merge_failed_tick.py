@@ -9,10 +9,16 @@ Same event twice: the row is 4R after the first, the second finds it and writes 
 an unreadable rework_job: `NOT CHECKED: ...`, no move, exit 2. Row 2191 AP3: the row's owner must equal its builder; a row with no owner or no builder field is NOT CHECKED and is not moved (rc 2). A job that is already open on the row is kept (the move happens, no second record).
 Exit: 0 done or nothing to do, 1 a write was refused or lost its compare-and-set (the row is unchanged, the next run takes it again), 2 anything NOT CHECKED or the KV not reachable (2 wins over 1).
 No halving: this tool does not import merge_driver. The KV is opened with kv_ledger.cli_open('merge-failed-tick') (tower python); no KV = one line, exit 2, no fallback. Never calls GitHub.
-LIMIT: not run against the live KV, whether the tower guard accepts the rework_job field, and the real name of the Mergify queue check are NOT CHECKED."""
+Row 2389, only with --orders (merge_failed_run passes it): every MERGE_FAILED event whose ticket has a KV row with the same pr and the row's current head also gets ONE order (a say.sh-style line naming the row, the PR, the failing check and the head sha8) to the row's owner and to jarvis, once per ticket, pr, head and recipient
+(kept in merge-failed-orders-seen.json beside the events file, never in the ledger). The orders write nothing to the KV and move nothing; the 4 -> 4R move above is as it was. Dry: `WOULD SEND to <lead>: <text>`. --apply: the sender is handed in, else builder_order:tower_sender
+(or --order-sender MODULE:FUNC); a failed send is one `NOT CHECKED: merge-failed order not sent ...` line, exit 2, and is tried again at the next run. A row with no usable owner name, or an unreadable seen file (then nothing is sent), is NOT CHECKED.
+LIMIT: not run against the live KV, whether the tower guard accepts the rework_job field, the real name of the Mergify queue check, and the live sender are NOT CHECKED."""
 import argparse
+import importlib
 import json
+import os
 import re
+import stat
 import sys
 import time
 from datetime import datetime, timezone
@@ -214,13 +220,132 @@ def plan(rows, events, now):
     return out
 
 
-def run(kvl, events, apply=False, now=None):
+SEEN = "merge-failed-orders-seen.json"      # row 2389: beside the events file; {ticket|pr|head|lead: sent-at}
+RECIPIENT = "jarvis"
+ORDER_MAX = 900      # the tower send cuts at 900 characters
+
+
+def _lead_name(v):
+    """The row owner as one lead name (no space, no control character, not empty), else None: never trimmed, never guessed."""
+    return v if isinstance(v, str) and v and v == v.strip() and v.isprintable() and not any(c.isspace() for c in v) else None
+
+
+def order_text(ticket, pr, check, head, run_id):
+    """The one line of a fix order: names the row, the PR, the failing check and the head sha8."""
+    chk = " ".join(str(check or "a required check").split())[:120]
+    return ("Jarvis (merge failed): row %s PR %s was dequeued by Mergify, check '%s' failed on head %s (run %s). Fix it on the same branch, push, and tell Jarvis the new head."
+            % (ticket, pr, chk, head[:8], run_id))[:ORDER_MAX]
+
+
+def _digits(v):
+    """True for an int (not bool) or a str of ASCII digits only."""
+    return (type(v) is int and v >= 0) or (type(v) is str and v.isascii() and v.isdigit())
+
+
+ORDER_MAX_AGE = 24 * 3600      # an event older than a day gets no order (the events file keeps 500 old ones)
+
+
+def plan_orders(rows, events, now):
+    """PURE (row 2389). -> {orders: [{key, to, text, ticket}], not_checked: [text]}: one order per MERGE_FAILED event of the last day whose ticket has a row still at stage 4 or 4R, not held or stopped, with the same pr and the row's CURRENT head (an event of an older head is not ordered),
+    to the row's owner and to jarvis. A row whose owner is not one lead name is NOT CHECKED (no order to it). Nothing is read or written; the same event twice is one order (the key)."""
+    out = dict(orders=[], not_checked=[])
+    keys = set()
+    for ev in events:
+        if not isinstance(ev, dict) or "MERGE_FAILED" not in (ev.get("type"), ev.get("name")):
+            continue
+        chk = rework_feed.feed_merge_failed([ev], lambda t: LEAD)
+        if not chk["jobs"]:
+            continue      # the tick's own plan already says why (no ticket, no full head, pr not a number)
+        t, head = chk["jobs"][0]["ticket"], chk["jobs"][0]["head"]
+        row = {str(k): v for k, v in rows.items()}.get(t)
+        if not isinstance(row, dict) or _refuse(row, ev.get("pr"), head):
+            continue
+        evt = _ev_time(ev)
+        if evt is None or now - evt > ORDER_MAX_AGE or held_row.reading(row)[0] != "free":
+            continue      # no readable time, an old failure, a held or stopped row: no order (the move above says NOT CHECKED for a bad time)
+        try:
+            if feed_events._state_of(row, t) not in ("4", "4R"):
+                continue      # merged, queued for release or earlier: the PR is not waiting on a fix
+        except kv_ledger.NotChecked:
+            continue
+        owner = _lead_name(row.get("owner"))
+        if owner is None:
+            out["not_checked"].append("NOT CHECKED: ticket %s: merge-failed order not sent, the row has no usable owner name" % t)
+            continue
+        if not all(_digits(ev.get(k)) for k in ("pr", "run_id")):
+            out["not_checked"].append("NOT CHECKED: ticket %s: merge-failed order not sent, the event pr or run_id is not digits only" % t)
+            continue      # a line break or other text in these would make a multi-line or false order
+        text = order_text(t, ev.get("pr"), ev.get("check"), head, ev.get("run_id"))
+        for to in dict.fromkeys((owner, RECIPIENT)):
+            key = "%s|%s|%s|%s" % (t, ev.get("pr"), head, to)
+            if key not in keys:
+                keys.add(key)
+                out["orders"].append(dict(key=key, to=to, text=text, ticket=t))
+    return out
+
+
+def _seen(path):
+    """-> {key: at}; {} when there is no file; raises ValueError when it is there and not a readable json object (nothing is sent then)."""
+    if not os.path.lexists(path):
+        return {}
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):      # a FIFO, folder or link is never opened (a FIFO would block the run)
+            raise ValueError("not a regular file")
+        with open(path) as f:
+            v = json.load(f)
+    except (OSError, ValueError, RecursionError, MemoryError) as e:
+        raise ValueError(str(e)[:80]) from e
+    if not isinstance(v, dict):
+        raise ValueError("not a json object")
+    return v
+
+
+def _save_seen(path, seen):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(seen, f, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def send_orders(orders, seen_path, sender, apply, now, out):
+    """Row 2389: send each order not yet in the seen file; -> list of NOT CHECKED lines. Dry (apply False): print `WOULD SEND`, send nothing, remember nothing. A send counts only when the sender returns exactly True
+    (or {"ok": True}); the seen file is saved after each good send, so a crash repeats at most the one in flight."""
+    bad = []
+    try:
+        seen = _seen(seen_path)
+    except ValueError as e:
+        return ["NOT CHECKED: merge-failed orders not sent: the seen file is not readable (%s)" % e] if orders else []
+    for o in orders:
+        if o["key"] in seen:
+            continue
+        if not apply:
+            out("WOULD SEND to %s: %s" % (o["to"], o["text"]))
+            continue
+        try:
+            got = sender(o["to"], o["text"], o["key"])
+            if not (got is True or (isinstance(got, dict) and got.get("ok") is True and not got.get("error"))):
+                raise RuntimeError("the sender did not say it was sent")
+        except Exception as e:      # noqa: BLE001  (a failed send is tried again at the next run)
+            bad.append("NOT CHECKED: merge-failed order not sent to %s for row %s (%s)" % (o["to"], o["ticket"], str(e)[:100]))
+            continue
+        seen[o["key"]] = _iso(now)
+        try:
+            _save_seen(seen_path, seen)
+        except OSError as e:
+            bad.append("NOT CHECKED: merge-failed orders sent but the seen file cannot be written (%s): they may repeat" % type(e).__name__)
+        out("sent merge-failed order to %s for row %s" % (o["to"], o["ticket"]))
+    return bad
+
+
+def run(kvl, events, apply=False, now=None, orders=False):
     """I/O: one read (kvl.rows()), then the plan; with apply=True ONE kvl.move per planned row (stage, sub_state and rework_job in one guarded write). A move that raises is listed and the rest go on.
     -> plan dict plus applied: [ticket], failed: [text]."""
     now = int(time.time()) if now is None else now
     rows = kvl.rows()
     out = plan(rows, events, now)
     out["not_checked"] = kvl.failed_lines() + out["not_checked"]
+    ords = plan_orders(rows, events, now) if orders else dict(orders=[], not_checked=[])
+    out["orders"], out["not_checked"] = ords["orders"], out["not_checked"] + ords["not_checked"]
     out["applied"], out["failed"] = [], []
     if apply is True:
         stopped = False
@@ -280,12 +405,14 @@ def run(kvl, events, apply=False, now=None):
     return out
 
 
-def main(argv=None, opener=None, out=print, clock=time.time):
+def main(argv=None, opener=None, out=print, clock=time.time, sender=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kv", action="store_true")
     ap.add_argument("--db")
     ap.add_argument("--events")
-    ap.add_argument("--apply", action="store_true", help="write the moves (default: dry)")
+    ap.add_argument("--apply", action="store_true", help="write the moves and send the orders (default: dry)")
+    ap.add_argument("--orders", action="store_true", help="also send the fix orders (row 2389); without it the tick is as it was")
+    ap.add_argument("--order-sender", help="MODULE:FUNC of the order sender (default builder_order:tower_sender); only loaded with --apply")
     a = ap.parse_args(argv)
     if not a.kv:
         print("usage: --kv is required (this tool has no sqlite mode)", file=sys.stderr)
@@ -305,16 +432,30 @@ def main(argv=None, opener=None, out=print, clock=time.time):
     except (OSError, ValueError):
         out("NOT CHECKED: the events file could not be read")
         return 2
+    if a.orders and a.apply and sender is None:
+        try:
+            mod, _, fn = (a.order_sender or "builder_order:tower_sender").partition(":")
+            sender = getattr(importlib.import_module(mod), fn)
+        except (ImportError, AttributeError, ValueError):
+            sender = None      # said once below, only when there is an order to send
     kvl = (opener or (kv_write_open.open_for_write if a.apply else kv_ledger.cli_open))(NAME)      # row 2361: --apply moves stages: the Dum-E stage_sender
     if kvl is None:
         return 2
     try:
-        res = run(kvl, events, a.apply, int(clock()))
+        res = run(kvl, events, a.apply, int(clock()), a.orders)
     except kv_ledger.NotChecked as x:
         out(str(x))
         return 2
     finally:
         kvl.close()
+    seen_path = os.path.join(os.path.dirname(os.path.abspath(a.events)), SEEN)
+    if not a.orders:
+        pass
+    elif a.apply and sender is None:
+        if res["orders"]:
+            res["not_checked"].append("NOT CHECKED: merge-failed orders not sent: the order sender could not be loaded")
+    else:
+        res["not_checked"] += send_orders(res["orders"], seen_path, sender, a.apply, int(clock()), out)
     out("merge failed tick moves=%d applied=%d already=%d outside=%d ignored=%d failed=%d not_checked=%d moved=%d %s" % (
         len(res["moves"]), len(res["applied"]), res["already"], len(res["outside"]), res["ignored"], len(res["failed"]), len(res["not_checked"]), len(res["applied"]), "applied" if a.apply else "dry-run"))
     for x in res["not_checked"] + res["outside"] + res["failed"]:

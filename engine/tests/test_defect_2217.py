@@ -15,7 +15,7 @@ from tests.test_g11_merge_failed_tick import HEAD, NOW, ev, kvl, row4  # noqa: E
 import merge_failed_tick as mft  # noqa: E402
 
 REPO = "insyncalan/bifrost-2.0"
-OTHER = "insyncalan/clark"
+OTHER = "insyncalan/other"      # row 2389: insyncalan/clark is an allowed repo now; any repo not on the list is still refused
 
 
 def mq():

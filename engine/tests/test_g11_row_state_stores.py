@@ -72,6 +72,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "tools/keeper_off_env.py": "Keeper-off step record and save",
     "tools/make_rows.py": "rows file made from the ledger rows",
     "tools/merge_failed_run.py": "tick state keyed by event",
+    "tools/merge_failed_tick.py": "row 2389: merge-failed-orders-seen.json, {ticket|pr|head|lead: sent-at} of the fix orders already sent, beside the events file; never the ledger, read before it joined",
     "tools/merge_tick_run.py": "tick state keyed by event",
     "tools/merged_gh_state.py": "the failed-rows file gstate-failed.json (--state, tickets whose read failed, so the next run orders them last; not row state)",
     "tools/pickup_queue.py": "the pickup list file (write_list: temp file O_EXCL, fsync, os.replace, pickup_queue.py:80)",

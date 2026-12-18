@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """merge_failed_run: the one scheduled entry that turns a poll of the CODE repo into MERGE_FAILED events and runs tools/merge_failed_tick.py on them (G11 row 1923, after row 1888). It decides nothing itself.
-    python3 tools/merge_failed_run.py --repo OWNER/NAME --state-dir DIR [--plan-repo OWNER/NAME] [--requester NAME] | --print-cron [--python PATH] [--logs-dir DIR] --repo-dir DIR (required, absolute)
-One run: (1) lock DIR/merge-failed.lock (a non-regular lock is refused); (2) one poll with its OWN state file DIR/merge-failed-poll.json; only MERGE_FAILED events go into DIR/merge-failed-events.json (json list, dedup on event_id, newest 500, atomic write); (3) tools/merge_failed_tick.py --kv --events FILE, plus --apply ONLY when DIR/merge-failed.apply exists; (4) one run line:
+    python3 tools/merge_failed_run.py --repo OWNER/NAME [--repo OWNER/NAME ...] --state-dir DIR [--plan-repo OWNER/NAME] [--requester NAME] | --print-cron [--python PATH] [--logs-dir DIR] --repo-dir DIR (required, absolute)
+One run: (1) lock DIR/merge-failed.lock (a non-regular lock is refused); (2) one poll PER --repo (row 2389: insyncalan/clark and insyncalan/bifrost-2.0 are allowed; bifrost-2.0 keeps its own state file DIR/merge-failed-poll.json, another repo has DIR/merge-failed-poll-<name>.json; a repo that cannot be read is one `NOT CHECKED: repo ...` line and the run ends exit 2, the other repos are still handled); only MERGE_FAILED events go into DIR/merge-failed-events.json (json list, dedup on event_id, newest 500, atomic write); (3) tools/merge_failed_tick.py --kv --events FILE, plus --apply ONLY when DIR/merge-failed.apply exists; (4) one run line:
     merge-failed-run <ts Dubai> poll=<status> events=<n> mode=<dry|apply> exit=<code>[ not run clean]
 An events file that exists and is not a readable json list in a regular file (a symlink, folder or FIFO is refused too) is never overwritten: NOT CHECKED, nothing polled, exit 2. A failed write is NOT CHECKED, exit 2, the tick does not run.
 --print-cron only PRINTS a `mkdir -p LOGS` comment and one crontab line (every 10 minutes, flock -n, timeout -k 10 600, no --apply); it installs nothing.
@@ -24,7 +24,8 @@ import poll_events  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 KEEP = 500
-ALLOWED_REPOS = ("insyncalan/bifrost-2.0",)      # row 2217: the only repo this entry may poll; any other --repo is REFUSED before anything is read
+ALLOWED_REPOS = ("insyncalan/bifrost-2.0", "insyncalan/clark")      # row 2217: the only repos this entry may poll (row 2389: clark, where the row PRs live, added); any other --repo is REFUSED before anything is read
+OWN_STATE = "insyncalan/bifrost-2.0"      # this repo keeps the state file name it always had
 TIMEOUT = 600
 
 
@@ -74,7 +75,7 @@ def add_event(pending, ev):
 def cron_lines(a):
     logs = a.logs_dir or os.path.join(a.state_dir, "logs")
     tool = os.path.join(a.repo_dir, "tools", "merge_failed_run.py")
-    cmd = "timeout -k 10 %d %s %s --repo %s --state-dir %s" % (TIMEOUT, shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.repo), shlex.quote(a.state_dir))
+    cmd = "timeout -k 10 %d %s %s %s --state-dir %s" % (TIMEOUT, shlex.quote(a.python), shlex.quote(tool), " ".join("--repo " + shlex.quote(r) for r in a.repo), shlex.quote(a.state_dir))
     line = "*/10 * * * * flock -n %s %s >> %s 2>&1" % (shlex.quote(os.path.join(a.state_dir, "merge-failed.cron.lock")), cmd, shlex.quote(os.path.join(logs, "merge-failed-tick.out")))
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs), line]
 
@@ -82,7 +83,7 @@ def cron_lines(a):
 def main(argv=None, poll=None, tick=None, out=print, now=None):
     """poll(argv, out=) and tick(argv, out=) are poll_events.main and merge_failed_tick.main unless handed in."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--repo", required=True, help="the repo whose events are polled")
+    ap.add_argument("--repo", required=True, action="append", help="a repo whose events are polled (repeat for more)")
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--requester", default="poller")
     ap.add_argument("--print-cron", action="store_true")
@@ -93,9 +94,11 @@ def main(argv=None, poll=None, tick=None, out=print, now=None):
         a = ap.parse_args(argv)
     except SystemExit:
         return 1
-    if a.repo not in ALLOWED_REPOS:
-        out("REFUSED: --repo %s is not an allowed repo (%s): nothing read" % (a.repo[:80], ", ".join(ALLOWED_REPOS)))
-        return 1
+    a.repo = list(dict.fromkeys(a.repo))
+    for r in a.repo:
+        if r not in ALLOWED_REPOS:
+            out("REFUSED: --repo %s is not an allowed repo (%s): nothing read" % (r[:80], ", ".join(ALLOWED_REPOS)))
+            return 1
     if a.print_cron:
         if not a.repo_dir or not os.path.isabs(a.repo_dir):
             out("REFUSED: --print-cron needs --repo-dir, the absolute path of the main checkout (no default: the folder of this file may be an old checkout)")
@@ -128,6 +131,11 @@ def main(argv=None, poll=None, tick=None, out=print, now=None):
         lock.close()
 
 
+def poll_word(polled):
+    """The run line's `poll=` word: the one status when every repo gave the same, else all of them joined."""
+    return polled[0] if len(set(polled)) == 1 else "+".join(polled)
+
+
 def _run(a, poll, tick, out, now):
     sd = a.state_dir
     ev_p = os.path.join(sd, "merge-failed-events.json")
@@ -142,6 +150,7 @@ def _run(a, poll, tick, out, now):
         out("NOT CHECKED: events file %s: %s (not overwritten, nothing polled, nothing written)" % (ev_p, e))
         return line("-", "-", 2)
     status = {"v": "not_checked", "w": True}
+    polled = []
     def save():
         """The atomic write; a failed one (disk full, read-only, no permission) is NOT CHECKED once and later writes are not tried."""
         if status["w"]:
@@ -166,21 +175,25 @@ def _run(a, poll, tick, out, now):
                 save()
         elif text.startswith("poll "):
             status["v"] = text.split()[1]
-    pargv = ["--repo", a.repo, "--state-file", os.path.join(sd, "merge-failed-poll.json"), "--requester", a.requester] + (["--plan-repo", a.plan_repo] if a.plan_repo else [])
     rc = 0
-    try:
-        prc = poll(pargv, out=take)
-    except Exception as e:      # noqa: BLE001  (a crashed poll is NOT CHECKED; the kept events still go to the tick)
-        out("NOT CHECKED: poll crashed (%s)" % type(e).__name__)
-        prc = 2
-    if prc != 0:
-        out("NOT CHECKED: poll %s (exit %s): this run's new events may be missing; the kept events are still processed" % (status["v"], prc))
-        rc = 2
+    for repo in a.repo:      # row 2389: one poll per repo, each on its own state file; a repo that cannot be read is named, never a silent events=0
+        state_file = os.path.join(sd, "merge-failed-poll.json" if repo == OWN_STATE else "merge-failed-poll-%s.json" % repo.split("/")[-1])
+        pargv = ["--repo", repo, "--state-file", state_file, "--requester", a.requester] + (["--plan-repo", a.plan_repo] if a.plan_repo else [])
+        status["v"] = "not_checked"
+        try:
+            prc = poll(pargv, out=take)
+        except Exception as e:      # noqa: BLE001  (a crashed poll is NOT CHECKED; the kept events still go to the tick)
+            out("NOT CHECKED: repo %s: poll crashed (%s)" % (repo, type(e).__name__))
+            prc = 2
+        if prc != 0:
+            out("NOT CHECKED: repo %s: poll %s (exit %s): this run's new events may be missing; the kept events are still processed" % (repo, status["v"], prc))
+            rc = 2
+        polled.append(status["v"])
     if not os.path.isfile(ev_p):
         save()
     if not status["w"]:
-        return line(status["v"], len(pending), 2)
-    targv = ["--kv", "--events", ev_p] + (["--apply"] if mode == "apply" else [])
+        return line(poll_word(polled), len(pending), 2)
+    targv = ["--kv", "--events", ev_p, "--orders"] + (["--apply"] if mode == "apply" else [])
     try:
         trc = tick(targv, out=out)
     except Exception as e:      # noqa: BLE001
@@ -190,7 +203,7 @@ def _run(a, poll, tick, out, now):
         rc = 2 if trc != 1 else max(rc, 1)
     if status.get("nc"):
         rc = 2
-    return line(status["v"], len(pending), rc)
+    return line(poll_word(polled), len(pending), rc)
 
 
 if __name__ == "__main__":
