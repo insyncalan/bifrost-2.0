@@ -416,7 +416,11 @@ def build(queue, cmap, src, checkouts):
             notes.append("NOT CHECKED: ticket %s: the claims map owner is blank, no claim lead" % t)
             claims[t] = [""]
         elif isinstance(mo, str) and mo.strip():
-            claims[t] = [kv_plan.roster_name(kv_plan.owner_name(mo))]      # the hand-made map wins (row 2131); text that is not one name is [None] (pickup_path says "not a single name")
+            kvo = (rows.get(t) or {}).get("owner") if isinstance(rows.get(t), dict) else None
+            if isinstance(kvo, str) and kv_plan.owner_name(kvo):      # row 2396: a row that has an owner takes its claim lead from the KV owner; a stale map entry (the map is hand-made) never blocks it
+                claims[t] = [kv_plan.roster_name(kvo.strip())]
+            else:
+                claims[t] = [kv_plan.roster_name(kv_plan.owner_name(mo))]      # row 2131: the map is read only when the row has no owner; text that is not one name is [None] (pickup_path says "not a single name")
         elif (isinstance(mo, (list, dict)) and mo) or (mo is not None and not isinstance(mo, (str, list, dict))):
             claims[t] = [None]      # a list, record, number or bool in the map is not a name and is not replaced by the KV owner
         else:      # a blank map owner: the KV row owner; a row with none is read as [] ("no owner" in the entry check), never left out (that reads "claim not read" and holds the queue)
