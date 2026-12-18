@@ -34,9 +34,11 @@ def one(item):
 
 
 class RowAttribution(unittest.TestCase):
-    def test_title_text_does_not_attribute_a_row(self):
+    def test_title_text_attributes_a_row_only_when_branch_and_link_give_nothing(self):      # row 2398: was test_title_text_does_not_attribute_a_row; the title is now the last resort (see test_defect_ready_for_qa_title_row.py)
         ev = one(ready(11, H1, "feature-x", title="Row 2042: fix the thing"))
-        self.assertEqual([e["ticket"] for e in ev], [None])
+        self.assertEqual([e["ticket"] for e in ev], ["2042"])
+        ev = one(ready(11, H1, "row-77", title="Row 2042: fix the thing"))
+        self.assertEqual([e["ticket"] for e in ev], ["77"], "the branch still wins")
 
     def test_only_the_exact_row_branch_attributes(self):
         for br, want in (("row-2042", "2042"), ("row-2042-x", None), ("fix-row-2042", None), ("Row-2042", None), ("row-2042/y", None)):
