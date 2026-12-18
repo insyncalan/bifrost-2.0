@@ -42,7 +42,7 @@ class HeldPr(Base):
         for title in ("Row 99: other", "no row number here"):
             k = fk.kvl({"36": row(row=36, pr=5), "40": row(row=40)})
             rc, out, err = self.run_tool(k, [pr(5, None, title), pr(23, "row-36"), pr(24, "row-36"), pr(25, "row-40")], apply=True)
-            self.assertEqual((rc, k.bucket.updates, k.bucket.row("40")["pr"]), (2, [], None), title)
+            self.assertEqual((rc, k.bucket.row("36")["pr"], k.bucket.row("40")["pr"]), (0, 5, 25), title)      # row 2400: row 36 skipped, row 40 links
             self.assertTrue(fatal_line(err, "row 36", "PR 5", "PR 23", "PR 24"), err)
             self.assertIn("the row holds PR 5, not one of the PRs that name it", err)
 

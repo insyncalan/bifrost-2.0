@@ -38,7 +38,7 @@ class MultiPr(Base):
     def test_a_row_holding_an_unnamed_pr_is_fatal(self):      # AP3: rc 2, a line naming the row, the held PR and the named PRs, 0 writes
         k = fk.kvl({"36": row(row=36, pr=5), "40": row(row=40)})
         rc, out, err = self.run_tool(k, [pr(23, "row-36"), pr(24, "row-36"), pr(25, "row-40"), pr(5, "row-99")], apply=True)      # row 2339 (R4): PR 5 is now in the feed, titled for another row: case (b), still fatal
-        self.assertEqual((rc, k.bucket.updates, k.bucket.row("40")["pr"]), (2, [], None))
+        self.assertEqual((rc, k.bucket.row("36")["pr"], k.bucket.row("40")["pr"]), (0, 5, 25))      # row 2400: row 36 is skipped, the clean row 40 links
         self.assertTrue(fatal_line(err, "row 36", "PR 5", "PR 23", "PR 24"), err)
         self.assertIn("the row holds PR 5, not one of the PRs that name it", err)
 
@@ -54,9 +54,9 @@ class MultiPr(Base):
         prs = [pr(23, "row-36"), pr(24, "row-36"), pr(26, "row-37"), pr(27, "row-37"), pr(25, "row-40"), pr(9, "row-98")]      # row 2339 (R4): PR 9 is now in the feed, titled for another row: case (b)
         for apply in (False, True):
             rc, out, err = self.run_tool(k, prs, apply=apply)
-            self.assertEqual((rc, k.bucket.updates, k.bucket.row("40")["pr"]), (2, [], None), apply)
+            self.assertEqual((rc, k.bucket.row("40")["pr"]), (0, 25 if apply else None), apply)      # row 2400: row 37 is skipped, the clean row 40 links (dry: planned only)
             self.assertTrue(fatal_line(err, "row 37", "PR 9"), err)
-            self.assertFalse(any("already linked" in l for l in out), out)      # a refused run prints no link line
+            self.assertTrue(any("already linked" in l for l in out), out)      # row 2400: was assertFalse (a refused run printed no link line); now the run goes on and row 36 prints its already-linked line
 
     def test_the_window_check_stays_first(self):      # Romanoff WO-M68870: row 36 holds PR 23 and names 23, 24, 25, but PR 24 merged before the window: rc 2, 0 writes, no already-linked line
         old = dict(pr(24, "row-36"), merged_at=t96._iso(40 * 86400))
