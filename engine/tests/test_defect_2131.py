@@ -53,7 +53,7 @@ class Claims(unittest.TestCase):
 
     def test_the_map_owner_is_read(self):
         """regression pin: passes before the fix too (the map was always read)"""
-        files, _n = pi.build(["10"], {"10": "banner"}, Src(rows=rows_with(r10="kv-x")), self.co)
+        files, _n = pi.build(["10"], {"10": "banner"}, Src(rows=rows_with(r10=None)), self.co)      # row 2396: was KV owner "kv-x" (the map won); the map is read only for a row with no owner
         self.assertEqual(files["claims"], {"10": ["banner"]})
 
     def test_the_claim_falls_back_to_the_kv_owner(self):
@@ -108,8 +108,8 @@ class Claims(unittest.TestCase):
         self.assertEqual(files["claims"], {"10": []})
 
     def test_the_map_owner_is_taken_as_is_not_matched_to_the_kv_owner(self):
-        """pin (row 2188, PM ruling 2(1)): the map wins and is read as one lower-case name ('Banner' -> 'banner'), not verbatim; the KV owner ('wanda') is not matched to it and does not change it"""
-        files, _n = pi.build(["10"], {"10": "Banner"}, Src(rows=rows_with(r10="wanda")), self.co)
+        """pin (row 2188, PM ruling 2(1)): the map is read as one lower-case name ('Banner' -> 'banner'), not verbatim; row 2396: only for a row with no KV owner (was KV owner 'wanda' and the map won)"""
+        files, _n = pi.build(["10"], {"10": "Banner"}, Src(rows=rows_with(r10=None)), self.co)
         self.assertEqual(files["claims"], {"10": ["banner"]})
 
     def test_a_kv_owner_is_stripped(self):
@@ -187,7 +187,7 @@ class BlankMapOwner(unittest.TestCase):
                     self.assertEqual(self.claims(m, k), [None] if m == 5 else ([""] if isinstance(m, str) else []))      # row 2131 fix: 5 is not "no owner" ([None] = not a name); row 2188: a blank text is kept blank
 
     def test_a_map_owner_is_stripped(self):
-        self.assertEqual(self.claims(" banner ", "kv-x"), ["banner"])
+        self.assertEqual(self.claims(" banner ", None), ["banner"])      # row 2396: was KV owner "kv-x"; the map is read only for a row with no owner
 
 
 class BuilderOrder(unittest.TestCase):
@@ -283,8 +283,10 @@ class OwnerFindings(unittest.TestCase):
                 self.assertEqual(c, [], repr(bad))
                 self.assertEqual(why(r["check"], "claim"), [self.SINGLE])
                 self.assertEqual(r["action"], "skip")
-        c, _r = _decide_one("kv-x", "lead\nforged")      # the same in the claims map
+        c, _r = _decide_one(None, "lead\nforged")      # the same in the claims map (row 2396: for a row with no KV owner; was KV owner "kv-x")
         self.assertEqual(c, [None])
+        c, _r = _decide_one("kv-x", "lead\nforged")      # row 2396: a row WITH an owner never reads the map, so the forged text is not read at all
+        self.assertEqual(c, ["kv-x"])
 
     def test_owner_of_3000_chars_is_not_a_name(self):
         c, r = _decide_one("a" * 3000)
@@ -318,10 +320,9 @@ class OwnerFindings(unittest.TestCase):
         self.assertIn("NOT CHECKED", r["skipped"])
 
     def test_a_map_owner_that_differs_from_the_kv_owner_skips(self):
-        """P4: the map wins, then owner_gate (kv_pickup_plan) compares it with the KV row owner"""
+        """P4, re-pinned by row 2396 (was: the map wins, owner_gate skips with "claim lead banner is not the KV row owner wanda"): a map entry that differs from the KV owner no longer blocks; the lead is the KV owner and the row is picked"""
         c, r = _decide_one("wanda", "banner")
-        self.assertEqual((c, r["action"]), (["banner"], "skip"))
-        self.assertIn("claim lead banner is not the KV row owner wanda", r["skipped"])
+        self.assertEqual((c, r["action"]), (["wanda"], "pick"))
 
     def test_an_unreadable_claims_map_exits_2_and_names_the_file(self):
         """AP5 / P3"""
