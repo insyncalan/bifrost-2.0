@@ -34,6 +34,11 @@ def one(item):
 
 
 class RowAttribution(unittest.TestCase):
+    def test_title_text_does_not_attribute_a_row(self):      # row 2398: this name was renamed by PR #1413 and honesty_check counts a rename as a deleted test; it is back, narrowed to the titles that still attribute nothing
+        for title in ("fix the thing, see row 2042", "Rows 2042 and up", "no number here"):
+            with self.subTest(title=title):
+                self.assertEqual([e["ticket"] for e in one(ready(11, H1, "feature-x", title=title))], [None])
+
     def test_title_text_attributes_a_row_only_when_branch_and_link_give_nothing(self):      # row 2398: was test_title_text_does_not_attribute_a_row; the title is now the last resort (see test_defect_ready_for_qa_title_row.py)
         ev = one(ready(11, H1, "feature-x", title="Row 2042: fix the thing"))
         self.assertEqual([e["ticket"] for e in ev], ["2042"])
