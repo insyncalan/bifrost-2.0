@@ -17,6 +17,7 @@ _ROW = re.compile(r"(?:^|[^A-Za-z0-9])row[-\s:#]*([0-9]+)", re.I)
 ALLOWED_AUTHOR = "insyncalan"      # row 2042: the only PR author whose PR is attributed to a ticket
 MAX_CLAIM_LINES = 10      # row 2042 ruling (c): at most this many claim lines, then one "k more" line
 REQUIRED_CHECK = "engine"        # row 2042: the only check whose result is a CI_RESULT
+_TITLE_ROW = re.compile(r"(?<!\w)Row ([1-9][0-9]{0,6})(?!\w)")      # row 2398: "Row N" in a PR title (N ASCII digits, a whole word)
 _BRANCH_ROW = re.compile(r"row-([1-9][0-9]{0,6})\Z")      # row 2042: a branch named exactly row-<digits>
 _REVERTS = re.compile(r"reverts?\s+(?:[\w.-]+/[\w.-]+)?#([0-9]+)", re.I)
 _REVERT_BRANCH = re.compile(r"^revert-([0-9]+)")
@@ -185,7 +186,16 @@ class Collector:
         if rev or not isinstance(user, dict) or user.get("login") != ALLOWED_AUTHOR:
             return None
         m = _BRANCH_ROW.match(branch) if isinstance(branch, str) else None
-        return m.group(1) if m else link_of(self.plan_repo, pr.get("body"))
+        got = m.group(1) if m else link_of(self.plan_repo, pr.get("body"))
+        if got is not None or pr.get("number") in self.pr_row:
+            return got
+        rows = set(_TITLE_ROW.findall(pr.get("title") if isinstance(pr.get("title"), str) else ""))      # row 2398: only when the branch and the plan link give nothing: exactly one distinct "Row N" in the title
+        if len(rows) == 1:
+            return rows.pop()
+        line = "NOT CHECKED: no usable Row N in the title of PR %s (none, or two different rows) and no row-<digits> branch or plan link: no ticket, nothing guessed" % pr.get("number")
+        if line not in self._other_lines:
+            self._other_lines.append(line)
+        return None
 
     @staticmethod
     def _label(p, pr):
