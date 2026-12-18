@@ -99,10 +99,10 @@ class Link(Base):
             ok = {"40": row(row=40)}
             k = fk.kvl(dict(rows, **ok))
             rc, out, err = self.run_tool(k, prs + [pr(25, "row-40")], apply=True)
-            self.assertEqual(rc, 2, name)
-            self.assertEqual(k.bucket.updates, [], name)      # the clean row 40 is not written either
+            self.assertEqual(rc, 0, name)      # row 2400: the skipped case is listed, the run goes on
+            self.assertEqual(len(k.bucket.updates), 1, name)      # only the clean row 40 is written
             self.assertTrue(any(l.startswith("NOT CHECKED") and all(re.search(r"\b%s\b" % re.escape(w), l) for w in words) for l in err.splitlines()), (name, err))
-            self.assertEqual(k.bucket.row("40")["pr"], None, name)
+            self.assertEqual(k.bucket.row("40")["pr"], 25, name)
 
     def test_an_unreadable_list_is_not_checked_and_unmerged_is_not_linked(self):      # AP4: 3 bad lists rc 2; 2 not-merged PRs 0 links
         for bad in (None, {"number": 4}, [pr(1, "row-5"), "x"]):
@@ -242,7 +242,7 @@ class Findings(Base):
     def test_same_pr_number_two_rows_fatal(self):      # H3
         k = fk.kvl({"5": row(), "6": row(row=6), "7": row(row=7)})
         rc, out, err = self.run_tool(k, [pr(1, "row-5"), pr(1, "row-6"), pr(2, "row-7")], apply=True)
-        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertEqual((rc, [k.bucket.row(t)["pr"] for t in "567"]), (0, [None, None, 2]))      # row 2400: rows 5 and 6 are skipped, the clean row 7 still links, rc 0
         self.assertTrue(any("NOT CHECKED" in l and re.search(r"\bPR 1\b", l) and "5" in l and "6" in l for l in err.splitlines()), err)
 
     def test_failed_write_rc_nonzero(self):      # H4: a planned link not written = rc 2 and the written rows are named
@@ -514,7 +514,7 @@ class RealStateForm(Base):
     def test_title_and_body_naming_different_rows_is_not_checked(self):
         k = fk.kvl({"7": row(row=7), "8": row(row=8), "9": row(row=9)})
         rc, out, err = self.run_tool(k, [self.real(1, "Row 7 x", body="Row 8: y"), self.real(2, "Row 9 ok")], apply=True)
-        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertEqual((rc, [k.bucket.row(t)["pr"] for t in "789"]), (0, [None, None, 2]))      # row 2400: only the clean row 9 links
         self.assertTrue(any(l.startswith("NOT CHECKED: PR 1") and "row 7" in l and "row 8" in l for l in err.splitlines()), err)
 
     def test_two_different_rows_in_the_title_is_not_checked(self):
