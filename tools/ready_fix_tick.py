@@ -56,13 +56,68 @@ def owner_plan(row, team, ticket):
     cur = row.get("owner") if isinstance(row, dict) else None
     if cur is not None and not (isinstance(cur, str) and not cur.strip()):
         return "keep", None
-    if team is None:
-        return "nc", NO_TEAM % (ticket, "no Team on the card")
-    if not isinstance(team, str) or not team.strip():
-        return "nc", NO_TEAM % (ticket, "Team is empty")
-    if not kv_pickup_plan.on_roster(team):
-        return "nc", NO_TEAM % (ticket, "Team is not one roster name")
+    why = team_problem(team)
+    if why:
+        return "nc", NO_TEAM % (ticket, why)
     return "set", kv_pickup_plan.roster_name(team)
+
+
+def team_problem(team):
+    """PURE. Why the card Team cannot be the owner, or None when it is one roster name."""
+    if team is None:
+        return "no Team on the card"
+    if not isinstance(team, str) or not team.strip():
+        return "Team is empty"
+    if not kv_pickup_plan.on_roster(team):
+        return "Team is not one roster name"
+    return None
+
+
+def write_owner(kvl, ticket, got, name):
+    """Row 2369: ONE compare-and-set write of the row with `owner` = name, on the revision read (kvl.write_row = guard.write mode update, last=rev): a person's write in between makes it fail. True only when written."""
+    try:
+        kvl.write_row(str(ticket), dict(got[0], owner=name), got[1], got[0], OWNER_CMD, "ready fix: owner from the board card Team", by=BY)
+    except Exception:      # noqa: BLE001  (the row changed since the read, or the guard refused: nothing after it is written)
+        return False
+    return True
+
+
+NO_TEAM_1 = "NOT CHECKED: ticket %s is at stage 1 with no owner and no usable board Team (%s): no owner written"
+
+
+def backfill_owners(rows, teams, kvl, apply):
+    """Row 2390: a row already at engine stage 1 with no owner gets the owner from the card Team, the same owner_plan and the same one compare-and-set write as the move to Ready (which a stage-1 row never reaches again). Stage 0 is the move's own step, other stages and held rows are not touched, a row that has an owner is never changed.
+    -> (lines, not_checked, written): dry says `WOULD set owner T: name`, apply re-reads the row, writes once and says `owner T: name (stage 1, the card Team)`; no usable Team is one NOT CHECKED line and no write."""
+    lines, nc, written = [], [], []
+    for t in sorted(rows, key=lambda x: (len(str(x)), str(x))):
+        row = rows[t]
+        try:
+            if not isinstance(row, dict) or kv_ledger.row_engine_stage(row, t)[0] != 1 or held_row.reading(row)[0] != "free":
+                continue
+        except kv_ledger.NotChecked:
+            continue      # gather says it
+        kind, val = owner_plan(row, teams.get(str(t)), t)
+        if kind == "keep":
+            continue
+        if kind == "nc":
+            nc.append(NO_TEAM_1 % (t, team_problem(teams.get(str(t)))))
+            continue
+        if not apply:
+            lines.append("WOULD set owner %s: %s (stage 1, the card Team)" % (t, val))
+            continue
+        try:
+            got = kvl.get(str(t))
+            fresh = got is not None and kv_ledger.row_engine_stage(got[0], str(t))[0] == 1 and owner_plan(got[0], teams.get(str(t)), t)[0] == "set"
+        except Exception:      # noqa: BLE001
+            got, fresh = None, False
+        if got is None:
+            nc.append("NOT CHECKED: ticket %s: the row could not be read again, no owner written" % t)
+        elif fresh and not write_owner(kvl, t, got, val):
+            nc.append("NOT CHECKED: ticket %s: the owner %s was not written (the row changed or the write was refused)" % (t, val))
+        elif fresh:
+            lines.append("owner %s: %s (stage 1, the card Team)" % (t, val))
+            written.append(str(t))
+    return lines, nc, written
 
 
 def not_wired_move(ticket):
@@ -87,13 +142,7 @@ def make_move(dume, a, load_json=None, kvl=None, kv_failed=None, hash_write=None
             cache["teams"] = board_apply.item_teams(items)      # row 2369: the card Team, read only
         return cache["v"]
 
-    def owner_write(ticket, got, name):
-        """Row 2369: ONE compare-and-set write of the row with `owner` = name, on the revision read (kvl.write_row = guard.write mode update, last=rev): a person's write in between makes it fail. True only when written."""
-        try:
-            kvl.write_row(str(ticket), dict(got[0], owner=name), got[1], got[0], OWNER_CMD, "ready fix: owner from the board card Team", by=BY)
-        except Exception:      # noqa: BLE001  (the row changed since the read, or the guard refused: nothing after it is written)
-            return False
-        return True
+    owner_write = lambda ticket, got, name: write_owner(kvl, ticket, got, name)      # row 2390: the writer is module level, the backfill uses it too
 
     def kv_first(ticket):
         """Row 2349: the KV row is the truth, so it is written FIRST: (1) the row's ready_hash (hash_write, the existing ready_fix_live restamp writer), (2) the stage 0 -> 1 (kv_move). A failure of either is NOT CHECKED and nothing after it is sent (no board op)."""
@@ -420,6 +469,9 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
         want = {str(x) for x in a.row}
         nc += ["NOT CHECKED: ticket %s: --row named it and the KV has no row for it" % t for t in sorted(want - {str(k) for k in rows})]
         rows = {t: r for t, r in rows.items() if str(t) in want}
+    teams = board_teams(a)
+    back, back_nc, back_written = backfill_owners(rows, teams, items, a.apply)      # row 2390: rows already at stage 1 never reach the move, so the owner is set here
+    nc += back_nc
     if not a.apply:
         def stored(t):
             got = hist.get(str(t))
@@ -428,7 +480,7 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
         tickets, more = gather(rows, stored, board_of, skipped)
         rep = ready_driver.drive(tickets, now(), live=False, open_jobs=())
         rep["skipped"] = skipped
-        rep["owner_plan"] = dry_owner_plan(rep["moves"], rows, a)
+        rep["owner_plan"] = back + dry_owner_plan(rep["moves"], rows, a)
         return rep, nc + more, None
     reader = Reader(dume, hist, a.requester, a.wait, clock)
     kv_failed = []
@@ -443,7 +495,18 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
     rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=make_move(dume, a, kvl=items, kv_failed=kv_failed, hash_write=hash_write, clock=clock), open_jobs=(), fix=live.fix)
     rep["skipped"] = skipped
     rep["kv_stage_failed"] = kv_failed
+    rep["owner_plan"] = back
     return rep, nc + more, live
+
+
+def board_teams(a, load=None):
+    """Row 2390: {ticket: card Team} from the board items file (read only); {} when it is not readable (the owner step then says NOT CHECKED per row)."""
+    path = getattr(a, "board_json", None)
+    try:
+        items = (load or shadow_daily.load_json)(path) if path and os.path.isfile(path) else None
+    except Exception:      # noqa: BLE001
+        items = None
+    return board_apply.item_teams(items) if isinstance(items, list) else {}
 
 
 def dry_owner_plan(moves, rows, a, load=None):
