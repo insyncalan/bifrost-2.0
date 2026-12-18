@@ -2,7 +2,11 @@
 
 `tools/feed_events.py --kv --apply --live-flag FILE` is the live intake with an explicit allow-list. Dry is the default. This doc does not install anything: the cron line and the flag file are Wanda's.
 
-    cd <bifrost checkout> && python3 tools/feed_events.py --kv --apply --state-file <STATE_DIR>/intake.json --live-flag <STATE_DIR>/feed-intake.live --floor <N> [--repo insyncalan/bifrost-2.0 --merge-events <STATE_DIR>/merge-events.json]
+    cd <bifrost checkout> && python3 tools/feed_events.py --kv --apply --state-file <STATE_DIR>/intake.json --live-flag <STATE_DIR>/feed-intake.live --floor <N> --board-items <STATE_DIR>/items.json [--repo insyncalan/bifrost-2.0 --merge-events <STATE_DIR>/merge-events.json]
+
+## The Backlog sweep (rows 2371 and 2394): `--board-items` must be on the cron line
+
+Row 2394 (18-12): the installed cron line had `--floor 2196` and no `--board-items`, so the Backlog sweep never ran and the new cards #2389 to #2393 got no ledger row from the cron (a person made them with `--replay`). With `--board-items <STATE_DIR>/items.json` (the file `tools/board_read.py --write` makes) every open plan issue whose board status is `0 backlog` and that has no ledger row gets a stage 0 row on every tick, through the same `ledger.create` as the event path, with no cursor, no floor and no env flag; a card that has a row is `exists` and not touched. The file must be less than 3 hours old, else one `feed backlog NOT CHECKED: items.json is Nh old (>3h)` line and nothing is created. The cron line is Wanda's: add the argument by hand. NOT CHECKED here: the live crontab and whether the event path also missed the cards for another reason (the poll state and the feed-events.out log were not read).
 
 ## The flag file
 
