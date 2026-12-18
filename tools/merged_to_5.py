@@ -2,7 +2,9 @@
 """merged_to_5 (row 2198): move a KV row at engine stage 4 (Ready to Merge) to 5 (Merged) when its PR is MERGED on the row's exact head. Since row 2373 ONLY stage 4: a built row goes S3 QA, then S4 while Mergify queues, never straight 2 to 5 (row 2370 had added 1 and 2; they are refused again).
 A row at stage 1, 2 or 3 whose PR is MERGED (on a record that is in the feed and titled for the row) is refused and stays put: `NOT CHECKED: ticket T: PR n is MERGED but the row is at stage S: missing the S3 QA and S4 Ready to Merge evidence (QA_PASSED), nothing written`.
 
-    python3 tools/merged_to_5.py --kv --prs FILE [--apply]
+    python3 tools/merged_to_5.py --kv --prs FILE [--apply] [--flag-stuck SEEN]
+
+Row 2391: --flag-stuck SEEN FLAGS (does not move) a row at stage 2 whose PR is MERGED in the feed and titled for the row: one line per row and PR to the row owner and to jarvis through builder_order:tower_sender (only with --apply; dry prints `WOULD FLAG`), remembered in SEEN, nothing written to the ledger. A stage-2 row with no PR is a NOT CHECKED line (counted, exit 2). The row 2373 rule is unchanged.
 
 Link key: a PR belongs to a row ONLY by its TITLE starting "Row N" (ruling 13:23), never by head ref; head.sha is the commit evidence. A title with no Row N, or two rows, or two merged PRs titled for one row: NOT CHECKED rc 2.
 --prs FILE is the merged-PR feed of row 2210 (tools/pr_merged_feed.py, the tool never calls GitHub): ONE json object {"written_at": int, "window_from": int, "prs": [{"number", "title", "head_sha", "merge_commit_sha", "merged_at", ...} (the shape #1032 writes; the old "head": {"sha"} / "merge_commit" form is still read)}, ...]}. It is read ONLY through the shared reader pr_merged_feed.read_list (imported, not copied): a bare array (the old shape), a non-regular or unreadable file, a missing or non-int written_at or window_from, a written_at in the future or over 2 hours old is NOT CHECKED, rc 2, nothing written. Every entry of the feed is a MERGED PR: the head is head.sha, merge_sha is merge_commit, the repo is insyncalan/bifrost-2.0 unless the entry says another (the feed file does not carry the repo). The feed has NO check runs and none are required of the entry (the ROW's gh_state.checks must show the last Tests and the last Scan success on the row head, ts order, else NOT CHECKED rc 2, row 2198): an entry MAY carry `checks` [[name, conclusion, ts], ...] (then they are read and must show Bifrost CI and Scan success) and `repo`; without them the guard reads Tests and Scan itself.
@@ -14,7 +16,11 @@ Exit 0 = every row moved, listed refused or duplicate; 2 = a row with no PR (cou
 LIMIT: not run against the live KV (NOT CHECKED); the live guard's READ APPROVE evidence is read by the guard, not here."""
 import argparse
 import datetime
+import importlib
+import json
+import os
 import re
+import stat
 import sys
 import time
 from pathlib import Path
@@ -217,6 +223,92 @@ class _Missing(kv_ledger.NotChecked):
     """the dry run found evidence the guard wants and the tower has not recorded: nothing for Alan to change"""
 
 
+STUCK_TO = "jarvis"
+
+
+def _stuck_text(t, pr):
+    return ("Jarvis (stuck row): row %s is at stage 2 but its PR %s is merged. The S3 QA and S4 evidence is missing, so no tick moves it (row 2373). Owner: finish QA and Ready to Merge, or tell Jarvis what is wrong." % (t, pr))
+
+
+def _lead(v):
+    return v.strip().lower() if isinstance(v, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,30}", v.strip()) else None
+
+
+def _seen_stuck(path):
+    if not os.path.lexists(path):
+        return {}
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise ValueError("not a regular file")
+        with open(path) as f:
+            v = json.load(f)
+    except (OSError, ValueError, RecursionError, MemoryError) as e:
+        raise ValueError(str(e)[:80]) from e
+    if not isinstance(v, dict):
+        raise ValueError("not a json object")
+    return v
+
+
+def flag_stuck(rows, prs, seen_path, sender, apply, out):
+    """Row 2391. The move was NOT chosen (a merged PR never moves a row before S3 QA and S4: row 2373 stays); the row is FLAGGED: one line per row and PR to its owner and to jarvis, remembered in `seen_path`, never in the ledger.
+    A stage-2 row whose PR is MERGED in the feed and titled for the row is flagged; an open PR (not in the merged feed) or a row at another stage is left alone; a stage-2 row with no PR is a NOT CHECKED line. Dry (apply False): `WOULD FLAG`, nothing sent, nothing remembered.
+    -> list of NOT CHECKED lines (a failed send is tried again at the next run)."""
+    bad, todo = [], []
+    for t in sorted(rows, key=lambda x: (len(str(x)), str(x))):
+        r = rows[t]
+        try:
+            if not isinstance(r, dict) or kv_ledger.row_engine_stage(r, t)[0] != 2:
+                continue
+        except kv_ledger.NotChecked:
+            continue
+        pr = r.get("pr")
+        if pr is None:
+            bad.append("NOT CHECKED: ticket %s: stage 2 and no PR on the row, the merged check was not run" % t)
+            continue
+        if not me._pr(pr):
+            bad.append("NOT CHECKED: ticket %s: the row pr %r is not a whole number, the merged check was not run" % (t, pr))
+            continue
+        rec = prs.get(str(pr)) if isinstance(prs, dict) else None
+        if not (isinstance(rec, dict) and rec.get("state") == "MERGED" and (rec.get("title_row") or (None,))[0] == str(t)):
+            continue
+        owner = _lead(r.get("owner"))
+        if owner is None:
+            bad.append("NOT CHECKED: ticket %s: PR %s is merged at stage 2 but the row has no usable owner name, not flagged" % (t, pr))
+            continue
+        for to in dict.fromkeys((owner, STUCK_TO)):
+            todo.append((t, pr, to, "stuck|%s|%s|%s" % (t, pr, to)))
+    if not todo:
+        return bad
+    try:
+        seen = _seen_stuck(seen_path)
+    except ValueError as e:
+        return bad + ["NOT CHECKED: stuck-row flags not sent: the seen file is not readable (%s)" % e]
+    for t, pr, to, key in todo:
+        if key in seen:
+            continue
+        text = _stuck_text(t, pr)
+        if not apply:
+            out("WOULD FLAG to %s: %s" % (to, text))
+            continue
+        try:
+            got = sender(to, text, key)
+            if not (got is True or (isinstance(got, dict) and got.get("ok") is True and not got.get("error"))):
+                raise RuntimeError("the sender did not say it was sent")
+        except Exception as e:      # noqa: BLE001  (tried again at the next run)
+            bad.append("NOT CHECKED: stuck-row flag not sent to %s for row %s (%s)" % (to, t, str(e)[:100]))
+            continue
+        seen[key] = int(time.time())
+        try:
+            tmp = seen_path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(seen, f, sort_keys=True)
+            os.replace(tmp, seen_path)
+        except OSError as e:
+            bad.append("NOT CHECKED: stuck-row flag sent but the seen file cannot be written (%s): it may repeat" % type(e).__name__)
+        out("flagged stuck row %s (PR %s) to %s" % (t, pr, to))
+    return bad
+
+
 def _words(e):
     return "%s: %s" % (type(e).__name__, str(e)[:300])
 
@@ -355,12 +447,13 @@ def cli_open_for_write(by):
         return None
 
 
-def main(argv=None, opener=None):
+def main(argv=None, opener=None, sender=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kv", action="store_true")
     ap.add_argument("--db")
     ap.add_argument("--prs", action="append", help="a merged feed; repeat it for a second repo (the bifrost feed, then the clark feed)")
     ap.add_argument("--apply", action="store_true", help="write the moves (default: dry)")
+    ap.add_argument("--flag-stuck", metavar="SEEN", help="row 2391: flag a stage-2 row whose PR is merged to its owner and jarvis, once per PR (SEEN: json file of the flags sent); with --apply the lines are sent, dry they are printed")
     a = ap.parse_args(argv)
     if not a.kv:
         print("usage: --kv is required (this tool has no sqlite mode)", file=sys.stderr)
@@ -394,6 +487,18 @@ def main(argv=None, opener=None):
                 return None
             return res[1]
         lines, nc, moved = run(rows, prs, me.kv_writer(kvl, by=NAME, cmd=NAME) if a.apply else None, check=_check if chk else None, window_from=window_from)
+        if a.flag_stuck:
+            snd = sender
+            if snd is None and a.apply:
+                try:
+                    snd = importlib.import_module("builder_order").tower_sender
+                except Exception:      # noqa: BLE001
+                    lines.append("NOT CHECKED: stuck-row flags not sent: the order sender could not be loaded")
+                    nc += 1
+            if snd is not None or not a.apply:
+                bad = flag_stuck(rows, prs, a.flag_stuck, snd, a.apply, lines.append)
+                lines += bad
+                nc += len(bad)
     except kv_ledger.NotChecked as e:
         print(str(e))
         return 2
