@@ -10,7 +10,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 sys.path.insert(0, HERE)
-from bifrost import kv_ledger, merge_event as me  # noqa: E402
+from bifrost import kv_ledger, stage_queue, merge_event as me  # noqa: E402
 from tests import kvfake_merge as fk  # noqa: E402
 from fake_stage_sender import FakeStageSender  # noqa: E402
 from test_kv_merge_event import SHA, col, krow  # noqa: E402
@@ -76,6 +76,20 @@ class Clear(unittest.TestCase):
         p = k.stage_sender.requests[0]["payload"]
         self.assertIsNone(p["fields"]["sub_state"])
         self.assertNotIn("sub_state", k.bucket.row("1"))
+
+    def test_a_move_out_of_stage_3_or_to_0_sends_no_clear_and_goes_through(self):      # AP6: Hawkeye's CHANGES on 796db224 (the tower patch refuses the clear below stage 5)
+        for frm, to, step in ((3, 2, "2"), (3, 0, "0")):
+            with self.subTest(to=to):
+                k = ledger({"1": krow(stage=frm, sub="qa")})
+                k.move("1", step, "t", "r", apply=True)
+                p = k.stage_sender.requests[0]["payload"]
+                self.assertNotIn("sub_state", p["fields"] or {})
+                self.assertEqual(k.bucket.row("1")["stage"], to)
+
+    def test_the_helper_clears_only_into_5_or_6(self):
+        old = {"stage": 4, "sub_state": "x"}
+        for st, want in ((5, {"sub_state": None}), (6, {"sub_state": None}), (2, None), (0, None), (1, None)):
+            self.assertEqual(stage_queue.with_sub_state_clear(old, {"stage": st}, None), want)
 
     def test_a_stale_sub_state_is_cleared_by_the_merge_write(self):      # AP4: a row like 2393 (stage 5, pr 7, sub_state left behind) is repaired by the merge write sent again, and only then
         stale = krow(stage=5, sub="ready_to_merge", gh_state={"pr": 7, "pr_state": "merged"})

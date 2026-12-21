@@ -660,8 +660,8 @@ class KVLedger:
             for k in drop:
                 if k in got[0] and k not in p["new"]:
                     sent[k] = None      # row 2204: a field gone from the new row travels as None, the stage_queue.diff_fields form
-            if "sub_state" in got[0] and "sub_state" not in p["new"]:
-                sent["sub_state"] = None      # row 2411: a sub_state the plan drops travels as the explicit clear in fields (the live consumer never reads the top-level sub_state)
+            if "sub_state" in got[0] and "sub_state" not in p["new"] and p["new"].get("stage") in (5, 6):
+                sent["sub_state"] = None      # row 2411: the explicit clear in fields, ONLY on a move into stage 5 or 6 (the live consumer never reads the top-level sub_state; the tower patch takes the clear at 5 and 6 only, a 3->2 or ->0 move is sent as before)
             eid = self._event_before(ticket, p["new"], got, cmd, requested=True)      # row 2221: logged at REQUEST time, before the request leaves; a failed append sends nothing
             try:
                 self.send_stage(ticket, p["new"]["stage"], p["new"].get("sub_state"), sent or None, got[1], cmd, reason)
