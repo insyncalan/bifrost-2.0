@@ -45,6 +45,11 @@ if [ "$A" -eq 0 ]; then
     L=absent; NC=1; echo "NOT CHECKED: linker $TOOL is absent"
   else
     step link "$PY" "$TOOL" --prs "$LIST" "${APPLYL[@]}"; L=$?
+    # row 2407: the linker's second run on the clark list (a fresh one only), same apply flag and dry default; --search looks up a clark row older than the list's window by one pr.search each (at most 5 a run)
+    if [ "$AC" -eq 0 ]; then
+      step linkc "$PY" "$TOOL" --prs "$LISTC" --repo "$CLARK_REPO" --search "${APPLYL[@]}"; LC=$?
+      case "$LC" in 0) ;; *) [ "$L" = 0 ] && L=$LC ;; esac
+    fi
   fi
   if [ ! -f "$GSTATE" ]; then
     G=absent; NC=1; echo "NOT CHECKED: gh_state writer $GSTATE is absent"
