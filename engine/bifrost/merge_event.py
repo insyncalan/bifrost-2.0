@@ -277,10 +277,20 @@ def marker_recorded(done, ticket, pr, merged_at, sha):
     return any(len(d) == 4 and d[0] == str(ticket) and same_identity(d[1:], (pr, merged_at, sha)) for d in done)
 
 
+def _stale_sub_state(row, env):
+    """PURE. Row 2411: True for a numbering 2 row at KV stage 5 or 6 that still holds a sub_state, whose pr is the PR of this merge event (an int on both sides)."""
+    if not (isinstance(row, dict) and "sub_state" in row and row.get("stage_numbering") == 2 and row.get("stage") in (5, 6) and not isinstance(row.get("stage"), bool)):
+        return False
+    pr = (env.get("event") or {}).get("pr")
+    return _int(pr) and _int(row.get("pr")) and row["pr"] == pr
+
+
 def kv_plan(row, env, rules):
     """PURE. (the row to write or None = no-op, [notes]). Raises kv_ledger.NotChecked for a refusal: no row, stage outside the rules, a stage the table cannot take to 5, numbering 2, a pr that is not the row's."""
     from . import gh_state_writer, kv_ledger
     t = env["ticket"]
+    if _stale_sub_state(row, env):      # row 2411: a stage 5 or 6 row of THIS merged PR that kept a sub_state (the engine view rejects the pair): the merge write sent again clears it, nothing else changes
+        return {k: v for k, v in row.items() if k != "sub_state"}, ["cleared the stale sub_state %r of the merged row" % (row.get("sub_state"),)]
     st = kv_ledger.row_engine_stage(row, t)[0]
     if st is None:
         raise kv_ledger.NotChecked("ticket %s has no row in the KV" % t)
@@ -322,7 +332,7 @@ def kv_writer(kvl, by="merge-event", cmd="merge-event", rules=None):
             return {"applied": False, "rev": None, "notes": notes}
         reason = "merge of PR %s (%s)%s" % (env["event"].get("pr"), env["event"].get("sha"), " on head %s" % str((env["event"].get("gh_state_facts") or {}).get("head_sha"))[:8] if env["event"].get("merged_pr_evidence") is True else "")
         from . import stage_queue
-        kvl.send_stage(env["ticket"], new.get("stage"), new.get("sub_state"), stage_queue.diff_fields(row, new) or None, rev, cmd, reason, by=by)      # row 2276: one Dum-E request, no guard.write
+        kvl.send_stage(env["ticket"], new.get("stage"), new.get("sub_state"), stage_queue.with_sub_state_clear(row, new, stage_queue.diff_fields(row, new)), rev, cmd, reason, by=by)      # row 2276: one Dum-E request, no guard.write
         r = None
         return {"applied": True, "rev": r, "notes": notes}
     return write
