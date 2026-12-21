@@ -91,6 +91,8 @@ def main(argv=None, run=None, clock=None, out=print):
 
 def _run(a, send, qdir, run, clock, out):
     argv = [sys.executable, os.path.join(HERE, "queue_tick.py"), "--kv", "--check-name", a.check_name, "--repo", a.repo, "--state", qdir]
+    if a.repo == "insyncalan/bifrost-2.0":      # row 2399: the bifrost repo needs read-gate and Scan green too, guarded PRs need 2 reads and the per-head WO-GRANT, and the label is followed by @mergifyio queue
+        argv += ["--require-check", "read-gate", "--require-check", "Scan", "--guard", "--mergify-comment"]
     if send:
         argv.append("--send")
     try:
