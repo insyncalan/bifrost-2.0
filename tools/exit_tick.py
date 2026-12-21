@@ -264,6 +264,8 @@ def _main(argv, out, writer):
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --tickets; needs --runlog; --apply needs --outbox and --done; tower python only")
     ap.add_argument("--outbox", help="--kv --apply: the outbox-only file for the job rows")
+    ap.add_argument("--labels", help="row 2392, --kv: a json file {ticket: [issue label names]}; a ticket with the no-code label and a Romanoff done-check line goes 2 -> 3 with no PR event")
+    ap.add_argument("--donechecks", help="row 2392, --kv: the done-check directory (default: the tower state/donechecks-23-11)")
     try:
         a = ap.parse_args(argv)
     except SystemExit:
