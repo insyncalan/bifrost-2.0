@@ -1,0 +1,8 @@
+--- a/dume_consumer.py
++++ b/dume_consumer.py
+@@ -11,4 +11,5 @@
+     if "qa_assignee" in fields: o += ["--qa-assignee", fields["qa_assignee"] if isinstance(fields["qa_assignee"], str) else ""]
+     if "stopped" in fields: o += ["--stopped", json.dumps(fields["stopped"])]
+     if "rework" in fields: o += ["--rework", json.dumps(fields["rework"])]
++    if "sub_state" in fields and fields["sub_state"] is None: o += ["--sub-state", "null"]   # row 2411: the clear of a sub_state a stage 5 or 6 row must not keep (only null; any other value adds nothing)
+     return o
