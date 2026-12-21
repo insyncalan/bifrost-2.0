@@ -65,7 +65,7 @@ if [ "$A" -eq 0 ]; then
   if [ ! -f "$MOVER" ]; then
     M=absent; NC=1; echo "NOT CHECKED: mover $MOVER is absent"
   else
-    step mover "$PY" "$MOVER" --kv "${MOVEPRS[@]}" "${APPLYM[@]}"; M=$?
+    step mover "$PY" "$MOVER" --kv "${MOVEPRS[@]}" --flag-stuck "$D/stuck-seen.json" "${APPLYM[@]}"; M=$?      # row 2409: a stage 2 row whose PR is merged is flagged to its owner and jarvis once per PR (row 2391 AP1); dry exactly when the move is dry (the sender runs only with --apply)
   fi
 else
   echo "NOT CHECKED: the merged list $LIST is missing or older than 2 h (age check rc=$A); no linker run, mover=skipped"
