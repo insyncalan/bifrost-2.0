@@ -159,7 +159,8 @@ class RealSearcher(unittest.TestCase):
     def test_the_search_is_one_read_op_for_row_n_and_a_cut_or_final_less_answer_raises(self):      # AP3d
         seen, run = self.run_with({"status": "done", "detail": {"prs": [found(5, "Row 9: x")], "complete": True}})
         self.assertEqual([x["number"] for x in plm.dume_searcher(CLARK, "9", run=run)], [5])
-        self.assertEqual(seen[0][1:], ["pr", "search", "--repo", CLARK, "--state", "closed", "--merged", "true", "--n", "20", "Row 9", "--json"])
+        self.assertEqual(seen[0][1:], ["pr", "search", "--repo", CLARK, "--state", "closed", "--merged", "true", "--n", "20", "Row 9", "--by", "tower", "--json"])      # row 2412: the cron has no DUME_BY and its hostname is no requester, so the search names its requester
+        self.assertEqual(plm.gfc.DUME_BY, "tower")
         for bad in ({"status": "done", "detail": {"prs": [], "complete": False}}, {"status": "failed"}, "not json", {"status": "queued", "detail": {"prs": [], "complete": True}}):
             with self.assertRaises(RuntimeError, msg=repr(bad)):
                 plm.dume_searcher(CLARK, "9", run=self.run_with(bad)[1])
