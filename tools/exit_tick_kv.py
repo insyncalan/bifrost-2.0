@@ -71,6 +71,8 @@ def kv_tickets(kvl, events):
         if sig and not (isinstance(row_head, str) and et.SHA40.match(row_head)):      # row 2180: no usable CURRENT head on the row (missing, empty, short, int, non-dict gh_state, uppercase): cannot tell, so nothing moves
             lines.append("NOT CHECKED: ticket %s: the row has no readable head (gh_state.head_sha), nothing moved" % t)
             sig, why = None, None
+        elif sig and row_head != sig["head"] and type(kv_ledger.field_of(got[0], "pr")) is int and kv_ledger.field_of(got[0], "pr") == sig["pr"]:      # row 2404: the same PR was pushed again after READY_FOR_QA: the signal head is the ROW head (facts and checks are then for the row head)
+            sig = dict(sig, head=row_head)
         elif sig and row_head != sig["head"]:      # row 2180: the row's CURRENT head is not the READY_FOR_QA event's head
             lines.append("NOT CHECKED: ticket %s: the row's head %s is not the READY_FOR_QA head %s, nothing moved" % (t, row_head[:8], sig["head"][:8]))
             sig, why = None, None
