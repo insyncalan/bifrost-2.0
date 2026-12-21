@@ -1,5 +1,5 @@
 """Row 2399 (RED FIRST, draft): the queue tick labels `queue` and posts `@mergifyio queue` only after the reads, the three required checks and, on a guarded path, the per-head WO-GRANT.
-Fakes only: no GitHub, no KV. PROPOSAL, NOT CHECKED: the Dum-E op `pr.files` (changed-file list), the WO-GRANT comment text `WO-GRANT-<pr> <head8>` (Wanda 01:16) and the comment op `issue.comment` are not in the code today (ticket Open question 1 and 2); the first read of the ticket fixes the names."""
+Fakes only: no GitHub, no KV. The changed files come from the Dum-E op pr.diff (detail.file_list, truncated flag); the grant text is `WO-GRANT-<pr> <head8>` (Wanda 01:16); the comment op is issue.comment (Wanda 01:19)."""
 import copy
 import sys
 import unittest
@@ -18,16 +18,16 @@ CHECKS = [run_obj("read-gate"), run_obj("engine"), run_obj("Scan")]
 
 
 class Gates(Fake):
-    """Fake send with the changed files of the PR (op pr.files) and a count of mergify comments."""
-    def __init__(self, files=PLAIN, **kw):
+    """Fake send with the changed files of the PR (op pr.diff) and a count of mergify comments."""
+    def __init__(self, files=PLAIN, truncated=False, **kw):
         super().__init__(**kw)
-        self.files = files
+        self.files, self.truncated = files, truncated
 
     def __call__(self, op, repo, target, payload, requester, key, *a, **k):
-        if op == "pr.files":
+        if op == "pr.diff":
             self.calls.append((op, repo, target, payload, requester, key))
             r = copy.deepcopy(samples.REAL_PRGET)
-            r["detail"] = {"files": self.files, "count": len(self.files)} if self.files is not None else {}
+            r["detail"] = {"pr": 7, "truncated": self.truncated, "file_list": [{"filename": f} for f in self.files]} if self.files is not None else {}
             return r if self.files is not None else {"status": "error", "detail": {}}
         return super().__call__(op, repo, target, payload, requester, key, *a, **k)
 
@@ -88,6 +88,9 @@ class QueueGates(unittest.TestCase):
         out = qt.run({"1": row(owner="row-owner")}, f, "read-gate", live=True, **GATES)
         self.assertEqual((len(f.labels()), out["rc"]), (0, 2))
         self.assertTrue(any("not_checked" in l for l in out["lines"]), out["lines"])
+        f = Gates(files=GUARDED, truncated=True, comments={7: [cm("reader-b")]}, checks={7: CHECKS})      # a truncated file list is never "not guarded"
+        out = qt.run({"1": row(owner="row-owner")}, f, "read-gate", live=True, **GATES)
+        self.assertEqual((len(f.labels()), out["rc"]), (0, 2))
         f = Gates(files=PLAIN, comments={7: [cm("reader-b")]}, checks={7: CHECKS})      # the CODEOWNERS of the base cannot be read
         out = qt.run({"1": row(owner="row-owner")}, f, "read-gate", live=True, **dict(GATES, guard=""))
         self.assertEqual((len(f.labels()), out["rc"]), (0, 2))

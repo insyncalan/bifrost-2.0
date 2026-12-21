@@ -329,25 +329,26 @@ def _record_excluded(row, author, reader_rule):
     return None
 
 
-FILES_OP = "pr.files"      # row 2399, PROPOSAL (Wanda: the Dum-E op names are decided when the PR needs them): detail.files = [path | {filename|path}], detail.count = the whole number of files
+FILES_OP = "pr.diff"      # row 2399 (Romanoff read on 6fbd1cb0: pr.files is no Dum-E op): detail = {pr, truncated, file_list: [{filename, previous_filename?}]}, as tools/pickup_inputs.py and engine/tower/daily_cut.py read it
 COMMENT_OP = "issue.comment"      # row 2399, PROPOSAL: detail of the call is not read, only its status
 MERGIFY_BODY = "@mergifyio queue"
 GRANT_LOGINS = frozenset({"wanda"})      # row 2399 (Wanda 01:19): the per-head WO-GRANT is posted by wanda only, no relay login
 
 
 def _files(res):
-    """PURE. (set of paths, None) | (None, why). The list must be shown complete: count == len(files), else NOT CHECKED (never 'not guarded')."""
+    """PURE. (set of paths, None) | (None, why). A pr.diff reply that is truncated, or has no file_list, is NOT CHECKED (never 'not guarded'); a renamed file counts under its old and its new name."""
     rd = gh_facts.detail_of(res)
-    fl = rd.get("files") if isinstance(rd, dict) else None
-    cnt = rd.get("count") if isinstance(rd, dict) else None
-    if not isinstance(fl, list) or isinstance(cnt, bool) or not isinstance(cnt, int) or cnt != len(fl) or not fl:
-        return None, "the changed-file list is not shown complete"
+    fl = rd.get("file_list") if isinstance(rd, dict) else None
+    if not isinstance(rd, dict) or rd.get("truncated") is not False or not isinstance(fl, list) or not fl:
+        return None, "the changed-file list is not shown complete (truncated or no file_list)"
     out = set()
     for f in fl:
-        f = f.get("filename") or f.get("path") if isinstance(f, dict) else f
-        if not isinstance(f, str) or not f:
+        names = [f.get("filename"), f.get("previous_filename")] if isinstance(f, dict) else [None]
+        if not isinstance(names[0], str) or not names[0] or not (names[1] is None or isinstance(names[1], str)):
             return None, "a changed file has no readable name"
-        out.add(f.lstrip("/"))
+        for x in names:
+            if x:
+                out.add(x.lstrip("/"))
     return out, None
 
 
