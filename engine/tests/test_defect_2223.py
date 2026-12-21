@@ -435,11 +435,16 @@ class Strict(Base):
                 self.assert_nc(k, code, text, "control character")
 
     def test_the_verdict_line_must_be_exactly_the_four_words(self):
-        for tail in (" NOT CHECKED", " x", " PASS", "PASS", " 1"):
+        for tail in ("PASS", ".", "ED", "\tx"):      # row 2406: a word that merely starts with PASS, or a tab, is still refused; a space and free text after PASS (what qa_run.sh writes) is a pass now
             with self.subTest(tail=repr(tail)):
                 make_run(self.runs, 77, H, "QA 77 %s PASS%s" % (H[:8], tail))
                 k, code, text = self.one()
                 self.assert_nc(k, code, text)
+        for tail in (" NOT CHECKED", " x", " PASS", " 1"):
+            with self.subTest(tail=repr(tail)):
+                make_run(self.runs, 77, H, "QA 77 %s PASS%s" % (H[:8], tail))
+                k, code, text = self.one()
+                self.assertEqual((code, k.bucket.row("2231")["stage"]), (0, 4), text)
         make_run(self.runs, 77, H, "QA 77 %s QA_FAILED test_honesty extra words" % H[:8])
         k = self.kv({"2231": row(2231, 77)})
         code, lines = self.submit(k, ["2231"], {"2231": BODY}, apply=True, state={"apply_done": []})

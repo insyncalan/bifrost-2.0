@@ -120,8 +120,8 @@ def lines_of(run_dir, ticket, pr, head, now=None):
     run_id, finished_at = stamp
     raw = _read(os.path.join(run_dir, "verdict.txt"), MAX_RUN_FILE).decode("utf-8", "replace")
     last = (raw[:-1] if raw.endswith("\n") else raw).split("\n")[-1]      # exact: one final newline is the writer's, a blank line or a space after PASS is not
-    if word == "PASS" and last.split(" ") != ["QA", str(pr), head[:8], "PASS"]:       # exactly `QA <pr> <head8> PASS`, one space each, nothing after (a first-word match is not a pass)
-        raise NotChecked("verdict.txt PASS line is not exactly 'QA %s %s PASS' (words after it, or other spacing)" % (pr, head[:8]))
+    if word == "PASS" and (last.split(" ")[:4] != ["QA", str(pr), head[:8], "PASS"] or last.endswith(" ")):       # row 2406: `QA <pr> <head8> PASS` with one space each, then the end of the line or a space and the writer's free text (qa_run.sh always adds it, and never ends the line with a space); `PASS.` and `PASSED` are other words
+        raise NotChecked("verdict.txt PASS line does not start with 'QA %s %s PASS' (other spacing, or another word after the head)" % (pr, head[:8]))
     if now is not None:
         if isinstance(now, bool) or not isinstance(now, (int, float)) or now != now or now in (float("inf"), float("-inf")):
             raise NotChecked("the clock value is not a finite number: verdict age NOT CHECKED")
