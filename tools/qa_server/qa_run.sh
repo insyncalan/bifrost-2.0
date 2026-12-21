@@ -159,23 +159,36 @@ if [ -f "$NAMED" ] && [ -n "$TO" ]; then
   ( cd "$DIR/engine" && bash "$GATE" -p 70 "$TO" -k 10 "${QA_JUNIT_TIMEOUT:-900}" "${PR_ENV[@]}" PYTHONPATH=. python3 "$JT" --named "$NAMED" --head "$HEAD" --ref "$REF" --out "$OUT/junit.xml.tmp" ) > "$OUT/junit.log" 2>&1
   if [ $? -eq 0 ] && [ -f "$OUT/junit.xml.tmp" ]; then mv -f "$OUT/junit.xml.tmp" "$OUT/junit.xml"; else rm -f "$OUT/junit.xml.tmp"; fi
 fi
-# CI intake (PR runs only): the Actions API jobs of the newest run on this exact head -> $OUT/ci_runs.json [{name,status,conclusion}] and $OUT/ci.txt pass|fail|not_checked.
-# (the checks API is 403 for this token; the Actions API answers). Mac and mergify jobs are ignored, skipped jobs count for nothing, a job not finished = not checked.
+# CI intake (PR runs only): the Actions API jobs of ALL workflow runs on this exact head (row 2410; newest run first, per job NAME the newest run wins) -> $OUT/ci_runs.json [{name,status,conclusion}] and $OUT/ci.txt pass|fail|not_checked.
+# (the checks API is 403 for this token; the Actions API answers). Mac and mergify jobs are ignored, skipped jobs count for nothing, a job not finished = not checked, a failed gh call for the run list or for any run = not checked.
 CI=none
 if [ -n "$PR" ]; then
-  RID=$(gh api "repos/$REPO_SLUG/actions/runs?head_sha=$HEAD" --jq '.workflow_runs[0].id' 2>/dev/null)
-  if [ -n "$RID" ] && [ "$RID" != null ] && gh api "repos/$REPO_SLUG/actions/runs/$RID/jobs" --jq '[.jobs[]|{name,status,conclusion}]' > "$OUT/ci_runs.json" 2>/dev/null; then
-    CI=$(python3 -I - "$OUT/ci_runs.json" <<'PY'
+  CIOK=1; RIDS=$(gh api "repos/$REPO_SLUG/actions/runs?head_sha=$HEAD&per_page=100" --jq '.workflow_runs[].id' 2>/dev/null) || CIOK=0
+  : > "$OUT/ci_runs.all"
+  if [ "$CIOK" = 1 ]; then
+    for RID in $RIDS; do
+      case "$RID" in *[!0-9]*) CIOK=0; break;; esac
+      gh api "repos/$REPO_SLUG/actions/runs/$RID/jobs" --jq '[.jobs[]|{name,status,conclusion}]' >> "$OUT/ci_runs.all" 2>/dev/null || { CIOK=0; break; }
+      echo >> "$OUT/ci_runs.all"
+    done
+  fi
+  if [ "$CIOK" = 1 ] && [ -n "$RIDS" ]; then
+    CI=$(python3 -I - "$OUT/ci_runs.all" "$OUT/ci_runs.json" <<'PY'
 import json, sys
+latest = {}      # job name -> the job of the newest run (the runs are in the file newest first, one JSON list a line)
+for line in open(sys.argv[1]):
+    if line.strip():
+        for r in json.loads(line):
+            latest.setdefault(str(r.get("name", "")), r)
+json.dump(list(latest.values()), open(sys.argv[2], "w"))
 seen = []
-for r in json.load(open(sys.argv[1])):
-    n = str(r.get("name", "")).lower()
-    if "mac" in n or "mergify" in n or r.get("conclusion") == "skipped":
+for n, r in latest.items():
+    if "mac" in n.lower() or "mergify" in n.lower() or r.get("conclusion") == "skipped":
         continue
     seen.append(r.get("conclusion") if r.get("status") == "completed" else None)
 print("fail" if any(c in ("failure", "timed_out") for c in seen) else "pass" if seen and all(c == "success" for c in seen) else "not_checked")
 PY
-)
+) || CI=not_checked
   else CI=not_checked; fi
   echo "$CI" > "$OUT/ci.txt"
   case $CI in fail) FAILED+=(ci);; not_checked) NOTCHK+=(ci);; esac
