@@ -138,14 +138,14 @@ def _checks(res, head):
     return [dict(r, head_sha=head) for r in runs], None
 
 
-def _clean(items):
+def _clean(items, keep_approve=False):
     """PURE. The comment objects live_gates reads: every comment except a READ APPROVE (AP2: a comment APPROVE is not a read for the label; a RETRACTED line is not a READ line and stays); a plain string user becomes {login}."""
     out = []
     for c in items:
         if not isinstance(c, dict):
             continue
         p = read_record.parse_read_line(c.get("body"))
-        if p is not None and p.get("verdict") == "APPROVE":
+        if p is not None and p.get("verdict") == "APPROVE" and not keep_approve:
             continue
         if isinstance(c.get("user"), str):
             c = dict(c, user={"login": c["user"]})
@@ -229,19 +229,19 @@ def full_list_raw(rd, store_get, asked_at):
     return items, None
 
 
-def _full_list(rd, store_get, asked_at):
+def _full_list(rd, store_get, asked_at, keep_approve=False):
     """(comment objects as live_gates reads them, None) | (None, why): full_list_raw, then _clean."""
     items, why = full_list_raw(rd, store_get, asked_at)
-    return (None, why) if why else (_clean(items), None)
+    return (None, why) if why else (_clean(items, keep_approve), None)
 
 
-def _comments(res, store_get=None, asked_at=0.0):
+def _comments(res, store_get=None, asked_at=0.0, keep_approve=False):
     """PURE except store_get. (list of comment objects, None) | (None, why). The list reply shows the last 3 comments. When count == shown and the reply is complete, the reply's comments suffice and NO store is read. When count > shown the full list is read from the store the reply names (_full_list; every failure says 'N comments, M shown: full list not read: <reason>'). A read not shown complete is not usable. AP2 of the R2 row: the APPROVE comes from the row's read_record ONLY; a comment can block (CHANGES, RETRACTED) but never approve. The user of a comment is a plain string (the Dum-E shape) or {login}; a string becomes {login} for live_gates."""
     rd = gh_facts.detail_of(res)
     cnt = rd.get("count") if isinstance(rd, dict) else None
     last = rd.get("last") if isinstance(rd, dict) else None
     if isinstance(last, list) and isinstance(cnt, int) and not isinstance(cnt, bool) and len(last) < cnt:
-        items, why = _full_list(rd, store_get, asked_at)
+        items, why = _full_list(rd, store_get, asked_at, keep_approve)
         if why:
             return None, "%d comments, %d shown: full list not read: %s" % (cnt, len(last), why)
         return items, None
@@ -253,7 +253,7 @@ def _comments(res, store_get=None, asked_at=0.0):
     items = rd.get("last") if isinstance(rd, dict) else None
     if not isinstance(items, list):
         return None, "the comments layout is not readable"
-    return _clean(items), None
+    return _clean(items, keep_approve), None
 
 
 def _read_line(body):
@@ -329,8 +329,59 @@ def _record_excluded(row, author, reader_rule):
     return None
 
 
-def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label=queue_label.DEFAULT_LABEL, store_get=None, clock=None):
-    """-> (status, reason, head): status done | not_ready | not_checked. The reader gate is live_gates.open_gates over the facts of the PR (pr.get, commit.checks, issue.comments.list through send) and the row (read_record, owner); the check of check_name must also be green on that head (queue_label.should_label); with live (--send) the head is read AGAIN with pr.get right before issue.label.add and a head that moved gives not_ready, no label."""
+FILES_OP = "pr.files"      # row 2399, PROPOSAL (Wanda: the Dum-E op names are decided when the PR needs them): detail.files = [path | {filename|path}], detail.count = the whole number of files
+COMMENT_OP = "issue.comment"      # row 2399, PROPOSAL: detail of the call is not read, only its status
+MERGIFY_BODY = "@mergifyio queue"
+GRANT_LOGINS = frozenset({"wanda"}) | frozenset(read_record.RELAY_LOGINS)      # row 2399, NOT CHECKED with Wanda: who posts the per-head WO-GRANT
+
+
+def _files(res):
+    """PURE. (set of paths, None) | (None, why). The list must be shown complete: count == len(files), else NOT CHECKED (never 'not guarded')."""
+    rd = gh_facts.detail_of(res)
+    fl = rd.get("files") if isinstance(rd, dict) else None
+    cnt = rd.get("count") if isinstance(rd, dict) else None
+    if not isinstance(fl, list) or isinstance(cnt, bool) or not isinstance(cnt, int) or cnt != len(fl) or not fl:
+        return None, "the changed-file list is not shown complete"
+    out = set()
+    for f in fl:
+        f = f.get("filename") or f.get("path") if isinstance(f, dict) else f
+        if not isinstance(f, str) or not f:
+            return None, "a changed file has no readable name"
+        out.add(f.lstrip("/"))
+    return out, None
+
+
+def guarded_paths(files, codeowners):
+    """PURE. The files that sit on a path of the CODEOWNERS text of the PR's base: `/dir/` and `/dir` match everything below, `/file` the file, a pattern with * through fnmatch. Comments and blank lines are skipped."""
+    import fnmatch
+    pats = [ln.split()[0] for ln in codeowners.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    hit = set()
+    for f in files:
+        for p in pats:
+            q = p.lstrip("/")
+            if "*" in q or "?" in q:
+                if fnmatch.fnmatch(f, q) or fnmatch.fnmatch(f, q.rstrip("/") + "/*"):
+                    hit.add(f)
+            elif q and (f == q.rstrip("/") or f.startswith(q.rstrip("/") + "/")):
+                hit.add(f)
+    return hit
+
+
+def _granted(comments, pr, head):
+    """PURE. True when a comment by a GRANT_LOGINS login starts with `WO-GRANT-<pr> <head8>` for THIS head (a grant of another head or PR does not count)."""
+    pat = re.compile(r"^WO-GRANT-%s %s(?![0-9a-f])" % (re.escape(str(pr)), head[:8]))
+    for c in comments:
+        u = c.get("user") if isinstance(c, dict) else None
+        login = u.get("login") if isinstance(u, dict) else None
+        body = c.get("body") if isinstance(c, dict) else None
+        if isinstance(login, str) and isinstance(body, str) and login.casefold() in GRANT_LOGINS and pat.match(body.strip()):
+            return True
+    return False
+
+
+def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label=queue_label.DEFAULT_LABEL, store_get=None, clock=None, required=(), guard=None, mergify=False):
+    """-> (status, reason, head): status done | not_ready | not_checked. The reader gate is live_gates.open_gates over the facts of the PR (pr.get, commit.checks, issue.comments.list through send) and the row (read_record, owner); the check of check_name must also be green on that head (queue_label.should_label); with live (--send) the head is read AGAIN with pr.get right before issue.label.add and a head that moved gives not_ready, no label.
+    Row 2399 (all opt-in, off by default): required = more check names that must be green on the head; guard = the CODEOWNERS text of the base (a guarded PR needs 2 non-builder APPROVEs and the per-head WO-GRANT; text not read = NOT CHECKED, nothing labelled); mergify = also post `@mergifyio queue` once per head."""
     call = lambda op, payload, key: send(op, repo, pr, payload, REQUESTER, key)
     out = lambda st, why, head=None: (st, why, head)
     head, author, closed, why = _pr_view(call("pr.get", {}, "queue-read:%s:%s" % (pr, nonce)))
@@ -345,9 +396,10 @@ def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label
     if why:
         return out("not_checked", "commit.checks: " + why, head)
     asked_at = (clock or time.time)()      # the request time, taken just before the list op: the store must not be fetched before its second
-    comments, why = _comments(call("issue.comments.list", {}, "queue-comments:%s:%s:%s" % (pr, head[:8], nonce)), store_get, asked_at)
+    every, why = _comments(call("issue.comments.list", {}, "queue-comments:%s:%s:%s" % (pr, head[:8], nonce)), store_get, asked_at, keep_approve=True)
     if why:
         return out("not_checked", "issue.comments.list: " + why, head)
+    comments = _clean(every)      # row 1887 AP2: the label decision never counts a comment APPROVE; `every` (with the APPROVE lines) only counts the second read of a guarded PR (row 2399, ASKED of Wanda)
     bad = _record_excluded(row, author, reader_rule)
     rowx = dict(row)
     if bad:
@@ -361,12 +413,29 @@ def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label
         basis = basis[len("not checked: "):] if basis.startswith("not checked: ") else basis
         st = "not_checked" if rg == live_gates.NC and not bad and "was retracted" not in basis else "not_ready"      # a retracted APPROVE = no read yet, not a read that failed
         return out(st, ("%s; %s" % (bad, basis)) if bad else basis, head)
+    if guard is not None:
+        if not isinstance(guard, str) or not guard.strip():
+            return out("not_checked", "the CODEOWNERS of the base was not read: guarded or not cannot be told", head)
+        files, why = _files(call(FILES_OP, {}, "queue-files:%s:%s:%s" % (pr, head[:8], nonce)))
+        if why:
+            return out("not_checked", FILES_OP + ": " + why, head)
+        if guarded_paths(files, guard):
+            appr = []
+            live_gates.open_gates(rowx, dict(facts, reads=every), now, reader_rule=reader_rule, approvers=appr)
+            if len(appr) < 2:
+                return out("not_ready", "a guarded PR needs 2 non-builder APPROVEs on head %s, it has %d" % (head[:8], len(appr)), head)
+            if not _granted(every, pr, head):
+                return out("not_ready", "a guarded PR needs the per-head WO-GRANT-%s %s comment" % (pr, head[:8]), head)
     found, cid = _newer_changes(rowx, comments, head)
     if found:
         return out("not_ready", "a newer CHANGES comment (id %s) after the record APPROVE" % cid, head)
     go, why = queue_label.should_label([{"sha8": head[:8], "head": head, "verdict": "APPROVE", "reader": "live_gates"}], runs, head, check_name=check_name, author=author)
     if not go:
         return out("not_ready", why, head)
+    for nm in required:
+        go, why = queue_label.should_label([{"sha8": head[:8], "head": head, "verdict": "APPROVE", "reader": "live_gates"}], runs, head, check_name=nm, author=author)
+        if not go:
+            return out("not_ready", "required check %r: %s" % (nm, why), head)
     why = "%s; check %r success" % (basis, check_name)
     if not live:
         return out("done", why, head)
@@ -378,10 +447,14 @@ def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label
     r = call("issue.label.add", {"labels": [label]}, "queue:%s:%s" % (pr, head2[:8]))      # the head of the FRESH re-read (equal to head here) names the key
     if not _ok(r):
         return out("not_checked", "issue.label.add failed: %s" % str((r or {}).get("status"))[:40], head)
+    if mergify:
+        r = call(COMMENT_OP, {"body": MERGIFY_BODY}, "mergify:%s:%s" % (pr, head2[:8]))      # once per head: the key names the head
+        if not _ok(r):
+            return out("not_checked", "%s failed: %s (the label is set, the comment is not)" % (COMMENT_OP, str((r or {}).get("status"))[:40]), head)
     return out("done", why, head)
 
 
-def run(rows, send, check_name, live=False, repo=DEFAULT_REPO, done=(), reader_rule=READER_RULE, label=queue_label.DEFAULT_LABEL, failed=(), now=None, nonce=None, store_get=None, clock=None):
+def run(rows, send, check_name, live=False, repo=DEFAULT_REPO, done=(), reader_rule=READER_RULE, label=queue_label.DEFAULT_LABEL, failed=(), now=None, nonce=None, store_get=None, clock=None, required=(), guard=None, mergify=False):
     """-> {lines, rc, labelled, would, not_ready, not_checked, refused, keys}. send is the injected Dum-E function send(op, repo, target, payload, requester, key): the ONLY way out; no GitHub client here.
     Dry (live not exactly True; the CLI flag is --send): issue.label.add is never sent and the head is not re-read. keys = the new done keys (--send only). Never writes the KV."""
     live = live is True
@@ -409,7 +482,7 @@ def run(rows, send, check_name, live=False, repo=DEFAULT_REPO, done=(), reader_r
             lines.append(head + "done already labelled (done file), no call")
             continue
         try:
-            st, reason, hsha = decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label, store_get, clock)
+            st, reason, hsha = decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label, store_get, clock, required, guard, mergify)
         except Exception as e:  # a client that raises: this ticket only
             st, reason, hsha = "not_checked", "the client raised %s" % type(e).__name__, None
         if st == "done" and live:
@@ -430,6 +503,17 @@ def run(rows, send, check_name, live=False, repo=DEFAULT_REPO, done=(), reader_r
     return dict(cnt, lines=lines, rc=rc, keys=keys)
 
 
+def _codeowners(repo):
+    """The CODEOWNERS text on origin/main of THIS checkout, only for the bifrost repo; any other repo or a failed git call gives "" (= not read, the tick labels nothing: NOT CHECKED)."""
+    if repo != DEFAULT_REPO:
+        return ""
+    try:
+        p = subprocess.run(["git", "-C", str(Path(__file__).resolve().parents[1]), "show", "origin/main:.github/CODEOWNERS"], capture_output=True, timeout=30)
+        return p.stdout.decode("utf-8") if p.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        return ""
+
+
 def main(argv=None, send=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kv", action="store_true")
@@ -438,6 +522,9 @@ def main(argv=None, send=None):
     ap.add_argument("--check-name", required=True, help="the check that must be green on the head; no default (engine for insyncalan/bifrost-2.0, 'Tests passed' with --repo code for clark)")
     ap.add_argument("--repo", default=DEFAULT_REPO)
     ap.add_argument("--reader-rule", choices=("exact", "same_name"), default=READER_RULE)
+    ap.add_argument("--require-check", action="append", default=[], help="row 2399: one more check that must be green on the head (repeat)")
+    ap.add_argument("--guard", action="store_true", help="row 2399: guarded paths (the base's .github/CODEOWNERS, read from this checkout's origin/main) need 2 non-builder reads and the per-head WO-GRANT")
+    ap.add_argument("--mergify-comment", action="store_true", help="row 2399: post `@mergifyio queue` once per head after the label (--send only)")
     ap.add_argument("--send", action="store_true", help="call issue.label.add (dry without it)")
     try:
         a = ap.parse_args(argv)
@@ -475,7 +562,7 @@ def main(argv=None, send=None):
         return 2
     finally:
         kvl.close()
-    rep = run(rows, send, a.check_name, live=a.send, repo=a.repo, done=done, reader_rule=a.reader_rule, failed=failed)
+    rep = run(rows, send, a.check_name, live=a.send, repo=a.repo, done=done, reader_rule=a.reader_rule, failed=failed, required=tuple(a.require_check), guard=_codeowners(a.repo) if a.guard else None, mergify=a.mergify_comment)
     print("\n".join(rep["lines"]))
     if a.send and rep["keys"]:
         try:

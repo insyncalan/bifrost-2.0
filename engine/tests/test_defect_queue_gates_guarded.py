@@ -1,5 +1,5 @@
 """Row 2399 (RED FIRST, draft): the queue tick labels `queue` and posts `@mergifyio queue` only after the reads, the three required checks and, on a guarded path, the per-head WO-GRANT.
-Fakes only: no GitHub, no KV. PROPOSAL, NOT CHECKED: the Dum-E op `pr.files` (changed-file list), the WO-GRANT comment text `WO-GRANT <head8>` and the comment op `issue.comment` are not in the code today (ticket Open question 1 and 2); the first read of the ticket fixes the names."""
+Fakes only: no GitHub, no KV. PROPOSAL, NOT CHECKED: the Dum-E op `pr.files` (changed-file list), the WO-GRANT comment text `WO-GRANT-<pr> <head8>` (Wanda 01:16) and the comment op `issue.comment` are not in the code today (ticket Open question 1 and 2); the first read of the ticket fixes the names."""
 import copy
 import sys
 import unittest
@@ -11,7 +11,9 @@ from tests import gh_facts_samples as samples  # noqa: E402
 from tests.test_g11_queue_tick import AT, HEAD, NEW, Fake, cm, row, run_obj  # noqa: E402
 
 GUARDED, PLAIN = ["engine/bifrost/collector.py"], ["docs/readme.md"]
-GRANT = "WO-GRANT %s" % HEAD[:8]
+OWNERS = "/.github/ @x\n/tools/ @x\n/engine/bifrost/ @x\n"
+GATES = dict(required=("engine", "Scan"), guard=OWNERS, mergify=True)      # the three checks: read-gate is the check name, engine and Scan are required too
+GRANT = "WO-GRANT-7 %s" % HEAD[:8]
 CHECKS = [run_obj("read-gate"), run_obj("engine"), run_obj("Scan")]
 
 
@@ -35,7 +37,7 @@ class Gates(Fake):
 
 def tick(fake, comments, files=PLAIN, checks=CHECKS):
     f = fake if fake is not None else Gates(files=files, comments={7: comments}, checks={7: checks})
-    out = qt.run({"1": row()}, f, "read-gate", live=True)
+    out = qt.run({"1": row(owner="row-owner")}, f, "read-gate", live=True, **GATES)
     return f, out
 
 
@@ -62,7 +64,7 @@ class QueueGates(unittest.TestCase):
         two = [cm("reader-b"), cm("reader-d")]
         f, _ = tick(Gates(files=GUARDED, comments={7: two}, checks={7: CHECKS}), None)
         self.assertEqual(len(f.labels()), 0, "2 reads but no grant: no label")
-        other = two + [cm("reader-c", login="wanda", line="WO-GRANT %s" % NEW[:8])]
+        other = two + [cm("reader-c", login="wanda", line="WO-GRANT-7 %s" % NEW[:8])]
         f, _ = tick(Gates(files=GUARDED, comments={7: other}, checks={7: CHECKS}), None)
         self.assertEqual(len(f.labels()), 0, "a grant for another head does not count")
 
@@ -70,19 +72,22 @@ class QueueGates(unittest.TestCase):
         f, out = tick(None, [cm("reader-b")])
         self.assertEqual((len(f.labels()), len(f.mergify())), (1, 1))
         f2 = Gates(files=PLAIN, comments={7: [cm("reader-b")]}, checks={7: CHECKS})
-        qt.run({"1": row()}, f2, "read-gate", live=True, done={"queue:7:%s" % HEAD[:8]})
+        qt.run({"1": row(owner="row-owner")}, f2, "read-gate", live=True, **GATES, done={"queue:7:%s" % HEAD[:8]})
         self.assertEqual((len(f2.labels()), len(f2.mergify())), (0, 0), "the done key: no second label, no second comment")
 
     def test_a_head_change_drops_the_queue_claim(self):      # AP5
         f = Gates(files=PLAIN, comments={7: [cm("reader-b", sha8=HEAD[:8])]}, checks={7: CHECKS}, heads={7: NEW})
-        qt.run({"1": row()}, f, "read-gate", live=True)
+        qt.run({"1": row(owner="row-owner")}, f, "read-gate", live=True, **GATES)
         self.assertEqual(len(f.labels()), 0, "the read and the checks of the old head do not count on the new head")
 
     def test_an_unread_gate_is_not_checked_and_nothing_is_labelled(self):      # AP6
         f = Gates(files=None, comments={7: [cm("reader-b")]}, checks={7: CHECKS})      # the changed-file list cannot be read
-        out = qt.run({"1": row()}, f, "read-gate", live=True)
+        out = qt.run({"1": row(owner="row-owner")}, f, "read-gate", live=True, **GATES)
         self.assertEqual((len(f.labels()), out["rc"]), (0, 2))
         self.assertTrue(any("not_checked" in l for l in out["lines"]), out["lines"])
+        f = Gates(files=PLAIN, comments={7: [cm("reader-b")]}, checks={7: CHECKS})      # the CODEOWNERS of the base cannot be read
+        out = qt.run({"1": row(owner="row-owner")}, f, "read-gate", live=True, **dict(GATES, guard=""))
+        self.assertEqual((len(f.labels()), out["rc"]), (0, 2))
 
 
 if __name__ == "__main__":
