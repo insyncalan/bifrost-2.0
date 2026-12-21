@@ -92,7 +92,7 @@ class AP1(Base):
         self.assertEqual(rc, 2)
         self.assertEqual(sum(1 for l in o.splitlines() if "NOT CHECKED" in l), 1, o)
         self.assertIn("link=absent", self.log_lines()[-1])
-        self.assertEqual(self.got(), ["move --kv --prs %s" % self.list])        # the mover still ran, dry
+        self.assertEqual(self.got(), ["move --kv --prs %s --flag-stuck %s" % (self.list, os.path.join(os.path.dirname(self.list), "stuck-seen.json"))])        # the mover still ran, dry
         os.unlink(self.calls)
         rc, o, e = self.run_wrapper(PR_MERGED_MOVER=os.path.join(self.d, "nope.py"))
         self.assertEqual(rc, 2)
@@ -105,7 +105,7 @@ class AP2(Base):
     def test_the_wrapper_runs_the_mover_after_the_linker(self):
         rc, o, e = self.run_wrapper()
         self.assertEqual(rc, 0, o + e)
-        self.assertEqual(self.got(), ["link --prs %s" % self.list, "move --kv --prs %s" % self.list])
+        self.assertEqual(self.got(), ["link --prs %s" % self.list, "move --kv --prs %s --flag-stuck %s" % (self.list, os.path.join(os.path.dirname(self.list), "stuck-seen.json"))])
         self.assertIn("link=0", self.log_lines()[0])
         self.assertIn("mover=0", self.log_lines()[0])
 
@@ -118,7 +118,7 @@ class AP2(Base):
         env = dict(PR_MERGED_CHECKOUT=ck)
         rc, o, e = self.run_wrapper(PR_MERGED_TOOL="", PR_MERGED_MOVER="", **env)         # empty = the defaults apply (${VAR:-default})
         self.assertEqual(rc, 0, o + e)
-        self.assertEqual(self.got(), ["link --prs %s" % self.list, "move --kv --prs %s" % self.list])
+        self.assertEqual(self.got(), ["link --prs %s" % self.list, "move --kv --prs %s --flag-stuck %s" % (self.list, os.path.join(os.path.dirname(self.list), "stuck-seen.json"))])
 
     def test_the_shipped_tools_accept_the_arguments_the_wrapper_passes(self):
         """the original bug class: the wrapper passed --merged to a linker that takes --prs. --help only: nothing is read or written."""
@@ -162,7 +162,7 @@ class AP3(Base):
 
 class AP4(Base):
     def test_dry_and_apply_arguments_reach_both_tools(self):
-        L, M = "link --prs %s" % self.list, "move --kv --prs %s" % self.list
+        L, M = "link --prs %s" % self.list, "move --kv --prs %s --flag-stuck %s" % (self.list, os.path.join(os.path.dirname(self.list), "stuck-seen.json"))
         rc, o, e = self.run_wrapper()                                   # both flags absent: both dry
         self.assertEqual(rc, 0, o + e)
         self.assertEqual(self.got(), [L, M])

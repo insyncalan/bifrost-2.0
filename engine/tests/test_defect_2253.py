@@ -28,7 +28,7 @@ class Order(Base):
     def test_the_wrapper_runs_the_gh_state_step_between_linker_and_mover(self):
         rc, o, e = self.run_wrapper()
         self.assertEqual(rc, 0, o + e)
-        self.assertEqual(self.got(), ["link --prs %s" % self.list, "gstate --kv --prs %s" % self.list, "move --kv --prs %s" % self.list])
+        self.assertEqual(self.got(), ["link --prs %s" % self.list, "gstate --kv --prs %s" % self.list, "move --kv --prs %s --flag-stuck %s" % (self.list, os.path.join(os.path.dirname(self.list), "stuck-seen.json"))])
         self.assertEqual(sum(1 for t in self.got() if t.startswith("gstate")), 1)
         with open(WRAPPER) as fh:
             src = fh.read()
@@ -96,7 +96,7 @@ class Modes(Base):
         rc, o, e = self.run_wrapper(PR_MERGED_GSTATE=os.path.join(self.d, "nope.py"))
         self.assertEqual(rc, 2, o + e)
         self.assertEqual(sum(1 for l in o.splitlines() if "NOT CHECKED" in l), 1, o)
-        self.assertEqual(self.got(), ["link --prs %s" % self.list, "move --kv --prs %s" % self.list])
+        self.assertEqual(self.got(), ["link --prs %s" % self.list, "move --kv --prs %s --flag-stuck %s" % (self.list, os.path.join(os.path.dirname(self.list), "stuck-seen.json"))])
         self.assertIn("gstate=absent", self.log_lines()[-1])
 
     def test_a_stale_list_skips_the_step(self):
