@@ -146,9 +146,16 @@ def row_of(p):
     return "ok", t, ""
 
 
+def is_follow_up(p, t):
+    """PURE. Row 2405: True when the title of PR p starts `Row <t> follow-up` and a colon or a space follows. A follow-up of row t never links the row by itself and never counts as a second PR of it."""
+    title = p.get("title")
+    return isinstance(title, str) and re.match(r"Row %s follow-up[: ]" % re.escape(t), title) is not None
+
+
 def plan(rows, prs, window_from=None):
     """PURE. -> (links [(row, pr)], listed [lines], fatal [NOT CHECKED lines]). A fatal line means nothing is to be written. A listed line `NOT CHECKED: PR n: row t not linked: ...` is a link pr_set would refuse (pinned row, PR number outside 1..99999999): the same line in dry and --apply."""
     listed, fatal, by_row, rows_of, uncovered = [], [], {}, {}, {}
+    followups = {}      # row 2405: {row: [follow-up PR numbers]}
     skipped = []      # row 2400: a case the linker cannot decide is NOT CHECKED for THOSE rows and PRs only; `fatal` keeps only a feed that is not a feed (the whole run stops)
     for i, x in enumerate(prs):
         if not (isinstance(x, dict) and _ok(x.get("number"))):
@@ -186,8 +193,11 @@ def plan(rows, prs, window_from=None):
                 continue
         if n in by_row.get(t, []):      # the same PR listed twice (paging overlap) is one PR
             continue
-        by_row.setdefault(t, []).append(n)
         rows_of.setdefault(n, set()).add(t)
+        if is_follow_up(p, t):      # row 2405: a follow-up of row t is kept apart from the PRs that link it
+            followups.setdefault(t, []).append(n)
+            continue
+        by_row.setdefault(t, []).append(n)
     for n, ts in sorted(rows_of.items()):
         if len(ts) > 1:
             skipped.append("NOT CHECKED: PR %d names %d rows (%s)" % (n, len(ts), ", ".join("row " + _c(x) for x in sorted(ts, key=lambda s: (len(s), s)))))
@@ -195,6 +205,12 @@ def plan(rows, prs, window_from=None):
                 by_row[x] = [m for m in by_row.get(x, []) if m != n]      # none of its rows is linked from this PR
                 if not by_row[x]:
                     del by_row[x]
+    for t, fs in sorted(followups.items(), key=lambda kv: (len(kv[0]), kv[0])):
+        fl = ", ".join("PR %d" % x for x in fs)
+        if t not in by_row:
+            skipped.append("NOT CHECKED: row %s: only follow-up PRs name it (%s), no first PR in the feed, nothing written" % (_c(t), fl))
+        elif len(by_row[t]) == 1:
+            listed.append("NOTE: row %s: %s %s follow-up of PR %d, not linked (the row's pr is PR %d)" % (_c(t), fl, "is a" if len(fs) == 1 else "are", by_row[t][0], by_row[t][0]))
     links = []
     for t, ns in sorted(by_row.items(), key=lambda kv: (len(kv[0]), kv[0])):
         multi = None
