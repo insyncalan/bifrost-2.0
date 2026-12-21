@@ -146,5 +146,24 @@ class Search(unittest.TestCase):
         self.assertEqual((k.bucket.row("2386")["pr"], k.bucket.row("2387")["pr"]), (2925, 2923))
 
 
+class RealSearcher(unittest.TestCase):
+    def run_with(self, stdout, rc=0):
+        import json
+        seen = []
+
+        def run(cmd, **kw):
+            seen.append(cmd)
+            return type("R", (), {"stdout": stdout if isinstance(stdout, str) else json.dumps(stdout), "returncode": rc})()
+        return seen, run
+
+    def test_the_search_is_one_read_op_for_row_n_and_a_cut_or_final_less_answer_raises(self):      # AP3d
+        seen, run = self.run_with({"status": "done", "detail": {"prs": [found(5, "Row 9: x")], "complete": True}})
+        self.assertEqual([x["number"] for x in plm.dume_searcher(CLARK, "9", run=run)], [5])
+        self.assertEqual(seen[0][1:], ["pr", "search", "--repo", CLARK, "--state", "closed", "--merged", "true", "--n", "20", "Row 9", "--json"])
+        for bad in ({"status": "done", "detail": {"prs": [], "complete": False}}, {"status": "failed"}, "not json", {"status": "queued", "detail": {"prs": [], "complete": True}}):
+            with self.assertRaises(RuntimeError, msg=repr(bad)):
+                plm.dume_searcher(CLARK, "9", run=self.run_with(bad)[1])
+
+
 if __name__ == "__main__":
     unittest.main()
