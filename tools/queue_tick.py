@@ -332,7 +332,7 @@ def _record_excluded(row, author, reader_rule):
 FILES_OP = "pr.files"      # row 2399, PROPOSAL (Wanda: the Dum-E op names are decided when the PR needs them): detail.files = [path | {filename|path}], detail.count = the whole number of files
 COMMENT_OP = "issue.comment"      # row 2399, PROPOSAL: detail of the call is not read, only its status
 MERGIFY_BODY = "@mergifyio queue"
-GRANT_LOGINS = frozenset({"wanda"}) | frozenset(read_record.RELAY_LOGINS)      # row 2399, NOT CHECKED with Wanda: who posts the per-head WO-GRANT
+GRANT_LOGINS = frozenset({"wanda"})      # row 2399 (Wanda 01:19): the per-head WO-GRANT is posted by wanda only, no relay login
 
 
 def _files(res):

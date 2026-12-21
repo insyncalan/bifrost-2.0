@@ -67,6 +67,9 @@ class QueueGates(unittest.TestCase):
         other = two + [cm("reader-c", login="wanda", line="WO-GRANT-7 %s" % NEW[:8])]
         f, _ = tick(Gates(files=GUARDED, comments={7: other}, checks={7: CHECKS}), None)
         self.assertEqual(len(f.labels()), 0, "a grant for another head does not count")
+        relay = two + [cm("reader-c", login=sorted(qt.read_record.RELAY_LOGINS)[0], line=GRANT)]
+        f, _ = tick(Gates(files=GUARDED, comments={7: relay}, checks={7: CHECKS}), None)
+        self.assertEqual(len(f.labels()), 0, "a grant by a relay login does not count (wanda only)")
 
     def test_label_and_mergify_comment_once_per_head(self):      # AP4
         f, out = tick(None, [cm("reader-b")])
