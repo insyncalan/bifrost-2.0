@@ -54,7 +54,7 @@ class Runner(Base):
         self.assertEqual(self.go(f), 0)
         argv = f.calls[0][0]
         self.assertTrue(argv[1].endswith("tools/queue_tick.py"))
-        self.assertEqual(argv[2:], ["--kv", "--check-name", "engine", "--repo", REPO, "--state", os.path.join(self.sd, "queue")])
+        self.assertEqual(argv[2:], ["--kv", "--check-name", "engine", "--repo", REPO, "--state", os.path.join(self.sd, "queue"), "--require-check", "read-gate", "--require-check", "Scan", "--guard", "--mergify-comment"])      # row 2399: the bifrost repo carries the gates
         self.assertNotIn("--send", argv)
 
     def test_check_name_is_always_passed(self):

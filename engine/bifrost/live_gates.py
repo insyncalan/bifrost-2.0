@@ -102,7 +102,7 @@ def _listed(by, owners, authors, author, reader_rule):
     return f in (authors or set())
 
 
-def _read(row, facts, head, stage, now, reader_rule=None):
+def _read(row, facts, head, stage, now, reader_rule=None, approvers=None):
     """-> (value, why) of the READ gate. Only reads on the EXACT head decide: the row's read_record (read_record_write.py) and the READ comments in facts.reads are both candidates, the NEWEST BY TIME wins (record `at`, comment created_at; equal time: CHANGES wins). A read of another head never beats a read on this head; with no read on this head at all it gives fail 'stale (head moved)'.
     A comment counts only when (a) its commenter login equals the reader named in the line OR is one of RELAY_LOGINS, (b) neither the named reader nor the commenter is the row owner or the PR author (relayed or not), (c) the named reader is not a repost marker, not a relay login (a bot account is not a person) and has a plain name, (d) its time is readable and not after now; the row must have an owner and the facts a PR author, else no comment counts. A READ line 'READ <PR> <sha8> RETRACTED (Name, ...)' on this head, by that named reader himself or a relay login, at or after his APPROVE (equal time: the retraction wins) cancels that APPROVE; when every read on the head is cancelled the gate is not checked; a CHANGES or a fresh APPROVE after the retraction counts; a retraction on another head is ignored. A read_record whose `at` is not readable cannot be ordered and is not used (alone: not checked). A READ line that does not count = not checked; no READ at all = wait at stage 3/4, else not checked."""
     on, other, retracted, skipped, bad_rr, untimed = [], [], [], 0, None, []
@@ -162,6 +162,12 @@ def _read(row, facts, head, stage, now, reader_rule=None):
             continue
         (on if p["sha8"] == head[:8] else other).append((at, p["verdict"] == "CHANGES", p["verdict"], p["sha8"], by, _key(by)))
     live = [x for x in on if not (x[2] == "APPROVE" and cancelled(x[5], x[0], retracted))]      # a retraction on this head by the same named reader, not older than the APPROVE (equal time: the retraction wins), cancels it
+    if approvers is not None:      # row 2399: the readers whose own newest read on this head is a live APPROVE (a guarded PR needs 2); filled only when the caller passes a list
+        newest = {}
+        for x in live:
+            if x[5] not in newest or (x[0], x[1]) >= (newest[x[5]][0], newest[x[5]][1]):
+                newest[x[5]] = x
+        approvers.extend(sorted(k for k, x in newest.items() if x[2] == "APPROVE"))
     if on and not live:
         return NC, "the APPROVE on head %s was retracted by its reader" % head[:8]
     if live:
@@ -231,7 +237,7 @@ def _repo_refusal(row, facts):
     return ""
 
 
-def open_gates(row, facts, now=None, reader_rule=None):
+def open_gates(row, facts, now=None, reader_rule=None, approvers=None):
     """PURE. {gates: {ci_scan, pointmap, ci, read, merge, argos}, basis: {gate: one-line reason}} for a row of stage 2 to 6 from the facts of its OPEN PR; {} for any other stage.
     Every gate is NC when its fact is missing, the facts name another PR than the row's, or the head is not a full 40 character sha."""
     now = time.time() if now is None else now
@@ -260,7 +266,7 @@ def open_gates(row, facts, now=None, reader_rule=None):
     for gid, src, names in (("ci_scan", runs, (SCAN_NAME,)), ("pointmap", runs, (MAP_NAME,)), ("ci", runs, ci_names), ("argos", sts, (ARGOS_NAME,))):
         g[gid], why = _last(src, names, now)
         b[gid] = why if g[gid] != NC else "not checked: " + why
-    g["read"], why = _read(row, facts, head, stage, now, reader_rule)
+    g["read"], why = _read(row, facts, head, stage, now, reader_rule, approvers)
     b["read"] = why if g["read"] != NC else "not checked: " + why
     ms = facts.get("merge_state")
     if ms not in MERGE_STATES:
