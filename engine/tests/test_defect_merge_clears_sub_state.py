@@ -60,7 +60,7 @@ class Clear(unittest.TestCase):
     def test_moves_that_keep_a_sub_state_are_unchanged(self):      # AP3
         for step, sub in (("3", "qa"), ("4", "ready_to_merge"), ("4R", "rework")):
             with self.subTest(step=step):
-                k = ledger({"1": dict(krow(stage=2, sub=None), stage_numbering=2)})
+                k = ledger({"1": krow(stage=3, sub="qa") if step == "4R" else dict(krow(stage=2, sub=None), stage_numbering=2)})
                 k.move("1", step, "t", "r", apply=True)
                 p = k.stage_sender.requests[0]["payload"]
                 self.assertEqual(p["sub_state"], sub)
