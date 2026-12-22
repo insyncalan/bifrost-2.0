@@ -257,8 +257,22 @@ def live_body_reader():
     return read
 
 
+def body_tickets(rows, tickets):
+    """PURE. The tickets whose stored body --refresh-bodies reads: the stage 2 rows this run counts AND the rows at stage 3 (QA). A row the merged_catchup route moved 1 -> 3 never was at stage 2, so bodies.json never got its body and qa_facts_make said `no ticket body` (WO-M74322). Stage 1, 4, 5, 6 and a key that is not a plain number are left alone; a row engine_view refuses is skipped (the stage 2 pass already says it). -> sorted ticket numbers as text."""
+    got = set(tickets)
+    for t, r in (rows or {}).items():
+        if not (isinstance(r, dict) and isinstance(t, str) and t.isascii() and t.isdigit()):
+            continue
+        try:
+            if kv_ledger.engine_view(r)[0] == 3:
+                got.add(t)
+        except kv_ledger.NotChecked:
+            continue
+    return sorted(got, key=int)
+
+
 def refresh_bodies(a, tickets, bodies, body_reader, out):
-    """row 2351: merge the stored body of each stage-2 ticket into `bodies` (and, with --write, into the --bodies file, whole; without --write one would-write line and nothing written). A body that cannot be read keeps its old entry and is one NOT CHECKED line; nothing is ever dropped. -> True when anything is NOT CHECKED."""
+    """row 2351: merge the stored body of each stage-2 or stage-3 ticket (body_tickets) into `bodies` (and, with --write, into the --bodies file, whole; without --write one would-write line and nothing written). A body that cannot be read keeps its old entry and is one NOT CHECKED line; nothing is ever dropped. -> True when anything is NOT CHECKED."""
     bad = False
     for t in tickets:
         try:
@@ -473,8 +487,8 @@ def _main(argv, reader, clock, out, head_reader=None, body_reader=None):
         sweep = sweep_runner.load()
     except (OSError, ValueError, RecursionError) as e:
         return stale("NOT CHECKED: an input file was not read (%s: %s)" % (type(e).__name__, e))
-    if a.refresh_bodies:      # row 2351: only the stage-2 rows this run counts; the rest of the file stays as it is
-        if refresh_bodies(a, tickets, bodies, body_reader or live_body_reader(), out):
+    if a.refresh_bodies:      # row 2351: only the stage-2 rows this run counts (WO-M74322: and the stage-3 rows); the rest of the file stays as it is
+        if refresh_bodies(a, body_tickets(got[0], tickets), bodies, body_reader or live_body_reader(), out):
             rc = 2
     _BODIES.clear()
     _BODIES.update({str(k): v for k, v in bodies.items()})      # the per-row repo of the head reader (Repo: line)

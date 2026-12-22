@@ -103,3 +103,29 @@ class Refresh(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RefreshStage3(Refresh):
+    """WO-M74322: a row the merged_catchup route moved 1 -> 3 never was at stage 2; its body must reach bodies.json too (qa_facts_make: `no ticket body`)"""
+    def test_a_stage_3_row_gets_its_body_and_stage_1_4_5_do_not(self):
+        self.bodies({"90": "keep 90", "91": "keep 91", "92": "keep 92"})
+        r = Reader({"10": BODY, "30": NEW, "90": "must not", "91": "must not", "92": "must not"})
+        rows = {"10": row(), "30": dict(row(), stage=3), "90": dict(row(), stage=1), "91": dict(row(), stage=4), "92": dict(row(), stage=5)}
+        self.go(r, rows=rows)
+        st = self.stored()
+        self.assertEqual((st["10"], st["30"]), (BODY, NEW))
+        self.assertEqual((st["90"], st["91"], st["92"]), ("keep 90", "keep 91", "keep 92"))
+        self.assertEqual(sorted(r.calls), ["10", "30"], r.calls)
+
+    def test_an_unreadable_stage_3_body_keeps_the_old_entry_and_is_not_checked(self):
+        self.bodies({"30": "old thirty"})
+        rc, lines = self.go(Reader({"10": BODY}), rows={"10": row(), "30": dict(row(), stage=3)})
+        self.assertEqual(self.stored()["30"], "old thirty")
+        self.assertEqual(len([x for x in lines if x.startswith("NOT CHECKED: ticket 30: ") and "old entry" in x]), 1, lines)
+        self.assertEqual(rc, 2, lines)
+
+    def test_a_stage_3_row_alone_is_read_even_with_no_stage_2_row(self):
+        self.bodies({})
+        r = Reader({"30": BODY})
+        self.go(r, rows={"30": dict(row(), stage=3)})
+        self.assertEqual((self.stored(), r.calls), ({"30": BODY}, ["30"]))
