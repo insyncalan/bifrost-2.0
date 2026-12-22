@@ -72,6 +72,18 @@ if [ "$CLARK" = 1 ]; then
   CMODS=$(gdiff -M --name-only --diff-filter=AM "$MB" "$HEAD" 2>/dev/null | grep -E '^tests/test_[^/]*\.py$')
   CDEL=$(gdiff -M --name-only --diff-filter=D "$MB" "$HEAD" 2>/dev/null | grep -E '^tests/test_[^/]*\.py$')
   OTHER=$(gdiff --name-only "$MB" "$HEAD" 2>/dev/null | grep -E '(^|/)test_[^/]*\.py$' | grep -Ev '^tests/test_[^/]*\.py$' | head -1)
+  # Row 2419 (P0): a MERGED PR is part of main, so its diff against origin/main is empty. Only then (a PR number, all three lists empty, state MERGED read with gh in this script's own env, outside every PR step) the changed tests are
+  # the test files of the PR's own file list (GitHub: status + path), used only when that list's head is the checked-out HEAD. A PR that is not merged, or whose state could not be read, keeps today's answer below; a list that could
+  # not be read, or is for another head, is NOT_CHECKED naming why (both heads). removed = deleted; added, modified, changed, renamed (new path) = changed.
+  if [ -z "$CMODS" ] && [ -z "$CDEL" ] && [ -z "$OTHER" ] && [ -n "$PR" ] && [ "$("$GH" pr view "$PR" --repo "$REPO_SLUG" --json state -q .state 2>/dev/null)" = MERGED ]; then
+    PHEAD=$("$GH" api "repos/$REPO_SLUG/pulls/$PR" --jq .head.sha 2>/dev/null) || PHEAD=""
+    PFILES=$("$GH" api "repos/$REPO_SLUG/pulls/$PR/files" --paginate --jq '.[]|"\(.status)\t\(.filename)"' 2>/dev/null); PFRC=$?
+    if [ -z "$PHEAD" ] || [ "$PFRC" -ne 0 ]; then echo "QA $REF $H8 NOT_CHECKED no changed tests (merged PR: its file list or head could not be read from GitHub)"; exit 2; fi
+    if [ "$PHEAD" != "$HEAD" ]; then echo "QA $REF $H8 NOT_CHECKED no changed tests (merged PR: GitHub's head ${PHEAD:0:8} is not the checked-out head $H8)"; exit 2; fi
+    CMODS=$(printf '%s\n' "$PFILES" | awk -F'\t' '$1!="removed"{print $2}' | grep -E '^tests/test_[^/]*\.py$')
+    CDEL=$(printf '%s\n' "$PFILES" | awk -F'\t' '$1=="removed"{print $2}' | grep -E '^tests/test_[^/]*\.py$')
+    OTHER=$(printf '%s\n' "$PFILES" | cut -f2 | grep -E '(^|/)test_[^/]*\.py$' | grep -Ev '^tests/test_[^/]*\.py$' | head -1)
+  fi
   if [ -z "$CMODS" ] && [ -z "$CDEL" ] && [ -z "$OTHER" ]; then echo "QA $REF $H8 NOT_CHECKED no changed tests (nothing to run: a change with no test is not QA-passed)"; exit 2; fi
   [ -n "$OTHER" ] && NOTCHK+=("tests outside tests/: $OTHER")
   while IFS= read -r d <&3; do [ -n "$d" ] && FAILED+=("test_deleted:${d#tests/}"); done 3<<< "$CDEL"
