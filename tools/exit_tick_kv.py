@@ -93,16 +93,23 @@ def kv_tickets(kvl, events, labels_of=None, donecheck_dir=nocode_route.DEFAULT_D
 
 
 def kv_nocode_moves(kvl, tickets, revs, apply=False):
-    """Row 2392: the 2 -> 3 move of every ticket kv_tickets marked `no_code`: ONE kvl.move at the revision read, the QA server set on the row as in kv_writer. Dry unless apply is exactly True.
-    -> ([{ticket, head8, applied}], [NOT CHECKED lines]). A ticket without `no_code` is never touched."""
+    """Row 2392: the 2 -> 3 move of every ticket kv_tickets marked `no_code`: first the row field no_code true (nocode_route.set_no_code, one same-stage guard write, because kv_ledger.MOVE_FIELDS has no no_code and the guard refuses to set it at stage 4+), then ONE kvl.move at the revision that write left, the QA server set on the row as in kv_writer. Dry unless apply is exactly True.
+    -> ([{ticket, head8, applied}], [NOT CHECKED lines]). A ticket without `no_code` is never touched; a refusal (NotChecked, Refused, a failed write) is a NOT CHECKED line and the ticket stays at stage 2."""
     moves, nc = [], []
     for t in sorted((t for t, v in tickets.items() if isinstance(v, dict) and v.get("no_code")), key=lambda x: (len(str(x)), str(x))):
         h8 = nocode_route.MARK
+        rev, lines = nocode_route.set_no_code(kvl, t, apply=apply is True)
+        if lines:
+            nc.extend(lines)
+            continue
+        if rev is None:
+            nc.append("NOT CHECKED: ticket %s: no revision after the no_code write, nothing moved" % t)
+            continue
         try:
-            got = kvl.move(t, "3", cmd=KV_CMD, reason="NO_CODE_DONECHECK", apply=apply is True, if_rev=revs.get(t), fields={"qa_assignee": QA_ASSIGNEE, "no_code": True})
-        except kv_ledger.NotChecked as e:
+            got = kvl.move(t, "3", cmd=KV_CMD, reason="NO_CODE_DONECHECK", apply=apply is True, if_rev=rev if apply is True else revs.get(t), fields={"qa_assignee": QA_ASSIGNEE})
+        except (kv_ledger.NotChecked, kv_ledger.Refused) as e:
             msg = str(e)
-            nc.append(msg if msg.startswith("NOT CHECKED") else "NOT CHECKED: ticket %s: %s" % (t, msg))
+            nc.append(msg if msg.startswith(("NOT CHECKED", "REFUSED")) else "NOT CHECKED: ticket %s: %s" % (t, msg))
             continue
         if apply is True and not got.get("applied"):
             nc.append("NOT CHECKED: ticket %s: %s" % (t, KV_NO_MOVE))

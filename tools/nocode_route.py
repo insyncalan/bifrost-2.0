@@ -65,17 +65,36 @@ def _res(ticket, why=None):
 
 
 def _write(kvl, ticket, res, new, got, reason, apply):
+    """a STAGE change leaves as ONE Dum-E queue request through kvl.send_stage (row 2276: no in-process guard.write for a stage change), the fields it changes riding along as stage_queue.diff_fields does; a refusal of any kind is a NOT CHECKED note, nothing else is tried"""
     res["new"] = new
     if apply is not True:
         res["notes"].append("dry: would write")
         return res
+    from bifrost import stage_queue
+    old = got[0]
     try:
-        res["rev"] = kvl.write_row(ticket, new, got[1], got[0], CMD, reason, by=BY)
-    except Exception as e:      # noqa: BLE001  (the guard's refusal is listed as it came, never bypassed)
-        res["notes"].append(NC + "ticket %s: the guard refused or the write failed (%s: %s), nothing written" % (ticket, type(e).__name__, str(e)[:200]))
+        kvl.send_stage(ticket, new.get("stage"), new.get("sub_state"), stage_queue.with_sub_state_clear(old, new, stage_queue.diff_fields(old, new)), got[1], CMD, reason, by=BY)
+    except Exception as e:      # noqa: BLE001  (NotChecked, Refused, QueueUnreachable, the queue's or the guard's refusal: listed as it came, never bypassed)
+        res["notes"].append(NC + "ticket %s: the stage request was refused or failed (%s: %s), nothing written" % (ticket, type(e).__name__, str(e)[:200]))
         return res
     res["applied"] = True
     return res
+
+
+def set_no_code(kvl, ticket, apply=False):
+    """Row 2392: set the ROW field no_code true on a stage 2 row, in ONE same-stage guard.write (compare-and-set, like set_p_rank), BEFORE the 2 -> 3 move: the Dum-E stage request and kvl.move carry only their own field list (kv_ledger.MOVE_FIELDS has no no_code), and the guard (#1428) refuses to set or change it at stage 4 or higher, so it is set here at stage 2. -> (rev or None, [NOT CHECKED lines]); the rev is the row's revision after the write (the old one when the field was already true or nothing is written)."""
+    got = kvl.get(ticket)
+    if got is None or not isinstance(got[0], dict):
+        return None, [NC + "ticket %s: no row in the KV, no_code not set" % ticket]
+    if got[0].get("no_code") is True:
+        return got[1], []
+    if apply is not True:
+        return got[1], []
+    try:
+        rev = kvl.write_row(ticket, dict(got[0], no_code=True), got[1], got[0], CMD, "no-code ticket: row field no_code", by=BY)
+    except Exception as e:      # noqa: BLE001
+        return None, [NC + "ticket %s: no_code was not written (%s: %s), nothing moved" % (ticket, type(e).__name__, str(e)[:200])]
+    return rev, []
 
 
 def _read(kvl, ticket, want_stage, directory):
