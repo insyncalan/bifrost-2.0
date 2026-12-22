@@ -1,4 +1,4 @@
-"""Row 2414 (follow-up of row 2404, Jarvis WO-M74078/81, 22-12 04:36-04:37): after #1420 the exit facts run still printed "the row's head X is not the READY_FOR_QA head Y, nothing moved" for rows 2390 and 2398.
+"""Follow-up of row 2404 (no row number yet; Jarvis WO-M74078/81, 22-12 04:36-04:37): after #1420 the exit facts run still printed "the row's head X is not the READY_FOR_QA head Y, nothing moved" for rows 2390 and 2398.
 Live facts (kv + feed-runs.jsonl): row 2390 pr 1407 (int), the only ticketed READY_FOR_QA is for PR 1404 (the closed predecessor), the events of PR 1407 carry ticket null. Row 2398 pr 1413: the latest ticketed event is PR 1415 (head 96f89bfc), the PR 1413 event with ticket 2398 and the row head is older.
 The run log read keeps ONE event per ticket (the latest), so the event of the row's own PR is lost. Now the signal comes from the event of the ROW's PR: the ticket's latest event when it is for the row's PR, else the latest event of the row's PR (by_pr) when its ticket is null or the row's own.
 Fakes only: no KV, no feed, no network."""

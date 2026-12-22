@@ -47,7 +47,7 @@ def kv_writer(kvl, revs, put):
     return write
 
 
-def kv_tickets(kvl, events):
+def kv_tickets(kvl, events, by_pr=None):
     """-> (tickets, revs, not_checked lines): the --kv source. tickets: one entry per KV row at engine stage 2 (the revision is read per row with kvl.get; a row that is no longer at stage 2 then is left out), ready_for_qa from the run log events,
     builder from the row field. A key whose read failed and a row outside the stage rules are listed as NOT CHECKED lines. Raises kv_ledger.NotChecked."""
     rows = kvl.rows()
@@ -65,7 +65,13 @@ def kv_tickets(kvl, events):
             lines.append("NOT CHECKED: ticket %s: %s" % (t, e))
             continue
         b = kv_ledger.field_of(got[0], "builder")
-        sig, why = et._signal_of(events.get(t), t)
+        rpr = kv_ledger.field_of(got[0], "pr")
+        ev = events.get(t)
+        if type(rpr) is int and by_pr and not (isinstance(ev, dict) and et._signal_of(ev, t)[0] and et._signal_of(ev, t)[0]["pr"] == rpr):      # the 2404 follow-up (Jarvis WO-M74078): the ticket's latest event is for another PR (2398: PR 1415 after 1413; 2390: only the closed PR 1404 is ticketed): the event of the ROW's PR stands in, when its ticket is null or this row's
+            alt = by_pr.get(rpr)
+            if isinstance(alt, dict) and alt.get("ticket") in (None, t, int(t) if str(t).isdigit() else t):
+                ev = alt
+        sig, why = et._signal_of(ev, t)
         gs = kv_ledger.field_of(got[0], "gh_state")
         row_head = gs.get("head_sha") if isinstance(gs, dict) else None
         if sig and not (isinstance(row_head, str) and et.SHA40.match(row_head)):      # row 2180: no usable CURRENT head on the row (missing, empty, short, int, non-dict gh_state, uppercase): cannot tell, so nothing moves
@@ -94,6 +100,7 @@ def main_kv(a, out):
         return 2
     try:
         events = et._runlog_events(a.runlog)
+        by_pr = et._runlog_events_by_pr(a.runlog)
         done = et._pairs(et._load(a.done)) if a.done and os.path.lexists(a.done) else set()
     except (OSError, ValueError, RecursionError) as e:
         out("NOT CHECKED: run log or done file not read (%s: %s), nothing driven" % (type(e).__name__, e))
@@ -114,7 +121,7 @@ def main_kv(a, out):
     con = None
     try:
         try:
-            tickets, revs, lines = kv_tickets(kvl, events)
+            tickets, revs, lines = kv_tickets(kvl, events, by_pr)
         except kv_ledger.NotChecked as e:
             out(str(e)[:300])
             out(et.NO_COUNTS)
