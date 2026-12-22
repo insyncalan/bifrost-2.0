@@ -129,6 +129,31 @@ class Catchup(unittest.TestCase):
         kv, got = self.go({"2397": row(1, pr=2927, gh_state={"repo": m5.KNOWN_REPOS[0]})}, prs)      # the row says bifrost: no clark record is taken
         self.assertEqual(kv.log, [])
 
+    def test_ap10_a_replaced_pr_rewrites_gh_state_from_the_new_record(self):      # row 2398: setpr --replace-merged 1413 -> 1415 left the old gh_state
+        new = "96f89bfc" + "5" * 32
+        old_gs = {"pr": 1413, "head_sha": "0c778a94" + "6" * 32, "repo": REPO, "checks": {"runs": [["Bifrost CI", "failure", "t"]]}}
+        prs = {"1413": rec(1413, "2398", head="0c778a94" + "6" * 32), "1415": rec(1415, "2398", head=new)}
+        done(self.d, "2398", "APPROVE-DONECHECK 96f89bfc by Romanoff (row 2398)\n")
+        kv, got = self.go({"2398": row(2, pr=1415, gh_state=old_gs)}, prs)
+        self.assertEqual(got, (1, 0))
+        self.assertEqual(kv.r["2398"]["gh_state"], {"pr": 1415, "head_sha": new, "repo": REPO})      # the old checks are gone
+        self.assertEqual([x[:3] for x in kv.log], [("write", "2398", 2), ("move", "2398", "3")])
+
+    def test_ap11_every_other_gh_state_mismatch_stays_not_checked(self):
+        new = "96f89bfc" + "5" * 32
+        done(self.d, "2398", "APPROVE-DONECHECK 96f89bfc by Romanoff\n")
+        base = {"pr": 1413, "head_sha": "0c778a94" + "6" * 32, "repo": REPO}
+        cases = {"old PR not merged": ({"1413": rec(1413, "2398", state="OPEN"), "1415": rec(1415, "2398", head=new)}, base),
+                 "old PR not in the feeds": ({"1415": rec(1415, "2398", head=new)}, base),
+                 "old PR titled for another row": ({"1413": rec(1413, "2399"), "1415": rec(1415, "2398", head=new)}, base),
+                 "old PR of another repo": ({"1413": rec(1413, "2398"), "1415": rec(1415, "2398", head=new)}, dict(base, repo=m5.KNOWN_REPOS[1])),
+                 "same pr, other head": ({"1415": rec(1415, "2398", head=new)}, {"pr": 1415, "head_sha": "d" * 40, "repo": REPO}),
+                 "gh_state pr not a whole number": ({"1415": rec(1415, "2398", head=new)}, dict(base, pr="1413"))}
+        for name, (prs, gs) in cases.items():
+            kv, got = self.go({"2398": row(2, pr=1415, gh_state=gs)}, prs)
+            self.assertEqual((got, kv.log), ((0, 1), []), name)
+            self.assertIn("NOT CHECKED: ticket 2398", self.out[-1], name)
+
     def test_ap7_the_cli_reads_the_feed_and_a_bad_feed_is_not_checked(self):
         out = []
         rc = mc.main(["--prs", os.path.join(self.d, "nofile.json"), "--donechecks", self.d], opener=lambda by: None, out=out.append)
