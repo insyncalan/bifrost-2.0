@@ -53,11 +53,6 @@ if [ "$A" -eq 0 ]; then
       case "$LC" in 0) ;; *) [ "$L" = 0 ] && L=$LC ;; esac
     fi
   fi
-  if [ -f "$CATCHUP" ]; then
-    APPLYC=(); if [ -f "$FLAGC" ] && [ ! -L "$FLAGC" ] && [ -s "$FLAGC" ]; then APPLYC=(--apply); fi
-    step catchup "$PY" "$CATCHUP" --prs "$LIST" "${APPLYC[@]}"; CU=$?
-    case "$CU" in 0) ;; *) NC=1 ;; esac
-  fi
   if [ ! -f "$GSTATE" ]; then
     G=absent; NC=1; echo "NOT CHECKED: gh_state writer $GSTATE is absent"
   else
@@ -68,6 +63,11 @@ if [ "$A" -eq 0 ]; then
     if [ -f "$GSTATE" ]; then
       step gstatec "$PY" "$GSTATE" --kv --repo "$CLARK_REPO" --prs "$LISTC" --state "$D/gstate-failed-clark.json" "${APPLYG[@]}"; GC=$?
     fi
+  fi
+  if [ -f "$CATCHUP" ]; then      # after the clark list is added to MOVEPRS: a clark PR's row is caught too (the row's gh_state repo or the record titled for the row picks the feed)
+    APPLYC=(); if [ -f "$FLAGC" ] && [ ! -L "$FLAGC" ] && [ -s "$FLAGC" ]; then APPLYC=(--apply); fi
+    step catchup "$PY" "$CATCHUP" "${MOVEPRS[@]}" "${APPLYC[@]}"; CU=$?
+    case "$CU" in 0) ;; *) NC=1 ;; esac
   fi
   if [ ! -f "$MOVER" ]; then
     M=absent; NC=1; echo "NOT CHECKED: mover $MOVER is absent"

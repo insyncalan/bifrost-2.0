@@ -119,6 +119,16 @@ class Catchup(unittest.TestCase):
             self.assertIn("NOT CHECKED: ticket 2396:", self.out[0])
             self.assertIn("guard refused", self.out[0])
 
+    def test_ap9_a_clark_pr_row_is_caught_through_the_clark_feed(self):      # Stark's gap: 2397 = clark #2927
+        clark = m5.KNOWN_REPOS[1]
+        prs = {"insyncalan/clark#2927": rec(2927, "2397", repo=clark, head="e1" * 20)}
+        done(self.d, "2397", "APPROVE-DONECHECK e1e1e1e1 by Romanoff (row 2397)\n")
+        kv, got = self.go({"2397": row(1, pr=2927)}, prs)
+        self.assertEqual(got, (1, 0))
+        self.assertEqual(kv.r["2397"]["gh_state"], {"pr": 2927, "head_sha": "e1" * 20, "repo": clark})
+        kv, got = self.go({"2397": row(1, pr=2927, gh_state={"repo": m5.KNOWN_REPOS[0]})}, prs)      # the row says bifrost: no clark record is taken
+        self.assertEqual(kv.log, [])
+
     def test_ap7_the_cli_reads_the_feed_and_a_bad_feed_is_not_checked(self):
         out = []
         rc = mc.main(["--prs", os.path.join(self.d, "nofile.json"), "--donechecks", self.d], opener=lambda by: None, out=out.append)
@@ -129,8 +139,10 @@ class Catchup(unittest.TestCase):
 
 class Wiring(unittest.TestCase):
     def test_ap8_the_cron_runs_the_tool_dry_unless_its_own_flag_file_has_content(self):
-        s = open(os.path.join(HERE, "..", "..", "tools", "pr_merged_cron.sh")).read()
-        self.assertIn('step catchup "$PY" "$CATCHUP" --prs "$LIST" "${APPLYC[@]}"', s)
+        with open(os.path.join(HERE, "..", "..", "tools", "pr_merged_cron.sh")) as f:
+            s = f.read()
+        self.assertIn('step catchup "$PY" "$CATCHUP" "${MOVEPRS[@]}" "${APPLYC[@]}"', s)
+        self.assertLess(s.index('MOVEPRS+=(--prs "$LISTC")'), s.index("step catchup"))      # the clark list is in MOVEPRS before the step
         self.assertIn("FLAGC=$D/apply-catchup", s)
         self.assertIn('if [ -f "$FLAGC" ] && [ ! -L "$FLAGC" ] && [ -s "$FLAGC" ]; then APPLYC=(--apply)', s)
         self.assertIn('if [ -f "$CATCHUP" ]; then', s)      # a checkout without the tool skips it, as before

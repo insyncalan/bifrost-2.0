@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """merged_catchup (Wanda WO-M74180, 22-12): a row whose PR is MERGED but that never got a READY_FOR_QA event (2396, 2399, 2386, 2387, 2397) cannot leave stage 1 or 2: gh_facts_collect reads stage 2 to 6 only, and exit_tick needs the event. This is the 1/2 -> 3 step of that route; QA (qa_run PASS on the merged head, qa_record 3 -> 4) and merged_to_5 (4 -> 5) are the existing ticks, nothing is moved by hand.
 
-    python3 tools/merged_catchup.py --prs FILE [--donechecks DIR] [--apply]
+    python3 tools/merged_catchup.py --prs FILE [--prs FILE2 (the clark feed)] [--donechecks DIR] [--apply]
 
-A row moves only when ALL hold: stage_numbering 2, engine stage 1 or 2; the row `pr` is a whole number; the merged feed (pr_merged_feed, the file merged_to_5 reads) holds that PR as MERGED, titled `Row <this row>` (row_title), with a 40 lowercase hex head_sha and a repo merged_to_5 knows; line 1 of <donechecks>/<row>.md starts `APPROVE-DONECHECK <first 8 of that head> by Romanoff`. Anything else is a NOT CHECKED line and nothing is written.
+A row moves only when ALL hold: stage_numbering 2, engine stage 1 or 2; the row `pr` is a whole number; the merged feeds (pr_merged_feed: the bifrost list and, with a second --prs, the clark list, read as merged_to_5 reads them; the row's gh_state repo or else the record titled for the row picks the feed) hold that PR as MERGED, titled `Row <this row>` (row_title), with a 40 lowercase hex head_sha and a repo merged_to_5 knows; line 1 of <donechecks>/<row>.md starts `APPROVE-DONECHECK <first 8 of that head> by Romanoff`. Anything else is a NOT CHECKED line and nothing is written.
 The write: the row's gh_state gets {pr, head_sha, repo} from the feed record (facts of the record, never guessed; an existing gh_state head that differs is NOT CHECKED), one same-stage write; then the stage moves to 2 (when at 1) and to 3 with qa_assignee, as exit_tick does. A refusal of the guard is listed as it came.
 Dry unless --apply. Exit 0 = nothing NOT CHECKED, 2 otherwise."""
 import argparse
@@ -56,7 +56,10 @@ def plan_row(t, row, prs, directory):
     pr = row.get("pr")
     if not m5.me._pr(pr):
         return "skip", None, None      # no PR on the row: not this route
-    rec = prs.get(str(pr)) if isinstance(prs, dict) else None
+    g = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}
+    rec, amb = m5._lookup(prs, pr, t, g) if isinstance(prs, dict) else (None, None)      # the bifrost and the clark feeds: the row's gh_state repo, else the record titled for the row, decides
+    if amb:
+        return "not_checked", None, NC + "ticket %s: %s, nothing moved" % (t, amb)
     if not isinstance(rec, dict) or rec.get("state") != "MERGED":
         return "skip", None, None
     tr = (rec.get("title_row") or (None,))[0]
@@ -66,8 +69,7 @@ def plan_row(t, row, prs, directory):
     repo = rec.get("repo")
     if head is None or repo not in m5.KNOWN_REPOS:
         return "not_checked", None, NC + "ticket %s: the MERGED record of PR %s has no usable head_sha (40 lowercase hex) or repo, nothing moved" % (t, pr)
-    g = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}
-    if g.get("head_sha") not in (None, head) or g.get("pr") not in (None, pr):
+    if g.get("head_sha") not in (None, head) or g.get("pr") not in (None, pr) or g.get("repo") not in (None, repo):
         return "not_checked", None, NC + "ticket %s: the row gh_state (pr %r, head %r) is not PR %s merged on %s, nothing moved" % (t, g.get("pr"), g.get("head_sha"), pr, head[:8])
     h8 = donecheck_head8(t, directory)
     if h8 is None:
@@ -119,12 +121,12 @@ def run(kvl, prs, directory=DONE_DIR, apply=False, out=print):
 
 def main(argv=None, opener=None, out=print):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--prs", required=True)
+    ap.add_argument("--prs", action="append", required=True)
     ap.add_argument("--donechecks", default=DONE_DIR)
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
     try:
-        prs, _wf, _w = m5._load_prs(a.prs)
+        prs, _wf, _w = m5._load_many(a.prs)
     except (OSError, ValueError) as e:
         out(NC + "the merged feed is not read (%s), nothing moved" % str(e)[:200])
         return 2
