@@ -65,16 +65,14 @@ def kv_tickets(kvl, events):
             lines.append("NOT CHECKED: ticket %s: %s" % (t, e))
             continue
         b = kv_ledger.field_of(got[0], "builder")
-        rpr = kv_ledger.field_of(got[0], "pr")
-        by_pr = getattr(events, "by_pr", None)      # row 2414: the run log read carries the latest event of each PR (exit_tick.EventsByPr)
-        ev = events.get(t)
-        if type(rpr) is int and by_pr and not (isinstance(ev, dict) and et._signal_of(ev, t)[0] and et._signal_of(ev, t)[0]["pr"] == rpr):      # the 2404 follow-up (Jarvis WO-M74078): the ticket's latest event is for another PR (2398: PR 1415 after 1413; 2390: only the closed PR 1404 is ticketed): the event of the ROW's PR stands in, when its ticket is null or this row's
-            alt = by_pr.get(rpr)
-            if isinstance(alt, dict) and alt.get("ticket") in (None, t, int(t) if str(t).isdigit() else t):
-                ev = alt
-        sig, why = et._signal_of(ev, t)
+        sig, why = et._signal_of(events.get(t), t)
         gs = kv_ledger.field_of(got[0], "gh_state")
         row_head = gs.get("head_sha") if isinstance(gs, dict) else None
+        rpr, by_pr = kv_ledger.field_of(got[0], "pr"), getattr(events, "by_pr", None)      # row 2414: the run log read carries the latest event of each PR (exit_tick.EventsByPr)
+        if type(rpr) is int and by_pr and not (sig and sig["pr"] == rpr):      # the ticket's latest event is for another PR or none (2398: PR 1415 after 1413; 2390: only the closed PR 1404 is ticketed): the event of the ROW's PR stands in, when its ticket is null or this row's
+            alt = by_pr.get(rpr)
+            if isinstance(alt, dict) and alt.get("ticket") in (None, t, int(t) if str(t).isdigit() else t):
+                sig, why = et._signal_of(alt, t)
         if sig and not (isinstance(row_head, str) and et.SHA40.match(row_head)):      # row 2180: no usable CURRENT head on the row (missing, empty, short, int, non-dict gh_state, uppercase): cannot tell, so nothing moves
             lines.append("NOT CHECKED: ticket %s: the row has no readable head (gh_state.head_sha), nothing moved" % t)
             sig, why = None, None
