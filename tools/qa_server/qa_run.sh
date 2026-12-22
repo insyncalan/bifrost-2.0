@@ -141,7 +141,10 @@ if [ -z "${QA_NAMED:-}" ] && [ ! -f "$NAMED" ] && [ -n "$PR" ] && [ "$(gh pr vie
   : > "$OUT/named-derived.txt"
   while IFS= read -r m <&4; do
     [ -n "$m" ] || continue
-    gdiff -U0 "$MB" "$HEAD" -- "engine/tests/$m.py" | sed -n "s#^+[[:space:]]*def \(test[A-Za-z0-9_]*\)(.*#tests/$m.py::\1#p" >> "$OUT/named-derived.txt"
+    # Row 2421 (Stark's note on #1445): the module name is an ARGUMENT of python -I, never text of a sed program (a # broke the sed, an & was replaced by the match). pre_ci's named-test form takes only [A-Za-z0-9_]: a module
+    # whose name has anything else gets no name here and the verdict says NOT_CHECKED named:<module>, never a silent skip and never a pass.
+    case "$m" in test_*[!A-Za-z0-9_]*) NOTCHK+=("named:$m"); continue;; esac
+    gdiff -U0 "$MB" "$HEAD" -- "engine/tests/$m.py" | python3 -I -c 'import re, sys; [print("tests/%s.py::%s" % (sys.argv[1], n)) for n in re.findall(r"^\+\s*def (test[A-Za-z0-9_]*)\(", sys.stdin.read(), re.M)]' "$m" >> "$OUT/named-derived.txt"
   done 4<<< "$MODS"
   [ -s "$OUT/named-derived.txt" ] && NAMED=$OUT/named-derived.txt
 fi
