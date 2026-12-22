@@ -133,12 +133,23 @@ done 3<<< "$MODS"
 # pre-CI (W5-7): tools/pre_ci.py of the BASE (a PR cannot edit its own checker; PRE_CI_FROM=<dir holding tools/pre_ci.py> overrides): six steps, one JSON line, FAIL <step> lines last.
 # facts: head, base_sha and the ticket's named tests ("tests/<file>.py::<name>", one per line in $QA_NAMED, default $RUNS/named/<ref>.txt). Exit 0 pass, 1 = a step failed
 # (-> QA_FAILED pre_ci:<steps>), anything else = not checked (-> NOT_CHECKED pre_ci). No pre_ci.py at the base: not run, said in the line, never a pass.
+# Row 2415 follow-up (AP6, AP7): the named tests of the ticket come from $QA_NAMED or $RUNS/named/<ref>.txt. A PR that is MERGED (read with gh pr view, in this script's own env) and has no such file takes the tests its change
+# added or changed: every `def test...` on a + line of engine/tests/test_*.py between the merge-base and the head, as tests/<file>.py::<name> in $OUT/named-derived.txt. A PR that is not merged, or whose state was not read, keeps no
+# named tests (pre_ci: "no named tests were given", NOT_CHECKED); a named file that exists is used as it is.
+NAMED=${QA_NAMED:-$RUNS/named/$REF.txt}
+if [ -z "${QA_NAMED:-}" ] && [ ! -f "$NAMED" ] && [ -n "$PR" ] && [ "$(gh pr view "$PR" --repo "$REPO_SLUG" --json state -q .state 2>/dev/null)" = MERGED ]; then
+  : > "$OUT/named-derived.txt"
+  while IFS= read -r m <&4; do
+    [ -n "$m" ] || continue
+    gdiff -U0 "$MB" "$HEAD" -- "engine/tests/$m.py" | sed -n "s#^+[[:space:]]*def \(test[A-Za-z0-9_]*\)(.*#tests/$m.py::\1#p" >> "$OUT/named-derived.txt"
+  done 4<<< "$MODS"
+  [ -s "$OUT/named-derived.txt" ] && NAMED=$OUT/named-derived.txt
+fi
 PRE=none; PRECI_DIR=${PRE_CI_FROM:-}
 if [ -z "$PRECI_DIR" ] && git -C "$DIR" cat-file -e "$BASE:tools/pre_ci.py" 2>/dev/null; then
   BW=$OUT/base-tree; rm -rf "$BW"; git -C "$DIR" worktree prune; git -C "$DIR" worktree add -q --detach "$BW" "$BASE" >/dev/null 2>&1 && PRECI_DIR=$BW
 fi
 if [ -n "$PRECI_DIR" ] && [ -f "$PRECI_DIR/tools/pre_ci.py" ]; then
-  NAMED=${QA_NAMED:-$RUNS/named/$REF.txt}
   python3 -I - "$OUT/pre_ci_facts.json" "$HEAD" "$BASE" "$NAMED" <<'PY'
 import json, os, sys
 out, head, base, named = sys.argv[1:5]
@@ -154,7 +165,7 @@ PY
 fi
 # junit (N3c): the NAMED tests alone -> $OUT/junit.xml (head and ref in the root), only when complete; it never changes the verdict or the exit code. No named file or no timeout command: skipped, no file.
 rm -f "$OUT/junit.xml" "$OUT/junit.xml.tmp"
-NAMED=${QA_NAMED:-$RUNS/named/$REF.txt}; JT=${QA_JUNIT_TOOL:-$(cd "$(dirname "$0")" && pwd)/qa_junit.py}; TO=$(command -v timeout || command -v gtimeout || true)
+JT=${QA_JUNIT_TOOL:-$(cd "$(dirname "$0")" && pwd)/qa_junit.py}; TO=$(command -v timeout || command -v gtimeout || true)
 if [ -f "$NAMED" ] && [ -n "$TO" ]; then
   ( cd "$DIR/engine" && bash "$GATE" -p 70 "$TO" -k 10 "${QA_JUNIT_TIMEOUT:-900}" "${PR_ENV[@]}" PYTHONPATH=. python3 "$JT" --named "$NAMED" --head "$HEAD" --ref "$REF" --out "$OUT/junit.xml.tmp" ) > "$OUT/junit.log" 2>&1
   if [ $? -eq 0 ] && [ -f "$OUT/junit.xml.tmp" ]; then mv -f "$OUT/junit.xml.tmp" "$OUT/junit.xml"; else rm -f "$OUT/junit.xml.tmp"; fi
