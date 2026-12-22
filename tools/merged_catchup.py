@@ -5,6 +5,7 @@
 
 A row moves only when ALL hold: stage_numbering 2, engine stage 1 or 2; the row `pr` is a whole number; the merged feeds (pr_merged_feed: the bifrost list and, with a second --prs, the clark list, read as merged_to_5 reads them; the row's gh_state repo or else the record titled for the row picks the feed) hold that PR as MERGED, titled `Row <this row>` (row_title), with a 40 lowercase hex head_sha and a repo merged_to_5 knows; line 1 of <donechecks>/<row>.md starts `APPROVE-DONECHECK <first 8 of that head> by Romanoff`. Anything else is a NOT CHECKED line and nothing is written.
 The write: the row's gh_state gets {pr, head_sha, repo} from the feed record (facts of the record, never guessed; an existing gh_state head that differs is NOT CHECKED), one same-stage write; then the stage moves to 2 (when at 1) and to 3 with qa_assignee, as exit_tick does. A refusal of the guard is listed as it came.
+A row whose pr was REPLACED (dume ledger setpr --replace-merged keeps the old PR's gh_state): gh_state.pr is another whole number and the feeds hold THAT PR as MERGED titled for this row: gh_state is rewritten whole from the new record; every other gh_state mismatch stays NOT CHECKED.
 Dry unless --apply. Exit 0 = nothing NOT CHECKED, 2 otherwise."""
 import argparse
 import os
@@ -43,6 +44,18 @@ def donecheck_head8(row_id, directory):
     return m.group(1) if m else None
 
 
+def _replaced_pr(t, g, pr, repo, prs):
+    """the OLD PR number when the row pr was replaced (dume ledger setpr --replace-merged leaves the old PR's gh_state on the row): gh_state.pr is a whole number other than the row pr AND the feeds hold that old PR as MERGED titled for this row. Else None: every other mismatch stays NOT CHECKED."""
+    old = g.get("pr")
+    if not m5.me._pr(old) or old == pr:
+        return None
+    orepo = g.get("repo") if g.get("repo") not in (None, "") else repo
+    rec = prs.get(m5.repo_key(orepo, old)) if isinstance(prs, dict) else None
+    if isinstance(rec, dict) and rec.get("state") == "MERGED" and rec.get("pr") == old and rec.get("repo") == orepo and (rec.get("title_row") or (None,))[0] == str(t):
+        return old
+    return None
+
+
 def plan_row(t, row, prs, directory):
     """PURE. -> ("candidate", {pr, head, repo, stage}, line) | ("not_checked", None, line) | ("skip", None, None)"""
     if not isinstance(row, dict):
@@ -69,14 +82,15 @@ def plan_row(t, row, prs, directory):
     repo = rec.get("repo")
     if head is None or repo not in m5.KNOWN_REPOS:
         return "not_checked", None, NC + "ticket %s: the MERGED record of PR %s has no usable head_sha (40 lowercase hex) or repo, nothing moved" % (t, pr)
-    if g.get("head_sha") not in (None, head) or g.get("pr") not in (None, pr) or g.get("repo") not in (None, repo):
+    replaced = _replaced_pr(t, g, pr, repo, prs)
+    if not replaced and (g.get("head_sha") not in (None, head) or g.get("pr") not in (None, pr) or g.get("repo") not in (None, repo)):
         return "not_checked", None, NC + "ticket %s: the row gh_state (pr %r, head %r) is not PR %s merged on %s, nothing moved" % (t, g.get("pr"), g.get("head_sha"), pr, head[:8])
     h8 = donecheck_head8(t, directory)
     if h8 is None:
         return "not_checked", None, NC + "ticket %s: no `APPROVE-DONECHECK <head8> by Romanoff` line for the row, nothing moved" % t
     if h8 != head[:8]:
         return "not_checked", None, NC + "ticket %s: the done-check is signed for %s, the PR merged on %s, nothing moved" % (t, h8, head[:8])
-    return "candidate", {"pr": pr, "head": head, "repo": repo, "stage": st}, "ticket %s: stage %d -> 3, PR %s MERGED on %s, done-check signed" % (t, st, pr, head[:8])
+    return "candidate", {"pr": pr, "head": head, "repo": repo, "stage": st, "replaced": replaced}, "ticket %s: stage %d -> 3, PR %s MERGED on %s, done-check signed%s" % (t, st, pr, head[:8], ", gh_state of the replaced PR %s rewritten" % replaced if replaced else "")
 
 
 def run(kvl, prs, directory=DONE_DIR, apply=False, out=print):
@@ -98,7 +112,7 @@ def run(kvl, prs, directory=DONE_DIR, apply=False, out=print):
             continue
         row, rev = got
         try:
-            gs = dict(row.get("gh_state") or {}, pr=c["pr"], head_sha=c["head"], repo=c["repo"])
+            gs = {"pr": c["pr"], "head_sha": c["head"], "repo": c["repo"]} if c.get("replaced") else dict(row.get("gh_state") or {}, pr=c["pr"], head_sha=c["head"], repo=c["repo"])      # a replaced PR: the old PR's checks and head are not the new PR's, so the whole gh_state is the new record's
             rev = kvl.write_row(t, dict(row, gh_state=gs), rev, row, NAME, "merged PR, no READY_FOR_QA: gh_state from the merged feed", by=NAME)
             if c["stage"] == 1:
                 r = kvl.move(t, "2", cmd=NAME, reason="merged PR, no READY_FOR_QA", apply=True, if_rev=rev, fields=None)
