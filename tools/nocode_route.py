@@ -81,6 +81,21 @@ def _write(kvl, ticket, res, new, got, reason, apply):
     return res
 
 
+def _write_direct(kvl, ticket, res, new, got, reason, apply):
+    """the 3 -> 4 write, as bifrost.qa_record.apply does it LIVE: ONE compare-and-set guard.write (kvl.write_row) of the whole row, because the live Dum-E consumer drops every ledger.correct field but entry_head, entered, qa_assignee, stopped, rework (dume_consumer.py:1354, Jarvis 22-12 04:15), so qa_events would never arrive through the queue"""
+    res["new"] = new
+    if apply is not True:
+        res["notes"].append("dry: would write")
+        return res
+    try:
+        res["rev"] = kvl.write_row(ticket, new, got[1], got[0], CMD, reason, by=BY)
+    except Exception as e:      # noqa: BLE001  (the guard's refusal is listed as it came, never bypassed)
+        res["notes"].append(NC + "ticket %s: the guard refused or the write failed (%s: %s), nothing written" % (ticket, type(e).__name__, str(e)[:200]))
+        return res
+    res["applied"] = True
+    return res
+
+
 def set_no_code(kvl, ticket, apply=False):
     """Row 2392: set the ROW field no_code true on a stage 2 row, in ONE same-stage guard.write (compare-and-set, like set_p_rank), BEFORE the 2 -> 3 move: the Dum-E stage request and kvl.move carry only their own field list (kv_ledger.MOVE_FIELDS has no no_code), and the guard (#1428) refuses to set or change it at stage 4 or higher, so it is set here at stage 2. -> (rev or None, [NOT CHECKED lines]); the rev is the row's revision after the write (the old one when the field was already true or nothing is written)."""
     got = kvl.get(ticket)
@@ -127,12 +142,12 @@ def qa_done_check(kvl, ticket, directory=DEFAULT_DIR, now=None, apply=False):
     new["entered"] = now
     entry = {"type": "QA_PASSED", "head8": MARK, "ts": now, "results": [], "cause": "donecheck"}
     new["qa_events"] = (list(old.get("qa_events") or []) + [entry])[-10:]
-    return _write(kvl, ticket, _res(ticket), new, got, "QA done-check", apply)
+    return _write_direct(kvl, ticket, _res(ticket), new, got, "QA done-check", apply)
 
 
 def close_to_5(kvl, ticket, issue_closed, directory=DEFAULT_DIR, now=None, apply=False):
-    """4 -> 5 for a marked ticket on: the label, the done-check line and a CLOSED issue (issue_closed is exactly True). No merged PR is asked (merged_pr_evidence is not used); the row gets a disposition (kind shipped, a stated reason).
-    The write goes to kvl.write_row, the guard; its refusal (the live MERGED_PR_FIRST rule) comes back in notes as NOT CHECKED."""
+    """4 -> 5 for a marked ticket on: the label, the done-check line and a CLOSED issue (issue_closed is exactly True). No merged PR is asked (merged_pr_evidence is not used); the guard (#1428) takes the signed done-check as the evidence and needs no disposition (a ledger.correct payload could not carry one: the live consumer drops it). (was: the row gets a disposition, a stated reason).
+    The write is ONE stage request through kvl.send_stage (as merge_event does); a refusal of the queue or the guard comes back in notes as NOT CHECKED."""
     res, got = _read(kvl, ticket, 4, directory)
     if res is not None:
         return res
@@ -142,5 +157,4 @@ def close_to_5(kvl, ticket, issue_closed, directory=DEFAULT_DIR, now=None, apply
         return _res(ticket, "the clock gave %r, not a whole number of seconds above 0" % (now,))
     new = kv_ledger.plan_move(got[0], ticket, "5")["new"]
     new["entered"] = now
-    new["disposition"] = {"kind": "shipped", "reason": "no-code ticket: issue closed, APPROVE-DONECHECK nocode by Romanoff", "ts": now, "by": BY}
     return _write(kvl, ticket, _res(ticket), new, got, "no-code close", apply)

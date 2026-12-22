@@ -78,18 +78,20 @@ class T(Base):
         self.assertEqual((got["stage"], got["sub_state"], got["no_code"]), (4, "ready_to_merge", True))
         self.assertEqual(got["qa_events"][-1]["type"], "QA_PASSED")
         self.assertEqual(got["qa_events"][-1]["cause"], "donecheck")
+        self.assertEqual(kv.stage_sender.requests, [])      # as qa_record does it live: one guard write, because the live Dum-E consumer drops qa_events from a ledger.correct payload
         r = nocode_route.close_to_5(kv, "2384", False, self.dir, now=1001, apply=True)      # an open issue never closes to 5
         self.assertFalse(r["applied"])
         self.assertEqual(kv.bucket.row("2384")["stage"], 4)
 
     def test_nocode_close_reaches_5_through_the_stage_queue(self):
-        """4 -> 5 on the label-free row field, the done-check line and a closed issue: ONE stage request (no in-process guard.write), the disposition riding in its fields. The guard of these tests (tower-ref + the pinned patches) has no MERGED_PR_FIRST rule and no #1428 rule: whether the INSTALLED guard takes it is NOT CHECKED here (#1428 is the tower's)"""
+        """4 -> 5 on the row field, the done-check line and a closed issue: ONE stage request (no in-process guard.write). The guard of these tests (tower-ref + the pinned patches) has no MERGED_PR_FIRST rule and no #1428 rule: whether the INSTALLED guard takes it is NOT CHECKED here (#1428 is the tower's)"""
         self.donecheck("2384")
         kv = fk.kvl({"2384": row(4, no_code=True)})
         r = nocode_route.close_to_5(kv, "2384", True, self.dir, now=1002, apply=True)
         self.assertTrue(r["applied"], r)
         got = kv.bucket.row("2384")
-        self.assertEqual((got["stage"], got["no_code"], got["disposition"]["kind"]), (5, True, "shipped"))
+        self.assertEqual((got["stage"], got["no_code"]), (5, True))
+        self.assertEqual(sorted(kv.stage_sender.requests[0]["payload"]["fields"]), ["entered"])      # only a field the live consumer keeps; no disposition, the guard takes the signed done-check
         self.assertEqual(len(kv.stage_sender.requests), 1)
 
     def test_a_refused_close_is_listed_as_not_checked(self):
