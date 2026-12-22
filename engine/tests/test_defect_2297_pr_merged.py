@@ -208,7 +208,7 @@ class AP5(Wrapper):
         got = self.got()
         self.assertIn("gstate --kv --prs %s" % self.list, got)      # bifrost step, as before
         self.assertIn("gstate --kv --repo %s --prs %s --state %s" % (CLARK, self.clark, os.path.join(self.pd, "gstate-failed-clark.json")), got)
-        self.assertIn("move --kv --prs %s --prs %s --flag-stuck %s" % (self.list, self.clark, os.path.join(self.pd, "stuck-seen.json")), got)
+        self.assertIn("move --kv --prs %s --prs %s --flag-stuck %s" % (self.list, self.clark, os.path.join(self.pd, "stuck-seen.json") + " --read-old 5"), got)      # clark-plan #2413: the mover step also reads at most 5 old PRs by their own read
         self.assertEqual([x for x in got if x.startswith("feed")], ["feed --out %s" % self.list, "feed --repo %s --window-days 3 --out %s" % (CLARK, self.clark)])
         self.assertEqual([x for x in got if "--apply" in x], [])      # no apply file: every step stays dry
         self.assertEqual(len(self.log_lines()), 1)
@@ -219,7 +219,7 @@ class AP5(Wrapper):
         self.fresh_clark(age=3 * 3600)
         rc, o, e = self.run_wrapper(PR_MERGED_MOVER=self.mover)
         got = self.got()
-        self.assertIn("move --kv --prs %s --flag-stuck %s" % (self.list, os.path.join(os.path.dirname(self.list), "stuck-seen.json")), got)
+        self.assertIn("move --kv --prs %s --flag-stuck %s" % (self.list, os.path.join(os.path.dirname(self.list), "stuck-seen.json") + " --read-old 5"), got)
         self.assertFalse(any("clark" in x and not x.startswith("feed") for x in got), got)
         self.assertIn("clark=skipped", self.log_lines()[0])
 
