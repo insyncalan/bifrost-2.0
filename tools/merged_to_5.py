@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pr_merged_feed import NotChecked as FeedNotChecked, read_list  # noqa: E402  (the shared reader of row 2210)
 import row_title  # noqa: E402
-from bifrost import gh_state_writer, kv_ledger, merge_event as me  # noqa: E402
+from bifrost import gh_facts, gh_state_writer, kv_ledger, merge_event as me  # noqa: E402
 
 NAME = "merged-to-5"
 _HEAD = re.compile(r"\A[0-9a-f]{40}\Z")
@@ -420,7 +420,7 @@ READ_OLD_MAX = 20
 
 
 def read_old(rows, prs, getter, cap):
-    """Clark-plan #2413 (WO-M74344). A stage 4 row whose PR is not in the merged feeds (older than the clark window) is proved merged by ONE read of its own PR: getter(pr, repo) -> the `pr get` detail dict ({pr: {number, title, state, merged, merged_at, merge_commit_sha, head_sha}}) or None. At most `cap` reads a run (the rest are named `not read`); a read that fails, is for another PR or says not merged adds nothing, so plan_row says NOT CHECKED as before. -> (records {repo_key: record with by_read True}, [lines]). PURE except the getter; nothing is written."""
+    """Clark-plan #2413 (WO-M74344). A stage 4 row whose PR is not in the merged feeds (older than the clark window) is proved merged by ONE read of its own PR: getter(pr, repo) -> the dume envelope of `pr get` ({status: done, detail: {pr: {number, title, state, merged, merged_at, merge_commit_sha, head_sha}}}), unwrapped with gh_facts.detail_of; anything else adds nothing. At most `cap` reads a run (the rest are named `not read`); a read that fails, is for another PR or says not merged adds nothing, so plan_row says NOT CHECKED as before. -> (records {repo_key: record with by_read True}, [lines]). PURE except the getter; nothing is written."""
     got, lines, reads = {}, [], 0
     for t in sorted(rows, key=lambda x: (len(str(x)), str(x))):
         r = rows[t]
@@ -445,6 +445,7 @@ def read_old(rows, prs, getter, cap):
         except Exception as e:      # noqa: BLE001
             lines.append("NOT CHECKED: ticket %s: the read of PR %s failed (%s)" % (t, pr, type(e).__name__))
             continue
+        d = gh_facts.detail_of(d)      # the real client answers the dume envelope {status, detail: {pr: {...}}}: only status done/noop has a detail
         p = d.get("pr") if isinstance(d, dict) and isinstance(d.get("pr"), dict) else None
         if p is None or p.get("number") != pr or p.get("merged") is not True or not isinstance(p.get("merged_at"), str):
             lines.append("NOT CHECKED: ticket %s: the read of PR %s did not show it merged (or was not for PR %s)" % (t, pr, pr))

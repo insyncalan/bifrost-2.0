@@ -15,7 +15,8 @@ OLD_AT = "2026-11-10T10:00:00Z"      # before the window start of feed_of (about
 
 
 def detail(n=7, merged=True, merged_at=OLD_AT, title="Row 1: x", head=HEAD, msha=MSHA):
-    return {"pr": {"number": n, "title": title, "state": "closed", "merged": merged, "merged_at": merged_at if merged else None, "merge_commit_sha": msha, "head_sha": head}}
+    """the shape the live DumeClient.pr returns: the dume envelope, the PR under detail"""
+    return {"status": "done", "detail": {"pr": {"number": n, "title": title, "state": "closed", "merged": merged, "merged_at": merged_at if merged else None, "merge_commit_sha": msha, "head_sha": head}}}
 
 
 def old_row():
@@ -55,7 +56,8 @@ class ReadOld(unittest.TestCase):
     def test_ap2_a_failed_wrong_or_unmerged_read_adds_nothing_and_says_so(self):
         prs, wf = feeds()
         r = old_row()
-        for name, ans in {"raises": RuntimeError("x"), "none": None, "not merged": detail(merged=False), "other PR": detail(n=8), "no merged_at": detail(merged_at=None)}.items():
+        for name, ans in {"raises": RuntimeError("x"), "none": None, "not merged": detail(merged=False), "other PR": detail(n=8), "no merged_at": detail(merged_at=None),
+                     "queued": {"status": "queued"}, "failed": {"status": "failed"}, "the bare pr object without the envelope": detail()["detail"]}.items():
             more, lines = m5.read_old({"1": r}, prs, Getter({7: ans}), 5)
             self.assertEqual(more, {}, name)
             self.assertEqual(len(lines), 1, name)
