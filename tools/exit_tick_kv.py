@@ -70,7 +70,7 @@ def kv_tickets(kvl, events, labels_of=None, donecheck_dir=nocode_route.DEFAULT_D
         sig, why = et._signal_of(events.get(t), t)
         h8 = None
         if labels_of is not None and events.get(t) is None:      # row 2392: the no-code route only for a ticket with no PR event at all
-            h8, _ = nocode_route.marked_done(t, got[0], labels_of(t), donecheck_dir)
+            h8, _ = nocode_route.marked_done(t, labels_of(t), donecheck_dir)
             if h8:
                 sig, why = None, None
         gs = kv_ledger.field_of(got[0], "gh_state")
@@ -85,7 +85,7 @@ def kv_tickets(kvl, events, labels_of=None, donecheck_dir=nocode_route.DEFAULT_D
             sig, why = None, None
         tickets[t] = {"stage": exit_driver.STAGE, "ready_for_qa": sig, "builder": b if isinstance(b, str) and b.strip() else None}
         if h8:
-            tickets[t]["no_code"] = h8
+            tickets[t]["no_code"] = True
         revs[t] = got[1]
         if why:
             lines.append("NOT CHECKED: ticket %s: %s" % (t, why))
@@ -97,9 +97,9 @@ def kv_nocode_moves(kvl, tickets, revs, apply=False):
     -> ([{ticket, head8, applied}], [NOT CHECKED lines]). A ticket without `no_code` is never touched."""
     moves, nc = [], []
     for t in sorted((t for t, v in tickets.items() if isinstance(v, dict) and v.get("no_code")), key=lambda x: (len(str(x)), str(x))):
-        h8 = tickets[t]["no_code"]
+        h8 = nocode_route.MARK
         try:
-            got = kvl.move(t, "3", cmd=KV_CMD, reason="NO_CODE_DONECHECK %s" % h8, apply=apply is True, if_rev=revs.get(t), fields={"qa_assignee": QA_ASSIGNEE})
+            got = kvl.move(t, "3", cmd=KV_CMD, reason="NO_CODE_DONECHECK", apply=apply is True, if_rev=revs.get(t), fields={"qa_assignee": QA_ASSIGNEE, "no_code": True})
         except kv_ledger.NotChecked as e:
             msg = str(e)
             nc.append(msg if msg.startswith("NOT CHECKED") else "NOT CHECKED: ticket %s: %s" % (t, msg))
