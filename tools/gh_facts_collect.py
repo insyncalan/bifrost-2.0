@@ -86,6 +86,9 @@ def dume_tried():
     return [os.environ.get("DUME_BIN") or "", os.path.join(os.path.expanduser("~"), "bin", "dume")]
 
 
+DUME_BY = "tower"      # row 2412: the requester the cron names on a dume call (the cron has no DUME_BY and the dume CLI would default to the hostname)
+
+
 def dume_bin():
     """-> the path of the dume program to run: the first of dume_tried() that is an executable file, else the one found on PATH, else the bare name 'dume' (the caller names what was tried)"""
     import shutil
