@@ -15,12 +15,14 @@ FRESH=${PR_MERGED_FRESH:-$FEEDER}
 TOOL=${PR_MERGED_TOOL:-$CK/tools/pr_link_merged.py}
 MOVER=${PR_MERGED_MOVER:-$CK/tools/merged_to_5.py}
 GSTATE=${PR_MERGED_GSTATE:-$CK/tools/merged_gh_state.py}
+CATCHUP=${PR_MERGED_CATCHUP:-$CK/tools/merged_catchup.py}      # WO-M74180: a merged PR with no READY_FOR_QA event: stage 1/2 -> 3 (its own apply flag, dry by default; a missing tool is skipped, not an error)
 D=$ST/pr-merged
 LIST=$D/merged.json
 LISTC=$D/merged-clark.json
 FLAGL=$D/apply-link
 FLAGM=$D/apply-move
 FLAGG=$D/apply-gstate
+FLAGC=$D/apply-catchup
 LOG=$D/cron.log
 mkdir -p "$D" || { echo "NOT CHECKED: cannot make $D"; exit 2; }
 # a failed feed keeps the old list; the check below (written_at inside the file) decides whether it may still be used
@@ -61,6 +63,11 @@ if [ "$A" -eq 0 ]; then
     if [ -f "$GSTATE" ]; then
       step gstatec "$PY" "$GSTATE" --kv --repo "$CLARK_REPO" --prs "$LISTC" --state "$D/gstate-failed-clark.json" "${APPLYG[@]}"; GC=$?
     fi
+  fi
+  if [ -f "$CATCHUP" ]; then      # after the clark list is added to MOVEPRS: a clark PR's row is caught too (the row's gh_state repo or the record titled for the row picks the feed)
+    APPLYC=(); if [ -f "$FLAGC" ] && [ ! -L "$FLAGC" ] && [ -s "$FLAGC" ]; then APPLYC=(--apply); fi
+    step catchup "$PY" "$CATCHUP" "${MOVEPRS[@]}" "${APPLYC[@]}"; CU=$?
+    case "$CU" in 0) ;; *) NC=1 ;; esac
   fi
   if [ ! -f "$MOVER" ]; then
     M=absent; NC=1; echo "NOT CHECKED: mover $MOVER is absent"
