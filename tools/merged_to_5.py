@@ -182,7 +182,7 @@ def plan_row(t, row, prs, claims=None, held=None, others=None, window_from=None)
         why = _part_why(row, rec, sames)      # row 2297: two merged PRs for one row are NOT CHECKED unless every earlier one is a recorded part of the row
         if why:
             return "not_checked", None, "NOT CHECKED: ticket %s: PRs %s are all merged with the title Row %s (%s)" % (t, ", ".join(str(r.get("pr")) for r in sames), tr, why)
-    if window_from is not None and isinstance(rec.get("merged_at"), str) and _merged_at_ok(rec["merged_at"]) and me._epoch(rec["merged_at"]) < window_from:
+    if window_from is not None and not rec.get("by_read") and isinstance(rec.get("merged_at"), str) and _merged_at_ok(rec["merged_at"]) and me._epoch(rec["merged_at"]) < window_from:      # a record read by its own PR (read_old) is proven without the feed window
         return "not_checked", None, "NOT CHECKED: ticket %s: PR %s merged before window_from %s: not provable from this feed" % (t, pr, window_from)
     if type(g.get("pr")) is not int or g.get("pr") != pr:
         return "not_checked", None, "NOT CHECKED: ticket %s: the row pr %s is not the gh_state pr %r" % (t, pr, g.get("pr"))
@@ -416,6 +416,44 @@ def _lookup(prs, pr, t, g):
     return prs.get(str(pr)), None
 
 
+READ_OLD_MAX = 20
+
+
+def read_old(rows, prs, getter, cap):
+    """Clark-plan #2413 (WO-M74344). A stage 4 row whose PR is not in the merged feeds (older than the clark window) is proved merged by ONE read of its own PR: getter(pr, repo) -> the `pr get` detail dict ({pr: {number, title, state, merged, merged_at, merge_commit_sha, head_sha}}) or None. At most `cap` reads a run (the rest are named `not read`); a read that fails, is for another PR or says not merged adds nothing, so plan_row says NOT CHECKED as before. -> (records {repo_key: record with by_read True}, [lines]). PURE except the getter; nothing is written."""
+    got, lines, reads = {}, [], 0
+    for t in sorted(rows, key=lambda x: (len(str(x)), str(x))):
+        r = rows[t]
+        if not isinstance(r, dict):
+            continue
+        try:
+            if kv_ledger.row_engine_stage(r, t)[0] != 4:
+                continue
+        except kv_ledger.NotChecked:
+            continue
+        pr = r.get("pr")
+        g = r.get("gh_state") if isinstance(r.get("gh_state"), dict) else {}
+        repo = g.get("repo")
+        if not me._pr(pr) or repo not in KNOWN_REPOS or repo_key(repo, pr) in prs or repo_key(repo, pr) in got:
+            continue
+        if reads >= cap:
+            lines.append("NOT CHECKED: ticket %s: PR %s is not in the merged feed and was not read (at most %d per-PR reads a run)" % (t, pr, cap))
+            continue
+        reads += 1
+        try:
+            d = getter(pr, repo)
+        except Exception as e:      # noqa: BLE001
+            lines.append("NOT CHECKED: ticket %s: the read of PR %s failed (%s)" % (t, pr, type(e).__name__))
+            continue
+        p = d.get("pr") if isinstance(d, dict) and isinstance(d.get("pr"), dict) else None
+        if p is None or p.get("number") != pr or p.get("merged") is not True or not isinstance(p.get("merged_at"), str):
+            lines.append("NOT CHECKED: ticket %s: the read of PR %s did not show it merged (or was not for PR %s)" % (t, pr, pr))
+            continue
+        got[repo_key(repo, pr)] = {"state": "MERGED", "pr": pr, "head_sha": p.get("head_sha"), "merged_at": p["merged_at"], "merge_sha": p.get("merge_commit_sha"),
+                                   "repo": repo, "checks": None, "title_row": title_row(p.get("title")), "by_read": True}
+    return got, lines
+
+
 def _part_why(row, rec, same):
     """row 2297 (AP4): two or more merged PRs are titled for one row. The row's PR may still be the row's PR when every OTHER such PR is a recorded part of the row (row['parts'], a list of PR numbers) and the row's PR has the strictly latest merged_at. -> None when it holds, else why not."""
     parts = row.get("parts")
@@ -447,12 +485,13 @@ def cli_open_for_write(by):
         return None
 
 
-def main(argv=None, opener=None, sender=None):
+def main(argv=None, opener=None, sender=None, reader=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kv", action="store_true")
     ap.add_argument("--db")
     ap.add_argument("--prs", action="append", help="a merged feed; repeat it for a second repo (the bifrost feed, then the clark feed)")
     ap.add_argument("--apply", action="store_true", help="write the moves (default: dry)")
+    ap.add_argument("--read-old", type=int, default=0, metavar="N", help="clark-plan #2413: a stage 4 row whose PR is not in the feeds (older than the window) is proved merged by one `pr get` of its own PR, at most N reads a run (0 = off, max %d); read only, the moves still need --apply" % READ_OLD_MAX)
     ap.add_argument("--flag-stuck", metavar="SEEN", help="row 2391: flag a stage-2 row whose PR is merged to its owner and jarvis, once per PR (SEEN: json file of the flags sent); with --apply the lines are sent, dry they are printed")
     a = ap.parse_args(argv)
     if not a.kv:
@@ -486,7 +525,19 @@ def main(argv=None, opener=None, sender=None):
                 gate["none"] = True
                 return None
             return res[1]
+        extra = []
+        if a.read_old:
+            if not 0 < a.read_old <= READ_OLD_MAX:
+                print("usage: --read-old N is 1 to %d" % READ_OLD_MAX, file=sys.stderr)
+                return 2
+            import gh_facts_collect as gfc      # lazy: only this option needs the Dum-E client
+            clients = {}
+            getter = lambda n, repo: clients.setdefault(repo, gfc.DumeClient(repo=repo)).pr(n)      # noqa: E731
+            more, extra = read_old(rows, prs, getter if reader is None else reader, a.read_old)
+            prs.update(more)
         lines, nc, moved = run(rows, prs, me.kv_writer(kvl, by=NAME, cmd=NAME) if a.apply else None, check=_check if chk else None, window_from=window_from)
+        lines = extra + lines
+        nc += len(extra)
         if a.flag_stuck:
             snd = sender
             if snd is None and a.apply:
