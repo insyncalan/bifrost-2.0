@@ -68,6 +68,8 @@ PR_ENV+=("PATH=$PR_PATH_VALUE")
 if [ "$CLARK" = 0 ] && git -C "$DIR" cat-file -e "$BASE:dev/run_tests.py" 2>/dev/null && ! git -C "$DIR" ls-tree -d --name-only "$BASE" engine/tests 2>/dev/null | grep -q .; then CLARK=1; fi
 if [ "$CLARK" = 1 ]; then
   GATE=${QA_LOADGATE:-$(cd "$(dirname "$0")" && pwd)/loadgate.sh}; GH=${QA_GH:-gh}
+  # P0 (Wanda WO-M74440): the clark Chrome tests find their browser by CLARK_CHROME, which env -i dropped. Clark mode only (the bifrost allowlist stays 5 names): a path that is an executable regular file is passed, nothing else.
+  [ -n "${CLARK_CHROME:-}" ] && [ -f "$CLARK_CHROME" ] && [ -x "$CLARK_CHROME" ] && PR_ENV+=("CLARK_CHROME=$CLARK_CHROME")
   FAILED=() NOTCHK=()
   CMODS=$(gdiff -M --name-only --diff-filter=AM "$MB" "$HEAD" 2>/dev/null | grep -E '^tests/test_[^/]*\.py$')
   CDEL=$(gdiff -M --name-only --diff-filter=D "$MB" "$HEAD" 2>/dev/null | grep -E '^tests/test_[^/]*\.py$')
