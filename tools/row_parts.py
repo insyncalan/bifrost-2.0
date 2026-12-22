@@ -108,7 +108,6 @@ def run(kvl, tickets, prs, apply=False, tries=TRIES):
 def main(argv=None, opener=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kv", action="store_true")
-    ap.add_argument("--db")
     ap.add_argument("--prs", action="append", help="a merged feed; repeat it for a second repo")
     ap.add_argument("--ticket", action="append", help="a ticket (plain digits); repeat for more")
     ap.add_argument("--apply", action="store_true")
@@ -116,9 +115,6 @@ def main(argv=None, opener=None):
     if not a.kv:
         print("usage: --kv is required (this tool has no sqlite mode)", file=sys.stderr)
         return 2
-    r = kv_ledger.refuse_cli(a.kv, a.db)
-    if r is not None:
-        return r
     if not a.prs or not a.ticket or any(not (t.isascii() and t.isdigit() and len(t) <= 18) for t in a.ticket):
         print("usage: --prs FILE and --ticket N (plain digits) are required", file=sys.stderr)
         return 2
