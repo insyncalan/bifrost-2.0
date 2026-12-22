@@ -91,7 +91,7 @@ class T(Base):
         self.assertTrue(r["applied"], r)
         got = kv.bucket.row("2384")
         self.assertEqual((got["stage"], got["no_code"]), (5, True))
-        self.assertEqual(sorted(kv.stage_sender.requests[0]["payload"]["fields"]), ["entered"])      # only a field the live consumer keeps; no disposition, the guard takes the signed done-check
+        self.assertEqual(sorted(kv.stage_sender.requests[0]["payload"]["fields"]), ["entered", "sub_state"])      # only fields the live consumer keeps (entered; sub_state null at stage 5, #1426); no disposition, the guard takes the signed done-check
         self.assertEqual(len(kv.stage_sender.requests), 1)
 
     def test_a_refused_close_is_listed_as_not_checked(self):
