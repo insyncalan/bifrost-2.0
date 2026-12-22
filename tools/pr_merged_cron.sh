@@ -15,12 +15,14 @@ FRESH=${PR_MERGED_FRESH:-$FEEDER}
 TOOL=${PR_MERGED_TOOL:-$CK/tools/pr_link_merged.py}
 MOVER=${PR_MERGED_MOVER:-$CK/tools/merged_to_5.py}
 GSTATE=${PR_MERGED_GSTATE:-$CK/tools/merged_gh_state.py}
+CATCHUP=${PR_MERGED_CATCHUP:-$CK/tools/merged_catchup.py}      # WO-M74180: a merged PR with no READY_FOR_QA event: stage 1/2 -> 3 (its own apply flag, dry by default; a missing tool is skipped, not an error)
 D=$ST/pr-merged
 LIST=$D/merged.json
 LISTC=$D/merged-clark.json
 FLAGL=$D/apply-link
 FLAGM=$D/apply-move
 FLAGG=$D/apply-gstate
+FLAGC=$D/apply-catchup
 LOG=$D/cron.log
 mkdir -p "$D" || { echo "NOT CHECKED: cannot make $D"; exit 2; }
 # a failed feed keeps the old list; the check below (written_at inside the file) decides whether it may still be used
@@ -50,6 +52,11 @@ if [ "$A" -eq 0 ]; then
       step linkc "$PY" "$TOOL" --prs "$LISTC" --repo "$CLARK_REPO" --search "${APPLYL[@]}"; LC=$?
       case "$LC" in 0) ;; *) [ "$L" = 0 ] && L=$LC ;; esac
     fi
+  fi
+  if [ -f "$CATCHUP" ]; then
+    APPLYC=(); if [ -f "$FLAGC" ] && [ ! -L "$FLAGC" ] && [ -s "$FLAGC" ]; then APPLYC=(--apply); fi
+    step catchup "$PY" "$CATCHUP" --prs "$LIST" "${APPLYC[@]}"; CU=$?
+    case "$CU" in 0) ;; *) NC=1 ;; esac
   fi
   if [ ! -f "$GSTATE" ]; then
     G=absent; NC=1; echo "NOT CHECKED: gh_state writer $GSTATE is absent"
