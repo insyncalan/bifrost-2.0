@@ -278,7 +278,7 @@ def dume_searcher(repo, t, run=None):
     """The real searcher (row 2407): the Dum-E READ op `pr search` for `Row <t>`, closed and merged, in `repo`. -> the PR rows; raises when the read is not final or not complete (never a partial list). NOT CHECKED live: the reply shape is read from dume_consumer.py:820-834 (detail.prs, detail.complete)."""
     import gh_facts_collect as gfc
     run = run or gfc.run_in_group
-    r = run([gfc.dume_bin(), "pr", "search", "--repo", repo, "--state", "closed", "--merged", "true", "--n", "20", "Row %s" % t, "--json"], capture_output=True, text=True, timeout=120)
+    r = run([gfc.dume_bin(), "pr", "search", "--repo", repo, "--state", "closed", "--merged", "true", "--n", "20", "Row %s" % t, "--by", gfc.DUME_BY, "--json"], capture_output=True, text=True, timeout=120)
     try:
         res = json.loads(r.stdout)
     except ValueError:
