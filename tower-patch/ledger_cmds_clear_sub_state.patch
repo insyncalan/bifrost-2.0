@@ -1,0 +1,32 @@
+--- a/ledger_cmds.py
++++ b/ledger_cmds.py
+@@ -8,7 +8,7 @@
+     pos, o, i = [], dict(apply=False, pin=False, clear=False), 0
+     while i < len(a):
+         x = a[i]
+-        if x in ("--by", "--reason", "--ref", "--repo", "--why", "--body-verified-by", "--evidence", "--branch", "--head", "--tests", "--waiting-on", "--title", "--src", "--ts", "--entered", "--if-rev", "--entry-head", "--qa-assignee", "--stopped", "--rework"):
++        if x in ("--by", "--reason", "--ref", "--repo", "--why", "--body-verified-by", "--evidence", "--branch", "--head", "--tests", "--waiting-on", "--title", "--src", "--ts", "--entered", "--if-rev", "--entry-head", "--qa-assignee", "--stopped", "--rework", "--sub-state"):
+             if i + 1 >= len(a) or a[i + 1].startswith("--"): raise Refused("%s needs a value" % x)
+             o["reason" if x == "--why" else x[2:]] = a[i + 1]; i += 2; continue
+         if x in ("--apply", "--pin", "--clear", "--replace-merged", "--first-only", "--merged-only", "--replace-closed"): o[x[2:]] = True
+@@ -29,7 +29,10 @@
+         except ValueError: raise Refused("stage must be a number 0..8")
+         if not 0 <= st <= 8: raise Refused("stage must be 0..8")
+         if d.get("pin") and not o["pin"]: raise Refused("row %d is pinned (by %s): give --pin to re-pin, or unpin it first" % (d["row"], (d["pin"] or {}).get("by")))
+-        if st == d.get("stage") and not o["pin"]: raise Refused("row %d is already at stage %d, nothing to change" % (d["row"], st))
++        clear_sub = o.get("sub-state") is not None   # row 2411: --sub-state null clears the sub_state in the same write as the stage; stage 5 and 6 only (the rows where the merge leaves no sub_state)
++        if clear_sub and o["sub-state"] != "null": raise Refused("--sub-state must be null (clears the sub_state)")
++        if clear_sub and st not in (5, 6): raise Refused("--sub-state null is for stage 5 or 6 only")
++        if st == d.get("stage") and not o["pin"] and not (clear_sub and "sub_state" in d): raise Refused("row %d is already at stage %d, nothing to change" % (d["row"], st))
+         old["stage"] = d.get("stage"); new["stage"] = st
+         if o.get("entry-head") is not None:   # the move to Build records the sha the branch was cut on, in the same write as the stage; only the move to stage 2, only a full 40-hex sha
+             if st != 2: raise Refused("--entry-head is for the move to stage 2 only")
+@@ -48,6 +51,8 @@
+         if o.get("rework") is not None:
+             if o["rework"] not in ("true", "false"): raise Refused("--rework must be true or false")
+             old["rework"] = d.get("rework"); new["rework"] = d["rework"] = o["rework"] == "true"
++        if clear_sub and "sub_state" in d:
++            old["sub_state"] = d.pop("sub_state"); new["sub_state"] = None
+         d.update(stage=st, src="corrected by %s: %s" % (o["by"], o["reason"]), by=o["by"], ts=now)
+         if o["pin"]: d["pin"] = dict(stage=st, by=o["by"], ts=now, reason=o["reason"]); new["pin"] = True
+         return finish(cmd, d, old, new, o, now)

@@ -34,6 +34,16 @@ ROW_START = re.compile(r"\s*row\s+([0-9]+)(?=[ :]|\Z)", re.I | re.A)      # row 
 MAX_DIGITS = 18
 NAME = "pr-link-merged"
 STAGES = (2, 3, 4)
+BIFROST_REPO, CLARK_REPO = "insyncalan/bifrost-2.0", "insyncalan/clark"      # row 2407: the two repos of a merged list (--repo names the list's repo)
+MAX_SEARCH = 5      # row 2407: pr.search reads per run (a clark row older than the feed window)
+
+
+def row_repo(r):
+    """PURE. Row 2407: the repo a KV row names (its `repo` key, else gh_state.repo), or None. The gh_state writer keeps no repo key for a clark row (gh_state_writer.py:115-119), so None is the clark default."""
+    if not isinstance(r, dict):
+        return None
+    g = r.get("gh_state")
+    return r["repo"] if "repo" in r else (g.get("repo") if isinstance(g, dict) else None)
 
 
 def _ok(n):
@@ -146,9 +156,16 @@ def row_of(p):
     return "ok", t, ""
 
 
-def plan(rows, prs, window_from=None):
+def is_follow_up(p, t):
+    """PURE. Row 2405: True when the title of PR p starts `Row <t> follow-up` and a colon or a space follows. A follow-up of row t never links the row by itself and never counts as a second PR of it."""
+    title = p.get("title")
+    return isinstance(title, str) and re.match(r"Row %s follow-up[: ]" % re.escape(t), title) is not None
+
+
+def plan(rows, prs, window_from=None, repo=BIFROST_REPO):
     """PURE. -> (links [(row, pr)], listed [lines], fatal [NOT CHECKED lines]). A fatal line means nothing is to be written. A listed line `NOT CHECKED: PR n: row t not linked: ...` is a link pr_set would refuse (pinned row, PR number outside 1..99999999): the same line in dry and --apply."""
     listed, fatal, by_row, rows_of, uncovered = [], [], {}, {}, {}
+    followups = {}      # row 2405: {row: [follow-up PR numbers]}
     skipped = []      # row 2400: a case the linker cannot decide is NOT CHECKED for THOSE rows and PRs only; `fatal` keeps only a feed that is not a feed (the whole run stops)
     for i, x in enumerate(prs):
         if not (isinstance(x, dict) and _ok(x.get("number"))):
@@ -186,8 +203,11 @@ def plan(rows, prs, window_from=None):
                 continue
         if n in by_row.get(t, []):      # the same PR listed twice (paging overlap) is one PR
             continue
-        by_row.setdefault(t, []).append(n)
         rows_of.setdefault(n, set()).add(t)
+        if is_follow_up(p, t):      # row 2405: a follow-up of row t is kept apart from the PRs that link it
+            followups.setdefault(t, []).append(n)
+            continue
+        by_row.setdefault(t, []).append(n)
     for n, ts in sorted(rows_of.items()):
         if len(ts) > 1:
             skipped.append("NOT CHECKED: PR %d names %d rows (%s)" % (n, len(ts), ", ".join("row " + _c(x) for x in sorted(ts, key=lambda s: (len(s), s)))))
@@ -195,6 +215,12 @@ def plan(rows, prs, window_from=None):
                 by_row[x] = [m for m in by_row.get(x, []) if m != n]      # none of its rows is linked from this PR
                 if not by_row[x]:
                     del by_row[x]
+    for t, fs in sorted(followups.items(), key=lambda kv: (len(kv[0]), kv[0])):
+        fl = ", ".join("PR %d" % x for x in fs)
+        if t not in by_row:
+            skipped.append("NOT CHECKED: row %s: only follow-up PRs name it (%s), no first PR in the feed, nothing written" % (_c(t), fl))
+        elif len(by_row[t]) == 1:
+            listed.append("NOTE: row %s: %s %s follow-up of PR %d, not linked (the row's pr is PR %d)" % (_c(t), fl, "is a" if len(fs) == 1 else "are", by_row[t][0], by_row[t][0]))
     links = []
     for t, ns in sorted(by_row.items(), key=lambda kv: (len(kv[0]), kv[0])):
         multi = None
@@ -222,6 +248,10 @@ def plan(rows, prs, window_from=None):
             continue
         n = ns[0]
         r = rows.get(t)
+        named = row_repo(r) if isinstance(r, dict) else None
+        if isinstance(r, dict) and (named if named is not None else (CLARK_REPO if repo == CLARK_REPO else repo)) != repo:      # row 2407: a PR links only a row of its own repo (a row that names none is the clark default only in a clark list)
+            listed.append("NOT CHECKED: PR %d: row %s is a %s row, PR %d is in %s, not linked" % (n, _c(t), _c(named), n, repo))
+            continue
         try:
             st = kv_ledger.row_engine_stage(r, t)[0] if isinstance(r, dict) else None
         except kv_ledger.NotChecked as e:
@@ -244,14 +274,68 @@ def plan(rows, prs, window_from=None):
     return links, listed, fatal, skipped
 
 
+def dume_searcher(repo, t, run=None):
+    """The real searcher (row 2407): the Dum-E READ op `pr search` for `Row <t>`, closed and merged, in `repo`. -> the PR rows; raises when the read is not final or not complete (never a partial list). NOT CHECKED live: the reply shape is read from dume_consumer.py:820-834 (detail.prs, detail.complete)."""
+    import gh_facts_collect as gfc
+    run = run or gfc.run_in_group
+    r = run([gfc.dume_bin(), "pr", "search", "--repo", repo, "--state", "closed", "--merged", "true", "--n", "20", "Row %s" % t, "--json"], capture_output=True, text=True, timeout=120)
+    try:
+        res = json.loads(r.stdout)
+    except ValueError:
+        raise RuntimeError("the search gave no final answer (rc %s)" % r.returncode) from None
+    d = res.get("detail", res) if isinstance(res, dict) else None
+    if not isinstance(d, dict) or not isinstance(d.get("prs"), list) or d.get("complete") is not True or res.get("status") not in (None, "done"):
+        raise RuntimeError("the search answer is not a complete PR list")
+    return d["prs"]
+
+
+def search_rows(rows, prs, links, repo, searcher):
+    """-> (links, listed, skipped). Row 2407: a stage 2 row with pr null of this repo that no PR of the list names (it merged before the feed window) is looked up by ONE search each, at most MAX_SEARCH rows a run, in row order. Exactly one merged PR whose TITLE starts `Row N` links (the rest of the rules are plan()'s); none, or a search that fails or is cut, is NOT CHECKED for that row and never written. The search API gives no base_ref: the PR is taken as merged into main (NOT CHECKED: not read)."""
+    named = {row_of(p)[1] for p in prs if isinstance(p, dict) and row_of(p)[0] == "ok"} | {t for t, _n in links}
+    cand = []
+    for t, r in rows.items():
+        if not (isinstance(t, str) and _valid(t) and isinstance(r, dict) and r.get("pr") is None and t not in named):
+            continue
+        rr = row_repo(r)
+        if (rr if rr is not None else (CLARK_REPO if repo == CLARK_REPO else None)) != repo:
+            continue
+        try:
+            if kv_ledger.row_engine_stage(r, t)[0] != 2:
+                continue
+        except kv_ledger.NotChecked:
+            continue
+        cand.append(t)
+    cand.sort(key=lambda x: (len(x), x))
+    new, listed, skipped = [], [], []
+    for t in cand[:MAX_SEARCH]:
+        try:
+            got = searcher(repo, t)
+        except Exception as e:
+            skipped.append("NOT CHECKED: row %s: the PR search failed (%s), nothing written" % (_c(t), _c(str(e) or type(e).__name__, 120)))
+            continue
+        hits = [dict(x, base_ref="main") for x in got if isinstance(x, dict) and _ok(x.get("number")) and merged_state(x) is True and row_of({"title": x.get("title")})[:2] == ("ok", t)]
+        if not hits:
+            listed.append("NOT CHECKED: row %s: no merged PR titled Row %s found by search in %s, not linked" % (_c(t), _c(t), repo))
+            continue
+        ln, li, fa, sk = plan({t: rows[t]}, hits, None, repo)
+        new += ln
+        listed += li
+        skipped += fa + sk
+    if len(cand) > MAX_SEARCH:
+        skipped.append("NOT CHECKED: %d row(s) not searched (cap %d a run): %s" % (len(cand) - MAX_SEARCH, MAX_SEARCH, ", ".join(_c(x) for x in cand[MAX_SEARCH:])))
+    return new, listed, skipped
+
+
 def _refused(line):
     return line.startswith("NOT CHECKED") and " not linked: " in line
 
 
-def main(argv=None, kvl=None, prs=None):
+def main(argv=None, kvl=None, prs=None, searcher=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--prs", required=True)
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--repo", default=BIFROST_REPO, choices=(BIFROST_REPO, CLARK_REPO), help="row 2407: the repo of the PR list (a PR links only a row of its own repo)")
+    ap.add_argument("--search", action="store_true", help="row 2407: look up a stage 2 row with pr null that no PR of the list names, by one Dum-E pr.search each (at most %d rows a run)" % MAX_SEARCH)
     a = ap.parse_args(argv)
     if FEED_ABSENT:
         print("NOT CHECKED: tools/pr_merged_feed.py is absent (needs #1032): nothing linked", file=sys.stderr)
@@ -288,7 +372,10 @@ def main(argv=None, kvl=None, prs=None):
         except Exception as e:
             print("NOT CHECKED: KV rows not read (%s): nothing linked" % (str(e) or type(e).__name__), file=sys.stderr)
             return 2
-        links, listed, fatal, skipped = plan(rows, prs, window_from)
+        links, listed, fatal, skipped = plan(rows, prs, window_from, a.repo)
+        if a.search and not fatal:
+            more, more_listed, more_skipped = search_rows(rows, prs, links, a.repo, searcher or dume_searcher)
+            links, listed, skipped = links + more, listed + more_listed, skipped + more_skipped
         if fatal:
             print("\n".join(fatal), file=sys.stderr)
             print("NOT CHECKED: nothing written", file=sys.stderr)

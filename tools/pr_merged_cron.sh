@@ -45,6 +45,11 @@ if [ "$A" -eq 0 ]; then
     L=absent; NC=1; echo "NOT CHECKED: linker $TOOL is absent"
   else
     step link "$PY" "$TOOL" --prs "$LIST" "${APPLYL[@]}"; L=$?
+    # row 2407: the linker's second run on the clark list (a fresh one only), same apply flag and dry default; --search looks up a clark row older than the list's window by one pr.search each (at most 5 a run)
+    if [ "$AC" -eq 0 ]; then
+      step linkc "$PY" "$TOOL" --prs "$LISTC" --repo "$CLARK_REPO" --search "${APPLYL[@]}"; LC=$?
+      case "$LC" in 0) ;; *) [ "$L" = 0 ] && L=$LC ;; esac
+    fi
   fi
   if [ ! -f "$GSTATE" ]; then
     G=absent; NC=1; echo "NOT CHECKED: gh_state writer $GSTATE is absent"
@@ -60,7 +65,7 @@ if [ "$A" -eq 0 ]; then
   if [ ! -f "$MOVER" ]; then
     M=absent; NC=1; echo "NOT CHECKED: mover $MOVER is absent"
   else
-    step mover "$PY" "$MOVER" --kv "${MOVEPRS[@]}" "${APPLYM[@]}"; M=$?
+    step mover "$PY" "$MOVER" --kv "${MOVEPRS[@]}" --flag-stuck "$D/stuck-seen.json" "${APPLYM[@]}"; M=$?      # row 2409: a stage 2 row whose PR is merged is flagged to its owner and jarvis once per PR (row 2391 AP1); dry exactly when the move is dry (the sender runs only with --apply)
   fi
 else
   echo "NOT CHECKED: the merged list $LIST is missing or older than 2 h (age check rc=$A); no linker run, mover=skipped"

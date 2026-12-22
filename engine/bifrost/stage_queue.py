@@ -62,4 +62,12 @@ def diff_fields(old, new, skip=("stage", "sub_state")):
     return out
 
 
+def with_sub_state_clear(old, new, fields):
+    """PURE. Row 2411: `fields` (or None) plus the explicit clear {"sub_state": None} when the stored row `old` has a sub_state and the planned row `new` has none AND the new stage is 5 or 6 (the tower patch takes the clear at those stages only; a move to 0, 1 or 2 is sent as before). The live consumer reads only the stage and payload.fields, never the top-level sub_state, so a sub_state that the plan dropped stays on the row unless the clear travels as a field. Returns a dict, or None when empty."""
+    f = dict(fields or {})
+    if isinstance(old, dict) and "sub_state" in old and isinstance(new, dict) and "sub_state" not in new and new.get("stage") in (5, 6) and not isinstance(new.get("stage"), bool):
+        f["sub_state"] = None
+    return f or None
+
+
 _MISSING = object()

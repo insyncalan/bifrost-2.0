@@ -35,7 +35,7 @@ class FakeStageSender:
         else:
             new["sub_state"] = payload["sub_state"]
         for k, v in (payload["fields"] or {}).items():
-            if v is None and k == "stage_numbering":
+            if v is None and k in ("stage_numbering", "sub_state"):      # row 2411: fields.sub_state None clears the field (the tower consumer's rule for stage 5 and 6 rows)
                 new.pop(k, None)
             else:
                 new[k] = v

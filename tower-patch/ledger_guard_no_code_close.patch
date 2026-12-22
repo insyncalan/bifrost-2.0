@@ -1,0 +1,36 @@
+--- a/ledger_guard.py
++++ b/ledger_guard.py
+@@ -192,6 +192,16 @@
+     if not (isinstance(rr, dict) and isinstance(rr.get("sha8"), str) and len(rr["sha8"]) == 8 and rr.get("verdict") in ("APPROVE", "CHANGES")): return False
+     by = rr_name(rr.get("by")); com = rr_name(rr.get("commenter")); at = rr.get("at"); okat = isinstance(at, (int, float)) and not isinstance(at, bool) and at == at and 0 < at <= (now if now is not None else time.time())
+     return bool((okat or rr.get("verdict") == "CHANGES") and ((by and by == com and (rr.get("verdict") == "CHANGES" or by not in ("dume", "insyncalan")) and (by != (rr_name(owner) or owner) if rr.get("verdict") == "CHANGES" else by not in rr_owner_names(owner))) or (rr.get("verdict") == "CHANGES" and (by is None or by in ("dume", "insyncalan")))))   # 1892: any CHANGES blocks, also by a `by` that is not a plain login (dume[bot]); a CHANGES with no readable (or a future, zero, negative) `at` is a BLOCKER (sorted last: a later WO APPROVE does not pass); an APPROVE needs a readable `at` and a plain, non-relay, non-owner `by` equal to the commenter
++def nocode_donecheck(row):
++    """2408: True when state/donechecks-23-11/<row>.md holds the line `APPROVE-DONECHECK nocode by Romanoff` (the literal word nocode, exactly these four words, only the name Romanoff: none of the Cap, Wanda or waived-row exceptions of donecheck_approve applies to a no-code row)."""
++    try: lines = open("%s/%s.md" % (DONECHECK_DIR, row), errors="replace").read().splitlines()
++    except Exception: return False
++    return any(l.split() == ["APPROVE-DONECHECK", "nocode", "by", "Romanoff"] for l in lines)
++def no_code_change(old, nd):
++    """2408: the refusal text when the row field `no_code` (the marker of a no-code row, written only by the #2392 route at its 2 to 3 move) differs between the stored row and the new row and the stored row is at stage 4 or higher under stage_numbering 2; else None."""
++    if not (isinstance(old, dict) and isinstance(old.get("stage"), int) and not isinstance(old.get("stage"), bool) and old["stage"] >= 4 and stage_numbering_of(old) == 2): return None
++    if old.get("no_code") == nd.get("no_code") and type(old.get("no_code")) is type(nd.get("no_code")): return None
++    return "the row field no_code is %s on the stored row and %s on the new row: it is not set or changed at stage 4 or higher" % (_cut(old.get("no_code")), _cut(nd.get("no_code")))
+ def stage7_check(old, nd, ks=None, by="?", now=None, wo=None, commits=None, key=None):
+     """23-11 (Alan: "if they are not 100% ready they should never move from stage 6 to 7.. never."): a move from below 7 into 7 or 8 needs the evidence record.
+     Returns (None, None) when the gate does not apply, else (record or None, [missing items]). PR path: the row has a PR that is merged AND the PR's Tests (run 'Tests passed' in gh_state.checks, for the head sha) is success AND a read APPROVE exists on that head (Keeper reads; the latest verdict for that head is APPROVE) AND the merge commit sha is recorded (gh_state.merge_sha or Keeper closed_prs). No-PR path: an explicit disposition not-planned|duplicate|superseded with a reason, never 'merged'. Cancelled/null/pending Tests = 'not checked' = refused."""
+@@ -206,6 +216,7 @@
+     if g.get("pr_state") is not None and not (isinstance(g["pr_state"], str) and g["pr_state"].split(" ")[0] in ("open", "merged", "closed")): return None, ["gh_state.pr_state %s is not known (open|merged|closed): refused" % _cut(g["pr_state"])]
+     disp = nd.get("disposition") or old.get("disposition")
+     if not pr:
++        if stage_numbering_of(nd) == 2 and old.get("no_code") is True and nd.get("no_code") is True and nocode_donecheck(key or nd.get("row") or old.get("row")): return dict(kind="no-code done-check", signer="Romanoff", ts=int(now or time.time()), by=by), []   # 2408: a no-code row (the field on the stored AND the new row) with the signed done-check needs no PR
+         if stage_numbering_of(nd) == 2: return None, [MERGED_PR_FIRST % (key or nd.get("row") or old.get("row") or "?", nd.get("stage"))]   # 2298: Merged/Released under numbering 2 needs a merged PR, no disposition (shipped, not-planned, duplicate, superseded) replaces it
+         if isinstance(disp, dict) and disp.get("kind") in NOPLAN and (disp.get("reason") or "").strip(): return dict(disposition=disp.get("kind"), reason=disp.get("reason"), ts=int(now or time.time()), by=by), []
+         return None, ["no PR on the row and no disposition (not-planned|duplicate|superseded|shipped with a stated reason): a row with no PR cannot be 'merged'"]
+@@ -361,6 +372,8 @@
+             try: old = json.loads((await rb.get(key)).value)
+             except Exception: old = None
+         if old is None: raise StageGateRefused("row %s stays as it is: INVALID: the old row could not be read, so the Stage 0 gate was not checked (lint not checked)" % key)   # 23-11 Alan: nothing moves unchecked
++        nc7 = no_code_change(old, nd)
++        if nc7: raise StageGateRefused("row %s stays as it is: %s (2408)" % (key, nc7))
+         if gate_needed(old, nd):
+             ok, why = stage0_lint(key)
+             if not ok: raise StageGateRefused("row %s stays at stage 0. INVALID: ticket lint not READY-FOR-REVIEW or review stamp not CURRENT (no bypass): %s" % (key, why or "lint not checked"))
