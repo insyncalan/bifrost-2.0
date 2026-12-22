@@ -128,8 +128,8 @@ def outbox_job_writer(con, now):
     return write
 
 
-def _runlog_events(path):
-    """{ticket: the latest READY_FOR_QA entry of the feed run log's trigger_log}: later line wins, later entry in a line wins. Reads at most the last MAX_INPUT bytes (a cut first line is dropped); a line that is not json, or a line that is not an object, raises ValueError."""
+def _runlog_ready(path):
+    """[every READY_FOR_QA entry of the feed run log's trigger_log, in log order]: the one read of the file (at most the last MAX_INPUT bytes, a cut first line is dropped) behind _runlog_events and _runlog_events_by_pr; a line that is not json, or a line that is not an object, or a trigger_log that is not a list raises ValueError."""
     fd = open_regular(path, os.O_RDONLY)
     try:
         size = os.fstat(fd).st_size
@@ -146,7 +146,7 @@ def _runlog_events(path):
     lines = data.split(b"\n")
     if start:
         lines = lines[1:]
-    latest = {}
+    out = []
     for raw in lines:
         if not raw.strip():
             continue
@@ -160,9 +160,40 @@ def _runlog_events(path):
         if not isinstance(log, list):
             raise ValueError("trigger_log is not a list")
         for e in log:
-            if isinstance(e, dict) and e.get("name") == "READY_FOR_QA" and e.get("ticket") is not None:
-                latest[str(e["ticket"])] = e
+            if isinstance(e, dict) and e.get("name") == "READY_FOR_QA":
+                out.append(e)
+    return out
+
+
+class EventsByPr(dict):
+    """{ticket: latest READY_FOR_QA entry} that also carries `.by_pr` = {pr number: latest READY_FOR_QA entry of that PR, any ticket}. A dict to every reader of the per-ticket map; exit_tick_kv.kv_tickets reads `.by_pr` (row 2414), so no caller changes its call."""
+    by_pr = None
+
+
+def _runlog_events(path):
+    """{ticket: the latest READY_FOR_QA entry of the feed run log's trigger_log}: later line wins, later entry in a line wins. Reads at most the last MAX_INPUT bytes (a cut first line is dropped); a line that is not json, or a line that is not an object, raises ValueError."""
+    latest = EventsByPr()
+    ready = _runlog_ready(path)
+    for e in ready:
+        if e.get("ticket") is not None:
+            latest[str(e["ticket"])] = e
+    latest.by_pr = _by_pr(ready)
     return latest
+
+
+def _by_pr(ready):
+    """{pr number: the latest READY_FOR_QA entry of that PR, whatever its ticket (null too)}: the PR comes from the entry's event_id 'pr:<n>:ready:..'; an entry without a readable PR is left out."""
+    latest = {}
+    for e in ready:
+        m = READY_ID.match(e["event_id"]) if isinstance(e.get("event_id"), str) else None
+        if m:
+            latest[int(m.group(1))] = e
+    return latest
+
+
+def _runlog_events_by_pr(path):
+    """_by_pr of the run log file (the same read as _runlog_events)."""
+    return _by_pr(_runlog_ready(path))
 
 
 def _signal_of(e, t):
