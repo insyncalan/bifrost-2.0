@@ -222,12 +222,11 @@ def kv_tickets_reader(opener=None):
         import exit_tick_kv
         from bifrost import kv_ledger
         events = exit_tick._runlog_events(runlog)
-        by_pr = exit_tick._runlog_events_by_pr(runlog)
         kvl = (opener or kv_ledger.cli_open)("exit-facts")
         if kvl is None:
             raise NotChecked("the KV could not be opened")
         try:
-            tickets, _revs, lines = exit_tick_kv.kv_tickets(kvl, events, by_pr)
+            tickets, _revs, lines = exit_tick_kv.kv_tickets(kvl, events)
         except kv_ledger.NotChecked as e:
             raise NotChecked(str(e)[:200]) from None
         finally:

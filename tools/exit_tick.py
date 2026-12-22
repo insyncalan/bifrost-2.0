@@ -165,25 +165,35 @@ def _runlog_ready(path):
     return out
 
 
+class EventsByPr(dict):
+    """{ticket: latest READY_FOR_QA entry} that also carries `.by_pr` = {pr number: latest READY_FOR_QA entry of that PR, any ticket}. A dict to every reader of the per-ticket map; exit_tick_kv.kv_tickets reads `.by_pr` (row 2414), so no caller changes its call."""
+    by_pr = None
+
+
 def _runlog_events(path):
     """{ticket: the latest READY_FOR_QA entry of the feed run log's trigger_log}: later line wins, later entry in a line wins. Reads at most the last MAX_INPUT bytes (a cut first line is dropped); a line that is not json, or a line that is not an object, raises ValueError."""
-    latest = {}
-    for e in _runlog_ready(path):
+    latest = EventsByPr()
+    ready = _runlog_ready(path)
+    for e in ready:
         if e.get("ticket") is not None:
             latest[str(e["ticket"])] = e
+    latest.by_pr = _by_pr(ready)
     return latest
 
 
-def _runlog_events_by_pr(path):
-    """{pr number: the latest READY_FOR_QA entry of that PR, whatever its ticket (null too)}: the PR comes from the entry's event_id 'pr:<n>:ready:..'; an entry without a readable PR is left out. Row 2404 follow-up: the row's own PR event."""
+def _by_pr(ready):
+    """{pr number: the latest READY_FOR_QA entry of that PR, whatever its ticket (null too)}: the PR comes from the entry's event_id 'pr:<n>:ready:..'; an entry without a readable PR is left out."""
     latest = {}
-    for e in _runlog_ready(path):
+    for e in ready:
         m = READY_ID.match(e["event_id"]) if isinstance(e.get("event_id"), str) else None
         if m:
             latest[int(m.group(1))] = e
     return latest
 
 
+def _runlog_events_by_pr(path):
+    """_by_pr of the run log file (the same read as _runlog_events)."""
+    return _by_pr(_runlog_ready(path))
 
 
 def _signal_of(e, t):
