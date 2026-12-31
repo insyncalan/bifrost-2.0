@@ -31,7 +31,7 @@ sys.path.insert(0, HERE)
 import exit_tick_run  # noqa: E402
 import qa_facts_make  # noqa: E402
 from exit_tick import safe_line  # noqa: E402
-from exit_tick_run import append_log, clean_dry_runs, open_regular  # noqa: E402
+from exit_tick_run import append_log, clean_dry_runs, open_regular, ticket_only_checked  # noqa: E402
 DUBAI = exit_tick_run.DUBAI
 JOB = "qa_facts_run"
 DEFAULT_RUNS = qa_facts_make.DEFAULT_RUNS      # the one named constant of the QA run folder (the tower path is named by the person who installs it: pass --runs)
@@ -162,8 +162,8 @@ def _main(argv, runner, now, out, ctx):
     ts = (now or (lambda: datetime.datetime.now(DUBAI)))().strftime("%Y-%m-%d %H:%M")
     ctx.update(ts=ts, log_p=log_p, mode=mode)
 
-    def log(m, rc):
-        if not append_log(log_p, {"ts": ts, "job": JOB, "mode": m, "rc": rc}):
+    def log(m, rc, **extra):
+        if not append_log(log_p, dict({"ts": ts, "job": JOB, "mode": m, "rc": rc}, **extra)):
             out("NOT CHECKED: run log %s not written" % log_p)
             return False
         return True
@@ -195,7 +195,7 @@ def _main(argv, runner, now, out, ctx):
             out("qa-facts-run busy: another run holds the lock, nothing done")
             return 0
         runner = runner or default_runner(a.checkout, a.timeout)
-        rc, stopped = 0, "-"
+        rc, stopped, said = 0, "-", []
         for i, step in enumerate(STEPS):
             if step != "qa_facts_make" and not a.apply and _kind(facts_p) != "file":
                 out("qa-facts-run: %s not run in dry: no facts file yet (dry writes none)" % step)
@@ -214,6 +214,8 @@ def _main(argv, runner, now, out, ctx):
             for ln in (text or "").splitlines():
                 if ln.startswith(("REFUSED:", "NOT CHECKED:")):
                     out(ln)
+                if ln.startswith(("REFUSED:", "NOT CHECKED:", "QA tick (")):
+                    said.append(ln)
             if step == "qa_tick":
                 rc = crc
             elif crc != 0 and not (crc == 2 and _ticket_only(step, text)):
@@ -221,7 +223,8 @@ def _main(argv, runner, now, out, ctx):
                 rc, stopped = 2, step
                 break
         out("qa-facts-run %s mode=%s exit=%d stopped=%s" % (ts, mode, rc, stopped))
-        if not log(mode, rc):
+        mark = {"ticket_nc": True} if mode == "dry" and rc == 2 and stopped == "-" and ticket_only_checked("\n".join(said)) else {}      # the log keeps rc 2; the mark lets the 3-clean-dry gate count a dry whose only NOT CHECKED lines name one ticket each
+        if not log(mode, rc, **mark):
             rc = 2
         return rc
     finally:
