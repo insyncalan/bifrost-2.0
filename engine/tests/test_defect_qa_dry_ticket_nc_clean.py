@@ -69,7 +69,7 @@ class Helper(unittest.TestCase):
         self.assertFalse(E.ticket_only_checked(TICK + ONE + "REFUSED: the head moved\n"))
 
     def test_no_not_checked_line_or_no_tick_line_is_not_clean(self):
-        self.assertFalse(E.ticket_only_checked(TICK))
+        self.assertFalse(E.ticket_only_checked("QA tick (shadow): seen 3, started 0, applied 0, not checked 0\n"))      # WO-M85367: TICK itself (names in the tick line) is now clean, see test_defect_qa_tick_named_nc_gate
         self.assertFalse(E.ticket_only_checked(ONE))
         self.assertFalse(E.ticket_only_checked(""))
         self.assertFalse(E.ticket_only_checked(None))
