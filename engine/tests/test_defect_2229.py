@@ -300,7 +300,7 @@ class Proof(unittest.TestCase):
             rc, out, err = run_main(["--out", out_f])
             self.assertEqual(rc, 0, (out, err))
             self.assertEqual(open(out_f).read(), out)
-            self.assertEqual(os.listdir(d), ["proof.txt", "ro"])
+            self.assertEqual(sorted(os.listdir(d)), ["proof.txt", "ro"])
         finally:
             os.chmod(os.path.join(d, "ro"), stat.S_IRWXU) if os.path.isdir(os.path.join(d, "ro")) else None
             shutil.rmtree(d, ignore_errors=True)
