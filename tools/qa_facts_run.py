@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qa_facts_run (row 2223, plan row N5a): the one pass that runs tools/qa_facts_make.py, then tools/qa_scope.py, then tools/qa_tick.py, under one lock and one run log, built like qa_tick_run. It decides nothing itself.
 
-    python3 tools/qa_facts_run.py --state-dir DIR --bodies FILE --repo DIR [--runs DIR] [--base-file FILE] [--gh-facts DIR] [--apply] [--python PATH] [--checkout DIR] [--timeout SECONDS]
+    python3 tools/qa_facts_run.py --state-dir DIR --bodies FILE --repo DIR [--clark-repo DIR] [--runs DIR] [--base-file FILE] [--gh-facts DIR] [--apply] [--python PATH] [--checkout DIR] [--timeout SECONDS]
 
 Steps (the working folder of each is the checkout; paths are made absolute first):
     1 qa_facts_make  --bodies FILE --repo DIR --runs RUNS --out DIR/qa-facts.json [--base-file F]      (--apply adds: --write)     never --run: starting qa_run.sh stays behind the live file a person makes
@@ -69,6 +69,8 @@ def build_command(step, python, apply, sd, a):
         cmd = [python, tool, "--bodies", a.bodies, "--repo", a.repo, "--runs", a.runs, "--out", facts, "--now", str(int(time.time()))]      # the clock: the 24 h verdict age rule applies; without it qa_facts_make makes no entry
         if a.base_file:
             cmd += ["--base-file", a.base_file]
+        if a.clark_repo:
+            cmd += ["--clark-repo", a.clark_repo]
     elif step == "qa_scope":
         cmd = [python, tool, "--facts", facts]
     else:
@@ -139,6 +141,7 @@ def _main(argv, runner, now, out, ctx):
     ap.add_argument("--repo", required=True)
     ap.add_argument("--runs", default=DEFAULT_RUNS)
     ap.add_argument("--base-file")
+    ap.add_argument("--clark-repo", help="passed to qa_facts_make: a clark checkout for the rows of insyncalan/clark")
     ap.add_argument("--gh-facts", help="passed to qa_tick: the folder of tools/gh_facts_collect.py (qa_feed makes need, read and by-eye from it); without it a ticket that needs a read is NOT CHECKED there")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--python", default=sys.executable or "python3")
@@ -148,7 +151,7 @@ def _main(argv, runner, now, out, ctx):
         a = ap.parse_args(argv)
     except SystemExit:
         return 2
-    for k in ("state_dir", "bodies", "repo", "runs", "base_file", "gh_facts", "checkout"):
+    for k in ("state_dir", "bodies", "repo", "runs", "base_file", "gh_facts", "checkout", "clark_repo"):
         setattr(a, k, _abs(getattr(a, k)))
     sd = a.state_dir
     if not os.path.isdir(sd):
