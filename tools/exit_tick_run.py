@@ -106,7 +106,7 @@ def _fresh_line(e, now, max_age):
 
 
 def clean_dry_runs(log_path, skip_applied=False, now=None, max_age=MAX_AGE_MINUTES):
-    """-> True when the last CLEAN_NEEDED lines of the log are all mode dry with rc 0. With skip_applied, trailing apply lines with rc 0 are first set aside (an apply that worked keeps the gate open; a failed apply, or a log of apply lines only, does not). Only the last LOG_TAIL_BYTES are read. Anything unreadable or odd (a FIFO, a symlink, bad bytes, nested json) is not clean. Row 2178: with `now` (a clock reading) each of the last lines must also be fresh (_fresh_line); without `now` the old rule only, which the other wrapper that imports this function still uses."""
+    """-> True when the last CLEAN_NEEDED lines of the log are all mode dry with rc 0. With skip_applied, trailing apply lines with rc 0, or rc 2 with the real true ticket_nc mark, are first set aside (an apply that worked, or only left single tickets NOT CHECKED, keeps the gate open; a failed apply, or a log of apply lines only, does not). Only the last LOG_TAIL_BYTES are read. Anything unreadable or odd (a FIFO, a symlink, bad bytes, nested json) is not clean. Row 2178: with `now` (a clock reading) each of the last lines must also be fresh (_fresh_line); without `now` the old rule only, which the other wrapper that imports this function still uses."""
     fd = open_regular(log_path, os.O_RDONLY)
     if fd is None:
         return False
@@ -134,7 +134,7 @@ def clean_dry_runs(log_path, skip_applied=False, now=None, max_age=MAX_AGE_MINUT
                 e = json.loads(lines[-1])
             except (ValueError, RecursionError):
                 return False
-            if isinstance(e, dict) and e.get("mode") == "apply" and type(e.get("rc")) is int and e["rc"] == 0:
+            if isinstance(e, dict) and e.get("mode") == "apply" and type(e.get("rc")) is int and (e["rc"] == 0 or e["rc"] == 2 and e.get("ticket_nc") is True):      # row 2424 AP5: an apply that exits 2 only for single NOT CHECKED tickets (the wrapper's ticket_nc mark) is set aside too
                 lines.pop()
             else:
                 break
