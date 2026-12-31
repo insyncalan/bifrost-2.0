@@ -44,10 +44,12 @@ CRON_TIMEOUT = "timeout -k 10 600"
 NO_COUNTS = ("-",) * 5
 NC_TICKET = re.compile(r"NOT CHECKED: ticket ([0-9]+): ")
 QA_SEEN = re.compile(r"^QA tick \((?:shadow|live)\): seen ([0-9]+),", re.M)
+QA_TICK_NC = re.compile(r"^QA tick \((?:shadow|live)\):.*?, not checked ([0-9]+)(?:: (.*))?$", re.M)
+TICKET_STEP = re.compile(r"^([0-9]+) [a-z_]+$")
 
 
 def ticket_only_checked(text):
-    """True when the output of a qa_tick pass has at least one NOT CHECKED line, every NOT CHECKED line is `NOT CHECKED: ticket <number>: ...` (one ticket each), there is no REFUSED line, and the tick line `QA tick (...): seen N` shows more tickets seen than tickets NOT CHECKED (at least one was checked). The run log marks such a dry pass ticket_nc: true and clean_dry_runs counts it as clean for the checked tickets; a NOT CHECKED about the KV, a file or the whole batch never does."""
+    """True when the output of a qa_tick pass has at least one NOT CHECKED line or names not-checked tickets in its tick line (`not checked K: <ticket> <step>; ...`, K = the names), every NOT CHECKED line is `NOT CHECKED: ticket <number>: ...` (one ticket each), there is no REFUSED line, and the tick line `QA tick (...): seen N` shows more tickets seen than tickets NOT CHECKED (at least one was checked). The run log marks such a dry pass ticket_nc: true and clean_dry_runs counts it as clean for the checked tickets; a NOT CHECKED about the KV, a file or the whole batch never does."""
     if not isinstance(text, str):
         return False
     lines = text.splitlines()
@@ -60,6 +62,16 @@ def ticket_only_checked(text):
         if not m:
             return False
         tickets.add(m.group(1))
+    tl = QA_TICK_NC.search(text)      # the tick line names its not-checked rows too: `not checked K: <ticket> <step>; ...` (Wanda WO-M85367); K must equal the names, each one `<number> <step>`
+    if tl and int(tl.group(1)) > 0:
+        names = (tl.group(2) or "").split("; ") if tl.group(2) else []
+        if len(names) != int(tl.group(1)):
+            return False
+        for n in names:
+            m = TICKET_STEP.match(n)
+            if not m:
+                return False
+            tickets.add(m.group(1))
     seen = QA_SEEN.search(text)
     return bool(tickets) and seen is not None and int(seen.group(1)) > len(tickets)
 
