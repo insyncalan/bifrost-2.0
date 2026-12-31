@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import exit_tick_run  # noqa: E402  (the one copy of open_regular, clean_dry_runs and append_log)
 from exit_tick import safe_line  # noqa: E402
-from exit_tick_run import append_log, clean_dry_runs, open_regular  # noqa: E402
+from exit_tick_run import append_log, clean_dry_runs, open_regular, ticket_only_checked  # noqa: E402
 DUBAI = exit_tick_run.DUBAI
 CRON_MINUTES = {"qa_tick": 31, "read_tick": 33, "reentry_tick": 43}      # = the minute in each heartbeat.JOBS schedule text; not 7, 11, 14, 17, 20
 JOBS = tuple(CRON_MINUTES)
@@ -150,8 +150,8 @@ def _main(argv, runner, now, out, ctx):
     ts = (now or (lambda: datetime.datetime.now(DUBAI)))().strftime("%Y-%m-%d %H:%M")
     ctx.update(ts=ts, log_p=log_p, mode=mode)
 
-    def log(m, rc):
-        if not append_log(log_p, {"ts": ts, "job": job, "mode": m, "rc": rc}):
+    def log(m, rc, **extra):
+        if not append_log(log_p, dict({"ts": ts, "job": job, "mode": m, "rc": rc}, **extra)):
             out("NOT CHECKED: run log %s not written" % log_p)
             return False
         return True
@@ -196,7 +196,8 @@ def _main(argv, runner, now, out, ctx):
                     out(ln)
             rc, n = crc, str(len(lines))
         out("qa-tick-run %s job=%s mode=%s exit=%d lines=%s" % (ts, job, mode, rc, n))
-        if not log(mode, rc):
+        mark = {"ticket_nc": True} if job == "qa_tick" and mode == "dry" and not bad and rc == 2 and ticket_only_checked("\n".join(lines)) else {}      # the log keeps rc 2; the mark lets the 3-clean-dry gate count a dry whose only NOT CHECKED lines name one ticket each
+        if not log(mode, rc, **mark):
             rc = 2
         return rc
     finally:

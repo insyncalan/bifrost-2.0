@@ -42,6 +42,26 @@ TS_FORMAT = "%Y-%m-%d %H:%M"
 DEFAULT_TIMEOUT = 540         # inside the cron line's `timeout -k 10 600`
 CRON_TIMEOUT = "timeout -k 10 600"
 NO_COUNTS = ("-",) * 5
+NC_TICKET = re.compile(r"NOT CHECKED: ticket ([0-9]+): ")
+QA_SEEN = re.compile(r"^QA tick \((?:shadow|live)\): seen ([0-9]+),", re.M)
+
+
+def ticket_only_checked(text):
+    """True when the output of a qa_tick pass has at least one NOT CHECKED line, every NOT CHECKED line is `NOT CHECKED: ticket <number>: ...` (one ticket each), there is no REFUSED line, and the tick line `QA tick (...): seen N` shows more tickets seen than tickets NOT CHECKED (at least one was checked). The run log marks such a dry pass ticket_nc: true and clean_dry_runs counts it as clean for the checked tickets; a NOT CHECKED about the KV, a file or the whole batch never does."""
+    if not isinstance(text, str):
+        return False
+    lines = text.splitlines()
+    if any(ln.startswith("REFUSED:") for ln in lines):
+        return False
+    nc = [ln for ln in lines if ln.startswith("NOT CHECKED:")]
+    tickets = set()
+    for ln in nc:
+        m = NC_TICKET.match(ln)
+        if not m:
+            return False
+        tickets.add(m.group(1))
+    seen = QA_SEEN.search(text)
+    return bool(tickets) and seen is not None and int(seen.group(1)) > len(tickets)
 
 
 def open_regular(path, flags):
@@ -113,7 +133,7 @@ def clean_dry_runs(log_path, skip_applied=False, now=None, max_age=MAX_AGE_MINUT
             e = json.loads(ln)
         except (ValueError, RecursionError):
             return False
-        if not (isinstance(e, dict) and e.get("mode") == "dry" and type(e.get("rc")) is int and e["rc"] == 0):
+        if not (isinstance(e, dict) and e.get("mode") == "dry" and type(e.get("rc")) is int and (e["rc"] == 0 or e["rc"] == 2 and e.get("ticket_nc") is True)):      # a dry exit 2 counts only when the wrapper marked it: every NOT CHECKED line named one ticket and a ticket was checked (ticket_only_checked)
             return False
         if now is not None and not _fresh_line(e, now, max_age):
             return False
