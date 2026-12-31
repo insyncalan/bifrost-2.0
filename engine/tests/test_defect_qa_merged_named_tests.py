@@ -100,7 +100,7 @@ class QaMergedNamed(unittest.TestCase):
         rc, named = self.run_qa("MERGED", named="tests/test_b.py::test_b_one\n")
         self.assertEqual(named, ["tests/test_b.py::test_b_one"])
 
-    def test_2421_a_module_name_with_sed_characters_is_refused_before_any_run(self):
+    def test_2421_a_module_name_with_sed_characters_is_never_put_in_a_sed_program(self):
         """Row 2421 (Stark's note on #1445): the module name once sat inside a sed program. Now the name is an argument, and (AP5) a changed test file whose name has # ; or & is refused by the 2181 check before any run:
         rc 2, NOT_CHECKED unsafe test file name, pre_ci never called, never a pass (test_defect_qa_named_ap4_ap5_2421 holds the per-character tests)."""
         git(self.origin, "checkout", "-q", "pr")
