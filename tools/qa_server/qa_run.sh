@@ -69,7 +69,16 @@ if [ "$CLARK" = 0 ] && git -C "$DIR" cat-file -e "$BASE:dev/run_tests.py" 2>/dev
 if [ "$CLARK" = 1 ]; then
   GATE=${QA_LOADGATE:-$(cd "$(dirname "$0")" && pwd)/loadgate.sh}; GH=${QA_GH:-gh}
   # P0 (Wanda WO-M74440): the clark Chrome tests find their browser by CLARK_CHROME, which env -i dropped. Clark mode only (the bifrost allowlist stays 5 names): a path that is an executable regular file is passed, nothing else.
-  [ -n "${CLARK_CHROME:-}" ] && [ -f "$CLARK_CHROME" ] && [ -x "$CLARK_CHROME" ] && PR_ENV+=("CLARK_CHROME=$CLARK_CHROME")
+  # Row 2418 AP3: the value must be ONE line, an ABSOLUTE path, an existing executable regular file; any other value (set but invalid) is not passed and is said (CHROMEW: the verdict line and $OUT/clark_chrome.txt). Unset says nothing.
+  CHROMEW=""
+  if [ -n "${CLARK_CHROME:-}" ]; then
+    case $CLARK_CHROME in
+      *$'\n'*|*$'\r'*) CHROMEW="CLARK_CHROME not used: more than one line";;
+      /*) if [ -f "$CLARK_CHROME" ] && [ -x "$CLARK_CHROME" ]; then PR_ENV+=("CLARK_CHROME=$CLARK_CHROME"); else CHROMEW="CLARK_CHROME not used: not an executable file"; fi;;
+      *) CHROMEW="CLARK_CHROME not used: not an absolute path";;
+    esac
+    [ -z "$CHROMEW" ] || echo "$CHROMEW" > "$OUT/clark_chrome.txt"
+  fi
   FAILED=() NOTCHK=()
   CMODS=$(gdiff -M --name-only --diff-filter=AM "$MB" "$HEAD" 2>/dev/null | grep -E '^tests/test_[^/]*\.py$')
   CDEL=$(gdiff -M --name-only --diff-filter=D "$MB" "$HEAD" 2>/dev/null | grep -E '^tests/test_[^/]*\.py$')
@@ -117,6 +126,7 @@ if [ "$CLARK" = 1 ]; then
   if [ ${#FAILED[@]} -gt 0 ]; then V=QA_FAILED; X=1; WHAT=${FAILED[*]}
   elif [ ${#NOTCHK[@]} -gt 0 ]; then V=NOT_CHECKED; X=2; WHAT=${NOTCHK[*]}
   else V=PASS; X=0; if [ "$CI" = pass ]; then CIW="ci pass"; else CIW="CI not run (local)"; fi; LIST=$(printf '%s\n' "${CMODS//tests\//}" | paste -sd, - | sed 's/,/, /g'); WHAT="clark; tests: ${LIST:-none} ok; core_select ok; ci_scan ok; merge clean; $CIW; scope/read/by-eye NOT RUN here"; fi
+  [ -z "$CHROMEW" ] || WHAT="$WHAT; $CHROMEW"
   echo "QA $REF $H8 $V $WHAT" | tee "$OUT/verdict.txt"
   exit $X
 fi
