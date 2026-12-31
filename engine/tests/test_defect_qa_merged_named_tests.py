@@ -100,19 +100,18 @@ class QaMergedNamed(unittest.TestCase):
         rc, named = self.run_qa("MERGED", named="tests/test_b.py::test_b_one\n")
         self.assertEqual(named, ["tests/test_b.py::test_b_one"])
 
-    def test_2421_a_module_name_with_sed_characters_is_never_put_in_a_sed_program(self):
-        """Row 2421 (Stark's note on #1445): the module name sat inside the sed program, so a '#' broke it and an '&' was replaced by the match. Now the name is an argument: a sane module gives its names untouched,
-        a module whose name has characters outside A-Za-z0-9_ (which pre_ci's named-test form cannot carry) gets no name and the verdict is NOT_CHECKED named:<module>, never a pass."""
+    def test_2421_a_module_name_with_sed_characters_is_refused_before_any_run(self):
+        """Row 2421 (Stark's note on #1445): the module name once sat inside a sed program. Now the name is an argument, and (AP5) a changed test file whose name has # ; or & is refused by the 2181 check before any run:
+        rc 2, NOT_CHECKED unsafe test file name, pre_ci never called, never a pass (test_defect_qa_named_ap4_ap5_2421 holds the per-character tests)."""
         git(self.origin, "checkout", "-q", "pr")
         self.write("engine/tests/test_odd#hash.py", NEWFILE)
-        self.write("engine/tests/test_odd&amp.py", NEWFILE)
         git(self.origin, "add", "-A")
-        git(self.origin, "commit", "-q", "-m", "odd names")
+        git(self.origin, "commit", "-q", "-m", "odd name")
         git(self.origin, "checkout", "-q", "main")
-        rc, named = self.run_qa("MERGED")
-        self.assertEqual(sorted(named), ["tests/test_a.py::test_added_one", "tests/test_b.py::test_b_one", "tests/test_b.py::test_b_two"])      # no garbled name, none for the odd files
-        self.assertNotEqual(rc, 0)      # never a pass (the odd files cannot be imported as modules, so QA_FAILED tests:<module> speaks first; NOT_CHECKED named:<module> is the answer when their own run is fine)
-        self.assertNotIn(" PASS", self.out)
+        with self.assertRaises(AssertionError) as c:
+            self.run_qa("MERGED")      # run_qa fails when pre_ci was never called
+        self.assertIn("rc 2", str(c.exception))
+        self.assertIn("NOT_CHECKED unsafe test file name: test_odd#hash.py", str(c.exception))
 
 
 if __name__ == "__main__":
