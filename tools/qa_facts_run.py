@@ -7,7 +7,7 @@ Steps (the working folder of each is the checkout; paths are made absolute first
     1 qa_facts_make  --bodies FILE --repo DIR --runs RUNS --out DIR/qa-facts.json [--base-file F]      (--apply adds: --write)     never --run: starting qa_run.sh stays behind the live file a person makes
     2 qa_scope       --facts DIR/qa-facts.json                                                         (--apply adds: --write)
     3 qa_tick        --kv --facts DIR/qa-facts.json [--gh-facts DIR]                                                (--apply adds: --apply --state DIR/qa-tick-state.json; the verdict write is qa_tick's guarded qa_record write)
-A step 1 or 2 that exits anything but 0 stops the pass: the later steps do not run on its output and the run line says which step stopped. qa_tick's exit 0, 1 or 2 is passed on.
+A step 1 or 2 that exits anything but 0 stops the pass, except exit 2 after its write whose only NOT CHECKED lines each name one ticket (that ticket is left out, the others go on; P0 22-12): the later steps do not run on its output and the run line says which step stopped. qa_tick's exit 0, 1 or 2 is passed on.
 Dry is the default: no step gets --write or --apply, no folder is made, nothing but the run log and the lock file is written. A dry pass with no facts file yet runs step 1 only (dry writes none, so steps 2 and 3 have nothing to read; the line says so).
 Order: (1) stop file DIR/qa_facts_run.stop present (any content, even a symlink): one line, mode 'stopped', exit 0, nothing run; (2) a lock, run log, facts file or state file that is a link, a folder or a FIFO: REFUSED, exit 2, nothing run;
 (3) --apply: 3 clean dry runs at the end of DIR/qa_facts_run-runs.jsonl (clean = mode dry and rc 0; trailing apply lines with rc 0 are set aside first), else REFUSED, exit 2; (4) the QA run folder RUNS (default DEFAULT_RUNS): a link or a file is REFUSED
@@ -17,6 +17,7 @@ and one json line {ts, job, mode, rc} in the run log. A crash, a timeout or any 
 The wrapper writes no heartbeat and installs no cron: the crons, the folder on the tower and the switch files are installed by hand after 3 clean dry runs.
 LIMIT: not run against the live KV, the QA Server box, GitHub or the tower crontab (NOT CHECKED); the run folder path is an argument, the tower path is named by the person who installs it."""
 import argparse
+import re
 import datetime
 import fcntl
 import os
@@ -44,6 +45,21 @@ def default_runner(checkout, timeout):
         p = subprocess.run(cmd, cwd=checkout, capture_output=True, timeout=timeout)
         return p.returncode, (p.stdout or b"").decode("utf-8", "replace")
     return run
+
+
+WROTE = {"qa_facts_make": ("wrote ", "would write "), "qa_scope": ("added scope to ", "would add scope to ")}
+
+
+def _ticket_only(step, text):
+    """P0 (Wanda WO-M74491): True when a step that exited 2 DID its write for at least one ticket and its only NOT CHECKED lines name one ticket each. qa_facts_make and qa_scope leave such a ticket out and write the others, so the batch goes on; a step
+    that wrote nothing, a REFUSED, a NOT CHECKED that is not about one ticket (the KV, the file) or no write line at all still stops the pass."""
+    lines = (text or "").splitlines()
+    if any(ln.startswith("REFUSED:") for ln in lines):
+        return False
+    pre = WROTE.get(step, ("\0",))
+    if not any(m and int(m.group(1)) > 0 for m in (re.match(r"(?:%s)(\d+) " % "|".join(map(re.escape, pre)), ln) for ln in lines)):
+        return False      # nothing was written for any ticket (every ticket NOT CHECKED): there is nothing to go on with, the pass stops as before
+    return all(ln.startswith("NOT CHECKED: ticket ") for ln in lines if ln.startswith("NOT CHECKED:"))
 
 
 def build_command(step, python, apply, sd, a):
@@ -197,7 +213,7 @@ def _main(argv, runner, now, out, ctx):
                     out(ln)
             if step == "qa_tick":
                 rc = crc
-            elif crc != 0:
+            elif crc != 0 and not (crc == 2 and _ticket_only(step, text)):
                 out("NOT CHECKED: %s exited %d: the later steps do not run on its output" % (step, crc))
                 rc, stopped = 2, step
                 break
