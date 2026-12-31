@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qa_facts_make (row 1991, G11, N7b): the producer of the facts file that tools/qa_tick.py --facts reads (until now a hand file). It decides nothing; the checks stay qa_results' and qa_glue's.
 
-    python3 tools/qa_facts_make.py --bodies FILE --repo DIR [--runs DIR] [--out FILE] [--write] [--base-file FILE] [--now EPOCH]
+    python3 tools/qa_facts_make.py --bodies FILE --repo DIR [--clark-repo DIR] [--runs DIR] [--out FILE] [--write] [--base-file FILE] [--now EPOCH]
                                    [--run --live-file FILE [--max-runs N] [--timeout SECONDS]]
 
 For every ticket at KV engine stage 3 (QA) that has a PR number and a full head, it reads the QA Server run folder RUNS/<pr>-<head8>/ that tools/qa_server/qa_run.sh wrote and makes the entry
@@ -161,6 +161,17 @@ def _pr_head(row):
     return str(int(pr)), head
 
 
+CLARK_REPO_NAME = "insyncalan/clark"
+
+
+def repo_of(row, repo, clark_repo=None):
+    """-> the checkout this row's git reads use: clark_repo for a row of insyncalan/clark when one is given, else repo"""
+    gs = row.get("gh_state") if isinstance(row, dict) else None
+    if clark_repo and isinstance(gs, dict) and gs.get("repo") == CLARK_REPO_NAME:
+        return clark_repo
+    return repo
+
+
 def build_entry(ticket, row, body, runs, repo, merge_base, changed, base=None, now=None):      # now=None: the verdict age is NOT CHECKED (the CLI says so per ticket)
     pr, head = _pr_head(row)
     if not isinstance(body, str) or not body.strip():
@@ -241,6 +252,7 @@ def main(argv=None, out=print, kv_open=None, runner=None, merge_base=None, chang
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--bodies", required=True)
     ap.add_argument("--repo", required=True)
+    ap.add_argument("--clark-repo", help="a clark checkout: a row whose gh_state.repo is insyncalan/clark reads its base and its changed tests there (its head is not in --repo)")
     ap.add_argument("--runs", default=DEFAULT_RUNS)
     ap.add_argument("--out")
     ap.add_argument("--write", action="store_true")
@@ -321,7 +333,7 @@ def main(argv=None, out=print, kv_open=None, runner=None, merge_base=None, chang
                             raise NotChecked("qa_run.sh did not finish (%s)" % type(e).__name__) from None
                         if rc not in (0, 1, 2):
                             raise NotChecked("qa_run.sh did not finish (exit %s)" % rc)
-                res[t] = build_entry(t, r, bodies.get(t), a.runs, a.repo, merge_base, changed, bases.get(t), a.now)
+                res[t] = build_entry(t, r, bodies.get(t), a.runs, repo_of(r, a.repo, a.clark_repo), merge_base, changed, bases.get(t), a.now)
                 if a.now is None:
                     age_nc.append(str(t))
             except NotChecked as e:
