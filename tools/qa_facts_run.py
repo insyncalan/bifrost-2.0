@@ -223,7 +223,7 @@ def _main(argv, runner, now, out, ctx):
                 rc, stopped = 2, step
                 break
         out("qa-facts-run %s mode=%s exit=%d stopped=%s" % (ts, mode, rc, stopped))
-        mark = {"ticket_nc": True} if mode == "dry" and rc == 2 and stopped == "-" and ticket_only_checked("\n".join(said)) else {}      # the log keeps rc 2; the mark lets the 3-clean-dry gate count a dry whose only NOT CHECKED lines name one ticket each
+        mark = {"ticket_nc": True} if rc == 2 and stopped == "-" and ticket_only_checked("\n".join(said)) else {}      # the log keeps rc 2; the mark lets the 3-clean-dry gate count a dry (and set aside an apply, row 2424 AP5) whose only NOT CHECKED lines name one ticket each
         if not log(mode, rc, **mark):
             rc = 2
         return rc
