@@ -1,9 +1,11 @@
 """qa_facts_make --clark-repo DIR: a row whose gh_state.repo is insyncalan/clark reads its base and its changed tests from the clark checkout, not from --repo (the bifrost checkout), where the clark head does not exist and the row was NOT CHECKED with "the base could not be read".
 Fake KV rows, fake run folders, injected git readers, a temp HOME: no real git, KV, GitHub or clock (same fixtures as test_g11_v1_qa_facts_make)."""
+import atexit
 import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -12,7 +14,9 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 from tests import test_g11_v1_qa_facts_make as g  # noqa: E402
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import qa_facts_make as qfm  # noqa: E402
-BIFROST, CLARK = "/some/checkout", "/some/clark-checkout"
+BIFROST = "/some/checkout"
+CLARK = tempfile.mkdtemp(prefix="clark-checkout-")      # row 2423 AP4: --clark-repo must be a real folder now
+atexit.register(shutil.rmtree, CLARK, True)
 
 
 def clark_row(n, pr, head=g.H):
@@ -63,9 +67,12 @@ class ClarkRepo(g.Base):
 
     def test_without_clark_repo_a_clark_row_still_uses_repo(self):
         g.make_run(self.runs, 88, g.H, "QA 88 %s PASS" % g.H[:8], g.GOOD, g.CI_OK)
-        code, text, calls = self.run_main({"1991": clark_row(1991, 88)})
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as bf:      # row 2423 AP2: with no --clark-repo a clark row is NOT CHECKED unless a base file gives its base (see test_defect_qa_facts_clark_repo_checks); the old path then still reads --repo
+            json.dump({"1991": g.BASE}, bf)
+            bf.flush()
+            code, text, calls = self.run_main({"1991": clark_row(1991, 88)}, "--base-file", bf.name)
         self.assertEqual(code, 0, text)
-        self.assertEqual(calls, [("base", BIFROST, g.H), ("changed", BIFROST, g.H)])
+        self.assertEqual(calls, [("changed", BIFROST, g.H)])
 
 
 class Wrapper(unittest.TestCase):

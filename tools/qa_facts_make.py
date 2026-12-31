@@ -266,6 +266,9 @@ def main(argv=None, out=print, kv_open=None, runner=None, merge_base=None, chang
         a = ap.parse_args(argv)
     except SystemExit:
         return 2
+    if a.clark_repo is not None and (os.path.islink(a.clark_repo) or not os.path.isdir(a.clark_repo)):      # row 2423 AP4: before any row is read
+        out("REFUSED: --clark-repo %s is not a folder (or is a link), nothing read" % _line(a.clark_repo))
+        return 2
     if a.max_runs < 0 or a.timeout < 1:
         out("NOT CHECKED: --max-runs and --timeout must be positive numbers")
         return 2
@@ -333,6 +336,8 @@ def main(argv=None, out=print, kv_open=None, runner=None, merge_base=None, chang
                             raise NotChecked("qa_run.sh did not finish (%s)" % type(e).__name__) from None
                         if rc not in (0, 1, 2):
                             raise NotChecked("qa_run.sh did not finish (exit %s)" % rc)
+                if not a.clark_repo and bases.get(t) is None and isinstance(r.get("gh_state"), dict) and r["gh_state"].get("repo") == CLARK_REPO_NAME:      # row 2423 AP2: its head is not in --repo, say why instead of a git failure
+                    raise NotChecked("no --clark-repo was given: the head of a clark row is not in --repo")
                 res[t] = build_entry(t, r, bodies.get(t), a.runs, repo_of(r, a.repo, a.clark_repo), merge_base, changed, bases.get(t), a.now)
                 if a.now is None:
                     age_nc.append(str(t))
